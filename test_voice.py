@@ -5464,7 +5464,7 @@ def tearDownModule():
 
 
 class RightCtrlDictationTests(unittest.TestCase):
-    """Window-local Right Ctrl dictation logic (Infinitary 0.8.19 tap=toggle / >=250 ms hold)."""
+    """Window-local Right Ctrl dictation logic (tap=toggle / >=250 ms hold)."""
 
     RCTRL = voice.Gdk.KEY_Control_R
     RCTRL_CODE = 105

@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -383,6 +384,49 @@ class InstallerLegacyDataSafetyTests(unittest.TestCase):
         self.assertIn('6. Launchers, icon, menu entry', check.stdout)
         self.assertNotIn(f'{old} still holds other files', check.stdout)
         self.assertIn(f'{old / "voice.py"} (old program folder, removed on install)', check.stdout)
+
+    def test_pre_17_unmodified_release_upgrades_without_leftovers(self):
+        old = self._old_release()
+        for rel in ('CHANGELOG.md', 'backend.py', 'settings_window.py', 'test_voice.py'):
+            self.assertTrue((old / rel).is_file(), rel)
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertNotIn('not a recognized original', res.stdout)
+        self.assertEqual([p.relative_to(old).as_posix() for p in old.rglob('*')], ['claude-editor'])
+        check = self.sb.run_install('--check')
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertNotIn(f'{old} still holds other files', check.stdout)
+
+    def test_every_pre_17_release_upgrades_without_leftovers(self):
+        # The fixture holds v1.6.2 only. Every earlier release comes from its tag, so this runs in a clone with tags
+        # and skips in shallow CI checkouts and in the installed copy.
+        tags = ['v1.0.0', 'v1.0.1', 'v1.1.0', 'v1.1.1', 'v1.2.0', 'v1.3.0', 'v1.3.1', 'v1.4.0', 'v1.5.0', 'v1.6.0',
+                'v1.6.1', 'v1.6.2']
+
+        def show(tag, rel):
+            return subprocess.run(['git', '-C', str(REPO), 'show', f'{tag}:{rel}'],
+                                  capture_output=True, check=True).stdout
+
+        try:
+            installers = {tag: show(tag, 'install.sh').decode() for tag in tags}
+        except (OSError, subprocess.CalledProcessError):
+            self.skipTest('needs a clone with the release tags v1.0.0 to v1.6.2')
+        for tag in tags:
+            with self.subTest(tag=tag):
+                # The files that release's installer copied into its program folder.
+                listed = re.search(r'^\s*for f in (backend\.py [^;]*); do$', installers[tag], re.M)
+                files = listed.group(1).split() + ['bin/herdr-voice', 'bin/claude-voice']
+                sb = InstallerSandbox()
+                self.addCleanup(sb.cleanup)
+                old = sb.home / '.local/share/herdr-voice'
+                for rel in files:
+                    (old / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (old / rel).write_bytes(show(tag, rel))
+                res = sb.run_install()
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertNotIn('not a recognized original', res.stdout)
+                self.assertNotIn(f'{old} still holds other files', res.stdout)
+                self.assertEqual([p.relative_to(old).as_posix() for p in old.rglob('*')], ['claude-editor'])
 
     def test_pre_17_modified_editor_alone_is_reported_on_repeat(self):
         old = self._old_release()

@@ -907,11 +907,18 @@ is_known_pre17_file() {
   local rel=$1 path=$2
   [[ -f $path && ! -L $path ]] || return 1
   case "$rel:$(file_sha256 "$path")" in
+    CHANGELOG.md:024b3805a3d66789fa97af791f9ccddabf5ec151dc83be92b5eccec3f2c91a2c) return 0 ;;
     CHANGELOG.md:0d78ffd5e3b7866d86d0f91b5e84fd08f2634bc8be3a48d0e1b9b9993db5d0a9) return 0 ;;
+    CHANGELOG.md:247ab23b67c42bece088770399502e93bea48271713466e1925d383bed73f75c) return 0 ;;
+    CHANGELOG.md:32197a0717a3c16c09eb7a75a1d1be021fcd72de2d1ad0104c52f22f9df89317) return 0 ;;
     CHANGELOG.md:486fca899358640e51dce09ae7a27a85572d4e4a2068379cc08aec471770458c) return 0 ;;
+    CHANGELOG.md:63f5395d7d8fe44efda4a12261ac07633e1a3393da3c3e4ad6385c0e68b015ec) return 0 ;;
     CHANGELOG.md:7db2db416175a0c9fe89353c695e3ad56402fb5c8e5de05b0e9f1c786d02f6af) return 0 ;;
+    CHANGELOG.md:939d44913f6a80f83c184e3273176757eeee2bd5bbb5a00e94cce2e331e59469) return 0 ;;
     CHANGELOG.md:a1801b1cac1cac386647f1280f9923f25e003757af26fa698a157e16bf690a3b) return 0 ;;
     CHANGELOG.md:bb6bb9480a0cd7568e80c5762f580a56766a1d195738dbb1f8526bf144161a5b) return 0 ;;
+    CHANGELOG.md:bf7100f1a2b214abf1f7aa6d119aa138290ccd04f7c237cfb76cce246dd911dc) return 0 ;;
+    CHANGELOG.md:fa02260ad480a184fa0006bc1243615bda812e7d6f45134497260aadb162df21) return 0 ;;
     LICENSE:508e9dfff8c9ae173151add5be33d8aee1ba5d1742e4b2f4a5461c4bbc8fb3d7) return 0 ;;
     MODELLE.md:46695127e68f588a57987c963eb9fd6e3ce61126aae6db16860e383d3866c11b) return 0 ;;
     MODELLE.md:7c3d2cd9a827e4720e8c04dd658326e783c8bede844a80a2e22d63e3c40ec6dc) return 0 ;;
@@ -940,10 +947,14 @@ is_known_pre17_file() {
     VERSION:acb57a7135b2d7d6e665f67f056e21353023b93835f54def1ae523bf76f1bfb3) return 0 ;;
     VERSION:cb1d9a30bc4ab8a397f39b7d786bb82aca0b816077eefc35d7c822017d75f6a5) return 0 ;;
     VERSION:cc52f678848b814373757b460383bf61960e4943c203735adde0a350b3e50989) return 0 ;;
+    backend.py:271261d529be9bd35466a6f03e1f593d5e7762f0491af51ffc03af1b40e8fd2a) return 0 ;;
     backend.py:4068b8a9710117e8b093070e6aea613e3dddc80d242561a8da6c4c1184e76d10) return 0 ;;
     backend.py:6bc3e7ad1a8e047e5c54255ff9c91643f8b4d1c094b8bc4b114ae00261776812) return 0 ;;
+    backend.py:91035a659947492327326fbb8a216ff54cbf09236cd7e756594c1d7e01284450) return 0 ;;
+    backend.py:986d246c3b92e551450a9b93dfc777b7aa9a2cb877359b1645f1d0879ed5c469) return 0 ;;
     backend.py:9b4e0dcf559e37003047cf74e64e94806bb9b8439764c3fe14a0b8c3ad4b6a2d) return 0 ;;
     backend.py:f2c966e71a999bed8368c22f22ac5029fd9e8f05d3b7ee39f6ac4c7d2d217460) return 0 ;;
+    backend.py:f48d27bb3b4bda61d0384830c02ecc3a610f1ff79056068699f5a7db67510c09) return 0 ;;
     bin/claude-voice:1b1618db0d7866f5b64d7e4ecef03888d9975aaf1e0290bd8c406fa967dd4e18) return 0 ;;
     bin/herdr-voice:0fa68eaf10418a10308a193d343bacb1aed0ef85e459a855fcf46955d2db4860) return 0 ;;
     claude-editor:30cc589256b56b998f54e1c9dbd20a6f94590973f5d82395c3516ed7d738395f) return 0 ;;
@@ -969,9 +980,27 @@ is_known_pre17_file() {
     models.json:3ee09066c36cba107442bc767b50d744bd101f04e0ac247077dc4bedb75993f2) return 0 ;;
     models.json:8462e6131871bbfd06674991f042d7d431d34ef725258c5190c0e3404c8c1fb7) return 0 ;;
     settings_window.py:022f4114ada9b132528944df80f5d1bb812f334d6d81bf6f375886b5e950c898) return 0 ;;
+    settings_window.py:169d9ff1dd871bb18c109b96af34a272b0608077c270885a84bd3b6f6c7e2a94) return 0 ;;
+    settings_window.py:1af87ee9c9cff16b0e981258e63fb455a9ef44be87225baad98c839929b0f71f) return 0 ;;
     settings_window.py:2ae849d7f8a86a7070b696cdab17941443957afe78f3c4538eca224c36f31fd3) return 0 ;;
+    settings_window.py:39c55bbbf9bcd6f1e8b5acb2e6d3deb22997d46b4daa7f3cab59ca23758570e0) return 0 ;;
     settings_window.py:59c27a36b08637a2269890ed6150bf53169ea500d9787cb706df8c639f809e59) return 0 ;;
+    settings_window.py:9c6b87b67b873e205d58b99be3838825cdcb600caf764d63a95fa5492bca25ca) return 0 ;;
+    settings_window.py:bc5972ec6eb8eac624a2d7a883a9b5dee0dfdefa51bf6380d42530134a456e29) return 0 ;;
     settings_window.py:d7cd7841ee052fb10dee9e690ac21c76395a579d36a6128a0ea76834826a1680) return 0 ;;
+    settings_window.py:ed93d6899bf523d7eb3c7f149fd1415ca95fe6e7946d52daf8463dee8b1dfc2e) return 0 ;;
+    test_voice.py:16d67534c64a31ce5708aeefbd1fe10d2b98d54770118d73925f44d42316b16b) return 0 ;;
+    test_voice.py:277f27835b7dc28754d8370999ff95c7fe8444b795591fc50ac288b8404ba307) return 0 ;;
+    test_voice.py:561dc222a15e671ed540f0abf036adc18f5ebe82dc5665a3d351f4c75e96f8c1) return 0 ;;
+    test_voice.py:5aed53e10cb1cd93e8ef1dd94316f67ffee61d4b11b3f6c63fe1491c1ead5150) return 0 ;;
+    test_voice.py:8460f4b49cd746e0f8c2a6b42930cccd8d78cc992ec1b837b4f0dc416105d013) return 0 ;;
+    test_voice.py:a64af7852cba2f6bccb0fa8f480c56486deed3046921e172b62a57b8ae9d424c) return 0 ;;
+    test_voice.py:ae77dd5c179fcd88ed64772f358cd1edd08b4178969da2d9d1975e2c0a972ccd) return 0 ;;
+    test_voice.py:ba5dc12642a4af2b439bf70c645812afa2569f0eac14c114395f266f1f36ba78) return 0 ;;
+    test_voice.py:c05d2335c470086fc65631f4f0ba1603ee703f5638fff390939dc56b199a9127) return 0 ;;
+    test_voice.py:c0fb9ce238e7f40aa939170c8d96a0fe4d80849ea16c3471db81eef4d16b4868) return 0 ;;
+    test_voice.py:f8d0b3c18093b87473c695e0d7e40c8ab2da6350536be608d004ae8b7b006d4d) return 0 ;;
+    test_voice.py:fd270d937b4b13581c84956464fa7df394dc1ed0fa6d09c940c3d66d99b2d930) return 0 ;;
     voice.css:25a66726575a58488f1cebd913964e6cc44678f566d1eeb12fdf9af144fe62d2) return 0 ;;
     voice.css:43a816cc308c77920d62fb9520ca5d2ab85f682c18054a3dc0fa4ea87b1b71e6) return 0 ;;
     voice.css:552b21bd36fd1a0754242b35378d6759728f248d1f8ca2768de70dba98b443d9) return 0 ;;
