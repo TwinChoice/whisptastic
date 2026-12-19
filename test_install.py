@@ -1572,9 +1572,10 @@ sys.exit(proc.wait())
                 os.kill(p, 0)
 
     def test_model_download_live_progress_and_ctrlc_cleanup(self):
-        """Colour PTY shows live model download MB/percent progress and done line; Ctrl+C during download cleans up with no group survivors and reflects prior in-place GPU switch."""
+        """Colour PTY shows live model download MB/percent progress and done line; Ctrl+C during download cleans up with no group survivors."""
         first = self.sb.run_install()
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        expected_ver = (self.sb.src / 'VERSION').read_text(encoding='utf-8').strip()
 
         # Replace catalog default model with a 2 MB deterministic payload so progress_printer uses the MB counter.
         payload = b'WHISPTASTIC-2MB-' * 125_000  # 2,000,000 bytes
@@ -1632,35 +1633,42 @@ sys.exit(subprocess.Popen(['/usr/bin/sleep', '30']).wait())
         int_clean = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', int_out)
         self.assertIn('Downloading parakeet-compact', int_clean)
         self.assertIn('Interrupted in stage 4/8, Models (Downloading parakeet-compact).', int_clean)
-        self.assertIn('Nothing was switched over: installed 1.16.0 is unchanged.', int_clean)
+        self.assertIn(f'Nothing was switched over: installed {expected_ver} is unchanged.', int_clean)
         self.assertFalse(installed_model.exists())
         self.assertFalse(list((target / 'models').glob('.download.*')))
 
-        # Part C (F2): after an in-place Vulkan GPU build on an active engine, Ctrl+C in stage 4 must report Partly updated.
+    def test_ctrl_c_after_inplace_gpu_build_reports_partly_updated(self):
+        """After an in-place Vulkan GPU build on an active engine, Ctrl+C in stage 4 must report Partly updated."""
+        first = self.sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        target = self.sb.home / '.local/share/whisptastic'
         engine_dir = target / f'engine/whisper.cpp-v1.9.5-{WHISPER_COMMIT[:12]}'
         vulkan_dir = engine_dir / 'build-vulkan'
-        if vulkan_dir.is_dir():
-            shutil.rmtree(vulkan_dir)
-            stamp = engine_dir / '.whisptastic-build.sha256'
-            kept_lines = [l for l in stamp.read_text(encoding='utf-8').splitlines() if 'build-vulkan/' not in l]
-            stamp.write_text('\n'.join(kept_lines) + '\n', encoding='utf-8')
-            marker2 = self.sb.root / 'curl-ready-2'
-            _write_exec(self.sb.fakebin / 'curl', f'''#!/usr/bin/python3
+        if not vulkan_dir.is_dir():
+            self.skipTest('needs host Vulkan build dependencies (glslc, Vulkan headers, Radeon ICD)')
+
+        shutil.rmtree(vulkan_dir)
+        stamp = engine_dir / '.whisptastic-build.sha256'
+        kept_lines = [l for l in stamp.read_text(encoding='utf-8').splitlines() if 'build-vulkan/' not in l]
+        stamp.write_text('\n'.join(kept_lines) + '\n', encoding='utf-8')
+        (target / 'models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin').unlink()
+        marker = self.sb.root / 'curl-ready-gpu'
+        _write_exec(self.sb.fakebin / 'curl', f'''#!/usr/bin/python3
 import pathlib, subprocess, sys
 out = sys.argv[sys.argv.index('-o') + 1]
 with open(out, 'wb') as f:
-    f.write(b'x' * 600_000)
+    f.write(b'partial')
     f.flush()
-pathlib.Path({str(marker2)!r}).touch()
+pathlib.Path({str(marker)!r}).touch()
 sys.exit(subprocess.Popen(['/usr/bin/sleep', '30']).wait())
 ''')
-            part_out, part_meta = self._run_in_pty_session([], ctrlc_marker=marker2)
-            self.assertTrue(part_meta['signaled'], f'expected SIGINT, got {part_meta}\n{part_out}')
-            self.assertEqual(part_meta['termsig'], signal.SIGINT)
-            self.assertEqual(part_meta['survivors'], [], f'leaked processes: {part_meta["survivors"]}')
-            part_clean = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', part_out)
-            self.assertIn('Partly updated, run ./install.sh again to finish.', part_clean)
-            self.assertNotIn('Nothing was switched over', part_clean)
+        part_out, part_meta = self._run_in_pty_session([], ctrlc_marker=marker)
+        self.assertTrue(part_meta['signaled'], f'expected SIGINT, got {part_meta}\n{part_out}')
+        self.assertEqual(part_meta['termsig'], signal.SIGINT)
+        self.assertEqual(part_meta['survivors'], [], f'leaked processes: {part_meta["survivors"]}')
+        part_clean = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', part_out)
+        self.assertIn('Partly updated, run ./install.sh again to finish.', part_clean)
+        self.assertNotIn('Nothing was switched over', part_clean)
 
     def test_failing_cmake_prints_build_log_tail_and_exits_one(self):
         """A failing build prints the last 20 lines of build.log and the log path to stderr, then ERROR, and exits 1."""
