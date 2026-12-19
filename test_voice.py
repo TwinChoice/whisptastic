@@ -2274,11 +2274,14 @@ class ClaudeEditorTests(unittest.TestCase):
 
 def private_env(test, base):
     """Environment for a real relay in a test: its own runtime folder (still tmpfs, as the relay demands), no desktop
-    session for notifications, no relay id or multiplexer of the session the tests may run in."""
+    session for notifications, no relay id, launcher marks, agent settings or multiplexer of the session the tests may
+    run in (the self-test of install.sh can run inside codex-voice or opencode-voice)."""
     runtime = Path(tempfile.mkdtemp(dir=backend.runtime_dir(), prefix='whisptastic-test-'))
     runtime.chmod(0o700)
     test.addCleanup(shutil.rmtree, runtime, True)
-    drop = ('WHISPTASTIC_RELAY', 'DBUS_SESSION_BUS_ADDRESS', 'WAYLAND_DISPLAY', 'DISPLAY', 'TMUX', 'STY', 'ZELLIJ')
+    drop = ('WHISPTASTIC_RELAY', 'WHISPTASTIC_CODEX_VOICE', 'WHISPTASTIC_AGENT_VOICE', 'CODEX_HOME',
+            'OPENCODE_CLI_CONFIG_CONTENT', 'DBUS_SESSION_BUS_ADDRESS', 'WAYLAND_DISPLAY', 'DISPLAY', 'TMUX', 'STY',
+            'ZELLIJ')
     env = {k: v for k, v in os.environ.items() if k not in drop and not k.startswith('HERDR_')}
     env.update(HOME=str(base), XDG_RUNTIME_DIR=str(runtime))
     return env
