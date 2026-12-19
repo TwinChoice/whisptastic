@@ -10,6 +10,7 @@ First step for almost everything: `./install.sh --check`. It lists what is missi
 | "No microphone found" | plug one in. `wpctl status` shows what PipeWire sees |
 | Headset missing in the list | only the music profile is running, pick the Headset profile. "Microphone disabled in the system" means a WirePlumber rule blocks it, see [usage.md](usage.md#microphones-and-bluetooth) |
 | "No recognition model installed" | run `./install.sh`, it downloads and verifies Parakeet |
+| `whisper.cpp` build fails in `./install.sh` | the installer prints the last 20 lines on failure; the full build log is in `~/.local/share/whisptastic/engine/build.log` |
 | Slow, CPU at 100 % | GPU switched off in the settings or Vulkan build missing, see `./install.sh --check` |
 | Window gets no focus | click it once (KWin focus stealing protection) |
 | Ctrl+Alt+V does nothing | the agent was started with `claude`, `codex`, `opencode`, `aider` or `agy` instead of its launcher (`whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice`, or `pi-voice` when Pi runs without its extension), or your desktop or terminal takes the key, see [setup.md](setup.md#dictation-key). A restarted session counts too: `claude --resume` runs without the relay, start it as `whisptastic-agent claude --resume`. `whisptastic --key-test` run in the shell of the pane says when that shell has no relay (it cannot see other panes). In Pi and OMP `/voice` and `/voice-local` always work |

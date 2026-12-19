@@ -53,7 +53,22 @@ done
 ((expect_model)) && { printf -- '--model needs an id, see --list-models\n' >&2; exit 2; }
 
 TMP_PATHS=()
+PROGRESS_PID=
+INTERRUPTED=0
+SWITCHED_ANY=0
+BUILD_LOG="$ENGINE_ROOT/build.log"
+BUILD_LOG_INIT=0
+
+stop_progress_printer() {
+  if [[ -n ${PROGRESS_PID:-} ]]; then
+    kill "$PROGRESS_PID" 2>/dev/null || true
+    wait "$PROGRESS_PID" 2>/dev/null || true
+    PROGRESS_PID=
+  fi
+}
+
 cleanup_tmp() {
+  stop_progress_printer
   local p
   for p in "${TMP_PATHS[@]+"${TMP_PATHS[@]}"}"; do
     [[ -n $p && -e $p ]] && rm -rf -- "$p"
@@ -101,13 +116,476 @@ if ((LIST_MODELS)); then
   exit 0
 fi
 
-ok()        { printf '  ok    %s\n' "$*"; }
-todo()      { printf '  TODO  %s\n' "$*"; TODOS=$((TODOS + 1)); }
-conflict()  { printf '  CONFLICT  %s\n' "$*" >&2; CONFLICTS=$((CONFLICTS + 1)); }
-fail_item() { printf '  FAIL  %s\n' "$*" >&2; FAILURES=$((FAILURES + 1)); }
-fail()      { printf '  ERROR %s\n' "$*" >&2; exit 1; }
-info()      { printf '  info  %s\n' "$*"; }
-step()      { printf '\n== %s\n' "$*"; }
+IS_TTY_OUT=0
+[[ -t 1 ]] && IS_TTY_OUT=1
+IS_TTY_ERR=0
+[[ -t 2 ]] && IS_TTY_ERR=1
+COLOR_OUT=0
+((IS_TTY_OUT)) && [[ -z ${NO_COLOR:-} && ${TERM:-} != dumb ]] && COLOR_OUT=1
+COLOR_ERR=0
+((IS_TTY_ERR)) && [[ -z ${NO_COLOR:-} && ${TERM:-} != dumb ]] && COLOR_ERR=1
+# Redrawing a live progress line emits CSI K (ESC), so NO_COLOR and TERM=dumb stay plain text too.
+LIVE_PROGRESS=$COLOR_OUT
+
+UTF8_LOCALE=0
+case ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} in
+  *[Uu][Tt][Ff]*8*) UTF8_LOCALE=1 ;;
+esac
+if ((UTF8_LOCALE)); then
+  SEP='·'
+  SPINNER_FRAMES=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+else
+  SEP='-'
+  SPINNER_FRAMES=('-' '\' '|' '/')
+fi
+
+if ((COLOR_OUT)); then
+  C_RST=$'\033[0m'
+  C_H=$'\033[1m'
+  C_HN=$'\033[1;36m'
+  C_OK=$'\033[32m'
+  C_TODO=$'\033[1;33m'
+  C_INFO=$'\033[34m'
+  C_ERR=$'\033[1;31m'
+  C_DIM=$'\033[2m'
+  C_SPIN=$'\033[36m'
+else
+  C_RST= C_H= C_HN= C_OK= C_TODO= C_INFO= C_ERR= C_DIM= C_SPIN=
+fi
+if ((COLOR_ERR)); then
+  CE_RST=$'\033[0m'
+  CE_ERR=$'\033[1;31m'
+  CE_STOP=$'\033[1;33m'
+  CE_DIM=$'\033[2m'
+else
+  CE_RST= CE_ERR= CE_STOP= CE_DIM=
+fi
+
+TERM_COLS=100
+if ((IS_TTY_OUT)); then
+  if [[ ${COLUMNS:-} =~ ^[0-9]+$ ]] && ((COLUMNS >= 40)); then
+    TERM_COLS=$COLUMNS
+  else
+    _tty_sz=$(stty size <&1 2>/dev/null || true)
+    if [[ $_tty_sz =~ ^[0-9]+[[:space:]]+([0-9]+)$ ]] && ((BASH_REMATCH[1] >= 40)); then
+      TERM_COLS=${BASH_REMATCH[1]}
+    fi
+  fi
+fi
+
+# One list defines both stage numbering (== N/total Title) and the closing summary row labels.
+STAGES=(
+  "System|System packages and environment"
+  "Conflicts|Conflict check"
+  "Speech engine|Speech engine"
+  "Models|Models"
+  "Program files|Program files"
+  "Launchers, menu|Launchers, icon, menu entry"
+  "Agents|Agent integrations"
+  "Self test|Self test"
+)
+STAGE_TOTAL=${#STAGES[@]}
+STAGE_INDEX=0
+CURRENT_STAGE_TITLE=
+CURRENT_SUBSTEP=
+INSTALLED_VERSION=
+THIS_VERSION=$(head -n 1 -- "$HERE/VERSION" 2>/dev/null | tr -d '[:space:]' || true)
+[[ -n $THIS_VERSION ]] || THIS_VERSION=unknown
+if [[ -f "$TARGET/VERSION" && ! -L "$TARGET/VERSION" ]]; then
+  _inst_ver=$(head -n 1 -- "$TARGET/VERSION" 2>/dev/null | tr -d '[:space:]' || true)
+  [[ $_inst_ver =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] && INSTALLED_VERSION=$_inst_ver
+fi
+
+STAGE_SHORT=()
+STAGE_TODOS=()
+STAGE_CONFLICTS=()
+STAGE_FAILURES=()
+STAGE_FIRST_OPEN=()
+STAGE_NOTE=()
+
+disp() {
+  local s=$1 home_no_slash=${HOME%/}
+  if [[ -n $home_no_slash ]]; then
+    s=${s//"$home_no_slash/"/"~/"}
+    [[ $s == "$home_no_slash" ]] && s="~"
+  fi
+  printf '%s' "$s"
+}
+
+join_comma() {
+  local out="" item
+  for item in "$@"; do
+    [[ -n $out ]] && out+=", "
+    out+="$item"
+  done
+  printf '%s' "$out"
+}
+
+wrap_plain_line() {
+  local indent=$1 text=$2 maxw=$TERM_COLS line="" word first=1
+  local -a words=()
+  read -r -a words <<< "$text"
+  for word in "${words[@]+"${words[@]}"}"; do
+    if [[ -z $line ]]; then
+      line=$word
+    elif ((${#line} + 1 + ${#word} <= maxw)); then
+      line+=" $word"
+    else
+      if ((first)); then
+        printf '%s\n' "$line"
+        first=0
+      else
+        printf '%*s%s\n' "$indent" "" "$line"
+      fi
+      line=$word
+      maxw=$((TERM_COLS - indent))
+      ((maxw < 20)) && maxw=20
+    fi
+  done
+  if [[ -n $line ]]; then
+    if ((first)); then
+      printf '%s\n' "$line"
+    else
+      printf '%*s%s\n' "$indent" "" "$line"
+    fi
+  fi
+}
+
+wrap_todo_items() {
+  local lead=$1; shift
+  local maxw=$TERM_COLS line="        $lead" item first=1
+  for item in "$@"; do
+    if ((${#line} + 1 + ${#item} <= maxw)); then
+      line+=" $item"
+    else
+      if ((first)); then
+        printf '  %sTODO%s  %s\n' "$C_TODO" "$C_RST" "${line#        }"
+        first=0
+      else
+        printf '%s\n' "$line"
+      fi
+      line="        $item"
+    fi
+  done
+  if ((first)); then
+    printf '  %sTODO%s  %s\n' "$C_TODO" "$C_RST" "${line#        }"
+  else
+    printf '%s\n' "$line"
+  fi
+}
+
+record_stage_open() {
+  local msg=$1
+  if ((STAGE_INDEX > 0)) && [[ -z ${STAGE_FIRST_OPEN[STAGE_INDEX]:-} ]]; then
+    STAGE_FIRST_OPEN[STAGE_INDEX]=$msg
+  fi
+}
+
+ok() {
+  local msg
+  msg=$(disp "$*")
+  printf '  %sok%s    %s\n' "$C_OK" "$C_RST" "$msg"
+}
+
+todo() {
+  local msg
+  msg=$(disp "$*")
+  printf '  %sTODO%s  %s\n' "$C_TODO" "$C_RST" "$msg"
+  TODOS=$((TODOS + 1))
+  if ((STAGE_INDEX > 0)); then
+    STAGE_TODOS[STAGE_INDEX]=$(( ${STAGE_TODOS[STAGE_INDEX]:-0} + 1 ))
+    record_stage_open "$msg"
+  fi
+}
+
+todo_group() {
+  local count=$1 summary_note=$2 lead=$3
+  shift 3
+  local msg
+  msg=$(disp "$lead")
+  if (($#)); then
+    wrap_todo_items "$msg" "$@"
+  else
+    printf '  %sTODO%s  %s\n' "$C_TODO" "$C_RST" "$msg"
+  fi
+  TODOS=$((TODOS + count))
+  if ((STAGE_INDEX > 0)); then
+    STAGE_TODOS[STAGE_INDEX]=$(( ${STAGE_TODOS[STAGE_INDEX]:-0} + count ))
+    record_stage_open "$summary_note"
+  fi
+}
+
+conflict() {
+  local msg
+  msg=$(disp "$*")
+  printf '  %sCONFLICT%s  %s\n' "$CE_ERR" "$CE_RST" "$msg" >&2
+  CONFLICTS=$((CONFLICTS + 1))
+  if ((STAGE_INDEX > 0)); then
+    STAGE_CONFLICTS[STAGE_INDEX]=$(( ${STAGE_CONFLICTS[STAGE_INDEX]:-0} + 1 ))
+    record_stage_open "$msg"
+  fi
+}
+
+fail_item() {
+  local msg
+  msg=$(disp "$*")
+  printf '  %sFAIL%s  %s\n' "$CE_ERR" "$CE_RST" "$msg" >&2
+  FAILURES=$((FAILURES + 1))
+  if ((STAGE_INDEX > 0)); then
+    STAGE_FAILURES[STAGE_INDEX]=$(( ${STAGE_FAILURES[STAGE_INDEX]:-0} + 1 ))
+    record_stage_open "$msg"
+  fi
+}
+
+fail() {
+  stop_progress_printer
+  ((LIVE_PROGRESS)) && [[ -n ${CURRENT_SUBSTEP:-} ]] && printf '\r\033[K'
+  local msg
+  msg=$(disp "$*")
+  printf '  %sERROR%s %s\n' "$CE_ERR" "$CE_RST" "$msg" >&2
+  exit 1
+}
+
+info() {
+  local msg
+  msg=$(disp "$*")
+  printf '  %sinfo%s  %s\n' "$C_INFO" "$C_RST" "$msg"
+}
+
+step() {
+  STAGE_INDEX=$((STAGE_INDEX + 1))
+  local short title total=$STAGE_TOTAL
+  if ((STAGE_INDEX <= STAGE_TOTAL)); then
+    short=${STAGES[STAGE_INDEX - 1]%%|*}
+    title=${STAGES[STAGE_INDEX - 1]#*|}
+  else
+    title=${1:-"Stage $STAGE_INDEX"}
+    short=$title
+    total=$STAGE_INDEX
+  fi
+  CURRENT_STAGE_TITLE=$title
+  CURRENT_SUBSTEP=
+  STAGE_SHORT[STAGE_INDEX]=$short
+  STAGE_TODOS[STAGE_INDEX]=0
+  STAGE_CONFLICTS[STAGE_INDEX]=0
+  STAGE_FAILURES[STAGE_INDEX]=0
+  STAGE_FIRST_OPEN[STAGE_INDEX]=
+  STAGE_NOTE[STAGE_INDEX]=
+  printf '\n%s== %d/%d%s %s%s%s\n' "$C_HN" "$STAGE_INDEX" "$total" "$C_RST" "$C_H" "$title" "$C_RST"
+}
+
+on_int() {
+  INTERRUPTED=1
+  trap - INT
+  stop_progress_printer
+  local detail="" stage_desc
+  [[ -n ${CURRENT_SUBSTEP:-} ]] && detail=" ($CURRENT_SUBSTEP)"
+  if ((STAGE_INDEX > 0)); then
+    local total=$STAGE_TOTAL
+    ((STAGE_INDEX > total)) && total=$STAGE_INDEX
+    stage_desc="stage ${STAGE_INDEX}/${total}, ${CURRENT_STAGE_TITLE}${detail}"
+  else
+    stage_desc="startup"
+  fi
+  printf '\n\n  %sstop%s  Interrupted in %s.\n' "$CE_STOP" "$CE_RST" "$stage_desc" >&2
+  if ((CHECK)); then
+    printf '        Check stopped; nothing was modified.\n' >&2
+  elif ((STAGE_INDEX < 5 && ! SWITCHED_ANY)); then
+    if [[ -n $INSTALLED_VERSION ]]; then
+      printf '        Nothing was switched over: installed %s is unchanged.\n' "$INSTALLED_VERSION" >&2
+    else
+      printf '        Nothing was switched over.\n' >&2
+    fi
+    printf '        Run ./install.sh again to finish.\n' >&2
+  else
+    printf '        Partly updated, run ./install.sh again to finish.\n' >&2
+  fi
+  # Re-raising SIGINT bypasses bash's EXIT trap, so run cleanup before terminating by signal.
+  cleanup_tmp
+  trap - EXIT
+  kill -INT $$
+}
+trap on_int INT
+
+init_build_log() {
+  ((BUILD_LOG_INIT)) && return 0
+  mkdir -p -- "$ENGINE_ROOT"
+  if [[ -L $BUILD_LOG ]]; then
+    fail "$(disp "$BUILD_LOG") is a symlink; refusing to write to it"
+  fi
+  : > "$BUILD_LOG"
+  chmod 600 -- "$BUILD_LOG"
+  BUILD_LOG_INIT=1
+}
+
+STEP_LOG_OFFSET=0
+STEP_START_SEC=0
+STEP_LABEL=
+
+progress_printer() {
+  local label=$1 mode=$2 watch_file=$3 expected_bytes=$4 read_pos=$5 start_sec=$6
+  local idx=0 nframes=${#SPINNER_FRAMES[@]} max_pct=-1 hide_pct=0 pct_str=""
+  local spid="" elapsed cur_size line cur_pct n m frame left pad
+  trap '[[ -n $spid ]] && kill "$spid" 2>/dev/null || true; exit 0' TERM
+  trap '' INT
+  while :; do
+    if [[ $mode == log && -f $BUILD_LOG ]]; then
+      cur_size=$(stat -c %s -- "$BUILD_LOG" 2>/dev/null || echo "$read_pos")
+      if ((cur_size > read_pos)); then
+        while IFS= read -r line || [[ -n $line ]]; do
+          cur_pct=-1
+          if [[ $line =~ \[[[:space:]]*([0-9]{1,3})%\] ]]; then
+            cur_pct=$((10#${BASH_REMATCH[1]}))
+          elif [[ $line =~ \[[[:space:]]*([0-9]+)/([0-9]+)\] ]]; then
+            n=$((10#${BASH_REMATCH[1]}))
+            m=$((10#${BASH_REMATCH[2]}))
+            if ((m > 0 && n <= m)); then
+              cur_pct=$((n * 100 / m))
+            fi
+          fi
+          if ((cur_pct >= 0 && cur_pct <= 100)); then
+            if ((cur_pct > max_pct)); then
+              max_pct=$cur_pct
+              hide_pct=0
+            elif ((cur_pct < max_pct && max_pct == 100)); then
+              hide_pct=1
+            fi
+          fi
+        done < <(tail -c +$((read_pos + 1)) -- "$BUILD_LOG" 2>/dev/null)
+        read_pos=$cur_size
+      fi
+      if ((max_pct >= 0 && ! hide_pct)); then
+        pct_str="${max_pct}%"
+      else
+        pct_str=""
+      fi
+    elif [[ $mode == file && -n $watch_file && $expected_bytes -gt 0 ]]; then
+      cur_size=$(stat -c %s -- "$watch_file" 2>/dev/null || echo 0)
+      if ((cur_size > 0)); then
+        cur_pct=$((cur_size * 100 / expected_bytes))
+        ((cur_pct > 100)) && cur_pct=100
+        ((cur_pct >= max_pct)) && max_pct=$cur_pct
+        if ((expected_bytes >= 1000000)); then
+          pct_str="${max_pct}% ($((cur_size / 1000000))/$(((expected_bytes + 500000) / 1000000)) MB)"
+        else
+          pct_str="${max_pct}%"
+        fi
+      fi
+    fi
+    elapsed=$((SECONDS - start_sec))
+    frame=${SPINNER_FRAMES[idx % nframes]}
+    idx=$((idx + 1))
+    if [[ -n $pct_str ]]; then
+      left="  ${frame}     ${label}   ${pct_str}"
+      pad=$((58 - ${#left}))
+      ((pad < 2)) && pad=2
+      printf '\r\033[K  %s%s%s     %s   %s%s%s%*s%s%d:%02d%s' \
+        "$C_SPIN" "$frame" "$C_RST" "$label" "$C_H" "$pct_str" "$C_RST" \
+        "$pad" "" "$C_DIM" $((elapsed / 60)) $((elapsed % 60)) "$C_RST"
+    else
+      left="  ${frame}     ${label}"
+      pad=$((58 - ${#left}))
+      ((pad < 2)) && pad=2
+      printf '\r\033[K  %s%s%s     %s%*s%s%d:%02d%s' \
+        "$C_SPIN" "$frame" "$C_RST" "$label" \
+        "$pad" "" "$C_DIM" $((elapsed / 60)) $((elapsed % 60)) "$C_RST"
+    fi
+    sleep 0.2 &
+    spid=$!
+    wait "$spid" 2>/dev/null || true
+    spid=""
+  done
+}
+
+long_step_begin() {
+  local label=$1 mode=$2 watch_file=${3:-} expected_bytes=${4:-0} plain_msg=${5:-}
+  init_build_log
+  STEP_LABEL=$label
+  CURRENT_SUBSTEP=$label
+  printf '\n=== %s ===\n' "$label" >> "$BUILD_LOG"
+  STEP_LOG_OFFSET=$(stat -c %s -- "$BUILD_LOG" 2>/dev/null || echo 0)
+  STEP_START_SEC=$SECONDS
+  if ((LIVE_PROGRESS)); then
+    progress_printer "$label" "$mode" "$watch_file" "$expected_bytes" "$STEP_LOG_OFFSET" "$STEP_START_SEC" &
+    PROGRESS_PID=$!
+  elif [[ -n $plain_msg ]]; then
+    printf '  ...   %s\n' "$(disp "$plain_msg")"
+  fi
+}
+
+show_build_log_tail() {
+  local offset=${1:-0} tail_out=""
+  if [[ -f $BUILD_LOG ]]; then
+    tail_out=$(tail -c +$((offset + 1)) -- "$BUILD_LOG" 2>/dev/null | tail -n 20 || true)
+    if [[ -z $tail_out ]]; then
+      tail_out=$(tail -n 20 -- "$BUILD_LOG" 2>/dev/null || true)
+    fi
+    if [[ -n $tail_out ]]; then
+      printf '%s\n' "$tail_out" | sed 's/^/        /' >&2
+    fi
+    printf '        %slog: %s%s\n' "$CE_DIM" "$(disp "$BUILD_LOG")" "$CE_RST" >&2
+  fi
+}
+
+run_logged() {
+  local rc=0
+  "$@" >> "$BUILD_LOG" 2>&1 || rc=$?
+  if ((rc != 0)); then
+    ((INTERRUPTED)) && return "$rc"
+    stop_progress_printer
+    ((LIVE_PROGRESS)) && printf '\r\033[K'
+    CURRENT_SUBSTEP=
+    show_build_log_tail "$STEP_LOG_OFFSET"
+    return "$rc"
+  fi
+  return 0
+}
+
+long_step_done() {
+  local msg
+  msg=$(disp "$1")
+  local show_time=${2:-1}
+  stop_progress_printer
+  local elapsed=$((SECONDS - STEP_START_SEC))
+  CURRENT_SUBSTEP=
+  if ((LIVE_PROGRESS)); then
+    if ((show_time)); then
+      local left="  ok    ${msg}" pad
+      pad=$((58 - ${#left}))
+      ((pad < 2)) && pad=2
+      printf '\r\033[K  %sok%s    %s%*s%s%d:%02d%s\n' \
+        "$C_OK" "$C_RST" "$msg" "$pad" "" "$C_DIM" $((elapsed / 60)) $((elapsed % 60)) "$C_RST"
+    else
+      printf '\r\033[K  %sok%s    %s\n' "$C_OK" "$C_RST" "$msg"
+    fi
+  else
+    if ((show_time)); then
+      printf '  ok    %s (%d:%02d)\n' "$msg" $((elapsed / 60)) $((elapsed % 60))
+    else
+      printf '  ok    %s\n' "$msg"
+    fi
+  fi
+}
+
+# put() grouping state: 0 = standalone (default, backwards-compatible), 1 = collect per stage, 2 = silent state only.
+PUT_GROUP_ACTIVE=0
+PUT_GROUP_BASE=
+PUT_GROUP_SAME=()
+PUT_GROUP_CHANGED=()
+PUT_LAST_STATE=
+
+put_group_begin() {
+  PUT_GROUP_ACTIVE=1
+  PUT_GROUP_BASE=${1%/}
+  PUT_GROUP_SAME=()
+  PUT_GROUP_CHANGED=()
+}
+
+put_group_end() {
+  PUT_GROUP_ACTIVE=0
+  PUT_GROUP_BASE=
+}
+
 TODOS=0
 CONFLICTS=0
 FAILURES=0
@@ -443,7 +921,8 @@ check_put_target() {
 
 # Write a file only if its content differs AND ownership is proven (defense in depth after preflight).
 put() {  # put <role> <mode> <path>  (content on stdin)
-  local role=$1 mode=$2 path=$3 tmp dir stage sha rel backup_dest
+  local role=$1 mode=$2 path=$3 tmp dir stage sha rel backup_dest grp_name
+  PUT_LAST_STATE=
   tmp=$(mktemp)
   TMP_PATHS+=("$tmp")
   cat > "$tmp"
@@ -458,7 +937,13 @@ put() {  # put <role> <mode> <path>  (content on stdin)
   if [[ -f $path ]] && same_file "$tmp" "$path"; then
     sha=$(file_sha256 "$path")
     record_manifest "$path" "$sha"
-    ok "$path"
+    PUT_LAST_STATE=same
+    if ((PUT_GROUP_ACTIVE == 1)); then
+      grp_name=${path#"$PUT_GROUP_BASE/"}
+      PUT_GROUP_SAME+=("$grp_name")
+    elif ((PUT_GROUP_ACTIVE == 0)); then
+      ok "$path"
+    fi
     rm -f -- "$tmp"
     return 0
   fi
@@ -467,7 +952,13 @@ put() {  # put <role> <mode> <path>  (content on stdin)
     fail "$path does not match any known Whisptastic file or install manifest; left untouched"
   fi
   if ((CHECK)); then
-    todo "$path missing or different"
+    PUT_LAST_STATE=todo
+    if ((PUT_GROUP_ACTIVE == 1)); then
+      grp_name=${path#"$PUT_GROUP_BASE/"}
+      PUT_GROUP_CHANGED+=("$grp_name")
+    elif ((PUT_GROUP_ACTIVE == 0)); then
+      todo "$path missing or different"
+    fi
     rm -f -- "$tmp"
     return 0
   fi
@@ -489,10 +980,17 @@ put() {  # put <role> <mode> <path>  (content on stdin)
   cp -- "$tmp" "$stage"
   chmod "$mode" -- "$stage"
   mv -f -- "$stage" "$path"
+  SWITCHED_ANY=1
   sha=$(file_sha256 "$path")
   record_manifest "$path" "$sha"
   rm -f -- "$tmp"
-  ok "$path written"
+  PUT_LAST_STATE=written
+  if ((PUT_GROUP_ACTIVE == 1)); then
+    grp_name=${path#"$PUT_GROUP_BASE/"}
+    PUT_GROUP_CHANGED+=("$grp_name")
+  elif ((PUT_GROUP_ACTIVE == 0)); then
+    ok "$path written"
+  fi
 }
 
 write_engine_stamp() {
@@ -562,13 +1060,8 @@ switch_engine_current() {
   rm -f -- "$tmp_link"
   ln -s -- "$ENGINE_NAME" "$tmp_link"
   mv -Tf -- "$tmp_link" "$ENGINE_CURRENT"
+  SWITCHED_ANY=1
 }
-
-# Prerequisites header before any work starts.
-printf 'Whisptastic installer\n'
-printf '  Requirements: x86_64 Linux (Wayland + PipeWire), git, system Python (/usr/bin/python3),\n'
-printf '                C++ build tools, internet for first fetch (whisper.cpp %s compile step\n' "$WHISPER_TAG"
-printf '                + ~%d MB default model).\n' $(((MODEL_BYTES[$REQUIRED_MODEL] + 500000) / 1000000))
 
 # Package names differ per distribution, the checks below do not: they look for commands and files.
 . /etc/os-release 2>/dev/null || true
@@ -597,7 +1090,160 @@ esac
 [[ -e /lib64/ld-linux-x86-64.so.2 ]] || { printf 'Whisptastic supports x86_64 Linux only (no /lib64/ld-linux-x86-64.so.2).\n' >&2; exit 1; }
 LIB_DIR=$(dirname -- "$(readlink -f /lib64/ld-linux-x86-64.so.2)")
 
-step "1. System packages and environment"
+VULKAN_DEPS=1
+command -v glslc >/dev/null 2>&1 || VULKAN_DEPS=0
+for f in /usr/include/vulkan/vulkan.h /usr/include/spirv/unified1/spirv.hpp "$LIB_DIR/libvulkan.so" \
+         /usr/share/vulkan/icd.d/radeon_icd.x86_64.json; do
+  [[ -e $f ]] || VULKAN_DEPS=0
+done
+
+is_recognized_old_target() {
+  [[ ! -L $HOME/.local && ! -L $HOME/.local/share && -d $OLD_TARGET && ! -L $OLD_TARGET \
+     && $(realpath -- "$OLD_TARGET") != "$HERE" && ! -e $OLD_TARGET/.git && ! -L $OLD_TARGET/.git ]] || return 1
+  { [[ -f $OLD_TARGET/install.sh && ! -L $OLD_TARGET/install.sh ]] && grep -qF 'Whisptastic' "$OLD_TARGET/install.sh"; } \
+    || manifest_matches "$OLD_TARGET/claude-editor"
+}
+
+# Fresh first install detection (read-only, before printing the header or modifying anything).
+FRESH_INSTALL=0
+if [[ ! -e $TARGET && ! -L $TARGET && ! -e $ENGINE_CURRENT && ! -L $ENGINE_CURRENT \
+      && ! -e $MODELS_DIR && ! -L $MODELS_DIR \
+      && ! -e "$HOME/.local/bin/whisptastic" && ! -L "$HOME/.local/bin/whisptastic" ]] \
+   && ! is_recognized_old_target; then
+  FRESH_INSTALL=1
+fi
+
+DEFAULT_MODEL_MB=$(((MODEL_BYTES[$REQUIRED_MODEL] + 500000) / 1000000))
+PROGRAM_TOTAL=$((${#PROGRAM_FILES[@]} + ${#PROGRAM_BINS[@]}))
+AGENT_LAUNCHER_COUNT=$((${#LAUNCHERS[@]} - 1))
+
+if ((CHECK)); then
+  printf '%sWhisptastic %s installer %s check only, changes nothing%s\n' "$C_H" "$THIS_VERSION" "$SEP" "$C_RST"
+  if ((FRESH_INSTALL)); then
+    printf 'Not installed yet (fresh first install) %s this folder: %s\n' "$SEP" "$THIS_VERSION"
+  elif [[ -n $INSTALLED_VERSION ]]; then
+    if [[ $INSTALLED_VERSION == "$THIS_VERSION" ]]; then
+      printf 'Installed: %s %s this folder: %s\n' "$INSTALLED_VERSION" "$SEP" "$THIS_VERSION"
+    else
+      printf 'Installed: %s %s this folder: %s %s update available\n' "$INSTALLED_VERSION" "$SEP" "$THIS_VERSION" "$SEP"
+    fi
+  else
+    printf 'Installed: partial or unknown version %s this folder: %s\n' "$SEP" "$THIS_VERSION"
+  fi
+else
+  printf '%sWhisptastic %s installer %s install or update%s\n' "$C_H" "$THIS_VERSION" "$SEP" "$C_RST"
+  if ((FRESH_INSTALL)); then
+    printf 'Not installed yet %s installing %s\n' "$SEP" "$THIS_VERSION"
+  elif [[ -n $INSTALLED_VERSION ]]; then
+    if [[ $INSTALLED_VERSION == "$THIS_VERSION" ]]; then
+      printf 'Installed: %s %s repairing or verifying %s\n' "$INSTALLED_VERSION" "$SEP" "$THIS_VERSION"
+    else
+      printf 'Installed: %s %s updating to %s\n' "$INSTALLED_VERSION" "$SEP" "$THIS_VERSION"
+    fi
+  else
+    printf 'Installed: partial or unknown version %s updating to %s\n' "$SEP" "$THIS_VERSION"
+  fi
+fi
+
+_engine_desc="whisper.cpp $WHISPER_TAG, built here for CPU"
+((VULKAN_DEPS)) && _engine_desc="whisper.cpp $WHISPER_TAG, built here for CPU and GPU"
+_extra_models=()
+for _w in "${WANTED[@]+"${WANTED[@]}"}"; do
+  [[ $_w != "$REQUIRED_MODEL" ]] && _extra_models+=("$_w")
+done
+if ((${#_extra_models[@]})); then
+  _model_desc="$REQUIRED_MODEL, ~${DEFAULT_MODEL_MB} MB default model (+ $(join_comma "${_extra_models[@]}")), SHA256-checked"
+else
+  _model_desc="$REQUIRED_MODEL, ~${DEFAULT_MODEL_MB} MB default model, SHA256-checked"
+fi
+
+printf '\n%sWhat gets installed%s\n' "$C_H" "$C_RST"
+printf '  Speech engine  %s\n' "$_engine_desc"
+printf '  Model          %s\n' "$_model_desc"
+printf '  Program        %d files in ~/.local/share/whisptastic\n' "$PROGRAM_TOTAL"
+printf '  Commands       whisptastic + %d agent launchers in ~/.local/bin\n' "$AGENT_LAUNCHER_COUNT"
+printf '  Menu entry     Whisptastic, with icon\n'
+printf 'Needs: x86_64 Linux (Wayland + PipeWire), git, system Python (/usr/bin/python3),\n'
+printf '       C++ build tools and internet on first run.\n'
+
+# Install mode: read-only preflight count for the "This run:" overview line.
+if ((! CHECK)); then
+  _run_items=()
+  if command -v git >/dev/null 2>&1 && command -v sha256sum >/dev/null 2>&1 \
+     && verify_engine_dir "$WHISPER_DIR" 2>/dev/null; then
+    if ((VULKAN_DEPS)) && ! engine_has_verified_vulkan "$WHISPER_DIR" 2>/dev/null; then
+      _run_items+=("build GPU engine (Vulkan)")
+    elif [[ ! -L $ENGINE_CURRENT || $(readlink -- "$ENGINE_CURRENT" 2>/dev/null || true) != "$ENGINE_NAME" ]]; then
+      _run_items+=("switch active speech engine")
+    fi
+  elif [[ ! -e $WHISPER_DIR && ! -L $WHISPER_DIR ]]; then
+    _run_items+=("build the speech engine (several minutes)")
+  fi
+  for _id in "${MODEL_IDS[@]}"; do
+    _wanted=0
+    [[ $_id == "$REQUIRED_MODEL" ]] && _wanted=1
+    for _w in "${WANTED[@]+"${WANTED[@]}"}"; do [[ $_w == "$_id" ]] && _wanted=1; done
+    ((_wanted)) || continue
+    _mfile=${MODEL_FILE[$_id]}
+    _mpath="$MODELS_DIR/$_mfile"
+    _lpath="$LEGACY_WHISPER/models/$_mfile"
+    if [[ -f $_mpath && ! -L $_mpath ]] \
+       && [[ $(stat -c %s -- "$_mpath" 2>/dev/null || echo 0) == "${MODEL_BYTES[$_id]}" ]]; then
+      continue
+    elif [[ -f $_lpath && ! -L $_lpath ]] \
+         && [[ $(stat -c %s -- "$_lpath" 2>/dev/null || echo 0) == "${MODEL_BYTES[$_id]}" ]]; then
+      _run_items+=("copy $_id")
+    else
+      _run_items+=("download $_id")
+    fi
+  done
+  _prog_diff=0
+  if [[ $HERE != "$TARGET" ]] && command -v cmp >/dev/null 2>&1; then
+    for _f in "${PROGRAM_FILES[@]}"; do
+      if [[ -f "$HERE/$_f" ]] && { [[ ! -f "$TARGET/$_f" || -L "$TARGET/$_f" ]] || ! cmp -s -- "$HERE/$_f" "$TARGET/$_f"; }; then
+        _prog_diff=$((_prog_diff + 1))
+      fi
+    done
+    for _f in "${PROGRAM_BINS[@]}"; do
+      if [[ -f "$HERE/bin/$_f" ]] && { [[ ! -f "$TARGET/bin/$_f" || -L "$TARGET/bin/$_f" ]] || ! cmp -s -- "$HERE/bin/$_f" "$TARGET/bin/$_f"; }; then
+        _prog_diff=$((_prog_diff + 1))
+      fi
+    done
+  fi
+  _launch_diff=0
+  if command -v cmp >/dev/null 2>&1; then
+    for _f in "${LAUNCHERS[@]}"; do
+      if [[ -f "$HERE/bin/$_f" ]] && { [[ ! -f "$HOME/.local/bin/$_f" || -L "$HOME/.local/bin/$_f" ]] || ! cmp -s -- "$HERE/bin/$_f" "$HOME/.local/bin/$_f"; }; then
+        _launch_diff=$((_launch_diff + 1))
+      fi
+    done
+  fi
+  _verb="update"
+  ((FRESH_INSTALL)) && _verb="install"
+  if ((_prog_diff == 1)); then _run_items+=("$_verb 1 program file")
+  elif ((_prog_diff > 1)); then _run_items+=("$_verb $_prog_diff program files"); fi
+  if ((_launch_diff == 1)); then _run_items+=("$_verb 1 launcher")
+  elif ((_launch_diff > 1)); then _run_items+=("$_verb $_launch_diff launchers"); fi
+
+  if ((${#_run_items[@]} == 0)); then
+    wrap_plain_line 0 "This run: verify installation and run self-tests."
+  else
+    _joined=""
+    _n=${#_run_items[@]}
+    for ((_i = 0; _i < _n; _i++)); do
+      if ((_i == 0)); then
+        _joined=${_run_items[_i]}
+      elif ((_i == _n - 1)); then
+        _joined+=" and ${_run_items[_i]}"
+      else
+        _joined+=", ${_run_items[_i]}"
+      fi
+    done
+    wrap_plain_line 0 "This run: ${_joined}."
+  fi
+fi
+
+step
 missing=()
 for cmd in python3 bwrap pw-record pw-dump prlimit flock findmnt sha256sum curl git cmake make c++; do
   command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
@@ -615,12 +1261,6 @@ if [[ -f $LIB_DIR/libgtk4-layer-shell.so.0 ]] \
 else
   info "Optional, for the floating layer: $PKG $LAYER_PKGS. Without it Whisptastic opens a normal window"
 fi
-VULKAN_DEPS=1
-command -v glslc >/dev/null 2>&1 || VULKAN_DEPS=0
-for f in /usr/include/vulkan/vulkan.h /usr/include/spirv/unified1/spirv.hpp "$LIB_DIR/libvulkan.so" \
-         /usr/share/vulkan/icd.d/radeon_icd.x86_64.json; do
-  [[ -e $f ]] || VULKAN_DEPS=0
-done
 if ((VULKAN_DEPS)); then ok "Vulkan build dependencies"; else
   info "Optional, for AMD GPUs: $PKG $GPU_PKGS"
 fi
@@ -641,23 +1281,7 @@ esac
 if ((ON_PATH)); then ok "$HOME/.local/bin is on PATH"
 else info "$HOME/.local/bin is not on PATH; add it or start directly with: $HOME/.local/bin/whisptastic"; fi
 
-is_recognized_old_target() {
-  [[ ! -L $HOME/.local && ! -L $HOME/.local/share && -d $OLD_TARGET && ! -L $OLD_TARGET \
-     && $(realpath -- "$OLD_TARGET") != "$HERE" && ! -e $OLD_TARGET/.git && ! -L $OLD_TARGET/.git ]] || return 1
-  { [[ -f $OLD_TARGET/install.sh && ! -L $OLD_TARGET/install.sh ]] && grep -qF 'Whisptastic' "$OLD_TARGET/install.sh"; } \
-    || manifest_matches "$OLD_TARGET/claude-editor"
-}
-
-# Fresh first install detection (before modifying anything).
-FRESH_INSTALL=0
-if [[ ! -e $TARGET && ! -L $TARGET && ! -e $ENGINE_CURRENT && ! -L $ENGINE_CURRENT \
-      && ! -e $MODELS_DIR && ! -L $MODELS_DIR \
-      && ! -e "$HOME/.local/bin/whisptastic" && ! -L "$HOME/.local/bin/whisptastic" ]] \
-   && ! is_recognized_old_target; then
-  FRESH_INSTALL=1
-fi
-
-step "2. Preflight target and conflict check"
+step
 if [[ -L $TARGET || ( -e $TARGET && ! -d $TARGET ) ]]; then
   conflict "$TARGET is a symlink or not a directory; refusing to install into it"
 fi
@@ -701,13 +1325,13 @@ else
   ok "no target conflicts"
 fi
 if [[ -e $LEGACY_WHISPER ]]; then
-  info "Existing $LEGACY_WHISPER will not be modified (Whisptastic uses $ENGINE_ROOT and $MODELS_DIR)"
+  info "$LEGACY_WHISPER stays untouched"
 fi
 
 # In --check mode on a completely fresh account, summarize cleanly instead of listing dozens of uninstalled files.
 if ((CHECK && FRESH_INSTALL)); then
   info "Whisptastic is not installed yet (fresh first install)."
-  info "Running ./install.sh will install program files ($TARGET), build whisper.cpp $WHISPER_TAG ($ENGINE_ROOT), download $REQUIRED_MODEL (~$(((MODEL_BYTES[$REQUIRED_MODEL] + 500000) / 1000000)) MB), and add launchers in $HOME/.local/bin."
+  info "Running ./install.sh will install $PROGRAM_TOTAL program files ($TARGET), build whisper.cpp $WHISPER_TAG ($ENGINE_ROOT), download $REQUIRED_MODEL (~$DEFAULT_MODEL_MB MB), and add ${#LAUNCHERS[@]} launchers in $HOME/.local/bin."
   if [[ -d "$HOME/.pi/agent" ]]; then info "Pi detected: ./install.sh will install its extension"; else
     info "Pi not found (~/.pi/agent missing); after starting Pi for the first time, run ./install.sh again, then /reload in Pi"; fi
   if [[ -d "$HOME/.omp/agent" ]]; then info "OMP detected: ./install.sh will install its extension"; else
@@ -721,27 +1345,37 @@ if ((CHECK && FRESH_INSTALL)); then
   exit 1
 fi
 
-step "3. whisper.cpp $WHISPER_TAG in $ENGINE_ROOT"
+step
 if verify_engine_dir "$WHISPER_DIR"; then
-  ok "verified engine $WHISPER_TAG ($WHISPER_COMMIT) in $WHISPER_DIR"
+  ok "whisper.cpp $WHISPER_TAG verified (commit ${WHISPER_COMMIT:0:12})"
   if [[ ! -L $ENGINE_CURRENT || $(readlink -- "$ENGINE_CURRENT") != "$ENGINE_NAME" ]]; then
-    if ((CHECK)); then todo "engine current link does not point to $ENGINE_NAME"
-    else switch_engine_current; ok "switched $ENGINE_CURRENT -> $ENGINE_NAME"; fi
+    if ((CHECK)); then
+      todo "engine current link does not point to $ENGINE_NAME"
+      STAGE_FIRST_OPEN[STAGE_INDEX]="switch engine link"
+    else
+      switch_engine_current
+      ok "switched $ENGINE_CURRENT -> $ENGINE_NAME"
+    fi
   else
     ok "CPU build active ($ENGINE_CURRENT)"
   fi
   if engine_has_verified_vulkan "$WHISPER_DIR"; then
-    ok "Vulkan build (GPU)"
+    ok "GPU build (Vulkan) active"
   elif ((! VULKAN_DEPS)); then
     info "No Vulkan build, Whisptastic runs on the CPU"
   elif ((CHECK)); then
-    todo "Vulkan build missing (dependencies are there)"
+    todo "GPU build (Vulkan) missing (dependencies are there)"
+    [[ -z ${STAGE_FIRST_OPEN[STAGE_INDEX]:-} ]] && STAGE_FIRST_OPEN[STAGE_INDEX]="build GPU (Vulkan)"
   else
     vstage="$WHISPER_DIR/.build-vulkan.tmp.$$"
     TMP_PATHS+=("$vstage")
     rm -rf -- "$vstage"
-    cmake -S "$WHISPER_DIR" -B "$vstage" -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF >/dev/null
-    cmake --build "$vstage" --target whisper-cli parakeet-cli -j "$(nproc)" >/dev/null
+    ((LIVE_PROGRESS)) && printf '        %slog: %s%s\n' "$C_DIM" "$(disp "$BUILD_LOG")" "$C_RST"
+    long_step_begin "GPU build (Vulkan)" log "" 0 "GPU build (Vulkan) started, log: $BUILD_LOG"
+    run_logged cmake -S "$WHISPER_DIR" -B "$vstage" -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF \
+      || fail "GPU build (Vulkan) configure failed (see $BUILD_LOG)"
+    run_logged cmake --build "$vstage" --target whisper-cli parakeet-cli -j "$(nproc)" \
+      || fail "GPU build (Vulkan) failed (see $BUILD_LOG)"
     for f in "${ENGINE_VULKAN_FILES[@]}"; do
       rel=${f#build-vulkan/}
       [[ -f "$vstage/$rel" ]] || fail "Vulkan build incomplete: missing $rel"
@@ -749,16 +1383,26 @@ if verify_engine_dir "$WHISPER_DIR"; then
     rm -rf -- "$WHISPER_DIR/build-vulkan"
     mv -- "$vstage" "$WHISPER_DIR/build-vulkan"
     write_engine_stamp "$WHISPER_DIR"
-    ok "Vulkan build done"
+    long_step_done "GPU build (Vulkan) done"
   fi
 elif ((CHECK)); then
-  if ((! CONFLICTS)); then todo "whisper.cpp $WHISPER_TAG build missing in $WHISPER_DIR"; fi
+  if ((! CONFLICTS)); then
+    if ((VULKAN_DEPS)); then
+      todo "whisper.cpp $WHISPER_TAG not built yet (CPU + GPU, several minutes)"
+    else
+      todo "whisper.cpp $WHISPER_TAG not built yet (CPU, several minutes)"
+    fi
+    STAGE_FIRST_OPEN[STAGE_INDEX]="build whisper.cpp $WHISPER_TAG"
+  fi
 else
   mkdir -p -- "$ENGINE_ROOT"
   rm -rf -- "$ENGINE_ROOT"/.staging-"$WHISPER_TAG".*  # interrupted earlier build attempts
   stage=$(mktemp -d "$ENGINE_ROOT/.staging-$WHISPER_TAG.XXXXXX")
   TMP_PATHS+=("$stage")
-  git clone --depth 1 --branch "$WHISPER_TAG" https://github.com/ggml-org/whisper.cpp.git "$stage"
+  long_step_begin "Source download" spin "" 0 ""
+  run_logged git clone -c advice.detachedHead=false --quiet --depth 1 --branch "$WHISPER_TAG" \
+    https://github.com/ggml-org/whisper.cpp.git "$stage" \
+    || fail "whisper.cpp $WHISPER_TAG clone failed (see $BUILD_LOG)"
   tag=$(git -C "$stage" describe --tags 2>/dev/null || echo unknown)
   commit=$(git -C "$stage" rev-parse 'HEAD^{commit}' 2>/dev/null || echo unknown)
   if [[ $commit != "$WHISPER_COMMIT" ]]; then
@@ -766,20 +1410,27 @@ else
   fi
   status=$(git -C "$stage" status --porcelain 2>/dev/null || echo dirty)
   [[ -z $status ]] || fail "Fresh whisper.cpp checkout is not clean. Stopping before building."
-  ok "source $tag ($WHISPER_COMMIT)"
-  cmake -S "$stage" -B "$stage/build" -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF >/dev/null
-  cmake --build "$stage/build" --target whisper-cli parakeet-cli -j "$(nproc)" >/dev/null
+  long_step_done "source $tag downloaded, commit ${WHISPER_COMMIT:0:12} verified" 0
+  ((LIVE_PROGRESS)) && printf '        %slog: %s%s\n' "$C_DIM" "$(disp "$BUILD_LOG")" "$C_RST"
+  long_step_begin "CPU build" log "" 0 "CPU build started, log: $BUILD_LOG"
+  run_logged cmake -S "$stage" -B "$stage/build" -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF \
+    || fail "CPU configure failed (see $BUILD_LOG)"
+  run_logged cmake --build "$stage/build" --target whisper-cli parakeet-cli -j "$(nproc)" \
+    || fail "CPU build failed (see $BUILD_LOG)"
   for f in "${ENGINE_CPU_FILES[@]}"; do
     [[ -f "$stage/$f" ]] || fail "CPU build incomplete: missing $f"
   done
-  ok "CPU build done"
+  long_step_done "CPU build done"
   if ((VULKAN_DEPS)); then
-    cmake -S "$stage" -B "$stage/build-vulkan" -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF >/dev/null
-    cmake --build "$stage/build-vulkan" --target whisper-cli parakeet-cli -j "$(nproc)" >/dev/null
+    long_step_begin "GPU build (Vulkan)" log "" 0 "GPU build (Vulkan) started"
+    run_logged cmake -S "$stage" -B "$stage/build-vulkan" -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF \
+      || fail "GPU build (Vulkan) configure failed (see $BUILD_LOG)"
+    run_logged cmake --build "$stage/build-vulkan" --target whisper-cli parakeet-cli -j "$(nproc)" \
+      || fail "GPU build (Vulkan) failed (see $BUILD_LOG)"
     for f in "${ENGINE_VULKAN_FILES[@]}"; do
       [[ -f "$stage/$f" ]] || fail "Vulkan build incomplete: missing $f"
     done
-    ok "Vulkan build done"
+    long_step_done "GPU build (Vulkan) done"
   else
     info "No Vulkan build, Whisptastic runs on the CPU"
   fi
@@ -790,14 +1441,16 @@ else
   ok "switched $ENGINE_CURRENT -> $ENGINE_NAME"
 fi
 
-step "4. Models in $MODELS_DIR (download only with size and SHA256)"
+step
+opt_legacy=()
+opt_missing=()
 for id in "${MODEL_IDS[@]}"; do
   model=${MODEL_FILE[$id]}
   path="$MODELS_DIR/$model"
   legacy_path="$LEGACY_WHISPER/models/$model"
   wanted=0
   [[ $id == "$REQUIRED_MODEL" ]] && wanted=1
-  for w in "${WANTED[@]}"; do [[ $w == "$id" ]] && wanted=1; done
+  for w in "${WANTED[@]+"${WANTED[@]}"}"; do [[ $w == "$id" ]] && wanted=1; done
   if [[ -f "$path" && ! -L "$path" ]]; then
     if [[ $(stat -c %s -- "$path") == "${MODEL_BYTES[$id]}" ]] \
        && [[ $(sha256sum -- "$path" | cut -d' ' -f1) == "${MODEL_SHA[$id]}" ]]; then
@@ -811,26 +1464,38 @@ for id in "${MODEL_IDS[@]}"; do
        && [[ $(stat -c %s -- "$legacy_path") == "${MODEL_BYTES[$id]}" ]] \
        && [[ $(sha256sum -- "$legacy_path" | cut -d' ' -f1) == "${MODEL_SHA[$id]}" ]]; then
     if ((CHECK)); then
-      if ((wanted)); then todo "$id missing in $MODELS_DIR (verified legacy copy in $LEGACY_WHISPER/models will be copied on install)"; else
-        ok "$id optional (verified legacy copy available in $LEGACY_WHISPER/models)"; fi
+      if ((wanted)); then
+        todo "$id: copy verified file from $LEGACY_WHISPER"
+        ((STAGE_TODOS[STAGE_INDEX] == 1)) && STAGE_FIRST_OPEN[STAGE_INDEX]="copy $id"
+      else
+        opt_legacy+=("$id")
+      fi
     else
       mkdir -p -- "$MODELS_DIR"
       dir=$(mktemp -d "$MODELS_DIR/.download.XXXXXX")
       TMP_PATHS+=("$dir")
-      cp -- "$legacy_path" "$dir/$model"
+      model_mb=$(((MODEL_BYTES[$id] + 500000) / 1000000))
+      long_step_begin "Copying $id" file "$dir/$model" "${MODEL_BYTES[$id]}" \
+        "$id: copying ${model_mb} MB from $LEGACY_WHISPER"
+      run_logged cp -- "$legacy_path" "$dir/$model" \
+        || { rm -rf -- "$dir"; fail "$id: copy from $legacy_path failed"; }
       if [[ $(stat -c %s -- "$dir/$model") != "${MODEL_BYTES[$id]}" ]] \
          || [[ $(sha256sum -- "$dir/$model" | cut -d' ' -f1) != "${MODEL_SHA[$id]}" ]]; then
+        rm -rf -- "$dir"
         fail "$id: verification failed while copying from $legacy_path"
       fi
       chmod 444 -- "$dir/$model"
       mv -- "$dir/$model" "$path"
+      SWITCHED_ANY=1
       rmdir -- "$dir"
-      ok "$id imported from existing $LEGACY_WHISPER/models (SHA256 verified, original kept)"
+      long_step_done "$id copied and verified (original kept)"
     fi
   elif ((!wanted)); then
-    ok "$id optional, not installed (./install.sh --model $id)"
+    opt_missing+=("$id")
   elif ((CHECK)); then
-    todo "$id missing"
+    model_mb=$(((MODEL_BYTES[$id] + 500000) / 1000000))
+    todo "$id missing (~${model_mb} MB download on install)"
+    ((STAGE_TODOS[STAGE_INDEX] == 1)) && STAGE_FIRST_OPEN[STAGE_INDEX]="download $id"
   else
     # Untrusted download: own empty directory on the same file system (so the final mv is atomic), size and
     # SHA256 verified before the file appears under its real name.
@@ -838,7 +1503,10 @@ for id in "${MODEL_IDS[@]}"; do
     rm -rf -- "$MODELS_DIR"/.download.*  # partial downloads of an interrupted earlier run
     dir=$(mktemp -d "$MODELS_DIR/.download.XXXXXX")
     TMP_PATHS+=("$dir")
-    if ! curl -sSL --fail --proto '=https' --proto-redir '=https' --max-filesize "${MODEL_BYTES[$id]}" \
+    model_mb=$(((MODEL_BYTES[$id] + 500000) / 1000000))
+    long_step_begin "Downloading $id" file "$dir/$model" "${MODEL_BYTES[$id]}" \
+      "$id: downloading ~${model_mb} MB"
+    if ! run_logged curl -sSL --fail --proto '=https' --proto-redir '=https' --max-filesize "${MODEL_BYTES[$id]}" \
          -o "$dir/$model" "${MODEL_URL[$id]}"; then
       rm -rf -- "$dir"; fail "$id: download failed."
     fi
@@ -846,18 +1514,46 @@ for id in "${MODEL_IDS[@]}"; do
        || [[ $(sha256sum -- "$dir/$model" | cut -d' ' -f1) != "${MODEL_SHA[$id]}" ]]; then
       rm -rf -- "$dir"; fail "$id: size or checksum wrong, download discarded."
     fi
-    chmod 444 -- "$dir/$model"; mv -- "$dir/$model" "$path"; rmdir -- "$dir"
-    ok "$id downloaded and verified"
+    chmod 444 -- "$dir/$model"; mv -- "$dir/$model" "$path"; SWITCHED_ANY=1; rmdir -- "$dir"
+    long_step_done "$id downloaded and verified"
   fi
 done
+if ((${#opt_legacy[@]})); then
+  info "also in $LEGACY_WHISPER: $(join_comma "${opt_legacy[@]}")"
+fi
+if ((${#opt_missing[@]})); then
+  info "not installed: $(join_comma "${opt_missing[@]}") (--model <id>)"
+fi
 
-step "5. Program files in $TARGET"
+step
 if [[ "$HERE" != "$TARGET" ]]; then
+  put_group_begin "$TARGET"
   for f in "${PROGRAM_FILES[@]}"; do
     mode=600; [[ $f == *-editor || $f == install.sh ]] && mode=700
     put target "$mode" "$TARGET/$f" < "$HERE/$f"
   done
   for f in "${PROGRAM_BINS[@]}"; do put target 700 "$TARGET/bin/$f" < "$HERE/bin/$f"; done
+  put_group_end
+  p_changed=${#PUT_GROUP_CHANGED[@]}
+  p_same=${#PUT_GROUP_SAME[@]}
+  p_total=$((p_changed + p_same))
+  if ((CHECK)); then
+    if ((p_changed > 0)); then
+      todo_group "$p_changed" "update $p_changed of $p_total files" \
+        "$p_changed of $p_total to update:" "${PUT_GROUP_CHANGED[@]}"
+      ((p_same > 0)) && ok "$p_same up to date"
+    else
+      ok "all $p_total files up to date"
+    fi
+  else
+    if ((p_changed > 0 && p_same > 0)); then
+      ok "$p_changed updated, $p_same unchanged"
+    elif ((p_changed > 0)); then
+      ok "$p_changed installed"
+    else
+      ok "all $p_total unchanged"
+    fi
+  fi
 else
   ok "already running from $TARGET"
 fi
@@ -867,12 +1563,75 @@ if ! ((CHECK)); then  # sounds/ and LICENSES/ are created by put with the umask
   done
 fi
 
-step "6. Launchers, icon, menu entry"
+step
+put_group_begin "$HOME/.local/bin"
 for f in "${LAUNCHERS[@]}"; do
   put launcher 755 "$HOME/.local/bin/$f" < "$HERE/bin/$f"
 done
+put_group_end
+l_changed=("${PUT_GROUP_CHANGED[@]+"${PUT_GROUP_CHANGED[@]}"}")
+l_same_n=${#PUT_GROUP_SAME[@]}
+l_changed_n=${#l_changed[@]}
+l_total=$((l_changed_n + l_same_n))
+
+PUT_GROUP_ACTIVE=2
 put icon 644 "$HOME/.local/share/icons/hicolor/scalable/apps/whisptastic.svg" < "$HERE/whisptastic.svg"
+icon_state=$PUT_LAST_STATE
 put desktop 644 "$HOME/.local/share/applications/whisptastic.desktop" < <(emit_desktop_entry)
+desk_state=$PUT_LAST_STATE
+PUT_GROUP_ACTIVE=0
+
+s6_icon_menu_open=0
+_l_changed_word="launchers"; ((l_changed_n == 1)) && _l_changed_word="launcher"
+_l_same_word="launchers"; ((l_same_n == 1)) && _l_same_word="launcher"
+if ((CHECK)); then
+  if ((l_changed_n == 1)); then
+    todo_group 1 "update ${l_changed[0]}" "1 launcher to update:" "${l_changed[@]}"
+    ((l_same_n > 0)) && ok "$l_same_n $_l_same_word up to date"
+  elif ((l_changed_n > 1)); then
+    todo_group "$l_changed_n" "update $l_changed_n launchers" "$l_changed_n launchers to update:" "${l_changed[@]}"
+    ((l_same_n > 0)) && ok "$l_same_n $_l_same_word up to date"
+  else
+    ok "all $l_total launchers up to date"
+  fi
+  if [[ $icon_state == same && $desk_state == same ]]; then
+    ok "icon and menu entry"
+  else
+    [[ $icon_state == todo ]] && { todo "icon to update"; s6_icon_menu_open=$((s6_icon_menu_open + 1)); }
+    [[ $desk_state == todo ]] && { todo "menu entry to update"; s6_icon_menu_open=$((s6_icon_menu_open + 1)); }
+    [[ $icon_state == same ]] && ok "icon up to date"
+    [[ $desk_state == same ]] && ok "menu entry up to date"
+  fi
+else
+  if ((l_changed_n > 0)) && [[ $icon_state == same && $desk_state == same ]]; then
+    if ((l_same_n > 0)); then
+      ok "$l_changed_n $_l_changed_word updated, $l_same_n unchanged, icon and menu entry unchanged"
+    else
+      ok "$l_changed_n $_l_changed_word updated, icon and menu entry unchanged"
+    fi
+  elif ((l_changed_n == 0)) && [[ $icon_state == same && $desk_state == same ]]; then
+    ok "all $l_total launchers, icon and menu entry unchanged"
+  else
+    if ((l_changed_n > 0 && l_same_n > 0)); then
+      ok "$l_changed_n $_l_changed_word updated, $l_same_n unchanged"
+    elif ((l_changed_n > 0)); then
+      ok "$l_changed_n $_l_changed_word installed"
+    else
+      ok "all $l_total launchers unchanged"
+    fi
+    if [[ $icon_state == written && $desk_state == written ]]; then
+      ok "icon and menu entry written"
+    elif [[ $icon_state == written ]]; then
+      ok "icon updated, menu entry unchanged"
+    elif [[ $desk_state == written ]]; then
+      ok "menu entry updated, icon unchanged"
+    else
+      ok "icon and menu entry unchanged"
+    fi
+  fi
+fi
+
+s6_before_legacy=${STAGE_TODOS[STAGE_INDEX]:-0}
 
 # Icons of 1.4.0 that moved to icons/ under new names: removed only if proven Whisptastic's own.
 for old in "$TARGET/whisptastic-pill-symbolic.svg" "$TARGET/whisptastic-studio-symbolic.svg"; do
@@ -1050,18 +1809,37 @@ fi
 # launchers are removed only if proven Whisptastic's own (install manifest or known hash), so nothing stale stays on
 # PATH. A claude-editor in the program folder that is Whisptastic's own becomes a two-line forwarder: Claude
 # sessions started before the rename still call it as their $VISUAL until they are restarted. A changed one stays.
+claude_voice_retire=()
 for old in "$HOME/.local/bin/claude-voice" "$TARGET/bin/claude-voice"; do
   [[ -e $old || -L $old ]] || continue
   if [[ -f $old && ! -L $old ]] && { manifest_matches "$old" || is_known_launcher_hash claude-voice "$(file_sha256 "$old")"; }; then
-    retire "$old" "old launcher, now whisptastic-agent claude"
+    claude_voice_retire+=("$old")
   else
     info "kept $old (not recognized as a Whisptastic launcher; start Claude with whisptastic-agent claude)"
   fi
 done
+if ((${#claude_voice_retire[@]} > 1)); then
+  if ((CHECK)); then
+    todo_group "${#claude_voice_retire[@]}" "remove ${#claude_voice_retire[@]} old claude-voice launchers" \
+      "${#claude_voice_retire[@]} old claude-voice launchers to remove"
+  else
+    for old in "${claude_voice_retire[@]}"; do rm -f -- "$old"; done
+    ok "${#claude_voice_retire[@]} old claude-voice launchers removed"
+  fi
+elif ((${#claude_voice_retire[@]} == 1)); then
+  retire "${claude_voice_retire[0]}" "old launcher, now whisptastic-agent claude"
+fi
 old="$TARGET/claude-editor"
 if [[ $HERE != "$TARGET" && ( -e $old || -L $old ) ]]; then
   if is_known_old_claude_editor "$old"; then
+    PUT_GROUP_ACTIVE=2
     put old_ed 755 "$old" < <(emit_editor_forwarder)
+    PUT_GROUP_ACTIVE=0
+    case $PUT_LAST_STATE in
+      same)    ok "claude-editor forwards to agent-editor" ;;
+      todo)    todo "claude-editor to replace with a forwarder to agent-editor" ;;
+      written) ok "claude-editor now forwards to agent-editor" ;;
+    esac
   else
     info "kept $old (not recognized as a Whisptastic editor; whisptastic-agent claude uses agent-editor)"
   fi
@@ -1132,17 +1910,31 @@ if ! ((CHECK)); then
   gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
   command -v kbuildsycoca6 >/dev/null && kbuildsycoca6 >/dev/null 2>&1 || true
 fi
-
-step "7. Agent integrations"
-if [[ -d "$HOME/.pi/agent" ]]; then
-  put pi_ext 644 "$HOME/.pi/agent/extensions/whisptastic.ts" < <(emit_pi_extension)
-else
-  info "Pi not installed (~/.pi/agent not found), skipped. If you install or start Pi later, run ./install.sh again, then /reload in Pi"
+s6_legacy_open=$(( ${STAGE_TODOS[STAGE_INDEX]:-0} - s6_before_legacy ))
+if ((CHECK)); then
+  if ((l_changed_n > 0 && s6_legacy_open > 0)); then
+    STAGE_FIRST_OPEN[STAGE_INDEX]="update $l_changed_n, remove or replace $s6_legacy_open old"
+  elif ((l_changed_n > 0 && s6_icon_menu_open > 0)); then
+    STAGE_FIRST_OPEN[STAGE_INDEX]="update $l_changed_n launchers, icon/menu"
+  fi
 fi
+
+step
+pi_ext_state=absent
+if [[ -d "$HOME/.pi/agent" ]]; then
+  PUT_GROUP_ACTIVE=2
+  put pi_ext 644 "$HOME/.pi/agent/extensions/whisptastic.ts" < <(emit_pi_extension)
+  PUT_GROUP_ACTIVE=0
+  pi_ext_state=$PUT_LAST_STATE
+  [[ $pi_ext_state == todo ]] && todo "$HOME/.pi/agent/extensions/whisptastic.ts missing or different"
+fi
+omp_ext_state=absent
 if [[ -d "$HOME/.omp/agent" ]]; then
+  PUT_GROUP_ACTIVE=2
   put omp_ext 644 "$HOME/.omp/agent/extensions/whisptastic.ts" < <(emit_omp_extension)
-else
-  info "OMP not installed (~/.omp/agent not found), skipped. If you install or start OMP later, run ./install.sh again, then restart OMP"
+  PUT_GROUP_ACTIVE=0
+  omp_ext_state=$PUT_LAST_STATE
+  [[ $omp_ext_state == todo ]] && todo "$HOME/.omp/agent/extensions/whisptastic.ts missing or different"
 fi
 HERDR_CONFIG="$HOME/.config/herdr/config.toml"
 # Before 1.10.0 Whisptastic added a Herdr key binding for Ctrl+Alt+V. The relay in whisptastic-agent and codex-voice now
@@ -1204,27 +1996,89 @@ os.replace(tmp, path)  # atomic: Herdr never sees a half-written config
     fi
   fi
 fi
-if [[ -x /usr/bin/notify-send ]]; then ok "notify-send (message when an agent did not take a text)"
-else info "optional: notify-send (package libnotify, on Debian/Ubuntu libnotify-bin) shows a message when an agent did not take a text"; fi
+agent_row() {
+  local name=$1 cmd=$2 keys=${3:-}
+  if [[ -n $keys ]]; then
+    ok "$(printf '%-12s %-25s %s' "$name" "$cmd" "$keys")"
+  else
+    ok "$(printf '%-12s %s' "$name" "$cmd")"
+  fi
+}
+
+found_agents=0
+missing_agents=()
 if command -v claude >/dev/null 2>&1 || [[ -x $HOME/.local/bin/claude ]]; then
-  ok "Claude Code found: start it with whisptastic-agent claude, dictate with Ctrl+Alt+V"
-else info "Claude Code not installed, skipped"; fi
-if command -v codex >/dev/null 2>&1; then ok "Codex found: start it with codex-voice, dictate with Ctrl+Alt+V"
-else info "Codex not installed, skipped"; fi
-if command -v opencode >/dev/null 2>&1; then ok "OpenCode found: start it with opencode-voice, dictate with Ctrl+Alt+V"
-else info "OpenCode not installed, skipped"; fi
-if command -v aider >/dev/null 2>&1; then ok "Aider found: start it with aider-voice, dictate with Ctrl+Alt+V"
-else info "Aider not installed, skipped"; fi
+  agent_row "Claude Code" "whisptastic-agent claude" "Ctrl+Alt+V"
+  found_agents=$((found_agents + 1))
+else
+  missing_agents+=("Claude Code")
+fi
+if command -v codex >/dev/null 2>&1; then
+  agent_row "Codex" "codex-voice" "Ctrl+Alt+V"
+  found_agents=$((found_agents + 1))
+else
+  missing_agents+=("Codex")
+fi
+if command -v opencode >/dev/null 2>&1; then
+  agent_row "OpenCode" "opencode-voice" "Ctrl+Alt+V"
+  found_agents=$((found_agents + 1))
+else
+  missing_agents+=("OpenCode")
+fi
+if command -v aider >/dev/null 2>&1; then
+  agent_row "Aider" "aider-voice" "Ctrl+Alt+V"
+  found_agents=$((found_agents + 1))
+else
+  missing_agents+=("Aider")
+fi
 if command -v agy >/dev/null 2>&1 || [[ -x $HOME/.local/bin/agy ]]; then
-  ok "Antigravity CLI found: start it with agy-voice, dictate with Meta+Space or Ctrl+Alt+V"
-else info "Antigravity CLI not installed, skipped"; fi
-if command -v pi >/dev/null 2>&1 || [[ -x $HOME/bin/pi ]]; then
-  ok "Pi found: use the extension or start it with pi-voice, dictate with Meta+Space or Ctrl+Alt+V"
-else info "Pi not installed, skipped"; fi
+  agent_row "Antigravity" "agy-voice" "Meta+Space, Ctrl+Alt+V"
+  found_agents=$((found_agents + 1))
+else
+  missing_agents+=("Antigravity")
+fi
+pi_bin=0
+if command -v pi >/dev/null 2>&1 || [[ -x $HOME/bin/pi ]]; then pi_bin=1; fi
+if ((pi_bin)) || [[ $pi_ext_state != absent ]]; then
+  if [[ $pi_ext_state == written ]] && ((pi_bin)); then _pi_cmd="extension updated, pi-voice"
+  elif [[ $pi_ext_state == written ]]; then _pi_cmd="extension updated"
+  elif [[ $pi_ext_state != absent ]] && ((pi_bin)); then _pi_cmd="extension or pi-voice"
+  elif [[ $pi_ext_state != absent ]]; then _pi_cmd="extension"
+  else _pi_cmd="pi-voice"
+  fi
+  agent_row "Pi" "$_pi_cmd" "Meta+Space, Ctrl+Alt+V"
+  found_agents=$((found_agents + 1))
+else
+  missing_agents+=("Pi")
+fi
+if [[ $omp_ext_state != absent ]]; then
+  _omp_cmd="extension"
+  [[ $omp_ext_state == written ]] && _omp_cmd="extension updated"
+  agent_row "OMP" "$_omp_cmd"
+  found_agents=$((found_agents + 1))
+else
+  missing_agents+=("OMP")
+fi
+if [[ -x /usr/bin/notify-send ]]; then
+  ok "notify-send"
+else
+  info "optional: notify-send (package libnotify, on Debian/Ubuntu libnotify-bin) shows a message when an agent did not take a text"
+fi
+if ((${#missing_agents[@]})); then
+  info "not installed, skipped: $(join_comma "${missing_agents[@]}")"
+fi
+if [[ $pi_ext_state == absent && $omp_ext_state == absent ]]; then
+  info "Pi and OMP extensions skipped (~/.pi/agent, ~/.omp/agent not found); after starting them, run ./install.sh again, then /reload in Pi or restart OMP"
+elif [[ $pi_ext_state == absent ]]; then
+  info "Pi extension skipped (~/.pi/agent not found); after starting Pi, run ./install.sh again, then /reload in Pi"
+elif [[ $omp_ext_state == absent ]]; then
+  info "OMP extension skipped (~/.omp/agent not found); after starting OMP, run ./install.sh again, then restart OMP"
+fi
+STAGE_NOTE[STAGE_INDEX]="$found_agents found, ${#missing_agents[@]} not installed"
 
 save_manifest
 
-step "8. Self test"
+step
 if [[ -f "$TARGET/test_voice.py" ]]; then
   # without the relay id of a whisptastic-agent session the installer may run in: no test can reach that session
   test_log=$(mktemp)
@@ -1235,7 +2089,13 @@ if [[ -f "$TARGET/test_voice.py" ]]; then
   set -e
   test_summary=$(tail -n 1 "$test_log" 2>/dev/null || true)
   if ((test_rc == 0)) && [[ $test_summary == OK* ]]; then
-    ok "unit tests pass ($test_summary)"
+    if [[ $test_summary =~ ^OK\ \(skipped=([0-9]+)\)$ ]]; then
+      ok "unit tests pass (${BASH_REMATCH[1]} skipped)"
+    elif [[ $test_summary == OK ]]; then
+      ok "unit tests pass"
+    else
+      ok "unit tests pass ($test_summary)"
+    fi
   else
     fail_item "unit tests failed (exit $test_rc: ${test_summary:-no output})"
     tail -n 15 "$test_log" | sed 's/^/        /' >&2
@@ -1250,29 +2110,69 @@ else
   fail_item "self test missing ($TARGET/test_voice.py not found)"
 fi
 
-printf '\n'
+printf '\n%sSummary%s\n' "$C_H" "$C_RST"
+open_stages=0
+stage_count=$STAGE_TOTAL
+((STAGE_INDEX > stage_count)) && stage_count=$STAGE_INDEX
+for ((i = 1; i <= stage_count; i++)); do
+  s_short=${STAGE_SHORT[i]:-${STAGES[i - 1]%%|*}}
+  s_fail=${STAGE_FAILURES[i]:-0}
+  s_conf=${STAGE_CONFLICTS[i]:-0}
+  s_todo=${STAGE_TODOS[i]:-0}
+  s_open=${STAGE_FIRST_OPEN[i]:-}
+  s_note=${STAGE_NOTE[i]:-}
+  if ((s_fail > 0)); then
+    open_stages=$((open_stages + 1))
+    printf '  %d %-16s %s%2d failed%s' "$i" "$s_short" "$C_ERR" "$s_fail" "$C_RST"
+    [[ -n $s_open ]] && printf '  %s' "$s_open"
+    printf '\n'
+  elif ((s_conf > 0)); then
+    open_stages=$((open_stages + 1))
+    _conf_word="conflict"
+    ((s_conf > 1)) && _conf_word="conflicts"
+    printf '  %d %-16s %s%2d %s%s' "$i" "$s_short" "$C_ERR" "$s_conf" "$_conf_word" "$C_RST"
+    [[ -n $s_open ]] && printf '  %s' "$s_open"
+    printf '\n'
+  elif ((s_todo > 0)); then
+    open_stages=$((open_stages + 1))
+    printf '  %d %-16s %s%2d open%s' "$i" "$s_short" "$C_TODO" "$s_todo" "$C_RST"
+    [[ -n $s_open ]] && printf '   %s' "$s_open"
+    printf '\n'
+  elif ((i == 2)); then
+    printf '  %d %-16s   %snone%s\n' "$i" "$s_short" "$C_OK" "$C_RST"
+  else
+    printf '  %d %-16s   %sok%s' "$i" "$s_short" "$C_OK" "$C_RST"
+    [[ -n $s_note ]] && printf '       %s' "$s_note"
+    printf '\n'
+  fi
+done
+
 if ((FAILURES || CONFLICTS)); then
-  printf 'Setup failed: %d failure(s), %d conflict(s)' "$FAILURES" "$CONFLICTS" >&2
+  printf '%sSetup failed: %d failure(s), %d conflict(s)' "$CE_ERR" "$FAILURES" "$CONFLICTS" >&2
   ((TODOS)) && printf ', %d open item(s)' "$TODOS" >&2
-  printf '. See diagnosis above.\n' >&2
+  printf '. See diagnosis above.%s\n' "$CE_RST" >&2
   exit 1
 fi
 if ((CHECK && TODOS)); then
-  printf 'Incomplete or outdated installation: %d open items (see TODO above). Run ./install.sh to update or repair.\n' "$TODOS"
+  _stage_word="stages"
+  ((open_stages == 1)) && _stage_word="stage"
+  printf '%sIncomplete or outdated installation: %d open items in %d %s.%s\n' \
+    "$C_TODO" "$TODOS" "$open_stages" "$_stage_word" "$C_RST"
+  printf 'Run ./install.sh to update or repair.\n'
   exit 1
 fi
 if ((TODOS)); then
   printf '%d open items (see TODO above).\n' "$TODOS"
 else
-  printf 'Whisptastic is fully set up.\n'
+  printf '%sWhisptastic is fully set up.%s\n' "$C_OK" "$C_RST"
 fi
 if ! ((CHECK)); then
   if ((ON_PATH)); then
     LAUNCHER_CMD="whisptastic"
     AGENT_CMDS="whisptastic-agent claude, codex-voice, opencode-voice, aider-voice, agy-voice or pi-voice"
   else
-    LAUNCHER_CMD="$HOME/.local/bin/whisptastic"
-    AGENT_CMDS="$HOME/.local/bin/whisptastic-agent claude (and codex-voice, opencode-voice, aider-voice, agy-voice, pi-voice in $HOME/.local/bin)"
+    LAUNCHER_CMD="~/.local/bin/whisptastic"
+    AGENT_CMDS="~/.local/bin/whisptastic-agent claude (and codex-voice, opencode-voice, aider-voice, agy-voice, pi-voice in ~/.local/bin)"
   fi
   printf 'Next:\n'
   printf '  Standalone: start %s (or from the app menu), record, then click Copy.\n' "$LAUNCHER_CMD"

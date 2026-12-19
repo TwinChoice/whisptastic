@@ -9,6 +9,16 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ## [Unreleased]
 
+### Changed
+
+- **Clearer, staged installer output (`install.sh` and `--check`).** Both modes now open with the installed version
+  and an overview of what gets installed (plus a `This run:` summary on install), print eight numbered stages (`== 1/8`
+  to `== 8/8`), display `$HOME` as `~` in messages, group program and launcher file results, collapse optional models
+  and missing agents into concise `info` lines, and end with an eight-stage summary of what is still open. Long build
+  and model steps write tool output to `~/.local/share/whisptastic/engine/build.log` with a live progress line in
+  colour terminals (plain text with no escape codes in pipes, `NO_COLOR`, or `TERM=dumb`), print the last 20 log lines
+  on failure, and print a safe `stop` summary on Ctrl+C before terminating by `SIGINT`.
+
 ## [1.16.0] - 2026-12-18
 
 ### Added

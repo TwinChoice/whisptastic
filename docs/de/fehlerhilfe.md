@@ -10,6 +10,7 @@ Erster Schritt bei fast allem: `./install.sh --check`. Zeigt, was fehlt, und än
 | „Kein Mikrofon gefunden“ | eins anschließen. `wpctl status` zeigt, was PipeWire sieht |
 | Headset fehlt in der Liste | nur das Musikprofil läuft, Profil Headset wählen. „Mikrofon im System deaktiviert“ heißt, eine WirePlumber-Regel sperrt es, siehe [bedienung.md](bedienung.md#mikrofone-und-bluetooth) |
 | „Kein Erkennungsmodell installiert“ | `./install.sh` ausführen, lädt und prüft Parakeet |
+| `whisper.cpp`-Build schlägt in `./install.sh` fehl | der Installer zeigt bei Fehlern die letzten 20 Zeilen an; das vollständige Build-Log liegt in `~/.local/share/whisptastic/engine/build.log` |
 | Langsam, Prozessor bei 100 % | Grafikkarte in den Einstellungen aus oder Vulkan-Build fehlt, siehe `./install.sh --check` |
 | Fenster bekommt keinen Fokus | einmal hineinklicken (KWin-Schutz gegen Fokus-Diebstahl) |
 | Strg+Alt+V tut nichts | der Agent wurde mit `claude`, `codex`, `opencode`, `aider` oder `agy` statt mit seinem Starter (`whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` oder `pi-voice`, wenn Pi ohne Erweiterung läuft) gestartet, oder dein Desktop oder Terminal belegt die Taste, siehe [einrichtung.md](einrichtung.md#diktiertaste). Auch eine neu gestartete Sitzung zählt: `claude --resume` läuft ohne Relay, als `whisptastic-agent claude --resume` starten. `whisptastic --key-test` in der Shell des Bereichs sagt, wenn diese Shell kein Relay hat (andere Bereiche sieht er nicht). In Pi und OMP gehen `/voice` und `/voice-local` immer |

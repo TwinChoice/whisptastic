@@ -6,16 +6,23 @@ Runs the real unmodified install.sh in isolated temporary HOME directories with
 deterministic stub build/network tools in PATH so every safety check, manifest
 check, legacy cleanup, atomic switch, and exit code runs through the real script.
 """
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import pty
 import re
+import select
 import shutil
+import signal
 import stat
+import struct
 import subprocess
 import tarfile
 import tempfile
+import termios
+import time
 import unittest
 
 import backend
@@ -344,9 +351,9 @@ class InstallerLegacyDataSafetyTests(unittest.TestCase):
                          if p.is_file() and not p.is_symlink()}
         check = self.sb.run_install('--check')
         self.assertNotEqual(check.returncode, 0)
-        self.assertIn('6. Launchers, icon, menu entry', check.stdout)
-        self.assertIn(f'kept {voice}', check.stdout)
-        self.assertIn(f'{old} still holds other files', check.stdout)
+        self.assertIn('== 6/8 Launchers, icon, menu entry', check.stdout)
+        self.assertIn('kept ~/.local/share/herdr-voice/voice.py', check.stdout)
+        self.assertIn('~/.local/share/herdr-voice still holds other files', check.stdout)
         self.assertEqual(before, {p: p.read_bytes() for p in before})
         self.assertEqual(release_files, {p.relative_to(old): p.read_bytes() for p in old.rglob('*')
                                          if p.is_file() and not p.is_symlink()})
@@ -357,8 +364,8 @@ class InstallerLegacyDataSafetyTests(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertEqual(before, {p: p.read_bytes() for p in before})
             self.assertTrue(link.is_symlink())
-            self.assertIn(f'kept {voice}', res.stdout)
-            self.assertIn(f'{old} still holds other files', res.stdout)
+            self.assertIn('kept ~/.local/share/herdr-voice/voice.py', res.stdout)
+            self.assertIn('~/.local/share/herdr-voice still holds other files', res.stdout)
         for rel in release_files.keys() - {Path('voice.py'), Path('private-notes.txt'),
                                            Path('__pycache__/private.dat'), Path('claude-editor')}:
             self.assertFalse((old / rel).exists(), str(rel))
@@ -376,14 +383,14 @@ class InstallerLegacyDataSafetyTests(unittest.TestCase):
         res = self.sb.run_install()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual(editor.read_bytes(), expected)
-        self.assertIn('kept ' + str(editor), res.stdout)
+        self.assertIn('kept ~/.local/share/herdr-voice/claude-editor', res.stdout)
 
     def test_pre_17_check_does_not_report_recognized_files_as_leftovers(self):
         old = self._old_release()
         check = self.sb.run_install('--check')
-        self.assertIn('6. Launchers, icon, menu entry', check.stdout)
-        self.assertNotIn(f'{old} still holds other files', check.stdout)
-        self.assertIn(f'{old / "voice.py"} (old program folder, removed on install)', check.stdout)
+        self.assertIn('== 6/8 Launchers, icon, menu entry', check.stdout)
+        self.assertNotIn('~/.local/share/herdr-voice still holds other files', check.stdout)
+        self.assertIn('~/.local/share/herdr-voice/voice.py (old program folder, removed on install)', check.stdout)
 
     def test_pre_17_unmodified_release_upgrades_without_leftovers(self):
         old = self._old_release()
@@ -395,7 +402,7 @@ class InstallerLegacyDataSafetyTests(unittest.TestCase):
         self.assertEqual([p.relative_to(old).as_posix() for p in old.rglob('*')], ['claude-editor'])
         check = self.sb.run_install('--check')
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
-        self.assertNotIn(f'{old} still holds other files', check.stdout)
+        self.assertNotIn('~/.local/share/herdr-voice still holds other files', check.stdout)
 
     def test_every_pre_17_release_upgrades_without_leftovers(self):
         # The fixture holds v1.6.2 only. Every earlier release comes from its tag, so this runs in a clone with tags
@@ -425,7 +432,7 @@ class InstallerLegacyDataSafetyTests(unittest.TestCase):
                 res = sb.run_install()
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
                 self.assertNotIn('not a recognized original', res.stdout)
-                self.assertNotIn(f'{old} still holds other files', res.stdout)
+                self.assertNotIn('~/.local/share/herdr-voice still holds other files', res.stdout)
                 self.assertEqual([p.relative_to(old).as_posix() for p in old.rglob('*')], ['claude-editor'])
 
     def test_pre_17_modified_editor_alone_is_reported_on_repeat(self):
@@ -434,11 +441,11 @@ class InstallerLegacyDataSafetyTests(unittest.TestCase):
         editor.write_bytes(editor.read_bytes() + b'\n# local edit\n')
         first = self.sb.run_install()
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
-        self.assertIn(f'{old} still holds other files', first.stdout)
+        self.assertIn('~/.local/share/herdr-voice still holds other files', first.stdout)
         second = self.sb.run_install()
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
-        self.assertIn(f'kept {old} (not recognized', second.stdout)
-        self.assertNotIn(f'{old} still holds other files', second.stdout)
+        self.assertIn('kept ~/.local/share/herdr-voice (not recognized', second.stdout)
+        self.assertNotIn('~/.local/share/herdr-voice still holds other files', second.stdout)
         self.assertTrue(editor.read_bytes().endswith(b'\n# local edit\n'))
 
     def test_unrecognized_old_folder_keeps_check_clean(self):
@@ -452,8 +459,8 @@ class InstallerLegacyDataSafetyTests(unittest.TestCase):
                     (old / 'claude-editor').write_bytes(content)
                 check = self.sb.run_install('--check')
                 self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
-                self.assertIn(f'kept {old} (not recognized', check.stdout)
-                self.assertNotIn(f'{old} still holds other files', check.stdout)
+                self.assertIn('kept ~/.local/share/herdr-voice (not recognized', check.stdout)
+                self.assertNotIn('~/.local/share/herdr-voice still holds other files', check.stdout)
                 if content is not None:
                     self.assertEqual((old / 'claude-editor').read_bytes(), content)
 
@@ -955,14 +962,14 @@ class InstallerStatusAndUxTests(unittest.TestCase):
             env={'HOME': str(sb.home), 'PATH': f'{sb.fakebin}:/usr/bin:/bin', 'LANG': 'C.UTF-8'},
             capture_output=True, text=True, timeout=30,
         )
-        real_header = real_check.stdout[:real_check.stdout.find('== 1.')]
+        real_header = real_check.stdout[:real_check.stdout.find('== 1/8')]
         self.assertIn('416 MB', real_header)
 
         res = sb.run_install(include_local_bin_in_path=False)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         out = res.stdout
         # Prerequisites named before step 1
-        step1_pos = out.find('== 1.')
+        step1_pos = out.find('== 1/8')
         self.assertGreater(step1_pos, 0)
         header = out[:step1_pos]
         self.assertIn('git', header)
@@ -970,8 +977,8 @@ class InstallerStatusAndUxTests(unittest.TestCase):
         self.assertRegex(header, r'~\d+ MB default model')
         self.assertRegex(header.lower(), r'internet|network')
         self.assertRegex(header.lower(), r'compil|build')
-        # Absolute launcher path shown when ~/.local/bin not on PATH
-        self.assertIn(str(sb.home / '.local/bin/whisptastic'), out)
+        # Home-relative launcher path shown when ~/.local/bin not on PATH (without leaking $HOME)
+        self.assertIn('~/.local/bin/whisptastic', out)
         # Pi/OMP rerun hint shown
         self.assertRegex(out, r'Pi.*install\.sh|install\.sh.*Pi')
         self.assertRegex(out, r'OMP.*install\.sh|install\.sh.*OMP')
@@ -1124,7 +1131,7 @@ class InstallerClaudeVoiceRenameTests(unittest.TestCase):
         again = self.sb.run_install()
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
         self.assertEqual(editor.read_text(encoding='utf-8'), forwarder)
-        self.assertNotIn(f'kept {editor}', again.stdout)
+        self.assertNotIn('kept ~/.local/share/whisptastic/claude-editor', again.stdout)
 
     def test_changed_old_editor_is_kept_with_a_note(self):
         """Bug fix: a claude-editor the user changed is kept with a note, never overwritten."""
@@ -1133,7 +1140,7 @@ class InstallerClaudeVoiceRenameTests(unittest.TestCase):
         res = self.sb.run_install()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual(editor.read_bytes(), changed)
-        self.assertIn(f'kept {editor}', res.stdout)
+        self.assertIn('kept ~/.local/share/whisptastic/claude-editor', res.stdout)
 
     def test_changed_forwarder_is_kept_with_a_note(self):
         """Bug fix: a forwarder the user changed after the installer wrote it is kept with a note."""
@@ -1146,7 +1153,348 @@ class InstallerClaudeVoiceRenameTests(unittest.TestCase):
         res = self.sb.run_install()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual(editor.read_bytes(), changed)
-        self.assertIn(f'kept {editor}', res.stdout)
+        self.assertIn('kept ~/.local/share/whisptastic/claude-editor', res.stdout)
+
+
+class InstallerOutputStructureTests(unittest.TestCase):
+    """Staged overview, grouped results, build log/progress, Ctrl+C safety, and plain output."""
+
+    def setUp(self):
+        self.sb = InstallerSandbox()
+        self.addCleanup(self.sb.cleanup)
+
+    def _run_in_pty(self, args, extra_env=None, *, ctrlc_marker=None, cols=100, timeout=20):
+        env = {
+            'HOME': str(self.sb.home),
+            'PATH': f'{self.sb.fakebin}:{self.sb.home}/.local/bin:/usr/bin:/bin',
+            'LANG': 'C.UTF-8',
+            'TERM': 'xterm-256color',
+            'XDG_RUNTIME_DIR': str(self.sb.runtime),
+            'WAYLAND_DISPLAY': 'wayland-test',
+        }
+        if extra_env:
+            env.update(extra_env)
+        pid, fd = pty.fork()
+        if pid == 0:
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
+            os.execve('/usr/bin/bash', ['/usr/bin/bash', str(self.sb.src / 'install.sh'), *args], env)
+
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 40, cols, 0, 0))
+        out = bytearray()
+        deadline = time.monotonic() + timeout
+        marker_seen_at = None
+        sent = False
+        done = 0
+        status = 0
+        try:
+            while time.monotonic() < deadline:
+                if ctrlc_marker is not None and not sent:
+                    if marker_seen_at is None and ctrlc_marker.exists():
+                        marker_seen_at = time.monotonic()
+                    elif marker_seen_at is not None and (time.monotonic() - marker_seen_at) >= 0.3:
+                        os.write(fd, b'\x03')
+                        sent = True
+                r, _, _ = select.select([fd], [], [], 0.05)
+                if r:
+                    try:
+                        chunk = os.read(fd, 4096)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    out.extend(chunk)
+                done, st = os.waitpid(pid, os.WNOHANG)
+                if done:
+                    status = st
+                    while True:
+                        r2, _, _ = select.select([fd], [], [], 0.05)
+                        if not r2:
+                            break
+                        try:
+                            chunk = os.read(fd, 4096)
+                        except OSError:
+                            break
+                        if not chunk:
+                            break
+                        out.extend(chunk)
+                    break
+            if not done:
+                _, status = os.waitpid(pid, 0)
+        finally:
+            os.close(fd)
+        return out.decode('utf-8', errors='replace'), status
+
+    def test_piped_and_no_color_output_contains_no_escape_bytes(self):
+        """Piped, NO_COLOR and TERM=dumb output emit zero ESC bytes; TTY without NO_COLOR uses basic 8-color ANSI."""
+        res_pipe = self.sb.run_install()
+        self.assertEqual(res_pipe.returncode, 0, res_pipe.stdout + res_pipe.stderr)
+        self.assertNotIn('\x1b', res_pipe.stdout + res_pipe.stderr)
+
+        chk_pipe = self.sb.run_install('--check')
+        self.assertEqual(chk_pipe.returncode, 0, chk_pipe.stdout + chk_pipe.stderr)
+        self.assertNotIn('\x1b', chk_pipe.stdout + chk_pipe.stderr)
+        self.assertNotIn(str(self.sb.home), chk_pipe.stdout + chk_pipe.stderr)
+
+        # Piped summary with a failure must also emit zero ESC bytes on stdout and stderr.
+        sb_fail = InstallerSandbox(test_passes=False)
+        self.addCleanup(sb_fail.cleanup)
+        res_fail = sb_fail.run_install()
+        self.assertEqual(res_fail.returncode, 1)
+        self.assertNotIn('\x1b', res_fail.stdout + res_fail.stderr)
+
+        for label, extra in (('NO_COLOR=1', {'NO_COLOR': '1'}), ('TERM=dumb', {'TERM': 'dumb'})):
+            with self.subTest(mode=label):
+                out, st = self._run_in_pty(['--check'], extra_env=extra)
+                self.assertEqual(os.waitstatus_to_exitcode(st), 0, out)
+                self.assertNotIn('\x1b', out, f'{label} must emit no ESC bytes')
+
+        # Also verify NO_COLOR=1 in a PTY during install suppresses CSI K live-progress redraws.
+        sb_nc = InstallerSandbox()
+        self.addCleanup(sb_nc.cleanup)
+        prev_sb = self.sb
+        self.sb = sb_nc
+        try:
+            inst_nc_out, inst_nc_st = self._run_in_pty([], extra_env={'NO_COLOR': '1'})
+        finally:
+            self.sb = prev_sb
+        self.assertEqual(os.waitstatus_to_exitcode(inst_nc_st), 0, inst_nc_out)
+        self.assertNotIn('\x1b', inst_nc_out, 'NO_COLOR=1 in PTY install must emit no ESC bytes')
+        self.assertIn('CPU build started', inst_nc_out)
+
+        tty_out, st = self._run_in_pty(['--check'])
+        self.assertEqual(os.waitstatus_to_exitcode(st), 0, tty_out)
+        self.assertIn('\x1b[', tty_out, 'real terminal without NO_COLOR should highlight output')
+        sgr_codes = re.findall(r'\x1b\[([0-9;]*)m', tty_out)
+        self.assertTrue(sgr_codes)
+        for code in sgr_codes:
+            for part in (code.split(';') if code else ['0']):
+                self.assertIn(part, {'0', '1', '2', '30', '31', '32', '33', '34', '35', '36', '37'},
+                              f'only the 8 basic ANSI colours are allowed, saw SGR {code!r}')
+
+    def test_update_check_groups_todo_lines_and_prints_stage_summary(self):
+        """Update --check groups put() results into a handful of TODO lines, avoids ok on missing optional models, and summarizes every open stage."""
+        first = self.sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+
+        # Simulate an outdated 1.13.1 install: older engine missing, model in legacy only, 10 program files and 3 launchers differing, old claude-voice + claude-editor.
+        target = self.sb.home / '.local/share/whisptastic'
+        shutil.rmtree(target / 'engine')
+        (target / 'models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin').unlink()
+        legacy_model = self.sb.home / '.local/src/whisper.cpp/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+        legacy_model.parent.mkdir(parents=True, exist_ok=True)
+        legacy_model.write_bytes(self.sb.default_model_bytes)
+
+        manifest_path = target / '.install-manifest.sha256'
+        manifest = {}
+        for line in manifest_path.read_text(encoding='utf-8').splitlines():
+            sha, path = line.split('  ', 1)
+            manifest[path] = sha
+
+        changed_prog = [
+            'VERSION', 'backend.py', 'bridge.py', 'relay.py', 'hotkey.py',
+            'keytest.py', 'dictionary.py', 'i18n.py', 'voice.py', 'settings_window.py',
+        ]
+        for rel in changed_prog:
+            p = target / rel
+            data = b'1.13.1\n' if rel == 'VERSION' else (p.read_bytes() + b'\n# old 1.13.1\n')
+            p.write_bytes(data)
+            manifest[str(p)] = hashlib.sha256(data).hexdigest()
+
+        changed_launchers = ['whisptastic', 'whisptastic-agent', 'codex-voice']
+        for name in changed_launchers:
+            p = self.sb.home / '.local/bin' / name
+            data = p.read_bytes() + b'\n# old 1.13.1\n'
+            p.write_bytes(data)
+            manifest[str(p)] = hashlib.sha256(data).hexdigest()
+
+        for p in (self.sb.home / '.local/bin/claude-voice', target / 'bin/claude-voice'):
+            p.write_text(OLD_CLAUDE_VOICE, encoding='utf-8')
+        old_ed = target / 'claude-editor'
+        old_ed.write_bytes(OLD_CLAUDE_EDITOR.read_bytes())
+
+        manifest_path.write_text(
+            ''.join(f'{sha}  {path}\n' for path, sha in sorted(manifest.items())),
+            encoding='utf-8',
+        )
+
+        chk = self.sb.run_install('--check')
+        self.assertEqual(chk.returncode, 1, chk.stdout + chk.stderr)
+        out = chk.stdout
+        self.assertNotIn(str(self.sb.home), out + chk.stderr)
+        self.assertIn('Installed: 1.13.1', out)
+        self.assertIn('What gets installed', out)
+        for idx in range(1, 9):
+            self.assertIn(f'== {idx}/8 ', out)
+
+        # Stage 4: optional missing model must never print "ok".
+        s4 = out[out.find('== 4/8 '):out.find('== 5/8 ')]
+        self.assertNotRegex(s4, r'  ok    .*whisper-small')
+        self.assertIn('  info  not installed: whisper-small (--model <id>)', s4)
+
+        # Stage 5: 10 changed program files collapse into ONE TODO line, not 10.
+        s5 = out[out.find('== 5/8 '):out.find('== 6/8 ')]
+        self.assertEqual(s5.count('  TODO  '), 1, s5)
+        self.assertIn('10 of 47 to update:', s5)
+        self.assertIn('37 up to date', s5)
+
+        # Stage 6: 3 launchers + 2 claude-voice + 1 claude-editor = 3 TODO lines (6 open items).
+        s6 = out[out.find('== 6/8 '):out.find('== 7/8 ')]
+        self.assertEqual(s6.count('  TODO  '), 3, s6)
+        self.assertIn('3 launchers to update:', s6)
+        self.assertIn('2 old claude-voice launchers to remove', s6)
+        self.assertIn('claude-editor to replace with a forwarder to agent-editor', s6)
+
+        # Closing Summary names all 4 open stages and total 1 + 1 + 10 + 6 = 18 open items.
+        summary = out[out.find('\nSummary\n'):]
+        self.assertIn('3 Speech engine', summary)
+        self.assertIn('4 Models', summary)
+        self.assertIn('5 Program files', summary)
+        self.assertIn('10 open', summary)
+        self.assertIn('6 Launchers, menu', summary)
+        self.assertIn('6 open', summary)
+        self.assertIn('Incomplete or outdated installation: 18 open items in 4 stages.', summary)
+
+    def test_install_overview_this_run_and_grouped_updates(self):
+        """Install mode prints This run: preflight, plain started/done lines, grouped counts, aligned agents and Summary."""
+        _write_exec(self.sb.fakebin / 'claude', '#!/usr/bin/bash\nexit 0\n')
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        out = res.stdout
+        header = out[:out.find('== 1/8 ')]
+        self.assertIn('This run:', header)
+        self.assertIn('build the speech engine', header)
+        self.assertIn('download parakeet-compact', header)
+        self.assertIn('  ...   CPU build started, log: ~/.local/share/whisptastic/engine/build.log', out)
+        self.assertRegex(out, r'  ok    CPU build done \(\d+:\d\d\)')
+        self.assertIn('  ok    47 installed', out)
+        self.assertIn('  ok    Claude Code  whisptastic-agent claude  Ctrl+Alt+V', out)
+        self.assertIn('  info  not installed, skipped:', out)
+        self.assertIn('\nSummary\n', out)
+        self.assertIn('Whisptastic is fully set up.', out)
+
+    def test_ctrl_c_in_pty_prints_stop_line_ends_by_sigint_and_cleans_up(self):
+        """Ctrl+C in a pty prints the stop line, ends by SIGINT, removes staging dir, and leaves no build process alive."""
+        first = self.sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        target = self.sb.home / '.local/share/whisptastic'
+        (target / 'VERSION').write_text('1.13.1\n', encoding='utf-8')
+        manifest_path = target / '.install-manifest.sha256'
+        lines = []
+        for line in manifest_path.read_text(encoding='utf-8').splitlines():
+            sha, path = line.split('  ', 1)
+            if path == str(target / 'VERSION'):
+                sha = hashlib.sha256(b'1.13.1\n').hexdigest()
+            lines.append(f'{sha}  {path}\n')
+        manifest_path.write_text(''.join(lines), encoding='utf-8')
+        shutil.rmtree(target / 'engine')
+
+        marker = self.sb.root / 'cmake-ready'
+        pid_file = self.sb.root / 'cmake-pids'
+        # Use Python (not bash '&') so the child keeps SIGINT=SIG_DFL, matching real cmake -> make -> c++.
+        _write_exec(self.sb.fakebin / 'cmake', f'''#!/usr/bin/python3
+import os, pathlib, subprocess, sys
+if '--build' not in sys.argv:
+    sys.exit(0)
+proc = subprocess.Popen(['/usr/bin/sleep', '30'])
+pathlib.Path({str(pid_file)!r}).write_text(f'{{os.getpid()}} {{proc.pid}}\\n', encoding='utf-8')
+print('[ 15%] Building step 1', flush=True)
+print('[ 30%] Building step 2', flush=True)
+pathlib.Path({str(marker)!r}).touch()
+sys.exit(proc.wait())
+''')
+
+        def _cleanup_fake_build():
+            if pid_file.is_file():
+                for tok in pid_file.read_text(encoding='utf-8').split():
+                    try:
+                        os.kill(int(tok), signal.SIGKILL)
+                    except (ValueError, ProcessLookupError, PermissionError):
+                        pass
+
+        self.addCleanup(_cleanup_fake_build)
+
+        out, st = self._run_in_pty([], ctrlc_marker=marker)
+        self.assertTrue(os.WIFSIGNALED(st), f'expected SIGINT termination, got status {st}\n{out}')
+        self.assertEqual(os.WTERMSIG(st), signal.SIGINT)
+        clean = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', out)
+        self.assertIn('stop', clean)
+        self.assertIn('Interrupted in stage 3/8, Speech engine (CPU build).', clean)
+        self.assertIn('Nothing was switched over: installed 1.13.1 is unchanged.', clean)
+        self.assertIn('Run ./install.sh again to finish.', clean)
+
+        engine_root = target / 'engine'
+        self.assertFalse(list(engine_root.glob('.staging-*')) if engine_root.exists() else [],
+                         'staging directory must be removed after Ctrl+C')
+
+        self.assertTrue(pid_file.is_file(), 'slow fake cmake never started')
+        pids = [int(p) for p in pid_file.read_text(encoding='utf-8').split()]
+        deadline = time.monotonic() + 3.0
+        for p in pids:
+            while time.monotonic() < deadline:
+                try:
+                    os.kill(p, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.05)
+            with self.assertRaises(ProcessLookupError, msg=f'build process {p} still alive after Ctrl+C'):
+                os.kill(p, 0)
+
+    def test_failing_cmake_prints_build_log_tail_and_exits_one(self):
+        """A failing build prints the last 20 lines of build.log and the log path to stderr, then ERROR, and exits 1."""
+        _write_exec(self.sb.fakebin / 'cmake', '''#!/usr/bin/bash
+set -eu
+is_build=0
+for a in "$@"; do [[ $a == --build ]] && is_build=1; done
+if ((! is_build)); then exit 0; fi
+for i in $(seq -w 1 24); do
+  printf 'cmake-diag-line-%s\\n' "$i"
+done
+printf 'fatal error: simulated missing header\\n' >&2
+exit 1
+''')
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 1)
+        self.assertNotIn('cmake-diag-line-05', res.stderr, 'stderr tail must show only the last 20 lines')
+        self.assertIn('cmake-diag-line-06', res.stderr)
+        self.assertIn('cmake-diag-line-24', res.stderr)
+        self.assertIn('fatal error: simulated missing header', res.stderr)
+        self.assertIn('~/.local/share/whisptastic/engine/build.log', res.stderr)
+        self.assertIn('ERROR', res.stderr)
+        self.assertNotIn('cmake-diag-line-24', res.stdout)
+        self.assertNotIn('ERROR', res.stdout)
+
+        log_path = self.sb.home / '.local/share/whisptastic/engine/build.log'
+        self.assertTrue(log_path.is_file())
+        log_text = log_path.read_text(encoding='utf-8')
+        self.assertIn('cmake-diag-line-01', log_text)
+        self.assertIn('fatal error: simulated missing header', log_text)
+        engine_root = self.sb.home / '.local/share/whisptastic/engine'
+        self.assertFalse(list(engine_root.glob('.staging-*')))
+
+    def test_check_writes_nothing_to_home(self):
+        """--check must never create or modify any file under $HOME (including build.log)."""
+        self.assertEqual(list(self.sb.home.rglob('*')), [])
+        fresh = self.sb.run_install('--check')
+        self.assertEqual(fresh.returncode, 1)
+        self.assertEqual(list(self.sb.home.rglob('*')), [], '--check created files in a fresh HOME')
+
+        inst = self.sb.run_install()
+        self.assertEqual(inst.returncode, 0, inst.stdout + inst.stderr)
+        build_log = self.sb.home / '.local/share/whisptastic/engine/build.log'
+        if build_log.exists():
+            build_log.unlink()
+        snapshot_before = {
+            p.relative_to(self.sb.home): (p.is_symlink(), p.stat(follow_symlinks=False).st_mtime_ns)
+            for p in sorted(self.sb.home.rglob('*'))
+        }
+        chk = self.sb.run_install('--check')
+        self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+        snapshot_after = {
+            p.relative_to(self.sb.home): (p.is_symlink(), p.stat(follow_symlinks=False).st_mtime_ns)
+            for p in sorted(self.sb.home.rglob('*'))
+        }
+        self.assertEqual(snapshot_before, snapshot_after, '--check modified files under HOME')
+        self.assertFalse(build_log.exists(), '--check must not create build.log')
 
 
 if __name__ == '__main__':
