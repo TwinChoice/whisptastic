@@ -34,13 +34,15 @@ if [[ ! -d "$runtime" || ! -O "$runtime" || $(stat -c %a -- "$runtime") != 700 |
 fi
 # A copy of a launcher earlier in PATH under the harness' name would call itself forever: stop at once.
 [[ -z ${WHISPTASTIC_AGENT_VOICE:-} ]] || { printf '%s-voice would call itself, check PATH.\n' "$name" >&2; exit 1; }
-# The harness from PATH, never a Whisptastic launcher.
+# The harness from PATH, never a Whisptastic launcher or forwarder in the program folder (bin, shims).
+own_bin=$(readlink -m -- "$share/bin") own_shims=$(readlink -m -- "$share/shims")
 binary=
 IFS=: read -r -a dirs <<< "${PATH:-}"
 for dir in "${dirs[@]}" "$HOME/.local/bin"; do
   candidate="$dir/$program"
   [[ $dir == /* && -x $candidate && ! -d $candidate ]] || continue
-  [[ $(readlink -f -- "$candidate") == "$share/bin/"* ]] && continue
+  resolved=$(readlink -f -- "$candidate")
+  [[ $resolved == "$own_bin/"* || $resolved == "$own_shims/"* ]] && continue
   binary=$candidate
   break
 done

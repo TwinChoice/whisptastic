@@ -97,7 +97,7 @@ class InstallerSandbox:
             'backend.py', 'bridge.py', 'relay.py', 'hotkey.py', 'keytest.py',
             'dictionary.py', 'i18n.py', 'voice.py', 'settings_window.py', 'sound.py',
             'voice.css', 'harness.mjs', 'agent-editor', 'codex-editor', 'draft-editor',
-            'whisptastic.svg', 'whisptastic-mark.svg',
+            'shell-init.sh', 'shell-init.fish', 'whisptastic.svg', 'whisptastic-mark.svg',
             'icons/whisptastic-mini-symbolic.svg', 'icons/whisptastic-expand-symbolic.svg',
             'sounds/bell-window-system.oga', 'sounds/bell-window-system.oga.license',
             'sounds/dialog-error.oga', 'sounds/dialog-error.oga.license',
@@ -1468,12 +1468,12 @@ if survivors:
         # Stage 5: 15 changed program files collapse into ONE TODO line with subfolder counts.
         s5 = out[out.find('== 5/8 '):out.find('== 6/8 ')]
         self.assertEqual(s5.count('  TODO  '), 1, s5)
-        self.assertIn('15 of 47 to update:', s5)
+        self.assertIn('15 of 49 to update:', s5)
         self.assertIn('tests/fixtures/ (2 files)', s5)
         self.assertIn('bin/ (2 files)', s5)
         self.assertIn('icons/whisptastic-mini-symbolic.svg', s5)
         self.assertNotIn('bin/whisptastic ', s5)
-        self.assertIn('32 up to date', s5)
+        self.assertIn('34 up to date', s5)
 
         # Stage 6: 3 launchers + 2 claude-voice + 1 claude-editor = 3 TODO lines (6 open items).
         s6 = out[out.find('== 6/8 '):out.find('== 7/8 ')]
@@ -1504,7 +1504,7 @@ if survivors:
         self.assertIn('download parakeet-compact', header)
         self.assertIn('  ...   CPU build started, log: ~/.local/share/whisptastic/engine/build.log', out)
         self.assertRegex(out, r'  ok    CPU build done \(\d+:\d\d\)')
-        self.assertIn('  ok    47 installed', out)
+        self.assertIn('  ok    49 installed', out)
         self.assertIn('  ok    Claude Code  whisptastic-agent claude  Ctrl+Alt+V', out)
         self.assertIn('  info  not installed, skipped:', out)
         self.assertIn('\nSummary\n', out)
@@ -1726,6 +1726,133 @@ exit 1
         self.assertEqual(snapshot_before, snapshot_after, '--check modified files under HOME')
         self.assertFalse(build_log.exists(), '--check must not create build.log')
 
+
+
+class InstallerShellIntegrationTests(unittest.TestCase):
+    """The approved plan for dictation without typing a -voice command: ./install.sh --shell-integration hooks
+    shell-init.sh into ~/.bashrc and ~/.zshrc and shell-init.fish into fish, --no-shell-integration takes it out,
+    --check reports it, startup files are backed up, and a harness program in ~/.local/bin is never touched."""
+
+    START, END = '# >>> whisptastic >>>', '# <<< whisptastic <<<'
+    BASHRC = '# .bashrc\n\nif [ -f /etc/bashrc ]; then\n    . /etc/bashrc\nfi\nalias ll="ls -l"\n'
+    ZSHRC = 'autoload -Uz compinit\ncompinit\nexport EDITOR=vim'  # no final newline, as editors sometimes leave it
+
+    def setUp(self):
+        self.sb = InstallerSandbox()
+        self.addCleanup(self.sb.cleanup)
+        home = self.sb.home
+        self.bashrc, self.zshrc = home / '.bashrc', home / '.zshrc'
+        self.bashrc.write_text(self.BASHRC, encoding='utf-8')
+        self.zshrc.write_text(self.ZSHRC, encoding='utf-8')
+        (home / '.config/fish').mkdir(parents=True)
+        self.fish_conf = home / '.config/fish/conf.d/whisptastic.fish'
+        self.manifest = home / '.local/share/whisptastic/.install-manifest.sha256'
+        (home / '.local/bin').mkdir(parents=True)
+        self.claude = home / '.local/bin/claude'
+        _write_exec(self.claude, '#!/bin/sh\necho "2.1.332 (Claude Code)"\n')
+        self.claude_bytes = self.claude.read_bytes()
+
+    def install(self, *args):
+        res = self.sb.run_install(*args, extra_env={'SHELL': '/bin/bash'})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.claude.read_bytes(), self.claude_bytes, 'the real claude program must stay as it is')
+        return res.stdout
+
+    def disp(self, path):
+        return str(path).replace(str(self.sb.home), '~')
+
+    def backups(self, rc):
+        return sorted(rc.parent.glob(rc.name + '.before-whisptastic.*'))
+
+    def manifest_paths(self):
+        return {line.split('  ', 1)[1] for line in self.manifest.read_text(encoding='utf-8').splitlines()}
+
+    def bash_finds(self, name):
+        # What an interactive bash started in this home (as a new terminal would) runs for NAME.
+        res = subprocess.run(['/usr/bin/bash', '-i', '-c', f'type -t {name}'], stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, timeout=30,
+                             env={'HOME': str(self.sb.home), 'PATH': f'{self.sb.home}/.local/bin:/usr/bin:/bin',
+                                  'LANG': 'C.UTF-8'})
+        return res.stdout.strip()
+
+    def test_opt_in_is_kept_until_taken_out_again(self):
+        self.assertEqual(self.bash_finds('claude'), 'file')
+        out = self.install('--shell-integration')
+        for rc, original in ((self.bashrc, self.BASHRC), (self.zshrc, self.ZSHRC)):
+            text = rc.read_text(encoding='utf-8')
+            self.assertEqual((text.count(self.START), text.count(self.END)), (1, 1), rc)
+            self.assertTrue(text.startswith(original), 'the block goes after everything that was there')
+            self.assertIn('/.local/share/whisptastic/shell-init.sh', text)
+            [backup] = self.backups(rc)
+            self.assertEqual(backup.read_text(encoding='utf-8'), original)
+            self.assertIn(f'shell integration added to {self.disp(rc)} (backup: {self.disp(backup)})', out)
+        self.assertIn('source ~/.local/share/whisptastic/shell-init.fish', self.fish_conf.read_text(encoding='utf-8'))
+        target = self.sb.home / '.local/share/whisptastic'
+        self.assertLessEqual({str(target / 'shell-init.sh'), str(target / 'shell-init.fish'), str(self.fish_conf)},
+                             self.manifest_paths())
+        self.assertEqual(self.bash_finds('claude'), 'function')
+
+        added = {rc: rc.read_bytes() for rc in (self.bashrc, self.zshrc, self.fish_conf)}
+        self.install('--shell-integration')
+        self.install()
+        check = self.install('--check')
+        self.assertNotIn('TODO', check)
+        self.assertIn(f'ok    shell integration in {self.disp(self.bashrc)}', check)
+        self.assertEqual({rc: rc.read_bytes() for rc in added}, added, 'repeat runs change nothing')
+        self.assertEqual([len(self.backups(rc)) for rc in (self.bashrc, self.zshrc)], [1, 1])
+
+        out = self.install('--no-shell-integration')
+        self.assertEqual(self.bashrc.read_text(encoding='utf-8'), self.BASHRC)
+        # The final newline the block needed in front of it stays, everything else is as it was.
+        self.assertEqual(self.zshrc.read_text(encoding='utf-8'), self.ZSHRC + '\n')
+        self.assertFalse(self.fish_conf.exists())
+        self.assertNotIn(str(self.fish_conf), self.manifest_paths())
+        self.assertIn(f'shell integration removed from {self.disp(self.bashrc)}', out)
+        self.assertEqual(self.bash_finds('claude'), 'file')
+        self.assertNotIn('TODO', self.install('--check'))
+
+    def test_without_the_option_startup_files_stay_as_they_are(self):
+        out = self.install()
+        self.assertEqual(self.bashrc.read_text(encoding='utf-8'), self.BASHRC)
+        self.assertEqual(self.zshrc.read_text(encoding='utf-8'), self.ZSHRC)
+        self.assertFalse(self.fish_conf.exists())
+        self.assertEqual(self.backups(self.bashrc), [])
+        self.assertIn('optional: ./install.sh --shell-integration', out)
+
+    def test_an_older_block_is_replaced_in_place(self):
+        older = (f'{self.START}\nif [ -r ~/.local/share/whisptastic/shell-init.sh ]; then '
+                 f'. ~/.local/share/whisptastic/shell-init.sh; fi\n{self.END}\n')
+        self.bashrc.write_text(older + self.BASHRC, encoding='utf-8')
+        self.install()
+        text = self.bashrc.read_text(encoding='utf-8')
+        self.assertEqual(text.count(self.START), 1)
+        self.assertTrue(text.endswith(f'{self.END}\n' + self.BASHRC), 'the block stays where it was')
+        self.assertIn('"$HOME/.local/share/whisptastic/shell-init.sh"', text)
+
+    def test_unpaired_markers_are_left_for_the_user(self):
+        broken = self.BASHRC + f'{self.START}\n. ~/.local/share/whisptastic/shell-init.sh\n'
+        self.bashrc.write_text(broken, encoding='utf-8')
+        for args in (('--shell-integration',), ('--no-shell-integration',)):
+            res = self.sb.run_install(*args, extra_env={'SHELL': '/bin/bash'})
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn(f'TODO  {self.disp(self.bashrc)}: the Whisptastic block markers are unpaired', res.stdout)
+            self.assertEqual(self.bashrc.read_text(encoding='utf-8'), broken)
+            self.assertEqual(self.backups(self.bashrc), [])
+
+    def test_a_changed_fish_file_is_kept(self):
+        self.install('--shell-integration')
+        changed = self.fish_conf.read_text(encoding='utf-8') + 'set -gx WHISPTASTIC_NO_RELAY 1\n'
+        self.fish_conf.write_text(changed, encoding='utf-8')
+        out = self.install('--no-shell-integration')
+        self.assertEqual(self.fish_conf.read_text(encoding='utf-8'), changed)
+        self.assertIn(f'TODO  {self.disp(self.fish_conf)} differs from Whisptastic', out)
+
+    def test_both_options_at_once_are_refused(self):
+        res = self.sb.run_install('--shell-integration', '--no-shell-integration')
+        self.assertEqual(res.returncode, 2)
+        self.assertIn('exclude each other', res.stderr)
+        self.assertFalse((self.sb.home / '.local/share/whisptastic').exists())
+        self.assertEqual(self.bashrc.read_text(encoding='utf-8'), self.BASHRC)
 
 if __name__ == '__main__':
     unittest.main()

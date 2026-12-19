@@ -8,6 +8,10 @@
 #   ./install.sh           install / repair (idempotent: safe to run again)
 #   ./install.sh --list-models          show the model catalog (models.json) and what is installed
 #   ./install.sh --model <id> [...]     additionally download these catalog models (SHA256-checked)
+#   ./install.sh --shell-integration    also let plain claude, codex, agy, opencode and aider start with dictation
+#                                       in new bash, zsh and fish shells (marked block in ~/.bashrc and ~/.zshrc,
+#                                       conf.d/whisptastic.fish); kept by later runs until
+#   ./install.sh --no-shell-integration takes it out again (rc files backed up before each change)
 #
 # What it does: checks system packages and file ownership conflicts before modifying anything,
 # builds whisper.cpp v1.9.5 in Whisptastic's own versioned engine directory (CPU and, if possible, Vulkan)
@@ -39,6 +43,7 @@ LEGACY_WHISPER="$HOME/.local/src/whisper.cpp"  # read-only legacy location, neve
 CHECK=0
 LIST_MODELS=0
 WANTED=()     # --model <id>: extra catalog models to download
+SHELL_INT=    # on: --shell-integration, off: --no-shell-integration, empty: keep it as it is
 expect_model=0
 for arg in "$@"; do
   if ((expect_model)); then WANTED+=("$arg"); expect_model=0; continue; fi
@@ -47,7 +52,12 @@ for arg in "$@"; do
     --herdr) printf 'Note: --herdr is no longer needed, Ctrl+Alt+V works in Herdr without a key binding.\n' ;;
     --list-models) LIST_MODELS=1 ;;
     --model) expect_model=1 ;;
-    *) printf 'Unknown option: %s (allowed: --check, --list-models, --model <id>)\n' "$arg" >&2; exit 2 ;;
+    --shell-integration | --no-shell-integration)
+      want=on; [[ $arg == --no-* ]] && want=off
+      [[ -z $SHELL_INT || $SHELL_INT == "$want" ]] || {
+        printf -- '--shell-integration and --no-shell-integration exclude each other\n' >&2; exit 2; }
+      SHELL_INT=$want ;;
+    *) printf 'Unknown option: %s (allowed: --check, --list-models, --model <id>, --shell-integration, --no-shell-integration)\n' "$arg" >&2; exit 2 ;;
   esac
 done
 ((expect_model)) && { printf -- '--model needs an id, see --list-models\n' >&2; exit 2; }
@@ -626,7 +636,7 @@ FAILURES=0
 PROGRAM_FILES=(
   backend.py bridge.py relay.py hotkey.py keytest.py dictionary.py i18n.py voice.py
   settings_window.py sound.py voice.css harness.mjs agent-editor codex-editor draft-editor
-  whisptastic.svg whisptastic-mark.svg
+  shell-init.sh shell-init.fish whisptastic.svg whisptastic-mark.svg
   icons/whisptastic-mini-symbolic.svg icons/whisptastic-expand-symbolic.svg
   sounds/bell-window-system.oga sounds/bell-window-system.oga.license
   sounds/dialog-error.oga sounds/dialog-error.oga.license
@@ -805,6 +815,108 @@ export default function (omp: ExtensionAPI) {
   registerVoice(omp, "OMP", matchesKey, truncateToWidth, "voice-local");
 }
 EOF
+}
+
+# Shell integration (--shell-integration): bash and zsh source shell-init.sh through a marked block at the end of
+# their startup file, fish reads its own conf.d file, which sources shell-init.fish. Both name the file through
+# $HOME, so the block holds no path that would need quoting and does nothing once Whisptastic is gone.
+BASH_RC="$HOME/.bashrc"
+ZSH_RC="${ZDOTDIR:-$HOME}/.zshrc"
+[[ $ZSH_RC == /* ]] || ZSH_RC="$HOME/.zshrc"
+FISH_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/fish"
+[[ $FISH_DIR == /* ]] || FISH_DIR="$HOME/.config/fish"
+FISH_CONF="$FISH_DIR/conf.d/whisptastic.fish"
+
+emit_rc_block() {
+  cat <<'EOF'
+# >>> whisptastic >>>
+# Whisptastic shell integration: plain claude, codex, agy, opencode and aider start with dictation.
+# ./install.sh --no-shell-integration removes this block.
+if [ -r "$HOME/.local/share/whisptastic/shell-init.sh" ]; then . "$HOME/.local/share/whisptastic/shell-init.sh"; fi
+# <<< whisptastic <<<
+EOF
+}
+
+emit_fish_conf() {
+  cat <<'EOF'
+# >>> whisptastic >>>
+# Whisptastic shell integration: plain claude, codex, agy, opencode and aider start with dictation.
+# ./install.sh --no-shell-integration removes this file.
+if test -r ~/.local/share/whisptastic/shell-init.fish
+    source ~/.local/share/whisptastic/shell-init.fish
+end
+# <<< whisptastic <<<
+EOF
+}
+
+# rc_block state|add|remove FILE: the marked block in a bash or zsh startup file. state prints absent (no file), off
+# (no block), current, outdated (another version's block) or broken (markers unpaired or repeated; add and remove
+# then exit 3 and change nothing). add and remove print the backup they made before changing the file, or nothing
+# when there was nothing to change. Everything outside the block stays byte for byte, so remove after add restores
+# the file (except a final newline add had to supply). A startup file kept as a symlink (dotfile manager) stays one:
+# its target is edited.
+rc_block() {
+  /usr/bin/python3 -I -B -c '
+import os, sys, time
+mode, path, block = sys.argv[1], sys.argv[2], sys.argv[3].encode() + b"\n"
+START, END = b"# >>> whisptastic >>>", b"# <<< whisptastic <<<"
+real = os.path.realpath(path)
+try:
+    with open(real, "rb") as f:
+        data = f.read()
+except FileNotFoundError:
+    data = None
+lines = data.splitlines(keepends=True) if data is not None else []
+starts = [i for i, line in enumerate(lines) if line.rstrip(b"\r\n") == START]
+ends = [i for i, line in enumerate(lines) if line.rstrip(b"\r\n") == END]
+if data is None:
+    state = "absent"
+elif not starts and not ends:
+    state = "off"
+elif len(starts) != 1 or len(ends) != 1 or ends[0] < starts[0]:
+    state = "broken"
+else:
+    old = b"".join(lines[starts[0]:ends[0] + 1])
+    state = "current" if old.rstrip(b"\r\n") == block.rstrip(b"\n") else "outdated"
+if mode == "state":
+    print(state)
+    sys.exit(0)
+if state == "broken":
+    sys.exit(3)
+if mode == "add" and state != "current":
+    if state == "outdated":
+        new = b"".join(lines[:starts[0]]) + block + b"".join(lines[ends[0] + 1:])
+    else:
+        new = (data or b"") + (b"\n" if data and not data.endswith(b"\n") else b"") + block
+elif mode == "remove" and state in ("current", "outdated"):
+    new = b"".join(lines[:starts[0]] + lines[ends[0] + 1:])
+else:
+    sys.exit(0)
+file_mode = 0o600
+if data is not None:
+    file_mode = os.stat(real).st_mode & 0o7777
+    stamp, n = time.strftime("%Y%m%d%H%M%S"), 0
+    while True:
+        backup = f"{real}.before-whisptastic.{stamp}" + (f".{n}" if n else "")
+        try:
+            fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, file_mode)
+            break
+        except FileExistsError:
+            n += 1
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    print(backup)
+tmp = f"{real}.whisptastic-tmp"
+try:
+    os.unlink(tmp)  # a leftover of a crashed run, or something planted: never written through
+except FileNotFoundError:
+    pass
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+with os.fdopen(fd, "wb") as f:
+    f.write(new)
+os.chmod(tmp, file_mode)
+os.replace(tmp, real)  # atomic: a shell starting now reads the old or the new file, never half of one
+' "$1" "$2" "$(emit_rc_block)"
 }
 
 is_known_whisptastic_desktop() {
@@ -1349,6 +1461,30 @@ if [[ -d "$HOME/.pi/agent" ]]; then
 fi
 if [[ -d "$HOME/.omp/agent" ]]; then
   check_put_target omp_ext "$HOME/.omp/agent/extensions/whisptastic.ts" < <(emit_omp_extension) || true
+fi
+# Shell integration as it stands: on when a startup file carries the block or the fish file is Whisptastic's own.
+LOGIN_SHELL=${SHELL:-}
+LOGIN_SHELL=${LOGIN_SHELL##*/}
+SHELL_ON=0
+declare -A RC_STATE=()
+for rc in "$BASH_RC" "$ZSH_RC"; do
+  RC_STATE[$rc]=$(rc_block state "$rc" 2>/dev/null) || RC_STATE[$rc]=unreadable
+  [[ ${RC_STATE[$rc]} == current || ${RC_STATE[$rc]} == outdated ]] && SHELL_ON=1
+done
+FISH_OURS=0
+if [[ -f $FISH_CONF && ! -L $FISH_CONF ]] \
+   && { manifest_matches "$FISH_CONF" || [[ $(file_sha256 "$FISH_CONF") == "$(emit_fish_conf | sha256sum | cut -d' ' -f1)" ]]; }; then
+  FISH_OURS=1
+  SHELL_ON=1
+fi
+WANT_FISH=0  # write or refresh conf.d/whisptastic.fish
+if [[ $SHELL_INT == on ]]; then
+  if [[ -d $FISH_DIR || $LOGIN_SHELL == fish ]] || command -v fish >/dev/null 2>&1; then WANT_FISH=1; fi
+elif [[ -z $SHELL_INT ]] && ((FISH_OURS)); then
+  WANT_FISH=1
+fi
+if ((WANT_FISH)); then
+  check_put_target fish_conf "$FISH_CONF" < <(emit_fish_conf) || true
 fi
 if ((CONFLICTS)); then
   if ! ((CHECK)); then
@@ -1971,6 +2107,55 @@ if [[ -d "$HOME/.omp/agent" ]]; then
   omp_ext_state=$PUT_LAST_STATE
   [[ $omp_ext_state == todo ]] && todo "$HOME/.omp/agent/extensions/whisptastic.ts missing or different"
 fi
+# Shell integration: only on request (--shell-integration), then kept and refreshed by later runs until
+# --no-shell-integration. Each startup file is backed up before it changes; nothing outside the block is touched.
+SHELL_ACTIVE=0
+for rc in "$BASH_RC" "$ZSH_RC"; do
+  state=${RC_STATE[$rc]}
+  wanted=0  # a startup file that is there, or the login shell's
+  if [[ $SHELL_INT == on ]]; then
+    [[ -e $rc || -L $rc ]] && wanted=1
+    [[ $rc == "$BASH_RC" && $LOGIN_SHELL == bash ]] && wanted=1
+    [[ $rc == "$ZSH_RC" && $LOGIN_SHELL == zsh ]] && wanted=1
+  fi
+  [[ -z $SHELL_INT && ( $state == current || $state == outdated ) ]] && wanted=1
+  if [[ $state == broken || $state == unreadable ]]; then
+    todo "$rc: the Whisptastic block markers are unpaired or the file cannot be read; left untouched. Remove the lines from '# >>> whisptastic >>>' to '# <<< whisptastic <<<' yourself, then run ./install.sh again"
+  elif [[ $SHELL_INT == off ]]; then
+    [[ $state == current || $state == outdated ]] || continue
+    if ((CHECK)); then todo "shell integration in $rc (removed with --no-shell-integration)"; continue; fi
+    if backup=$(rc_block remove "$rc"); then ok "shell integration removed from $rc (backup: $backup)"
+    else todo "could not remove the shell integration from $rc"; fi
+  elif ((wanted)); then
+    SHELL_ACTIVE=1
+    if [[ $state == current ]]; then ok "shell integration in $rc"; continue; fi
+    if ((CHECK)); then todo "shell integration missing or outdated in $rc"; continue; fi
+    if ! backup=$(rc_block add "$rc"); then todo "could not add the shell integration to $rc"
+    elif [[ -n $backup ]]; then ok "shell integration added to $rc (backup: $backup)"
+    else ok "shell integration added to $rc (new file)"; fi
+  fi
+done
+if [[ $SHELL_INT == off && ( -e $FISH_CONF || -L $FISH_CONF ) ]]; then
+  if ((FISH_OURS)) && ((CHECK)); then todo "$FISH_CONF (removed with --no-shell-integration)"
+  elif ((FISH_OURS)); then
+    rm -f -- "$FISH_CONF"
+    unset "MANIFEST_MAP[$FISH_CONF]"
+    MANIFEST_DIRTY=1
+    ok "$FISH_CONF removed"
+  else
+    todo "$FISH_CONF differs from Whisptastic's and was kept: delete it yourself to turn the fish integration off"
+  fi
+elif ((WANT_FISH)); then
+  put fish_conf 644 "$FISH_CONF" < <(emit_fish_conf)
+  SHELL_ACTIVE=1
+fi
+if [[ $SHELL_INT == on ]] && ((!SHELL_ACTIVE)); then
+  info "no startup file for bash, zsh or fish found (login shell: ${LOGIN_SHELL:-unknown}), shell integration not added"
+elif ((SHELL_ACTIVE)) && [[ $SHELL_INT == on ]] && ((!CHECK)); then
+  info "plain claude, codex, agy, opencode and aider start with dictation in shells opened from now on (new terminals, new Herdr panes)"
+elif ((!SHELL_ACTIVE)) && [[ -z $SHELL_INT ]]; then
+  info "optional: ./install.sh --shell-integration lets plain claude, codex, agy, opencode and aider start with dictation"
+fi
 HERDR_CONFIG="$HOME/.config/herdr/config.toml"
 # Before 1.10.0 Whisptastic added a Herdr key binding for Ctrl+Alt+V. The relay in whisptastic-agent and codex-voice now
 # handles the key in every terminal, Herdr included, so the binding is removed (backup first, restored if Herdr
@@ -2031,10 +2216,13 @@ os.replace(tmp, path)  # atomic: Herdr never sees a half-written config
     fi
   fi
 fi
+# start <plain> <launcher>: how to start a harness with dictation, plain when the shell integration is on
+start() { if ((SHELL_ACTIVE)); then printf '%s (or %s)' "$1" "$2"; else printf '%s' "$2"; fi; }
 agent_row() {
-  local name=$1 cmd=$2 keys=${3:-}
+  local name=$1 cmd=$2 keys=${3:-} colw=25
+  ((SHELL_ACTIVE)) && colw=37
   if [[ -n $keys ]]; then
-    ok "$(printf '%-12s %-25s %s' "$name" "$cmd" "$keys")"
+    ok "$(printf '%-12s %-*s %s' "$name" "$colw" "$cmd" "$keys")"
   else
     ok "$(printf '%-12s %s' "$name" "$cmd")"
   fi
@@ -2043,31 +2231,31 @@ agent_row() {
 found_agents=0
 missing_agents=()
 if command -v claude >/dev/null 2>&1 || [[ -x $HOME/.local/bin/claude ]]; then
-  agent_row "Claude Code" "whisptastic-agent claude" "Ctrl+Alt+V"
+  agent_row "Claude Code" "$(start claude 'whisptastic-agent claude')" "Ctrl+Alt+V"
   found_agents=$((found_agents + 1))
 else
   missing_agents+=("Claude Code")
 fi
 if command -v codex >/dev/null 2>&1; then
-  agent_row "Codex" "codex-voice" "Ctrl+Alt+V"
+  agent_row "Codex" "$(start codex codex-voice)" "Ctrl+Alt+V"
   found_agents=$((found_agents + 1))
 else
   missing_agents+=("Codex")
 fi
 if command -v opencode >/dev/null 2>&1; then
-  agent_row "OpenCode" "opencode-voice" "Ctrl+Alt+V"
+  agent_row "OpenCode" "$(start opencode opencode-voice)" "Ctrl+Alt+V"
   found_agents=$((found_agents + 1))
 else
   missing_agents+=("OpenCode")
 fi
 if command -v aider >/dev/null 2>&1; then
-  agent_row "Aider" "aider-voice" "Ctrl+Alt+V"
+  agent_row "Aider" "$(start aider aider-voice)" "Ctrl+Alt+V"
   found_agents=$((found_agents + 1))
 else
   missing_agents+=("Aider")
 fi
 if command -v agy >/dev/null 2>&1 || [[ -x $HOME/.local/bin/agy ]]; then
-  agent_row "Antigravity" "agy-voice" "Meta+Space, Ctrl+Alt+V"
+  agent_row "Antigravity" "$(start agy agy-voice)" "Meta+Space, Ctrl+Alt+V"
   found_agents=$((found_agents + 1))
 else
   missing_agents+=("Antigravity")
@@ -2202,7 +2390,10 @@ else
   printf '%sWhisptastic is fully set up.%s\n' "$C_OK" "$C_RST"
 fi
 if ! ((CHECK)); then
-  if ((ON_PATH)); then
+  if ((ON_PATH && SHELL_ACTIVE)); then
+    LAUNCHER_CMD="whisptastic"
+    AGENT_CMDS="claude, codex, opencode, aider or agy in a new terminal (or whisptastic-agent claude, codex-voice, ...)"
+  elif ((ON_PATH)); then
     LAUNCHER_CMD="whisptastic"
     AGENT_CMDS="whisptastic-agent claude, codex-voice, opencode-voice, aider-voice, agy-voice or pi-voice"
   else

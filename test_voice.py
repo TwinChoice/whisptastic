@@ -4311,6 +4311,209 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
         self.assertFalse(Path(seen['tmp']).exists())
 
 
+SHELL_PROGRAMS = {'bash': ['bash', '-i', '-c'], 'zsh': ['zsh', '-i', '-c'], 'fish': ['fish', '-i', '-c']}
+# A harness program that writes down how it was started: one JSON line per start.
+FAKE_HARNESS = '''#!/usr/bin/python3
+import json, os, sys
+with open(os.environ['WHISPTASTIC_TEST_SEEN'], 'a') as f:
+    f.write(json.dumps({'name': os.path.basename(sys.argv[0]), 'argv': sys.argv[1:],
+                        'tty': [os.isatty(0), os.isatty(1)],
+                        'env': {k: os.environ.get(k) for k in ('WHISPTASTIC_RELAY', 'VISUAL', 'HERDR_AGENT')}}) + '\\n')
+'''
+
+
+def run_on_terminal(argv, env, stdin_terminal=True, stdout_terminal=True, timeout=60):
+    """argv with a pseudo terminal as its controlling terminal, stdin and stdout (each may be swapped for a pipe), the
+    way a terminal emulator starts a shell. Returns the exit code."""
+    import select as sel
+    import struct
+    import termios
+    master, slave = os.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 80, 0, 0))
+
+    def own_terminal():
+        os.setsid()
+        fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+    proc = subprocess.Popen(argv, env=env, stdin=slave if stdin_terminal else subprocess.DEVNULL,
+                            stdout=slave if stdout_terminal else subprocess.PIPE, stderr=slave,
+                            preexec_fn=own_terminal)
+    os.close(slave)
+    deadline = time.monotonic() + timeout
+    try:
+        while proc.poll() is None:
+            if time.monotonic() > deadline:
+                proc.kill()
+                raise AssertionError(f'{argv} did not end within {timeout} s')
+            if sel.select([master], [], [], 0.05)[0]:
+                try:
+                    os.read(master, 65536)
+                except OSError:  # EIO once nothing holds the terminal open any more: the shell is ending
+                    pass
+            if not stdout_terminal and sel.select([proc.stdout], [], [], 0)[0]:
+                os.read(proc.stdout.fileno(), 65536)
+    finally:
+        os.close(master)
+        if proc.stdout:
+            proc.stdout.close()
+    return proc.returncode
+
+
+class ShellIntegrationTests(unittest.TestCase):
+    """shell-init.sh (bash, zsh) and shell-init.fish. Asked for: dictation in every harness without typing a -voice
+    command, so plain claude, codex, agy, opencode and aider start behind the relay in an interactive shell. The
+    approved plan lists when they must go straight to the program instead."""
+
+    NAMES = ('claude', 'codex', 'agy', 'opencode', 'aider')
+    FLAGS = ('--version', '-v', '--help', '-h', '-p', '--print')
+    SUBCOMMANDS = ('exec', 'update', 'login', 'logout', 'mcp', 'plugin', 'plugins', 'acp', 'server', 'usage',
+                   'features', 'models', 'conversations', 'run', 'serve')
+
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp(prefix='home'))
+        self.addCleanup(shutil.rmtree, self.base)
+        here = Path(__file__).resolve().parent
+        self.share = self.base / '.local/share/whisptastic'
+        (self.share / 'bin').mkdir(parents=True)
+        for f in ('relay.py', 'bridge.py', 'backend.py', 'hotkey.py', 'keytest.py', 'i18n.py', 'dictionary.py',
+                  'agent-editor', 'codex-editor', 'draft-editor', 'shell-init.sh', 'shell-init.fish'):
+            (self.share / f).symlink_to(here / f)
+        for f in ('whisptastic-agent', 'codex-voice', 'agent-voice'):
+            (self.share / 'bin' / f).symlink_to(here / 'bin' / f)
+        self.fakes = self.base / 'fakes'
+        self.fakes.mkdir()
+        for name in self.NAMES:
+            (self.fakes / name).write_text(FAKE_HARNESS)
+            (self.fakes / name).chmod(0o755)
+        (self.base / '.bashrc').write_text('. "$HOME/.local/share/whisptastic/shell-init.sh"\n')
+        (self.base / '.zshrc').write_text('. "$HOME/.local/share/whisptastic/shell-init.sh"\n')
+        (self.base / '.config/fish').mkdir(parents=True)
+        (self.base / '.config/fish/config.fish').write_text('source ~/.local/share/whisptastic/shell-init.fish\n')
+        self.seen = self.base / 'seen.jsonl'
+        self.env = private_env(self, self.base)
+        for k in ('VISUAL', 'EDITOR', 'WHISPTASTIC_NO_RELAY', 'XDG_CONFIG_HOME', 'ZDOTDIR'):
+            self.env.pop(k, None)
+        self.env.update(PATH=f'{self.fakes}:/usr/bin:/bin', WHISPTASTIC_TEST_SEEN=str(self.seen), TERM='xterm-256color')
+
+    def each_shell(self, check):
+        for shell, argv in SHELL_PROGRAMS.items():
+            with self.subTest(shell=shell):
+                if not shutil.which(argv[0], path='/usr/bin:/bin'):
+                    self.skipTest(f'{shell} is not installed')
+                check(argv)
+
+    def run_shell(self, argv, commands, env=None, **terminal):
+        if self.seen.exists():
+            self.seen.unlink()
+        code = run_on_terminal([*argv, '; '.join(commands)], {**self.env, **(env or {})}, **terminal)
+        seen = [json.loads(line) for line in self.seen.read_text().splitlines()] if self.seen.exists() else []
+        return code, seen
+
+    def test_plain_names_start_behind_the_relay_with_their_launcher(self):
+        editor = {'claude': f'{self.share}/agent-editor', 'codex': f'{self.share}/codex-editor'}
+        calls = [('claude', ['--model', 'x', 'fix the server']), ('codex', ['fix it']), ('agy', ['--continue']),
+                 ('opencode', ['-c', 'dir']), ('aider', ['--yes']), ('claude', ['--', '-p'])]
+
+        def check(argv):
+            code, seen = self.run_shell(argv, [' '.join([name, *(f"'{a}'" for a in args)]) for name, args in calls])
+            self.assertEqual(code, 0)
+            self.assertEqual([s['name'] for s in seen], [name for name, _ in calls])
+            for (name, args), s in zip(calls, seen):
+                if name == 'opencode':
+                    args = ['--standalone', *args]  # opencode-voice's own server, see AgentVoiceLauncherTests
+                self.assertEqual(s['argv'], args)
+                self.assertEqual(s['tty'], [True, True])
+                self.assertTrue(s['env']['WHISPTASTIC_RELAY'], s)
+                self.assertEqual(s['env']['VISUAL'], editor.get(name, f'{self.share}/draft-editor --agent={name}'))
+                self.assertIsNone(s['env']['HERDR_AGENT'])
+        self.each_shell(check)
+
+    def test_everything_else_goes_straight_to_the_program(self):
+        own = [f'claude --model x {flag}' for flag in self.FLAGS] + [f'codex {sub} q' for sub in self.SUBCOMMANDS]
+        plain = [f'{name} q' for name in self.NAMES]
+
+        def check(argv):
+            runs = [('flags and subcommands', own, {}, {}),
+                    ('opted out', plain, {'WHISPTASTIC_NO_RELAY': '1'}, {}),
+                    ('inside a relay session', plain, {'WHISPTASTIC_RELAY': 'outer'}, {}),
+                    ('output to a pipe', plain, {}, {'stdout_terminal': False}),
+                    ('input from elsewhere', plain, {}, {'stdin_terminal': False})]
+            for what, commands, env, terminal in runs:
+                code, seen = self.run_shell(argv, commands, env, **terminal)
+                self.assertEqual(code, 0, what)
+                self.assertEqual([[s['name'], *s['argv']] for s in seen], [c.split() for c in commands], what)
+                for s in seen:
+                    self.assertEqual(s['env']['WHISPTASTIC_RELAY'], env.get('WHISPTASTIC_RELAY'), what)
+                    self.assertIsNone(s['env']['VISUAL'], what)
+        self.each_shell(check)
+
+    def test_scripts_never_get_the_functions(self):
+        # Sourcing the startup file in a non-interactive shell, as some scripts do, leaves the names alone.
+        scripts = {'bash': ['bash', '-c', '. ~/.bashrc; claude q'], 'zsh': ['zsh', '-c', '. ~/.zshrc; claude q'],
+                   'fish': ['fish', '-c', 'claude q']}
+
+        def check(argv):
+            if self.seen.exists():
+                self.seen.unlink()
+            self.assertEqual(run_on_terminal(scripts[argv[0]], self.env), 0)
+            seen = [json.loads(line) for line in self.seen.read_text().splitlines()]
+            self.assertEqual([(s['argv'], s['env']['WHISPTASTIC_RELAY']) for s in seen], [(['q'], None)])
+        self.each_shell(check)
+
+    def test_inside_herdr_the_agent_is_named_for_herdr(self):
+        # Behind the relay Herdr sees the launcher and Python in its pane, HERDR_AGENT tells it which agent runs.
+
+        def check(argv):
+            _, seen = self.run_shell(argv, ['claude', 'codex', 'aider'], {'HERDR_ENV': '1'})
+            self.assertEqual([(s['name'], s['env']['HERDR_AGENT']) for s in seen],
+                             [('claude', 'claude'), ('codex', 'codex'), ('aider', None)])  # Herdr knows no Aider
+            _, seen = self.run_shell(argv, ['claude'], {'HERDR_ENV': '1', 'HERDR_AGENT': 'mine'})
+            self.assertEqual([s['env']['HERDR_AGENT'] for s in seen], ['mine'])
+        self.each_shell(check)
+
+
+class LauncherRecursionTests(unittest.TestCase):
+    """The approved plan: launchers skip Whisptastic's program folder (bin, shims) when they look for the real
+    program, so a forwarder there under the harness' name never starts the launcher again."""
+
+    def test_forwarders_in_the_program_folder_are_skipped(self):
+        base = Path(tempfile.mkdtemp(prefix='home'))
+        self.addCleanup(shutil.rmtree, base)
+        here = Path(__file__).resolve().parent
+        share = base / '.local/share/whisptastic'
+        for d in ('bin', 'shims'):
+            (share / d).mkdir(parents=True)
+        for f in ('relay.py', 'bridge.py', 'backend.py', 'hotkey.py', 'keytest.py', 'i18n.py', 'dictionary.py'):
+            (share / f).symlink_to(here / f)
+        for f in ('whisptastic-agent', 'codex-voice', 'agent-voice'):
+            (share / 'bin' / f).symlink_to(here / 'bin' / f)
+        fakes = base / 'fakes'
+        fakes.mkdir()
+        seen, forwarded = base / 'seen.jsonl', base / 'forwarded'
+        launchers = {'claude': 'whisptastic-agent claude', 'codex': 'codex-voice', 'aider': 'agent-voice aider'}
+        for name, launcher in launchers.items():
+            (fakes / name).write_text(FAKE_HARNESS)
+            (fakes / name).chmod(0o755)
+            for d in ('bin', 'shims'):
+                forwarder = share / d / name
+                forwarder.write_text(f'#!/usr/bin/bash\necho {name} >> {forwarded}\n'
+                                     f'[[ $(wc -l < {forwarded}) -lt 5 ]] || exit 99\n'
+                                     f'exec {share}/bin/{launcher} "$@"\n')
+                forwarder.chmod(0o755)
+        env = private_env(self, base)
+        env.update(PATH=f'{share}/shims:{share}/bin:{fakes}:/usr/bin:/bin', WHISPTASTIC_TEST_SEEN=str(seen))
+        for name, launcher in launchers.items():
+            with self.subTest(launcher=launcher):
+                seen.unlink(missing_ok=True)
+                forwarded.unlink(missing_ok=True)
+                result = subprocess.run([str(share / 'bin' / launcher.split()[0]), *launcher.split()[1:], 'q'],
+                                        env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                        timeout=20)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(forwarded.exists())
+                runs = [json.loads(line) for line in seen.read_text().splitlines()]
+                self.assertEqual([(r['name'], r['argv']) for r in runs], [(name, ['q'])])
+
+
 class RelayProtocolTests(unittest.TestCase):
     """voice.py --relay: state lines from the relay on stdin, at most 256 bytes each, 4 KiB buffered."""
 
