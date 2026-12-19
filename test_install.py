@@ -1847,6 +1847,40 @@ class InstallerShellIntegrationTests(unittest.TestCase):
         self.assertEqual(self.fish_conf.read_text(encoding='utf-8'), changed)
         self.assertIn(f'TODO  {self.disp(self.fish_conf)} differs from Whisptastic', out)
 
+    def test_a_dangling_startup_link_is_left_alone(self):
+        """Review finding: a startup file kept as a dangling link is never written through, and the run goes on."""
+        target = self.sb.home / 'dotfiles/zshrc'
+        self.zshrc.unlink()
+        self.zshrc.symlink_to(target)
+        res = self.sb.run_install('--shell-integration', extra_env={'SHELL': '/bin/zsh'})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertNotIn('Traceback', res.stdout + res.stderr)
+        self.assertIn(f'TODO  {self.zshrc} cannot be read or is not a regular file', res.stdout)
+        self.assertEqual(os.readlink(self.zshrc), str(target))
+        self.assertFalse(target.parent.exists())
+        self.assertIn(self.START, self.bashrc.read_text(encoding='utf-8'))
+
+    def test_a_new_zdotdir_gets_its_startup_file(self):
+        """Review finding: with $ZDOTDIR naming a folder that is not there yet, zsh's startup file is made in it."""
+        zdotdir = self.sb.home / '.config/zsh'
+        res = self.sb.run_install('--shell-integration', extra_env={'SHELL': '/bin/zsh', 'ZDOTDIR': str(zdotdir)})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn(f'shell integration added to {zdotdir}/.zshrc (new file)', res.stdout)
+        text = (zdotdir / '.zshrc').read_text(encoding='utf-8')
+        self.assertEqual((text.count(self.START), text.count(self.END)), (1, 1))
+        self.assertEqual(self.zshrc.read_text(encoding='utf-8'), self.ZSHRC)
+
+    def test_plain_commands_are_named_only_once_they_work(self):
+        """Review finding: --check --shell-integration before the integration is in reports it missing and keeps
+        naming the launcher as the way to start Claude."""
+        self.install()
+        check = self.sb.run_install('--check', '--shell-integration', extra_env={'SHELL': '/bin/bash'}).stdout
+        self.assertIn(f'TODO  shell integration missing or outdated in {self.bashrc}', check)
+        self.assertIn('Claude Code found: start it with whisptastic-agent claude,', check)
+        self.install('--shell-integration')
+        check = self.install('--check')
+        self.assertIn('Claude Code found: start it with claude (or whisptastic-agent claude),', check)
+
     def test_both_options_at_once_are_refused(self):
         res = self.sb.run_install('--shell-integration', '--no-shell-integration')
         self.assertEqual(res.returncode, 2)

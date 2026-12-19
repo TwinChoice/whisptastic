@@ -850,17 +850,23 @@ EOF
 }
 
 # rc_block state|add|remove FILE: the marked block in a bash or zsh startup file. state prints absent (no file), off
-# (no block), current, outdated (another version's block) or broken (markers unpaired or repeated; add and remove
-# then exit 3 and change nothing). add and remove print the backup they made before changing the file, or nothing
-# when there was nothing to change. Everything outside the block stays byte for byte, so remove after add restores
-# the file (except a final newline add had to supply). A startup file kept as a symlink (dotfile manager) stays one:
-# its target is edited.
+# (no block), current, outdated (another version's block), broken (markers unpaired or repeated) or unreadable (a
+# dangling link or something other than a file); add and remove exit 3 on the last two and change nothing. add and
+# remove print the backup they made before changing the file, or nothing when there was nothing to change. A new file
+# gets its folder ($ZDOTDIR may not exist yet). Everything outside the block stays byte for byte, so remove after add
+# restores the file (except a final newline add had to supply). A startup file kept as a symlink (dotfile manager)
+# stays one: its target is edited.
 rc_block() {
   /usr/bin/python3 -I -B -c '
 import os, sys, time
 mode, path, block = sys.argv[1], sys.argv[2], sys.argv[3].encode() + b"\n"
 START, END = b"# >>> whisptastic >>>", b"# <<< whisptastic <<<"
 real = os.path.realpath(path)
+if os.path.lexists(path) and not os.path.isfile(real):
+    if mode == "state":
+        print("unreadable")
+        sys.exit(0)
+    sys.exit(3)  # never written through a dangling link or into something else
 try:
     with open(real, "rb") as f:
         data = f.read()
@@ -892,30 +898,35 @@ elif mode == "remove" and state in ("current", "outdated"):
     new = b"".join(lines[:starts[0]] + lines[ends[0] + 1:])
 else:
     sys.exit(0)
-file_mode = 0o600
-if data is not None:
-    file_mode = os.stat(real).st_mode & 0o7777
-    stamp, n = time.strftime("%Y%m%d%H%M%S"), 0
-    while True:
-        backup = f"{real}.before-whisptastic.{stamp}" + (f".{n}" if n else "")
-        try:
-            fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, file_mode)
-            break
-        except FileExistsError:
-            n += 1
-    with os.fdopen(fd, "wb") as f:
-        f.write(data)
-    print(backup)
-tmp = f"{real}.whisptastic-tmp"
 try:
-    os.unlink(tmp)  # a leftover of a crashed run, or something planted: never written through
-except FileNotFoundError:
-    pass
-fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-with os.fdopen(fd, "wb") as f:
-    f.write(new)
-os.chmod(tmp, file_mode)
-os.replace(tmp, real)  # atomic: a shell starting now reads the old or the new file, never half of one
+    file_mode = 0o600
+    if data is None:
+        os.makedirs(os.path.dirname(real), exist_ok=True)
+    else:
+        file_mode = os.stat(real).st_mode & 0o7777
+        stamp, n = time.strftime("%Y%m%d%H%M%S"), 0
+        while True:
+            backup = f"{real}.before-whisptastic.{stamp}" + (f".{n}" if n else "")
+            try:
+                fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, file_mode)
+                break
+            except FileExistsError:
+                n += 1
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        print(backup)
+    tmp = f"{real}.whisptastic-tmp"
+    try:
+        os.unlink(tmp)  # a leftover of a crashed run, or something planted: never written through
+    except FileNotFoundError:
+        pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(new)
+    os.chmod(tmp, file_mode)
+    os.replace(tmp, real)  # atomic: a shell starting now reads the old or the new file, never half of one
+except OSError as e:
+    sys.exit(f"{path}: {e.strerror}")
 ' "$1" "$2" "$(emit_rc_block)"
 }
 
@@ -2109,29 +2120,36 @@ if [[ -d "$HOME/.omp/agent" ]]; then
 fi
 # Shell integration: only on request (--shell-integration), then kept and refreshed by later runs until
 # --no-shell-integration. Each startup file is backed up before it changes; nothing outside the block is touched.
-SHELL_ACTIVE=0
+SHELL_ACTIVE=0  # a startup file or the fish file loads the integration now
+SHELL_FOUND=0   # a shell to add it to
 for rc in "$BASH_RC" "$ZSH_RC"; do
   state=${RC_STATE[$rc]}
   wanted=0  # a startup file that is there, or the login shell's
   if [[ $SHELL_INT == on ]]; then
-    [[ -e $rc || -L $rc ]] && wanted=1
+    [[ -f $rc ]] && wanted=1
     [[ $rc == "$BASH_RC" && $LOGIN_SHELL == bash ]] && wanted=1
     [[ $rc == "$ZSH_RC" && $LOGIN_SHELL == zsh ]] && wanted=1
   fi
   [[ -z $SHELL_INT && ( $state == current || $state == outdated ) ]] && wanted=1
-  if [[ $state == broken || $state == unreadable ]]; then
-    todo "$rc: the Whisptastic block markers are unpaired or the file cannot be read; left untouched. Remove the lines from '# >>> whisptastic >>>' to '# <<< whisptastic <<<' yourself, then run ./install.sh again"
+  ((wanted)) && SHELL_FOUND=1
+  if [[ $state == broken ]]; then
+    todo "$rc: the Whisptastic block markers are unpaired; left untouched. Remove the lines from '# >>> whisptastic >>>' to '# <<< whisptastic <<<' yourself, then run ./install.sh again"
+  elif [[ $state == unreadable ]]; then
+    # Only a file the integration should go into, or may still be in, is worth a note.
+    if ((wanted)) || [[ $SHELL_INT == off && -f $rc ]]; then
+      todo "$rc cannot be read or is not a regular file (a dangling link?); left untouched, shell integration not changed there"
+    fi
   elif [[ $SHELL_INT == off ]]; then
     [[ $state == current || $state == outdated ]] || continue
     if ((CHECK)); then todo "shell integration in $rc (removed with --no-shell-integration)"; continue; fi
     if backup=$(rc_block remove "$rc"); then ok "shell integration removed from $rc (backup: $backup)"
     else todo "could not remove the shell integration from $rc"; fi
   elif ((wanted)); then
-    SHELL_ACTIVE=1
-    if [[ $state == current ]]; then ok "shell integration in $rc"; continue; fi
+    if [[ $state == current ]]; then ok "shell integration in $rc"; SHELL_ACTIVE=1; continue; fi
     if ((CHECK)); then todo "shell integration missing or outdated in $rc"; continue; fi
-    if ! backup=$(rc_block add "$rc"); then todo "could not add the shell integration to $rc"
-    elif [[ -n $backup ]]; then ok "shell integration added to $rc (backup: $backup)"
+    if ! backup=$(rc_block add "$rc"); then todo "could not add the shell integration to $rc"; continue; fi
+    SHELL_ACTIVE=1
+    if [[ -n $backup ]]; then ok "shell integration added to $rc (backup: $backup)"
     else ok "shell integration added to $rc (new file)"; fi
   fi
 done
@@ -2146,10 +2164,12 @@ if [[ $SHELL_INT == off && ( -e $FISH_CONF || -L $FISH_CONF ) ]]; then
     todo "$FISH_CONF differs from Whisptastic's and was kept: delete it yourself to turn the fish integration off"
   fi
 elif ((WANT_FISH)); then
+  SHELL_FOUND=1
   put fish_conf 644 "$FISH_CONF" < <(emit_fish_conf)
-  SHELL_ACTIVE=1
+  # put leaves it missing or different under --check
+  [[ -f $FISH_CONF && $(file_sha256 "$FISH_CONF") == "$(emit_fish_conf | sha256sum | cut -d' ' -f1)" ]] && SHELL_ACTIVE=1
 fi
-if [[ $SHELL_INT == on ]] && ((!SHELL_ACTIVE)); then
+if [[ $SHELL_INT == on ]] && ((!SHELL_FOUND)); then
   info "no startup file for bash, zsh or fish found (login shell: ${LOGIN_SHELL:-unknown}), shell integration not added"
 elif ((SHELL_ACTIVE)) && [[ $SHELL_INT == on ]] && ((!CHECK)); then
   info "plain claude, codex, agy, opencode and aider start with dictation in shells opened from now on (new terminals, new Herdr panes)"
