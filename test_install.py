@@ -1589,7 +1589,6 @@ sys.exit(proc.wait())
                 m['bytes'] = len(payload)
                 m['sha256'] = payload_sha
         cat_path.write_text(json.dumps(cat, indent=2), encoding='utf-8')
-        # Keep installed models.json aligned so preflight sees no conflict when updating.
         target = self.sb.home / '.local/share/whisptastic'
         (target / 'models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin').unlink()
 
