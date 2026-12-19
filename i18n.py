@@ -145,14 +145,16 @@ STRINGS = {
     'row.model': {'en': 'Model', 'de': 'Modell'},
     'row.gpu': {'en': 'Use graphics card', 'de': 'Grafikkarte verwenden'},
     'row.space': {'en': 'Space key', 'de': 'Leertaste'},
-    'row.right_ctrl': {'en': 'Right Ctrl in window', 'de': 'Rechte Strg im Fenster'},
+    'row.right_ctrl': {'en': 'Right Ctrl dictation', 'de': 'Diktieren mit rechter Strg'},
     'sub.right_ctrl': {'en': 'Tap starts hands-free · hold (250 ms) transcribes on release',
                        'de': 'Tippen startet freihändig · Halten (250 ms) erkennt beim Loslassen'},
     'info.right_ctrl.tip': {'en': 'How does Right Ctrl work?', 'de': 'Wie funktioniert die rechte Strg?'},
-    'info.right_ctrl.note': {'en': 'Works only in the active Whisptastic window, independent of the terminal dictation key '
-                                   'and Space modes. Never sends automatically.',
-                             'de': 'Gilt nur im aktiven Whisptastic-Fenster, unabhängig von der Diktiertaste im Terminal '
-                                   'und den Space-Modi. Schickt nichts automatisch ab.'},
+    'info.right_ctrl.note': {'en': 'Works in the active Whisptastic window and in the terminal of an agent started through '
+                                   'the dictation relay, beside the dictation key and the Space modes. Never sends '
+                                   'automatically.',
+                             'de': 'Gilt im aktiven Whisptastic-Fenster und im Terminal eines Agenten, der über das '
+                                   'Diktat-Relay läuft, neben der Diktiertaste und den Space-Modi. Schickt nichts '
+                                   'automatisch ab.'},
     'info.right_ctrl.tap': {'en': 'Tap', 'de': 'Tippen'},
     'info.right_ctrl.tap.text': {'en': 'A short tap under 250 ms starts hands-free recording; the next single press stops '
                                        'and transcribes.',
@@ -162,11 +164,24 @@ STRINGS = {
     'info.right_ctrl.hold.text': {'en': 'Holding for 250 ms records until release, then transcribes once locally.',
                                   'de': 'Ab 250 ms Halten nimmt Whisptastic bis zum Loslassen auf und erkennt dann einmal '
                                         'lokal.'},
+    'info.right_ctrl.terminal': {'en': 'Terminal', 'de': 'Terminal'},
+    'info.right_ctrl.terminal.text': {'en': 'Needs a terminal with the kitty keyboard protocol (kitty, foot, Ghostty, '
+                                            'Konsole 26.08, WezTerm with one setting) and an agent that asks for it, '
+                                            'like Claude Code. Elsewhere use Ctrl+Alt+V or Meta+Space. '
+                                            'whisptastic --key-test checks your terminal.',
+                                      'de': 'Braucht ein Terminal mit kitty-Tastaturprotokoll (kitty, foot, Ghostty, '
+                                            'Konsole 26.08, WezTerm mit einer Einstellung) und einen Agenten, der danach '
+                                            'fragt, etwa Claude Code. Sonst Strg+Alt+V oder Meta+Leertaste. '
+                                            'whisptastic --key-test prüft dein Terminal.'},
     'info.right_ctrl.guard': {'en': 'Safety', 'de': 'Schutz'},
     'info.right_ctrl.guard.text': {'en': 'Shortcuts like Ctrl+C, left Ctrl, open menus and focus loss start nothing and '
-                                         'never hand over automatically.',
+                                         'never hand over automatically. In the terminal, Right Ctrl with another key '
+                                         'reaches the agent as before. Esc or leaving the window pauses without '
+                                         'transcribing.',
                                    'de': 'Kombinationen wie Strg+C, linke Strg, offene Menüs und Fokusverlust starten '
-                                         'nichts und übergeben nichts automatisch.'},
+                                         'nichts und übergeben nichts automatisch. Im Terminal erreicht die rechte Strg '
+                                         'mit einer anderen Taste den Agenten wie bisher. Esc oder das Verlassen des '
+                                         'Fensters pausiert, ohne zu erkennen.'},
     'row.view': {'en': 'View on open', 'de': 'Ansicht beim Öffnen'},
     'sub.view': {'en': 'Standard shows details, Mini stays small', 'de': 'Standard mit Details, Mini ganz klein'},
     'row.position': {'en': 'Position', 'de': 'Position'},
@@ -279,6 +294,43 @@ STRINGS = {
     'keytest.term.hidden': {'en': '{mux} hides which terminal runs around it. Run whisptastic --key-test once in that terminal without {mux}.',
                             'de': '{mux} verdeckt, welches Terminal darum herum läuft. whisptastic --key-test einmal in diesem Terminal ohne {mux} starten.'},
     'keytest.term.unknown': {'en': 'Terminal not recognised. {key} needs the kitty keyboard protocol, for example kitty, foot, Ghostty, Konsole 26.08, or WezTerm with one setting.', 'de': 'Terminal nicht erkannt. {key} braucht das kitty-Tastaturprotokoll, etwa kitty, foot, Ghostty, Konsole 26.08 oder WezTerm mit einer Einstellung.'},
+    'keytest.rctrl.press': {'en': 'Now tap Right Ctrl alone once (within {seconds} s). q or Esc ends the test.',
+                            'de': 'Jetzt die rechte Strg einmal allein antippen (innerhalb von {seconds} s). q oder Esc '
+                                  'beendet den Test.'},
+    'keytest.rctrl.ok': {'en': 'Right Ctrl and its release arrive here. Tapping or holding Right Ctrl alone starts '
+                               'dictation in an agent started through the relay.',
+                         'de': 'Die rechte Strg und ihr Loslassen kommen hier an. Antippen oder Halten der rechten Strg '
+                               'allein startet das Diktat in einem Agenten, der über das Relay läuft.'},
+    'keytest.rctrl.no_release': {'en': 'Right Ctrl arrived, its release did not: a tap cannot be told from a hold here. '
+                                       'Use {fixed} in this terminal.',
+                                 'de': 'Die rechte Strg kam an, ihr Loslassen nicht: Tippen und Halten sind hier nicht '
+                                       'zu unterscheiden. In diesem Terminal {fixed} nutzen.'},
+    'keytest.rctrl.nothing': {'en': 'Nothing arrived for Right Ctrl alone: something between the keyboard and the agent '
+                                    'keeps a bare modifier key. Use {fixed} in this terminal; Right Ctrl still works in '
+                                    'the Whisptastic window.',
+                              'de': 'Für die rechte Strg allein kam nichts an: Etwas zwischen Tastatur und Agent behält '
+                                    'eine einzelne Modifikatortaste. In diesem Terminal {fixed} nutzen; im '
+                                    'Whisptastic-Fenster geht die rechte Strg weiterhin.'},
+    'keytest.rctrl.no_protocol': {'en': 'Right Ctrl alone needs the kitty keyboard protocol, and this terminal did not '
+                                        'answer for it. Use {fixed} here; Right Ctrl still works in the Whisptastic '
+                                        'window.',
+                                  'de': 'Die rechte Strg allein braucht das kitty-Tastaturprotokoll, und dieses Terminal '
+                                        'hat darauf nicht geantwortet. Hier {fixed} nutzen; im Whisptastic-Fenster geht '
+                                        'die rechte Strg weiterhin.'},
+    'keytest.rctrl.off': {'en': 'Right Ctrl dictation is switched off (Settings › Right Ctrl dictation).',
+                          'de': 'Diktieren mit rechter Strg ist ausgeschaltet (Einstellungen › Diktieren mit rechter '
+                                'Strg).'},
+    'keytest.rctrl.mux': {'en': '{mux} may keep a bare Right Ctrl or its release. Run the test once in the same terminal '
+                                'without {mux}.',
+                          'de': '{mux} behält vielleicht eine einzelne rechte Strg oder ihr Loslassen. Den Test einmal '
+                                'im selben Terminal ohne {mux} starten.'},
+    'keytest.rctrl.mux.herdr': {'en': 'Herdr does not pass Right Ctrl alone on (checked with Herdr 0.9.5): it asks the '
+                                      'terminal for key releases, not for single modifier keys. In Herdr use {fixed} or '
+                                      'the key under Settings › Dictation key.',
+                                'de': 'Herdr reicht die rechte Strg allein nicht weiter (geprüft mit Herdr 0.9.5): Es '
+                                      'fragt das Terminal nach dem Loslassen von Tasten, nicht nach einzelnen '
+                                      'Modifikatortasten. In Herdr {fixed} oder die Taste unter Einstellungen › '
+                                      'Diktiertaste nutzen.'},
     'keytest.name.konsole': {'en': 'Konsole', 'de': 'Konsole'},
     'keytest.name.kitty': {'en': 'kitty', 'de': 'kitty'},
     'keytest.name.wezterm': {'en': 'WezTerm', 'de': 'WezTerm'},

@@ -204,13 +204,15 @@ Kopieren-Knopf legt ihn in die Zwischenablage.
 
 ## Diktiertaste
 
-Zwei Tasten öffnen Whisptastic:
+Drei Tasten öffnen Whisptastic:
 
 - **Strg+Alt+V** (Standardkürzel, mit `whisptastic --key-test` prüfen). Sie hat keine Standardbedeutung in GNOME, KDE
   Plasma (Klipper nutzt Meta+V), Xfce, Cinnamon, den üblichen Terminals oder in tmux, screen und zellij und geht auch über
   SSH (`xterm` braucht `metaSendsEscape: true`).
 - **Meta+Leertaste** (die Windows-Taste) als Zusatztaste, eine Hand reicht. Ändern unter Einstellungen › Diktiertaste:
   klicken und neue Taste drücken, Rücktaste für keine. Agenten, die mit einem `*-voice`-Starter laufen, nutzen eine neue Taste sofort.
+- **Rechte Strg** allein, in Terminals mit Kitty-Tastaturprotokoll: Tippen nimmt freihändig auf, Halten nimmt bis zum
+  Loslassen auf. Siehe [Rechte Strg im Terminal](#rechte-strg-im-terminal).
 
 Die Zusatztaste kommt nur beim Agenten an, wenn der Desktop sie nicht belegt und das Terminal sie meldet. Die
 Einstellungen warnen, wenn der Desktop eine Taste schon nutzt (GNOME wechselt mit Super+Leertaste die Eingabequelle,
@@ -238,6 +240,38 @@ Tasten, die das Terminal selbst braucht, werden abgelehnt: Tasten ohne Strg, Alt
 Strg+S, Strg+Q, Strg+G sowie Strg+I, Strg+J, Strg+M, Strg+H (dieselben Bytes wie Tab, Enter und Rücktaste). Dazu Tasten,
 die alte Terminals als eine davon schicken: Strg+Shift mit diesen Buchstaben (Strg+Shift+D kommt als Strg+D an), Strg+Alt
 mit ihnen (über SSH dieselben Bytes wie Esc und dann die Taste) und Strg+Alt+I, J, M, H (Alt+Tab, Alt+Enter, Alt+Rücktaste).
+
+### Rechte Strg im Terminal
+
+In einem Agenten, der mit einem Starter läuft (`whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `agy-voice`,
+`pi-voice`), startet die rechte Strg allein ein Diktat, wie im Whisptastic-Fenster:
+
+- **Tippen** (kürzer als 250 ms): Whisptastic öffnet und nimmt sofort freihändig auf. Der nächste Tipp auf die rechte Strg
+  beendet und erkennt, im Fenster oder, solange das Terminal noch die Tastatur hat, im Terminal.
+- **Halten** (250 ms oder länger): Whisptastic nimmt bis zum Loslassen auf und erkennt dann einmal.
+- Die rechte Strg zusammen mit einer anderen Taste (Rechte Strg+C, Rechte Strg+R) bleibt ein Kürzel und kommt
+  unverändert beim Agenten an.
+- Esc, eine andere Taste beim Halten oder ein Wechsel weg vom Fenster pausiert, ohne zu erkennen, damit das Mikrofon
+  nicht unbemerkt offen bleibt. Der Text kommt als Entwurf an, wie bei den anderen Tasten; nichts wird von selbst
+  abgeschickt.
+- Einstellungen › Diktieren mit rechter Strg schaltet es im Fenster und im Terminal ab. Laufende Agenten folgen der
+  Einstellung sofort.
+
+Eine einzelne Modifikatortaste kommt nur bei Programmen an, wenn das Terminal sie meldet. Terminals mit
+Kitty-Tastaturprotokoll tun das auf Anfrage. Sobald das Terminal die Protokollfrage des Agenten beantwortet hat, bittet
+das Relay das Terminal zusätzlich zu den Flags des Agenten um Tastenereignisse, alle Tasten als Escape-Codes und deren
+Text (Protokoll-Flags 2, 8 und 16) und übersetzt jede andere Taste zurück in das, was der Agent erbeten hat. Tippen,
+Umlaute, Kürzel, Enter und Einfügen kommen beim Agenten an wie bisher. Beim Beenden und bei Strg+Z bekommt das Terminal
+die Flags des Agenten zurück.
+
+| Rechte Strg allein | Terminals und Agenten |
+| --- | --- |
+| getestet | Konsole 26.12 und WezTerm mit `config.enable_kitty_keyboard = true` |
+| geht nicht | Terminals ohne Kitty-Tastaturprotokoll (VTE-Terminals, xterm, tmux, GNU screen), Herdr 0.9.5 (es fragt das Terminal darum herum nach dem Loslassen von Tasten, nicht nach einzelnen Modifikatortasten, die rechte Strg allein erreicht seine Bereiche also nie), Agenten, die nie nach dem Protokoll fragen (Aider) |
+
+Wo es nicht geht, gehen Strg+Alt+V und die Zusatztaste wie bisher. `whisptastic --key-test` prüft erst die Diktiertaste
+und dann die rechte Strg allein samt Loslassen. Wird das Relay mit `kill -9` beendet, schickt das Terminal jede Taste als
+Escape-Code, bis `reset` oder ein neues Fenster.
 
 ## Wörterbuch
 

@@ -29,7 +29,7 @@ Leisten.
 | Taste | Macht |
 | --- | --- |
 | **Space** | hängt vom Space-Modus ab (unten), reagiert beim Drücken |
-| **Rechte Strg** | im bereiten Fenster ohne vorherige Abschnitte: kurzes Tippen (< 250 ms) startet freihändig, der nächste einzelne Tipp beendet und erkennt beim Loslassen; Kürzel wie Strg+C lassen die Aufnahme weiterlaufen; Halten ab 250 ms nimmt bis zum Loslassen auf und erkennt einmal lokal (in den Einstellungen abschaltbar) |
+| **Rechte Strg** | im bereiten Fenster ohne vorherige Abschnitte: kurzes Tippen (< 250 ms) startet freihändig, der nächste einzelne Tipp beendet und erkennt beim Loslassen; Kürzel wie Strg+C lassen die Aufnahme weiterlaufen; Halten ab 250 ms nimmt bis zum Loslassen auf und erkennt einmal lokal (in den Einstellungen abschaltbar). Im Terminal eines Agenten, der mit einem Starter läuft, öffnet die rechte Strg allein das Fenster und nimmt genauso auf, siehe [einrichtung.md](einrichtung.md#rechte-strg-im-terminal) |
 | **Enter** | startet freihändig, oder beendet und erkennt den Text |
 | **Rücktaste** | verwirft die Aufnahme, auch während der Erkennung. Ab 30 s Audio: zweimal innerhalb von 2,5 s drücken |
 | **M** | nächster Space-Modus |
@@ -97,7 +97,7 @@ Oben im Fenster, werden gespeichert.
 | `gpu` | `true`, `false` | `true`, ohne passende Karte Rückfall auf den Prozessor |
 | `threads` | 1 bis 64, begrenzt auf die nutzbaren Prozessor-Threads | `4`, nur ohne Grafikkarte genutzt |
 | `space_mode` | `"pause"`, `"tap"`, `"hold"` | `"pause"` |
-| `right_ctrl_dictation` | `true`, `false` | `true`, rechte Strg im aktiven Diktierfenster (Tippen oder Halten ab 250 ms) |
+| `right_ctrl_dictation` | `true`, `false` | `true`, rechte Strg allein im aktiven Diktierfenster und im Terminal eines Agenten, der mit einem Starter läuft (Tippen oder Halten ab 250 ms) |
 | `start_view` | `"studio"` (Standard), `"pill"` (Mini) | `"studio"` |
 | `placement` | `"top"`, `"center"`, `"bottom"`, `"last"` | `"last"`, wo du es zuletzt hingezogen hast |
 | `position` | 0 bis 1, waagerechte Mitte als Anteil der Bildschirmbreite | `0.5` |

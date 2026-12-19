@@ -23,6 +23,7 @@ import i18n
 SETTINGS = Path.home() / '.config/whisptastic/settings.json'
 FIXED = 'ctrl+alt+v'
 DEFAULT = 'super+space'
+RIGHT_CTRL_HOLD_MS = 250  # Right Ctrl alone: shorter is a tap (hands-free), from here on hold-to-talk
 MODIFIERS = ('ctrl', 'shift', 'alt', 'super')  # Pi's order
 BITS = {'shift': 1, 'alt': 2, 'ctrl': 4, 'super': 8}
 NAME = re.compile(r'(?:(?:ctrl|shift|alt|super)\+)*(?:[a-z0-9]|space)')
@@ -150,17 +151,25 @@ def read_settings():
     return i18n.read_settings(SETTINGS)
 
 
+def right_ctrl_dictation(settings):
+    """Right Ctrl alone starts a dictation (in the window and, through the relay, in the terminal). Only true/false
+    count; anything else keeps the default."""
+    value = settings.get('right_ctrl_dictation')
+    return value if isinstance(value, bool) else True
+
+
 def keys(settings=None):
     extra = configured(settings)
     return Key((FIXED,) + ((extra,) if extra else ()))
 
 
 class Watcher:
-    """Re-reads the key when settings.json changes, so a new key applies to running sessions."""
+    """Re-reads the key and the Right Ctrl switch when settings.json changes, so both apply to running sessions."""
 
     def __init__(self):
         self.stamp = None
         self.key = keys()
+        self.right_ctrl = right_ctrl_dictation(read_settings())
         self.check()
 
     def check(self):
@@ -171,7 +180,9 @@ class Watcher:
             stamp = None
         if stamp != self.stamp:
             self.stamp = stamp
-            self.key = keys()
+            settings = read_settings()
+            self.key = keys(settings)
+            self.right_ctrl = right_ctrl_dictation(settings)
         return self.key
 
 

@@ -14,9 +14,10 @@ import stat
 import sys
 import time
 
-from bridge import AGENTS, KEEP_SECONDS, RELAY_REASONS, RELAY_STATES, RelayState, TextEnum, WaitReason
+from bridge import AGENTS, KEEP_SECONDS, RELAY_REASONS, RELAY_STATES, TERMINAL_KEYS, RelayState, TextEnum, WaitReason
 from i18n import t
 import dictionary
+from hotkey import RIGHT_CTRL_HOLD_MS, right_ctrl_dictation
 import i18n
 import keytest
 import sound
@@ -62,8 +63,10 @@ MODIFIERS = (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK |
              Gdk.ModifierType.SUPER_MASK | Gdk.ModifierType.SHIFT_MASK)
 RESET = (Gdk.KEY_BackSpace,)
 ACTIVATION_GRACE = 0.4  # s after the window first gets focus in which keys are ignored
-RIGHT_CTRL_HOLD_MS = 250  # < 250 ms is a tap (hands-free toggle), >= 250 ms is hold-to-talk
 RIGHT_CTRL_HOLD_SECONDS = RIGHT_CTRL_HOLD_MS / 1000.0
+TERMINAL_HOLD_CHECK_MS = 50  # after the window got the keyboard: the compositor's modifier state is in by then
+TERMINAL_HOLD = -1  # record_key of a hold that began in the terminal: no key code of this window, the release comes
+                    # from the relay (rctrl_release) or as Control_R once the window has the keyboard
 RESET_CONFIRM_SECONDS = 30  # from this much audio on, Backspace must be pressed twice
 RESET_CONFIRM_WINDOW = 2.5  # s to press Backspace the second time
 LIMIT_WARNING = 60  # s before the total limit a warning appears
@@ -190,12 +193,6 @@ def load_settings():
 def spoken_symbols(settings):
     """Spoken symbols on or off. Only true/false count, as for gpu: another type, written by hand, keeps the default."""
     value = settings.get('spoken_symbols')
-    return value if isinstance(value, bool) else True
-
-
-def right_ctrl_dictation(settings):
-    """Right Ctrl dictation in the active window. Only true/false count; anything else keeps the default."""
-    value = settings.get('right_ctrl_dictation')
     return value if isinstance(value, bool) else True
 
 
@@ -649,6 +646,7 @@ class RightCtrlGesture:
 class VoiceWindow:
     again_offered = False  # the relay holds a last dictation that this window may ask for (key R)
     right_ctrl_enabled = True
+    start_gesture = None  # --start-right-ctrl until the window has shown and started recording
 
     @property
     def right_ctrl(self):
@@ -748,6 +746,8 @@ class VoiceWindow:
         self.drag_offset = None
         settings = load_settings()
         self.right_ctrl_enabled = right_ctrl_dictation(settings)
+        # --start-right-ctrl: Right Ctrl in the terminal opened the window, it records as soon as it is shown
+        self.start_gesture = getattr(args, 'start_right_ctrl', None) if self.right_ctrl_enabled else None
         self.position = share(settings.get('position'), DEFAULT_POSITION)
         self.lift = share(settings.get('lift'), None)  # bottom margin as share of the free height
         self.placement = settings.get('placement', DEFAULT_PLACEMENT)
@@ -1069,6 +1069,74 @@ class VoiceWindow:
         self.window.set_opacity(1)
         if self.shown_at is None:
             self.shown_at = time.monotonic()
+        self.start_from_terminal()
+
+    def start_from_terminal(self):
+        """--start-right-ctrl: a tap records hands-free (the next tap transcribes), a hold records until Right Ctrl is let
+        go. Once, when the window is first shown; a release (or Esc) that came first leaves it paused."""
+        if self.start_gesture is not None and getattr(self.args, 'relay', False) and self.in_fd is not None:
+            if not self.read_relay():
+                self.finish()
+                return
+        gesture, self.start_gesture = self.start_gesture, None
+        if (gesture is None or not self.right_ctrl_enabled or self.state != WindowState.PAUSE or self.audio is None
+                or self.audio.segments or self.pending_action is not None):
+            return
+        try:
+            self.start_recording(TERMINAL_HOLD if gesture == 'hold' else None, Gdk.KEY_Control_R)
+            self.right_ctrl.tapped_recording = gesture == 'tap'
+        except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
+            self.recover(exc)
+            return
+        if gesture == 'hold' and self.window.is_active():
+            GLib.timeout_add(TERMINAL_HOLD_CHECK_MS, self.check_terminal_hold)  # it had the keyboard before it showed
+
+    def end_terminal_hold(self, transcribe):
+        """The hold that began in the terminal ended: transcribe once (let go) or only pause (another key, Esc, focus)."""
+        if self.state != WindowState.RECORD or self.record_key != TERMINAL_HOLD:
+            return
+        self.pause()
+        if transcribe and self.state == WindowState.PAUSE and self.audio is not None and self.audio.segments:
+            self.transcribe()
+
+    def terminal_key(self, state):
+        """Right Ctrl and Esc the relay saw in the terminal while this window had no keyboard."""
+        try:
+            if state == RelayState.RCTRL_RELEASE:
+                if self.start_gesture == 'hold':
+                    self.start_gesture = None  # let go before the window could record: it stays paused
+                self.end_terminal_hold(transcribe=True)
+            elif state == RelayState.RCTRL_PAUSE:
+                self.start_gesture = None
+                self.right_ctrl.reset_all()
+                if self.state == WindowState.RECORD:
+                    self.pause()
+            elif state == RelayState.RCTRL_TAP and self.right_ctrl_enabled and self.pending_action is None:
+                if self.start_gesture == 'tap':
+                    self.start_gesture = None  # tapped twice before the window was shown: nothing to record
+                elif self.right_ctrl.tapped_recording and self.state == WindowState.RECORD:
+                    self.pause()
+                    if self.state == WindowState.PAUSE and self.audio.segments:
+                        self.transcribe()
+                elif (self.input_ready() and self.state == WindowState.PAUSE and self.audio is not None
+                      and self.audio.segments == 0):
+                    self.start_recording(None, Gdk.KEY_Control_R)
+                    self.right_ctrl.tapped_recording = True
+        except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
+            self.recover(exc)
+
+    def check_terminal_hold(self):
+        """The window got the keyboard during a terminal hold: if Ctrl is no longer down, the release happened in
+        between and reached nobody. It counts as let go."""
+        if self.record_key == TERMINAL_HOLD and self.state == WindowState.RECORD and self.window.is_active():
+            seat = self.window.get_display().get_default_seat()
+            keyboard = seat.get_keyboard() if seat is not None else None
+            if keyboard is not None and not keyboard.get_modifier_state() & Gdk.ModifierType.CONTROL_MASK:
+                try:
+                    self.end_terminal_hold(transcribe=True)
+                except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
+                    self.recover(exc)
+        return False
 
     def input_ready(self):
         """Input counts only once the window is visible and the activation grace has passed."""
@@ -1407,6 +1475,8 @@ class VoiceWindow:
             if not self.active_once:
                 self.activated_at = time.monotonic()
             self.active_once = True
+            if self.record_key == TERMINAL_HOLD:
+                GLib.timeout_add(TERMINAL_HOLD_CHECK_MS, self.check_terminal_hold)
             return
         # Push-to-talk and Right Ctrl dictation stop on focus loss without auto-transcribing,
         # so the microphone never stays open unseen. Space tap/pause modes keep recording on purpose.
@@ -1515,8 +1585,14 @@ class VoiceWindow:
         if key == Gdk.KEY_Escape:
             if code in self.held:
                 return True  # held Esc never confirms its own discard question
+            self.start_gesture = None
             if self.right_ctrl.active:
                 self._cancel_right_ctrl_press(pause_hold=False)
+            if self.record_key == TERMINAL_HOLD:
+                try:
+                    self.end_terminal_hold(transcribe=False)  # stop mic and clear hold so release never transcribes
+                except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
+                    self.recover(exc)
             self.held.add(code)
             self.request_close()
             return True
@@ -1530,6 +1606,11 @@ class VoiceWindow:
             # Another key pressed with Right Ctrl (e.g. Ctrl+C/V) ends the gesture without auto-transcribing.
             try:
                 self._cancel_right_ctrl_press(pause_hold=True)
+            except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
+                self.recover(exc)
+        if self.record_key == TERMINAL_HOLD and key != Gdk.KEY_Control_R:
+            try:
+                self.end_terminal_hold(transcribe=False)  # the same for a hold that began in the terminal
             except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
                 self.recover(exc)
         self.held.add(code)
@@ -1596,7 +1677,17 @@ class VoiceWindow:
             self.recover(exc)
         return True
 
-    def release(self, _keys, _key, code, _mods):
+    def release(self, _keys, key, code, _mods):
+        if key == Gdk.KEY_Control_R and self.start_gesture == 'hold':
+            self.start_gesture = None  # let go before the window could record: it stays paused
+        if key == Gdk.KEY_Control_R and self.record_key == TERMINAL_HOLD:
+            # pressed in the terminal, let go here: the press never reached this window
+            self.held.discard(code)
+            try:
+                self.end_terminal_hold(transcribe=True)
+            except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
+                self.recover(exc)
+            return
         if self.menu_open() and code not in self.held:
             return
         down = code in self.held
@@ -1771,8 +1862,8 @@ class VoiceWindow:
         return not select.select([self.in_fd], [], [], 0)[0]
 
     def read_relay(self):
-        """--relay: EOF means the relay is gone (also on SIGKILL). State lines only count once the text was handed
-        over; before that the window ignores them."""
+        """--relay: EOF means the relay is gone (also on SIGKILL). Before handover, AGAIN and terminal key lines
+        (TERMINAL_KEYS) count; handover states count once the text is out."""
         for _ in range(4):  # a flooding relay never blocks the window
             if not select.select([self.in_fd], [], [], 0)[0]:
                 return True
@@ -1788,6 +1879,9 @@ class VoiceWindow:
                 if state == RelayState.AGAIN:
                     self.again_offered = True  # the relay holds the last dictation: key R may ask for it
                     self.refresh_again()
+                elif state in TERMINAL_KEYS:
+                    if not self.handed:
+                        self.terminal_key(state)
                 elif self.handed and self.state == 'handed':
                     self.show_relay(state, reason)
         return True
@@ -2103,8 +2197,10 @@ def main():
     parser.add_argument('--pi', dest='host', action='store_const', const='Pi', help=argparse.SUPPRESS)
     # the terminal relay (relay.py): text line at once, then state lines on stdin until the handover ends
     parser.add_argument('--relay', action='store_true', help=argparse.SUPPRESS)
+    # the relay saw Right Ctrl alone in the terminal: record at once, hands-free (tap) or until it is let go (hold)
+    parser.add_argument('--start-right-ctrl', choices=('tap', 'hold'), help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.relay and args.host not in AGENT_HOSTS:
+    if args.relay and args.host not in AGENT_HOSTS or args.start_right_ctrl and not args.relay:
         return 2
     if args.host and not all(stat.S_ISFIFO(os.fstat(fd).st_mode) or stat.S_ISSOCK(os.fstat(fd).st_mode)
                              for fd in (0, 1)):

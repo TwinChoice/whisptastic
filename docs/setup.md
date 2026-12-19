@@ -196,13 +196,15 @@ the clipboard.
 
 ## Dictation key
 
-Two keys open Whisptastic:
+Three keys open Whisptastic:
 
 - **Ctrl+Alt+V** (default shortcut, check with `whisptastic --key-test`). It has no default meaning in GNOME, KDE Plasma
   (Klipper uses Meta+V), Xfce, Cinnamon, the common terminals or tmux, screen and zellij, and it also works over SSH
   (`xterm` needs `metaSendsEscape: true`).
 - **Meta+Space** (the Windows key) as the extra key, one hand is enough. Change it under Settings › Dictation key: click
   and press the new key, Backspace for none. Agents started with a `*-voice` launcher use a new key at once.
+- **Right Ctrl** alone, in terminals with the kitty keyboard protocol: a tap records hands-free, a hold records until you
+  let go. See [Right Ctrl in the terminal](#right-ctrl-in-the-terminal).
 
 The extra key only reaches the agent if the desktop does not take it and the terminal reports it. Settings warn when the
 desktop already uses a key (GNOME switches the input source with Super+Space by default, KDE starts KRunner with
@@ -230,6 +232,35 @@ Keys the terminal needs itself are refused: keys without Ctrl, Alt or Meta, Ctrl
 Ctrl+G and Ctrl+I, Ctrl+J, Ctrl+M, Ctrl+H (the same bytes as Tab, Enter and Backspace). Also keys that legacy terminals
 send as one of these: Ctrl+Shift with those letters (Ctrl+Shift+D arrives as Ctrl+D), Ctrl+Alt with them (over SSH
 the same bytes as Esc and then the key) and Ctrl+Alt+I, J, M, H (Alt+Tab, Alt+Enter, Alt+Backspace).
+
+### Right Ctrl in the terminal
+
+In an agent started with a launcher (`whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `agy-voice`,
+`pi-voice`), Right Ctrl alone starts a dictation, as it does in the Whisptastic window:
+
+- **Tap** (shorter than 250 ms): Whisptastic opens and records hands-free at once. The next Right Ctrl tap finishes and
+  transcribes, in the window or, while the terminal still has the keyboard, in the terminal.
+- **Hold** (250 ms or longer): Whisptastic records until you let go, then transcribes once.
+- Right Ctrl together with another key (Right Ctrl+C, Right Ctrl+R) stays a shortcut and reaches the agent unchanged.
+- Esc, another key during a hold, or switching away from the window pauses without transcribing, so the microphone
+  never stays open unseen. The text arrives as a draft, as with the other keys; nothing is sent by itself.
+- Settings › Right Ctrl dictation switches it off in the window and in the terminal. Running agents follow the setting
+  at once.
+
+A single modifier key only reaches programs when the terminal reports it, which terminals with the kitty keyboard
+protocol do on request. Once the terminal has answered the agent's own protocol question, the relay asks the terminal
+for key events, all keys as escape codes and their text (protocol flags 2, 8 and 16) on top of the agent's flags, and
+translates every other key back to what the agent asked for. Typing, umlauts, shortcuts, Enter and paste reach the
+agent as before. On exit and on Ctrl+Z the terminal gets the agent's own flags back.
+
+| Right Ctrl alone | Terminals and agents |
+| --- | --- |
+| tested | Konsole 26.12 and WezTerm with `config.enable_kitty_keyboard = true` |
+| does not work | terminals without the kitty keyboard protocol (VTE terminals, xterm, tmux, GNU screen), Herdr 0.9.5 (it asks the terminal around it for key releases but not for single modifier keys, so Right Ctrl alone never reaches its panes), agents that never ask for the protocol (Aider) |
+
+Where it does not work, Ctrl+Alt+V and the extra key work as before. `whisptastic --key-test` checks the dictation key
+first and then Right Ctrl alone with its release. If the relay is killed with `kill -9`, the terminal keeps sending
+every key as an escape code until `reset` or a new window.
 
 ## Dictionary
 

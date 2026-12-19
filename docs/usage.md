@@ -28,7 +28,7 @@ view by itself. Light and dark follow the system, also while the window is open 
 | Key | Does |
 | --- | --- |
 | **Space** | depends on the Space mode (below), reacts on key down |
-| **Right Ctrl** | in the ready window without earlier segments: a short tap (< 250 ms) starts hands-free and the next single tap finishes and transcribes on release; shortcuts such as Ctrl+C leave it recording; holding from 250 ms on records until release and transcribes once locally (can be turned off in Settings) |
+| **Right Ctrl** | in the ready window without earlier segments: a short tap (< 250 ms) starts hands-free and the next single tap finishes and transcribes on release; shortcuts such as Ctrl+C leave it recording; holding from 250 ms on records until release and transcribes once locally (can be turned off in Settings). In the terminal of an agent started with a launcher, Right Ctrl alone opens the window and records the same way, see [setup.md](setup.md#right-ctrl-in-the-terminal) |
 | **Enter** | starts hands-free, or finishes and transcribes |
 | **Backspace** | discards the recording, also during transcription. From 30 s of audio: press twice within 2.5 s |
 | **M** | next Space mode |
@@ -95,7 +95,7 @@ Invalid values are ignored, the default applies.
 | `gpu` | `true`, `false` | `true`, falls back to the CPU without a suitable card |
 | `threads` | 1 to 64, capped at the usable CPU threads | `4`, only used without GPU |
 | `space_mode` | `"pause"`, `"tap"`, `"hold"` | `"pause"` |
-| `right_ctrl_dictation` | `true`, `false` | `true`, Right Ctrl in the active dictation window (tap or hold from 250 ms) |
+| `right_ctrl_dictation` | `true`, `false` | `true`, Right Ctrl alone in the active dictation window and in the terminal of an agent started with a launcher (tap or hold from 250 ms) |
 | `start_view` | `"studio"` (standard), `"pill"` (mini) | `"studio"` |
 | `placement` | `"top"`, `"center"`, `"bottom"`, `"last"` | `"last"`, where you dragged it last |
 | `position` | 0 to 1, horizontal centre as share of the screen width | `0.5` |

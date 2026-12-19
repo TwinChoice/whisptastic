@@ -19,6 +19,7 @@ import stat
 import subprocess
 import sys
 import termios
+import threading
 import time
 
 from backend import MAX_TEXT, VoiceError, clean_text, runtime_dir
@@ -96,6 +97,14 @@ class RelayState(TextEnum):
     FAILED = 'failed'
     DONE = 'done'
     AGAIN = 'again'  # a last dictation is on offer (key R)
+    # Right Ctrl and Esc in the terminal while the window has no keyboard yet (it opens, or the compositor kept the
+    # focus in the terminal). The window acts on them at any time, not only after the handover.
+    RCTRL_TAP = 'rctrl_tap'  # Right Ctrl tapped alone: as a tap in the window (start or finish hands-free)
+    RCTRL_RELEASE = 'rctrl_release'  # the hold that opened the window (--start-right-ctrl=hold) ended: transcribe
+    RCTRL_PAUSE = 'rctrl_pause'  # Esc: pause without transcribing
+
+
+TERMINAL_KEYS = frozenset({RelayState.RCTRL_TAP, RelayState.RCTRL_RELEASE, RelayState.RCTRL_PAUSE})
 
 
 class WaitReason(TextEnum):
@@ -125,17 +134,28 @@ class Dictation:
         self.fd = None  # write end of the window's stdin, None once closed
         self.kill_at = None
         self.closed = False  # close() came first (Ctrl+Z while the window was still starting)
+        # start() runs on the relay's dictation thread while the main loop may already send (a Right Ctrl release):
+        # lines sent before the window exists wait here and go out right after it started.
+        self.lock = threading.Lock()
+        self.early = []
 
-    def start(self, host, relay=True):
+    def start(self, host, relay=True, right_ctrl=None):
+        """right_ctrl: 'tap' or 'hold' when Right Ctrl in the terminal opened it: the window records at once."""
         home = Path.home()
         env = {k: os.environ[k] for k in ('XDG_RUNTIME_DIR', 'WAYLAND_DISPLAY', 'XDG_ACTIVATION_TOKEN')
                if k in os.environ}
         env.update(HOME=str(home), PATH='/usr/bin', LANG='C.UTF-8')
-        argv = [str(home / '.local/bin/whisptastic'), '--host', host, *(['--relay'] if relay else [])]
-        self.child = subprocess.Popen(argv, env=env, cwd='/', stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                      stderr=subprocess.DEVNULL, start_new_session=True)
-        self.fd = self.child.stdin.fileno()
-        os.set_blocking(self.fd, False)
+        argv = [str(home / '.local/bin/whisptastic'), '--host', host, *(['--relay'] if relay else []),
+                *([f'--start-right-ctrl={right_ctrl}'] if right_ctrl else [])]
+        child = subprocess.Popen(argv, env=env, cwd='/', stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+        os.set_blocking(child.stdin.fileno(), False)
+        with self.lock:
+            self.child = child
+            self.fd = child.stdin.fileno()
+            early, self.early = self.early, []
+        for state, reason in early:
+            self.send(state, reason)
         if self.closed:
             self.close()
 
@@ -181,7 +201,13 @@ class Dictation:
         return clean_text(reply['text'].encode('utf-8'), speech=False).encode('utf-8')
 
     def send(self, state, reason=None):
-        """Tell the window a handover state; False if it cannot take it (closed, gone, not reading)."""
+        """Tell the window a handover state; False if it cannot take it (closed, gone, not reading). Before the window
+        started, the line waits for it."""
+        with self.lock:
+            if self.child is None and not self.closed:
+                if len(self.early) < 8:
+                    self.early.append((state, reason))
+                return True
         if self.fd is None:
             return False
         line = json.dumps({'state': state, **({'reason': reason} if reason else {})}).encode('ascii') + b'\n'

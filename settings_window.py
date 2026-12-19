@@ -556,7 +556,8 @@ class SettingsWindow:
         self.right_ctrl.connect('notify::active', self.right_ctrl_changed)
         self.right_ctrl_info, self.right_ctrl_card = info_button(t('info.right_ctrl.tip'))
         fill_info(self.right_ctrl_card, t('row.right_ctrl'), t('info.right_ctrl.note'),
-                  [(t(f'info.right_ctrl.{k}'), t(f'info.right_ctrl.{k}.text')) for k in ('tap', 'hold', 'guard')])
+                  [(t(f'info.right_ctrl.{k}'), t(f'info.right_ctrl.{k}.text'))
+                   for k in ('tap', 'hold', 'terminal', 'guard')])
         row(rows, t('row.right_ctrl'), t('sub.right_ctrl'), self.right_ctrl, self.right_ctrl_info)
         self.view = Gtk.DropDown.new_from_strings([t(f'view.{view}') for view in voice.VIEWS])
         start = self.settings.get('start_view')

@@ -212,6 +212,7 @@ Jedes unterstützte Coding-Tool erhält den Text über seinen eigenen offizielle
 
 - **Standardkürzel <kbd>Strg+Alt+V</kbd>** vermeidet Standardbelegungen in GNOME, KDE Plasma, Xfce, Cinnamon, tmux, screen und zellij und funktioniert auch über SSH. Bekannte Grenzen: `xterm` benötigt `metaSendsEscape: true`. Über SSH oder in `tmux` kann `Esc` direkt gefolgt von `Strg+V` dieselben Bytes senden, und eigene Desktop- oder Terminalkürzel können die Taste weiterhin abfangen.
 - **Optionales Einhand-Kürzel <kbd>Meta+Leertaste</kbd>** funktioniert nur, wenn der Desktop die Taste frei lässt (frei unter KDE Plasma, Xfce, MATE und Hyprland, standardmäßig belegt unter GNOME, Cinnamon, Budgie, Pantheon, COSMIC und Sway) und das Terminal Meta bzw. das Kitty-Tastaturprotokoll meldet (getestet in Konsole 26.08, WezTerm mit `config.enable_kitty_keyboard = true` und Herdr 0.9.5, nicht unterstützt in VTE-Terminals, xterm, tmux und GNU screen, und in Aider meldet nur Konsole die Taste).
+- **<kbd>Rechte Strg</kbd> allein** in Agenten, die mit einem Starter oben laufen (nicht Aider): tippen nimmt freihändig auf, ab 250 ms halten nimmt bis zum Loslassen auf. Das braucht ein Terminal mit Kitty-Tastaturprotokoll (getestet in Konsole 26.12 und WezTerm mit `config.enable_kitty_keyboard = true`); Herdr 0.9.5, tmux und GNU screen reichen sie nicht weiter (siehe [docs/de/einrichtung.md#rechte-strg-im-terminal](docs/de/einrichtung.md#rechte-strg-im-terminal)).
 - Führe `whisptastic --key-test` direkt in deinem Terminal aus, um zu prüfen, was wirklich ankommt und welche Schicht eine Taste abfängt, oder wähle unter **Einstellungen › Diktiertaste** eine andere Zusatztaste (siehe [docs/de/einrichtung.md#diktiertaste](docs/de/einrichtung.md#diktiertaste)).
 
 ### Tasten im Whisptastic-Fenster
@@ -219,7 +220,7 @@ Jedes unterstützte Coding-Tool erhält den Text über seinen eigenen offizielle
 | Taste | Aktion |
 | --- | --- |
 | <kbd>Space</kbd> | Aufnehmen, pausieren, weiter (je nach gewähltem Space-Modus) |
-| <kbd>Rechte Strg</kbd> | Im bereiten Fenster ohne vorherige Abschnitte: kurz tippen startet freihändig, der nächste Einzeldruck beendet; ab 250 ms halten nimmt bis zum Loslassen auf und erkennt einmal |
+| <kbd>Rechte Strg</kbd> | Im bereiten Fenster ohne vorherige Abschnitte: kurz tippen startet freihändig, der nächste Einzeldruck beendet; ab 250 ms halten nimmt bis zum Loslassen auf und erkennt einmal (auch aus dem Terminal, siehe oben) |
 | <kbd>Enter</kbd> | Freihändig starten oder beenden und Text erkennen |
 | <kbd>Rücktaste</kbd> | Aufnahme verwerfen (ab 30 s Audio zweimal binnen 2,5 s drücken) |
 | <kbd>M</kbd> | Space-Modus wechseln |

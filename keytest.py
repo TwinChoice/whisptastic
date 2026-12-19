@@ -28,7 +28,7 @@ import time
 import tty
 
 import hotkey
-from i18n import t
+from i18n import STRINGS, t
 
 QUERY = b'\x1b[?u'
 ANSWER = re.compile(rb'\x1b\[\?[0-9]+u')  # the protocol is there (flags 0 counts: supported, nothing on yet)
@@ -37,6 +37,8 @@ REPLIES = re.compile(rb'\x1b\[\?[0-9;]*[uc]')
 AGENT_ASKS = re.compile(rb'\x1b\[\?u|\x1b\[0?c')  # the protocol question and DA1 questions, in order
 TAIL = 128
 PUSH, POP = b'\x1b[>1u', b'\x1b[<u'  # disambiguate escape codes: enough for modified keys to arrive as CSI u
+RIGHT_CTRL_PUSH = b'\x1b[>11u'  # also event types and all keys as escape codes: a bare Right Ctrl and its release
+RELEASE_WAIT = 3.0  # s after a Right Ctrl press for its release
 REPLY_WAIT = 1.0
 KEY_WAIT = 20.0
 TRIES = 3
@@ -143,6 +145,16 @@ class KeyTestOutcome(_TextEnum):
     ABORTED = 'aborted'
 
 
+class RightCtrlOutcome(_TextEnum):
+    """Result of the Right Ctrl part of `whisptastic --key-test`."""
+    OK = 'ok'
+    NO_RELEASE = 'no_release'
+    NOTHING = 'nothing'
+    NO_PROTOCOL = 'no_protocol'
+    OFF = 'off'
+    ABORTED = 'aborted'
+
+
 class WatchState(_TextEnum):
     """Lifecycle of ProtocolWatch while snooping the agent's protocol query."""
     IDLE = 'idle'
@@ -188,6 +200,19 @@ def advice(outcome, terminal, multiplexers, name, owner=None):
         lines.append(t(f'keytest.term.{terminal or "unknown"}', key=key_label,
                        probably=t('keytest.probably') if multiplexers else ''))
     lines.append(t('keytest.fallback', fixed=label(hotkey.FIXED)))
+    return lines
+
+
+def right_ctrl_advice(outcome, multiplexers):
+    """Lines to show after the Right Ctrl part of the test."""
+    if outcome == RightCtrlOutcome.ABORTED:
+        return [t('keytest.aborted')]
+    lines = [t(f'keytest.rctrl.{outcome}', fixed=label(hotkey.FIXED))]
+    if outcome in (RightCtrlOutcome.NOTHING, RightCtrlOutcome.NO_RELEASE):
+        for mux in multiplexers:
+            key = f'keytest.rctrl.mux.{mux}'
+            lines.append(t(key if key in STRINGS else 'keytest.rctrl.mux', mux=t(f'keytest.name.{mux}'),
+                           fixed=label(hotkey.FIXED)))
     return lines
 
 
@@ -314,15 +339,9 @@ def run_test(name):
     """Measures the key in this terminal. Returns ('ok' | 'plain' | 'no_protocol' | 'nothing' | 'aborted', bytes)."""
     key = hotkey.Key((name,))
     import relay  # the relay's own filter decides, so the test sees what the relay would see
-    old = termios.tcgetattr(0)
+    old = enter()
     pushed = False
-
-    def leave(_sig, _frame):
-        raise SystemExit(1)  # closed window or kill: the finally below still restores the terminal
-    for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, leave)
     try:
-        tty.setraw(0, termios.TCSANOW)
         os.write(1, QUERY + b'\x1b[c')
         reply = read_until(0, DA1, REPLY_WAIT)
         protocol = bool(ANSWER.search(reply))
@@ -360,22 +379,119 @@ def run_test(name):
             return (KeyTestOutcome.PLAIN if protocol else KeyTestOutcome.NO_PROTOCOL), seen[-1]
         return KeyTestOutcome.NOTHING, b''
     finally:
-        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-            signal.signal(sig, signal.SIG_IGN)  # the terminal is put back first, no second signal stops that
-        if pushed:
-            try:
-                os.write(1, POP)
-            except OSError:
-                pass
+        leave(old, pushed)
+
+
+SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+
+
+def enter():
+    """Raw terminal for a measurement, until leave(). Returns what leave() puts back."""
+    def stop(_sig, _frame):
+        raise SystemExit(1)  # closed window or kill: the finally around the measurement still restores the terminal
+    handlers = [signal.getsignal(sig) for sig in SIGNALS]
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, stop)
+    attrs = termios.tcgetattr(0)
+    tty.setraw(0, termios.TCSANOW)
+    return attrs, handlers
+
+
+def leave(old, pushed):
+    """The terminal as it was: protocol flags off again, late answers and key releases not left for the shell."""
+    attrs, handlers = old
+    for sig in SIGNALS:
+        signal.signal(sig, signal.SIG_IGN)  # the terminal is put back first, no second signal stops that
+    if pushed:
         try:
-            read_until(0, re.compile(rb'(?!)'), 0.1)  # late answers of a slow terminal: not for the shell
-            termios.tcflush(0, termios.TCIFLUSH)
-        except (OSError, termios.error):
+            os.write(1, POP)
+        except OSError:
             pass
-        try:
-            termios.tcsetattr(0, termios.TCSADRAIN, old)
-        except termios.error:
-            pass  # the terminal is gone
+    try:
+        read_until(0, re.compile(rb'(?!)'), 0.1)  # late answers of a slow terminal: not for the shell
+        termios.tcflush(0, termios.TCIFLUSH)
+    except (OSError, termios.error):
+        pass
+    try:
+        termios.tcsetattr(0, termios.TCSADRAIN, attrs)
+    except termios.error:
+        pass  # the terminal is gone
+    for sig, handler in zip(SIGNALS, handlers):
+        signal.signal(sig, handler)
+
+
+def right_ctrl_events(data):
+    """What one read holds with RIGHT_CTRL_PUSH on: 'press' and 'release' of Right Ctrl, 'quit' (q, Esc, Ctrl+C),
+    'other' for any other key. Other modifiers alone and releases count as nothing."""
+    import relay  # the relay's own reader, so the test sees what the relay would see
+    if data in QUIT:
+        return ['quit']
+    found = []
+    for match in relay.CSI.finditer(data):
+        event = relay.key_event(match.group(1), match.group(2)) if match.group(2) in relay.KEY_FINALS else None
+        if event is None:
+            continue
+        if event.code == relay.RIGHT_CTRL and match.group(2) == b'u':
+            if event.event == relay.RELEASE:
+                found.append('release')
+            elif (event.mods - 1) & ~(relay.CTRL | relay.LOCKS):
+                found.append('other')  # another modifier is held (Shift/Alt+Right Ctrl): not a solo press
+            else:
+                found.append('press')
+        elif event.event == relay.RELEASE or event.code in relay.MODIFIER_KEYS or event.code in relay.LOCK_KEYS:
+            continue
+        elif (event.code in (113, 27) and not (event.mods - 1) & ~relay.LOCKS) or (
+                event.code == 99 and (event.mods - 1) & relay.CTRL):
+            found.append('quit')
+        else:
+            found.append('other')
+    rest = relay.CSI.sub(b'', data)
+    if rest in (b'q', b'\x1b', b'\x03'):
+        found.append('quit')
+    elif rest:
+        found.append('other')  # legacy bytes: a key the terminal sent the old way
+    return found
+
+
+def run_right_ctrl_test():
+    """Does a bare Right Ctrl, and its release, reach programs here? The relay needs both for dictation by tap or
+    hold. Returns a RightCtrlOutcome."""
+    if not hotkey.right_ctrl_dictation(hotkey.read_settings()):
+        return RightCtrlOutcome.OFF
+    old = enter()
+    pushed = False
+    try:
+        os.write(1, QUERY + b'\x1b[c')
+        reply = read_until(0, DA1, REPLY_WAIT)
+        if not ANSWER.search(reply):
+            return RightCtrlOutcome.NO_PROTOCOL
+        os.write(1, RIGHT_CTRL_PUSH)
+        pushed = True
+        write(t('keytest.rctrl.press', seconds=int(KEY_WAIT)) + '\n')
+        pressed = None
+        others = 0
+        end = time.monotonic() + KEY_WAIT
+        while others < TRIES:
+            wait = (end if pressed is None else pressed + RELEASE_WAIT) - time.monotonic()
+            if wait <= 0 or not select.select([0], [], [], wait)[0]:
+                break
+            data = os.read(0, 4096)
+            if not data:
+                break
+            for event in right_ctrl_events(REPLIES.sub(b'', data)):
+                if event == 'quit':
+                    return RightCtrlOutcome.ABORTED
+                if event == 'press' and pressed is None:
+                    pressed = time.monotonic()
+                elif event == 'release' and pressed is not None:
+                    return RightCtrlOutcome.OK
+                elif event == 'other':
+                    pressed = None  # Right Ctrl with another key is a combination, which starts nothing
+                    others += 1
+                    write(t('keytest.got', what=shown(data)) + '\n')
+        return RightCtrlOutcome.NO_RELEASE if pressed else RightCtrlOutcome.NOTHING
+    finally:
+        leave(old, pushed)
 
 
 def main():
@@ -390,12 +506,16 @@ def main():
         print(t('keytest.found', what=' › '.join(found)))
         owner = hotkey.desktop_owner(name)
         outcome, _ = run_test(name)
+        print()
+        for line in advice(outcome, terminal, multiplexers, name, owner):
+            print(line)
+        if outcome != KeyTestOutcome.ABORTED:
+            print()
+            for line in right_ctrl_advice(run_right_ctrl_test(), multiplexers):
+                print(line)
     except KeyboardInterrupt:
         print()
         return 130
-    print()
-    for line in advice(outcome, terminal, multiplexers, name, owner):
-        print(line)
     for line in relay_notice():
         print(line)
     return {KeyTestOutcome.OK: 0, KeyTestOutcome.ABORTED: 130}.get(outcome, 1)

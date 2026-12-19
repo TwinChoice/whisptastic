@@ -30,9 +30,9 @@ Wahl der Grafikkarte, Prüfung der Einstellungen, Platzierung und Ansichten, der
 | `backend.py` | Aufnahme, Sandboxen, Geräteliste, Modellwahl, Grafikkarte |
 | `i18n.py` | alle sichtbaren Texte auf Englisch und Deutsch, Sprachwahl |
 | `bridge.py` | gemeinsamer Teil der Adapter für den externen Editor: Tabelle der Terminal-Agenten (`AGENTS`), Whisptastic starten, wartender Text, an den Entwurf anhängen |
-| `relay.py` | Terminal-Relay der `*-voice`-Starter: nimmt die Diktiertasten heraus, drückt nach dem Diktat die Editor-Taste des Agenten, wartet, solange er beschäftigt ist |
+| `relay.py` | Terminal-Relay der `*-voice`-Starter: nimmt die Diktiertasten heraus, drückt nach dem Diktat die Editor-Taste des Agenten, wartet, solange er beschäftigt ist; folgt den Kitty-Tastatur-Flags des Agenten, erweitert sie für die rechte Strg allein und übersetzt andere Tasten zurück |
 | `hotkey.py` | Namen der Diktiertasten, ihre Terminal-Kodierungen, abgelehnte Tasten, Desktop-Prüfung |
-| `keytest.py` | `whisptastic --key-test`: misst, ob die Zusatztaste in diesem Terminal bei Programmen ankommt, und der einmalige Hinweis des Relays |
+| `keytest.py` | `whisptastic --key-test`: misst, ob die Zusatztaste und die rechte Strg allein in diesem Terminal bei Programmen ankommen, und der einmalige Hinweis des Relays |
 | `dictionary.py` | persönliches Wörterbuch: Dateiformat, Whisper-Hinweis, Ersetzungen |
 | `agent-editor`, `bin/whisptastic-agent` | Adapter und Starter für Claude Code |
 | `codex-editor`, `bin/codex-voice` | Adapter und Starter für Codex |

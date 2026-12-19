@@ -6,7 +6,9 @@
 The agent runs on a private pseudo terminal. Every byte passes through unchanged in both directions, except
 the dictation keys: Ctrl+Alt+V and the extra key from the settings (Meta+Space unless changed, see
 hotkey.py). They open Whisptastic while the conversation stays on screen, in classic and
-fullscreen mode alike, in any terminal or multiplexer. When the text is ready, the relay stores it as a
+fullscreen mode alike, in any terminal or multiplexer. In a terminal with the kitty keyboard protocol, Right Ctrl
+alone opens it too (see WIDE): a tap records hands-free, a hold records until it is let go. For that the relay asks
+the terminal for more key reports than the agent did and turns every key back into the agent's own form. When the text is ready, the relay stores it as a
 private pending file and presses the agent's own external-editor key (bridge.AGENTS). The editor
 (agent-editor, codex-editor, draft-editor) appends the text to the draft. The relay never types text and never
 presses Enter. While the agent does not read keys one by one (its terminal is in line mode, Aider while it
@@ -15,6 +17,7 @@ answers), the key would only be echoed and wait in the line: the text waits inst
 Usage: relay.py --agent NAME -- PROGRAM [ARGS...]   (NAME from bridge.AGENTS, e.g. claude)
        relay.py HOST -- PROGRAM [ARGS...]           (before 1.11.0: HOST is the name shown, the key is Ctrl+G)
 """
+from collections import namedtuple
 import errno
 import fcntl
 import os
@@ -96,6 +99,314 @@ def escape_press(params, final):
         return False
 
 
+# Right Ctrl alone as a dictation key in the terminal, with the kitty keyboard protocol
+# (https://sw.kovidgoyal.net/kitty/keyboard-protocol/). A terminal reports a key that types nothing, like a bare Right
+# Ctrl, only with flag 8 (all keys as escape codes) and its release only with flag 2 (event types). The agent asks for
+# its own flags (Claude Code 5, Codex 7). While the relay listens for Right Ctrl it adds WIDE to them and turns every
+# other key back into what the agent asked for (narrow), so the agent sees the same bytes as without the relay. 16 adds
+# the text of a key: an umlaut, AltGr+Q or a dead key arrives as the text the layout made.
+WIDE = 2 | 8 | 16
+RIGHT_CTRL = 57448
+SHIFT, ALT, CTRL, SUPER, HYPER, META, CAPS_LOCK, NUM_LOCK = 1, 2, 4, 8, 16, 32, 64, 128
+LOCKS = CAPS_LOCK | NUM_LOCK
+MODIFIER_KEYS = range(57441, 57455)  # left shift ... iso level 5 shift: reported only with flag 8
+LOCK_KEYS = range(57358, 57361)  # caps lock, scroll lock, num lock: reported only with flag 8
+PRIVATE_USE = range(57344, 63744)  # keys without text (F13, media keys, keypad navigation ...)
+ENTER_KEYS = (13, 57414)  # Enter, keypad Enter
+PRESS, REPEAT, RELEASE = 1, 2, 3
+# Keypad keys without text (Num Lock off) as the keys they stand for in legacy encoding: (number, final).
+KEYPAD = {57417: (1, b'D'), 57418: (1, b'C'), 57419: (1, b'A'), 57420: (1, b'B'), 57421: (5, b'~'),
+          57422: (6, b'~'), 57423: (1, b'H'), 57424: (1, b'F'), 57425: (2, b'~'), 57426: (3, b'~'), 57427: (1, b'E')}
+# F1-F4 as some terminals report them with the protocol on (CSI 11~ ... CSI 14~); legacy encoding uses SS3 P ... S.
+OLD_F1_F4 = {11: b'P', 12: b'Q', 13: b'R', 14: b'S'}
+# Ctrl+key in legacy encoding (the protocol's ctrl mapping table): letters are 1-26, these keys have their own byte.
+CTRL_BYTES = {' ': 0, '@': 0, '2': 0, '3': 27, '[': 27, '4': 28, '\\': 28, '5': 29, ']': 29, '6': 30, '^': 30, '~': 30,
+              '7': 31, '_': 31, '/': 31, '8': 127, '?': 127}
+STACK_LIMIT = 32
+# The agent's requests to the terminal: kitty flags (push >, pop <, set =, query ?), private modes (screens, DECCKM)
+# and the full reset RIS. KITTY_TAIL is an unfinished one at the end of a read.
+KITTY_OUT = re.compile(rb'\x1b\[([<>=?])([0-9;]*)u|\x1b\[\?([0-9;]*)([hl])|\x1bc')
+KITTY_TAIL = re.compile(rb'\x1b(?:\[[<>=?]?[0-9;]*)?\Z')
+# The agent's output ends inside an escape sequence (CSI, OSC and other strings, ESC with intermediates): the terminal
+# would read a request of the relay as part of it.
+UNFINISHED = re.compile(rb'\x1b(?:\[[0-?]*[ -/]*|[\]P_^X][^\x07\x1b]*|[ -/]+)?\Z')
+ALT_SCREENS = frozenset({b'1049', b'1047', b'47'})
+FLAGS_REPLY = re.compile(rb'\x1b\[\?([0-9]{1,4})u')
+KEY_FINALS = (b'u', b'~', b'A', b'B', b'C', b'D', b'E', b'F', b'H', b'P', b'Q', b'R', b'S')
+FOCUS_OUT = b'\x1b[O'  # the terminal lost the focus (focus reports, ?1004h)
+PRIVATE_CSI = re.compile(rb'\x1b\[[<=>?][0-9:;]*[\x40-\x7e]')  # answers (DA1 ...) and SGR mouse reports
+KEY, BLUR = 'key', 'blur'  # KeyFilter.gestures besides Right Ctrl's PRESS, REPEAT and RELEASE
+
+
+def number(field, default):
+    """A decimal field of an escape sequence; default when empty or not a sane number."""
+    return int(field) if field.isdigit() and len(field) <= 7 else default
+
+
+class AgentFlags:
+    """The agent's kitty keyboard flags as the terminal keeps them: one stack per screen, the top entry counts.
+
+    Read from the agent's output all the time. While wide, the relay changes the agent's requests on their way to the
+    terminal so that the terminal's top entry holds the agent's flags plus WIDE and every entry below the agent's own:
+    a pop, a crash of the agent or a screen switch never leaves WIDE behind, and narrow() sees what the agent expects.
+    The terminal answers queries in order, from the agent and from the relay alike (asked)."""
+
+    def __init__(self):
+        self.reset()
+        self.wide = False
+        self.held = b''  # an unfinished request at the end of the agent's output, while wide
+        self.held_since = 0.0
+        self.tail = b''  # the same, while not wide: it is out already and only read along
+        self.asked = []  # who waits for the next answers to CSI ? u, oldest first: 'agent' or 'relay'
+        self.changed = True  # a request since the agent's last query: the terminal's answer is older than the stack
+
+    def reset(self):
+        self.stacks = [[0], [0]]  # main screen, alternate screen
+        self.alt = 0
+        self.cursor_keys = False  # DECCKM: unmodified arrows, Home and End as SS3 A
+
+    @property
+    def flags(self):
+        return self.stacks[self.alt][-1]
+
+    def mark(self, wide):
+        """The request that sets the terminal's top entry: the agent's flags, plus WIDE while wide."""
+        return b'\x1b[=%d;1u' % (self.flags | (WIDE if wide else 0))
+
+    def widen(self):
+        """Bytes for the terminal: WIDE on, the relay asks back whether it was taken (answer to checked). Nothing while
+        the agent's output stopped inside an escape sequence: the relay tries again after the agent's next output."""
+        if self.wide or UNFINISHED.match(self.tail):
+            return b''
+        self.wide = True
+        self.tail = b''
+        self.ask('relay')
+        return self.mark(True) + keytest.QUERY
+
+    def narrow_terminal(self):
+        """Bytes for the terminal: back to exactly the agent's flags. Before an unfinished request of the agent, which
+        would otherwise end in the middle of ours."""
+        if not self.wide:
+            return b''
+        self.wide = False
+        held, self.held = self.held, b''
+        self.tail = held
+        return self.mark(False) + held
+
+    def ask(self, who):
+        self.asked.append(who)
+        del self.asked[:-16]  # a terminal that stops answering never grows the list
+
+    def answer(self, value):
+        """An answer CSI ? value u from the terminal: (who asked, the answer for them). The relay gets the terminal's
+        own flags, the agent the flags it asked for."""
+        who = self.asked.pop(0) if self.asked else 'agent'
+        if who == 'relay':
+            return who, value
+        if not self.wide and not self.changed:
+            self.stacks[self.alt][-1] = value  # the terminal knows better: flags set before the relay started
+        return who, (self.flags if self.wide else value)
+
+    def deadline(self):
+        return self.held_since + ESCAPE_WAIT if self.held else None
+
+    def flush(self):
+        held, self.held = self.held, b''
+        return held
+
+    def output(self, data):
+        """The agent's output as it goes to the terminal."""
+        if not self.wide:
+            seen = self.tail + data
+            for match in KITTY_OUT.finditer(seen):
+                if match.end() > len(self.tail):
+                    self.apply(match)
+            self.tail = keytest.tail(seen)
+            return data
+        data = self.held + data
+        end = len(data)
+        tail = KITTY_TAIL.search(data, max(0, end - 64))
+        if tail:
+            end = tail.start()
+            if not self.held or data[end:] != self.held:
+                self.held_since = time.monotonic()
+        self.held = data[end:]
+        out = bytearray()
+        done = 0
+        for match in KITTY_OUT.finditer(data, 0, end):
+            out += data[done:match.start()]
+            out += self.apply(match)
+            done = match.end()
+        out += data[done:end]
+        return bytes(out)
+
+    def apply(self, match):
+        """Follow one request of the agent. Returns what the terminal gets instead while wide."""
+        wide = self.wide
+        if match.group(0) == b'\x1bc':  # full reset: the terminal forgets its flags and leaves the alternate screen
+            self.reset()
+            return match.group(0) + (self.mark(True) if wide else b'')
+        if match.group(1) is None:
+            modes = match.group(3).split(b';')
+            on = match.group(4) == b'h'
+            if b'1' in modes:
+                self.cursor_keys = on
+            if ALT_SCREENS & set(modes) and int(on) != self.alt:
+                before = self.mark(False) if wide else b''
+                self.alt = int(on)
+                return before + match.group(0) + (self.mark(True) if wide else b'')
+            return match.group(0)
+        kind, fields = match.group(1), match.group(2).split(b';')
+        stack = self.stacks[self.alt]
+        if kind == b'?':
+            self.ask('agent')
+            self.changed = False
+            return match.group(0)
+        self.changed = True
+        if kind == b'>':
+            flags = number(fields[0], 0)
+            before = self.mark(False) if wide else b''
+            stack.append(flags)
+            if len(stack) > STACK_LIMIT:
+                del stack[0]
+            return before + b'\x1b[>%du' % (flags | WIDE) if wide else match.group(0)
+        if kind == b'<':
+            for _ in range(min(number(fields[0], 1), STACK_LIMIT + 1)):
+                if len(stack) > 1:
+                    stack.pop()
+                else:
+                    stack[0] = 0  # popped empty: all flags off
+            return match.group(0) + self.mark(True) if wide else match.group(0)
+        flags, mode = number(fields[0], 0), number(fields[1], 1) if len(fields) > 1 else 1
+        if mode == 1:
+            stack[-1] = flags
+        elif mode == 2:
+            stack[-1] |= flags
+        elif mode == 3:
+            stack[-1] &= ~flags
+        return self.mark(True) if wide else match.group(0)
+
+
+KeyEvent = namedtuple('KeyEvent', 'code keys mods event text number final')
+
+
+def key_event(params, final):
+    """A key the terminal reports in kitty form (CSI ... u, CSI number ; mods[:event] ~ or letter), else None.
+    keys is the first field as sent (key code with alternate keys), text the code points of field 3."""
+    fields = params.split(b';')
+    if len(fields) > 3 or (final != b'u' and len(fields) > 2):
+        return None  # modifyOtherKeys (CSI 27 ; mods ; code ~) and anything else: not ours to change
+    mods, _, event = (fields[1] if len(fields) > 1 else b'').partition(b':')
+    if final == b'R' and not event:
+        return None  # CSI row ; column R is a cursor position report, F3 has CSI 13 ~ in the protocol
+    keys = fields[0].split(b':')
+    if (len(keys) > 3 or not all(k.isdigit() or not k for k in keys) or (mods and not mods.isdigit())
+            or (event and not event.isdigit()) or len(params) > 96):
+        return None
+    try:
+        text = ''.join(chr(c) for c in (int(t) for t in fields[2].split(b':') if t) if 32 <= c < 0x110000
+                       and not 0x7f <= c < 0xa0) if len(fields) > 2 else ''
+    except ValueError:
+        return None
+    first = number(keys[0], 0)
+    return KeyEvent(first if final == b'u' else 0, fields[0], number(mods, 1), number(event, PRESS), text,
+                    first or 1, final)
+
+
+def legacy_function(number_, final, mods, cursor_keys):
+    """A functional key (arrow, Home, F1, Delete ...) in legacy encoding."""
+    if final in OLD_F1_F4.values() or (final == b'~' and number_ in OLD_F1_F4):
+        letter = final if final != b'~' else OLD_F1_F4[number_]
+        if not mods:
+            return b'\x1bO' + letter
+        return b'\x1b[13;%d~' % (mods + 1) if letter == b'R' else b'\x1b[1;%d' % (mods + 1) + letter
+    if mods:
+        return b'\x1b[%d;%d' % (number_, mods + 1) + final
+    if final == b'~':
+        return b'\x1b[%d~' % number_
+    return (b'\x1bO' if cursor_keys and final in b'ABCDHF' else b'\x1b[') + final
+
+
+def kitty_key(event, flags, final=b'u', number_=None, mods=None):
+    """event in kitty form for an agent with these flags: alternate keys only with 4, the event type only with 2, the
+    text only with 16, lock modifiers only with 8."""
+    mods = event.mods - 1 if mods is None else mods
+    if not flags & 8:
+        mods &= ~LOCKS
+    kind = b':%d' % event.event if flags & 2 and event.event != PRESS else b''
+    text = b':'.join(b'%d' % ord(c) for c in event.text) if flags & 16 and event.text else b''
+    if final == b'u':
+        head = event.keys if flags & 4 else event.keys.split(b':')[0]
+    else:
+        head = b'%d' % (number_ or 1)
+    if text:
+        return b'\x1b[%s;%d%s;%su' % (head, mods + 1, kind, text)
+    if mods or kind:
+        return b'\x1b[%s;%d%s' % (head, mods + 1, kind) + final
+    if final != b'u' and final != b'~' and head == b'1':
+        return b'\x1b[' + final
+    return b'\x1b[%s' % head + final
+
+
+def narrow(event, flags, cursor_keys=False):
+    """The bytes a terminal sends for this key when only the agent's own flags are on (see WIDE)."""
+    if event.event == RELEASE and not flags & 2:
+        return b''
+    if event.event == REPEAT and not flags & 2:
+        event = event._replace(event=PRESS)
+    code = event.code
+    if flags & 8:
+        return kitty_key(event, flags, event.final, event.number)
+    if code in MODIFIER_KEYS or code in LOCK_KEYS:
+        return b''
+    mods = (event.mods - 1) & ~LOCKS
+    typing = not mods & ~SHIFT  # nothing but Shift: a key that types its text
+    if event.final == b'u' and code not in (9, 13, 27, 127, 57414) and typing and (
+            event.text or (32 <= code < 0x110000 and code not in PRIVATE_USE)):
+        if event.event == RELEASE:
+            return kitty_key(event, flags)  # the press is text, its release an escape code (as kitty, Konsole, Herdr)
+        text = event.text or chr(code)
+        return (text.upper() if mods & SHIFT and not event.text else text).encode('utf-8', 'surrogatepass')
+    if event.event == RELEASE and code in (9, 13, 127) and (not mods or not flags & 1):
+        return b''  # unmodified Enter, Tab and Backspace have no release without flag 8, so a shell stays usable
+    if event.event != PRESS:
+        if event.final == b'u':
+            return kitty_key(event, flags)
+        return kitty_key(event, flags, event.final, event.number)
+    alt = b'\x1b' if mods & ALT else b''
+    if code in ENTER_KEYS:
+        if flags & 1 and mods:
+            return kitty_key(event, flags)
+        return alt + b'\r'
+    if code == 27:
+        return kitty_key(event, flags) if flags & 1 else alt + b'\x1b'
+    if code == 127:
+        if flags & 1 and mods:
+            return kitty_key(event, flags)
+        return alt + (b'\x08' if mods & CTRL else b'\x7f')
+    if code == 9:
+        if flags & 1 and mods:
+            return kitty_key(event, flags)
+        return alt + (b'\x1b[Z' if mods & SHIFT else b'\t')
+    if event.final != b'u' or code in KEYPAD:
+        number_, final = KEYPAD.get(code, (event.number, event.final))
+        if flags & 1 and code in KEYPAD:
+            return kitty_key(event, flags)
+        return legacy_function(number_, final, mods, cursor_keys)
+    if flags & 1 or code in PRIVATE_USE or mods & (SUPER | HYPER | META):
+        return kitty_key(event, flags)  # keys without a legacy form (F13, media, Super with a text key) are CSI u
+    # legacy Ctrl and Alt with a text key: ESC in front for Alt, the control byte for Ctrl
+    char = chr(code) if 0 < code < 0x110000 else ''
+    if mods & CTRL and char.isascii() and char:
+        lower = char.lower()
+        if 'a' <= lower <= 'z':
+            return alt + bytes([ord(lower) - 96])
+        if lower in CTRL_BYTES:
+            return alt + bytes([CTRL_BYTES[lower]])
+    text = event.text or (char.upper() if mods & SHIFT else char)
+    return alt + text.encode('utf-8', 'surrogatepass')
+
+
 class KeyFilter:
     """Splits terminal input into bytes for the agent and presses of a dictation key (hotkey.Key).
 
@@ -112,6 +423,9 @@ class KeyFilter:
         self.paste_allowed = True  # the relay follows the agent's bracketed paste mode (?2004h/l)
         self.block_enter = False  # while Whisptastic is open: Enter must not send the agent's draft
         self.escapes = 0  # plain Esc presses passed to the agent, counted for the relay (Relay.escaped)
+        self.flags = None  # the relay's AgentFlags: while wide, keys go to the agent through narrow()
+        self.gestures = []  # while wide, in order: Right Ctrl (PRESS, REPEAT, RELEASE), KEY (any other key), BLUR
+        self.checked = []  # the terminal's answers to the relay's own CSI ? u (AgentFlags.widen)
 
     def deadline(self):
         """When held bytes have to go out, or None."""
@@ -150,6 +464,37 @@ class KeyFilter:
         found = [n for n in (data.find(bytes([b]), i) for b in self.key.starts | {0x1b}) if n >= 0]
         return min(found) if found else -1
 
+    def wide(self):
+        return self.flags is not None and self.flags.wide
+
+    def note(self, gesture):
+        if self.wide():
+            self.gestures.append(gesture)
+
+    def narrowed(self, out, match):
+        """A CSI sequence while wide: a key goes to the agent as it asked for it (narrow), Right Ctrl is the relay's.
+        False when it is no key."""
+        final = match.group(2)
+        event = key_event(match.group(1), final) if final in KEY_FINALS else None
+        if event is None:
+            if match.group(0) == FOCUS_OUT:
+                self.gestures.append(BLUR)
+            return False
+        if event.code == RIGHT_CTRL and final == b'u':
+            if event.event == RELEASE:
+                self.gestures.append(RELEASE)
+            elif (event.mods - 1) & ~(CTRL | LOCKS):
+                self.gestures.append(KEY)  # another modifier is held (Shift/Alt+Right Ctrl): not a solo press
+            else:
+                self.gestures.append(event.event)
+            if not self.flags.flags & 8:
+                return True  # only an agent that asked for every key gets a bare modifier
+        elif event.event != RELEASE:
+            self.gestures.append(KEY)
+        self.escapes += escape_press(match.group(1), final)
+        self.typed(out, narrow(event, self.flags.flags, self.flags.cursor_keys))
+        return True
+
     def _feed(self, data):
         self.held = b''
         out = bytearray()
@@ -171,17 +516,22 @@ class KeyFilter:
                 continue
             esc = self.next_special(data, i)
             if esc < 0:
+                self.note(KEY)
                 self.typed(out, data[i:])
                 break
+            if esc > i:
+                self.note(KEY)  # legacy bytes: some terminals send text and Ctrl+letter that way even when wide
             self.typed(out, data[i:esc])
             rest = data[esc:]
             if rest.startswith(PASTE_START) and self.paste_allowed:
+                self.note(KEY)
                 out += PASTE_START
                 i = esc + len(PASTE_START)
                 self.paste = True
                 continue
             length = self.key.full(rest)
             if length and not (rest[0] == 0x1b and esc > 0 and data[esc - 1] == 0x1b):
+                self.note(KEY)
                 presses += 1
                 self.taken(out)
                 i = esc + length
@@ -190,38 +540,60 @@ class KeyFilter:
                 self.held = rest  # wait for the rest or for ESCAPE_WAIT
                 break
             if rest[0] != 0x1b:
+                self.note(KEY)
                 self.typed(out, rest[:1])  # a byte a legacy key starts with, here on its own (Ctrl+X)
                 i = esc + 1
                 continue
             if rest[1:2] == b'\x1b':
+                self.note(KEY)
                 out += b'\x1b'  # ESC pressed twice: the second one may start a sequence
                 self.escapes += 1
                 i = esc + 1
                 continue
             if self.block_enter and (rest[1:2] in (b'\r', b'\n') or rest.startswith(b'\x1bOM')):
+                self.note(KEY)
                 i = esc + (3 if rest[1:2] == b'O' else 2)  # Alt+Enter, keypad Enter: dropped whole, no bare ESC
                 self.taken(out)
                 continue
             if rest[1:2] != b'[':
+                self.note(KEY)
                 out += rest[:2]  # Alt+key or another escape, passes through
                 i = esc + 2
                 continue
+            reply = FLAGS_REPLY.match(rest)
+            if reply and self.flags is not None:
+                who, value = self.flags.answer(int(reply.group(1)))
+                if who == 'relay':
+                    self.checked.append(value)  # the relay asked, the agent never did: not for the agent
+                else:
+                    out += b'\x1b[?%du' % value
+                i = esc + reply.end()
+                continue
+            private = PRIVATE_CSI.match(rest)
+            if private:
+                out += private.group(0)  # an answer of the terminal or a mouse report: no key
+                i = esc + private.end()
+                continue
             match = CSI.match(rest)
             if match is None:
-                if re.fullmatch(rb'\x1b\[[0-9:;]*', rest) and len(rest) < 64:
+                if re.fullmatch(rb'\x1b\[[<=>?]?[0-9:;]*', rest) and len(rest) < 64:
                     self.held = rest  # CSI not complete yet
                     break
+                self.note(KEY)
                 out += rest[:2]
                 i = esc + 2
                 continue
             kind = csi_key(match.group(1), match.group(2), self.key)
             if kind is None:
-                if not (self.block_enter and ENTER.fullmatch(match.group(0))):
+                if self.wide() and self.narrowed(out, match):
+                    pass
+                elif not (self.block_enter and ENTER.fullmatch(match.group(0))):
                     out += match.group(0)
                     self.escapes += escape_press(match.group(1), match.group(2))
                 else:
                     self.taken(out)
             elif kind == 'press':
+                self.note(KEY)
                 presses += 1
                 self.taken(out)
             i = esc + match.end()
@@ -437,6 +809,12 @@ class Relay:
         self.watcher = hotkey.Watcher()
         self.keys = KeyFilter(self.watcher.key)
         self.protocol = keytest.ProtocolWatch()
+        self.flags = AgentFlags()
+        self.keys.flags = self.flags
+        self.kitty = False  # the user's terminal answered the agent's protocol question
+        self.refused = False  # it did not take WIDE: no Right Ctrl in this session, keys stay as the agent asked
+        self.rctrl_at = None  # when a Right Ctrl press alone began (a tap or a hold), None without one
+        self.rctrl_hold = False  # a hold opened the window and its release is still to come
         self.keys.paste_allowed = False  # until the agent turns bracketed paste on
         self.modes_tail = b''
         self.to_agent = bytearray()
@@ -511,6 +889,7 @@ class Relay:
                 self.raw()
                 self.loop(wake_r)
             finally:
+                self.write_out(self.flags.narrow_terminal())
                 self.restore()
                 self.drop_pending()
                 self.close_window()
@@ -527,7 +906,7 @@ class Relay:
         alive = True
         user = [0]  # the user's terminal; dropped after EOF or an error, so select does not spin
         while self.status is None:
-            due = self.keys.deadline()
+            due = min((d for d in (self.keys.deadline(), self.flags.deadline(), self.rctrl_due()) if d), default=None)
             busy = self.phase in POLL_PHASES or bool(self.closing)
             timeout = max(0.0, due - time.monotonic()) if due else (0.25 if busy else None)
             want_write = [self.master] if self.to_agent else []
@@ -550,18 +929,15 @@ class Relay:
                     user = []
                     self.to_agent += self.keys.flush()
                 else:
-                    self.check_protocol(data)
-                    self.keys.key = self.watcher.check()  # a key changed in the settings applies at once
-                    out, presses = self.keys.feed(data)
-                    self.to_agent += out
-                    if presses:
-                        self.pressed()
+                    self.user_input(data)
             due = self.keys.deadline()
             if due and time.monotonic() >= due:
                 self.to_agent += self.keys.flush()
-            if self.keys.escapes:
-                self.keys.escapes = 0
-                self.escaped()
+            due = self.flags.deadline()
+            if due and time.monotonic() >= due:
+                self.write_out(self.flags.flush())
+            self.check_hold()
+            self.check_escapes()
             if self.master in readable:
                 alive = self.from_agent()
             if writable and self.to_agent:
@@ -579,6 +955,7 @@ class Relay:
             if not alive and self.status is None:
                 self.reap(block=True)
         self.drain()
+        self.write_out(self.flags.narrow_terminal())
         if self.status > 128:
             # killed by a signal: it could not switch its terminal modes back. Same reset a shell would need.
             try:
@@ -608,6 +985,12 @@ class Relay:
         self.follow_paste_mode(data)
         if self.question:
             self.shown = (self.shown + data)[-SHOWN_TAIL:]
+        self.write_out(self.flags.output(data))
+        self.follow_right_ctrl()  # WIDE waited for the end of an unfinished escape sequence (AgentFlags.widen)
+        return True
+
+    def write_out(self, data):
+        """To the user's terminal, whole: the agent's output and the relay's own flag changes keep their order."""
         view = memoryview(data)
         while view:
             try:
@@ -618,7 +1001,6 @@ class Relay:
             except OSError:
                 break  # the user's terminal is gone; SIGHUP follows
             view = view[n:]
-        return True
 
     def follow_paste_mode(self, data):
         """A paste start marker only counts while the agent has bracketed paste on. Otherwise a pasted text that
@@ -633,7 +1015,10 @@ class Relay:
 
     def check_protocol(self, data):
         """One notification per terminal that cannot send the extra key: it would type a space instead."""
-        if self.protocol.terminal_input(data) != 'unsupported':
+        verdict = self.protocol.terminal_input(data)
+        if verdict == 'supported':
+            self.kitty = True
+        if verdict != 'unsupported':
             return
         extra = hotkey.configured()
         if extra and keytest.needs_protocol(extra) and not keytest.already_told(keytest.fingerprint()):
@@ -697,6 +1082,8 @@ class Relay:
             self.dictation.close()
         while select.select([self.master], [], [], 0)[0] and self.from_agent():
             pass  # the agent's last output (leave alt screen, key modes) before the shell prompt
+        self.rctrl_at, self.rctrl_hold = None, False
+        self.write_out(self.flags.narrow_terminal())  # the shell gets the terminal as the agent left it
         self.restore()
         old = signal.signal(signal.SIGTSTP, signal.SIG_DFL)
         try:
@@ -706,6 +1093,7 @@ class Relay:
         signal.signal(signal.SIGTSTP, old)
         self.attrs = termios.tcgetattr(0)
         self.raw()
+        self.follow_right_ctrl()
         size = window_size(0)
         if size:
             try:
@@ -714,10 +1102,95 @@ class Relay:
                 pass
         self.send(signal.SIGCONT)
 
+    def user_input(self, data):
+        """One read from the user's terminal."""
+        self.check_protocol(data)
+        self.keys.key = self.watcher.check()  # a key changed in the settings applies at once
+        out, presses = self.keys.feed(data)
+        self.to_agent += out
+        # after the read: the protocol answer in it sets the agent's flags first, and keys typed before the terminal
+        # turns WIDE on still come in the agent's own form
+        self.follow_right_ctrl()
+        self.check_wide()
+        if presses:
+            self.pressed()
+        self.gestures()
+
+    def check_escapes(self):
+        if self.keys.escapes:
+            self.keys.escapes = 0
+            self.escaped()
+
+    # Right Ctrl in the terminal
+    def follow_right_ctrl(self):
+        """WIDE on while the terminal has the protocol and Right Ctrl dictation is switched on, else off."""
+        want = self.kitty and not self.refused and self.watcher.right_ctrl and self.status is None
+        if want and not self.flags.wide:
+            self.write_out(self.flags.widen())
+        elif not want and self.flags.wide:
+            self.rctrl_at, self.rctrl_hold = None, False
+            self.write_out(self.flags.narrow_terminal())
+
+    def check_wide(self):
+        """The terminal's answer to the relay's question after widen(): a terminal (or a multiplexer in between) that
+        did not take all of WIDE could not send text keys the way narrow() needs them. It goes back to the agent's
+        flags for this session; Ctrl+Alt+V and the extra key keep working."""
+        checked, self.keys.checked = self.keys.checked, []
+        if any(value & WIDE != WIDE for value in checked) and not self.refused:
+            self.refused = True
+            self.follow_right_ctrl()
+
+    def rctrl_due(self):
+        return self.rctrl_at + hotkey.RIGHT_CTRL_HOLD_MS / 1000 if self.rctrl_at is not None else None
+
+    def check_hold(self):
+        """Right Ctrl still down alone after RIGHT_CTRL_HOLD_MS: a hold."""
+        due = self.rctrl_due()
+        if due is not None and time.monotonic() >= due:
+            self.rctrl_at = None
+            self.right_ctrl(hold=True)
+
+    def gestures(self):
+        """Right Ctrl alone: a tap opens Whisptastic recording hands-free, a hold records until it is let go (see
+        rctrl_due in the loop). Any other key in between makes it a key combination (Right Ctrl+C), which went to the
+        agent as such."""
+        gestures, self.keys.gestures = self.keys.gestures, []
+        for gesture in gestures:
+            if gesture == PRESS:
+                self.rctrl_hold = False  # a fresh press means any earlier hold ended out of sight (e.g. in the window)
+                if self.rctrl_at is None:
+                    self.rctrl_at = time.monotonic()
+            elif gesture == RELEASE:
+                if self.rctrl_at is not None:
+                    self.rctrl_at = None
+                    self.right_ctrl(hold=False)
+                elif self.rctrl_hold:
+                    self.rctrl_hold = False
+                    self.tell_window(RelayState.RCTRL_RELEASE)
+            elif gesture in (KEY, BLUR):
+                self.rctrl_at = None
+                if self.rctrl_hold and gesture == KEY:
+                    self.rctrl_hold = False  # a combination while holding: pause, as Right Ctrl+key in the window
+                    self.tell_window(RelayState.RCTRL_PAUSE)
+
+    def right_ctrl(self, hold):
+        if self.phase == RelayPhase.DICTATING:
+            if not hold:
+                self.tell_window(RelayState.RCTRL_TAP)  # the window has no keyboard (yet): the tap goes to it
+            return
+        if self.pressed('hold' if hold else 'tap') and hold:
+            self.rctrl_hold = True
+
+    def tell_window(self, state):
+        if self.dictation is not None:
+            self.dictation.send(state)
+
     # dictation
-    def pressed(self):
+    def pressed(self, right_ctrl=None):
+        """A dictation key: a new dictation (True), or the last text offered again. right_ctrl: 'tap' or 'hold' when
+        Right Ctrl alone opened it."""
         if self.phase in BUSY_PHASES:
-            return  # one dictation at a time; Whisptastic itself allows only one window as well
+            return False  # one dictation at a time; Whisptastic itself allows only one window as well
         try:
             path = pending_path(self.relay_id, create=True)
             fresh = False
@@ -727,25 +1200,26 @@ class Relay:
                     os.unlink(path)  # too old to offer again
         except (OSError, VoiceError):
             notify(t('relay.failed'))
-            return
+            return False
         if fresh and not self.offered_again:
             self.offered_again = True
             self.deliver(path)  # the last text was not taken: offer it again instead of a new dictation
-            return
+            return False
         self.offered_again = False
         self.close_window()  # the error of the last dictation, the new one gets its own window
         self.dictating = True
         self._sync_enter_block()
         self.dictation = Dictation()
-        threading.Thread(target=self.dictate, args=(self.dictation,), daemon=True).start()
+        threading.Thread(target=self.dictate, args=(self.dictation, right_ctrl), daemon=True).start()
+        return True
 
-    def dictate(self, window):
+    def dictate(self, window, right_ctrl=None):
         """Dictation thread: start the window, wait for its text. The window goes back to the main loop with the result."""
         text = error = None
         try:
             agent = os.pidfd_open(self.pid)
             try:
-                window.start(self.host)
+                window.start(self.host, right_ctrl=right_ctrl)
                 if self.last_text is not None:
                     window.send(RelayState.AGAIN)  # the window offers the last dictation once more (key R)
                 text = window.read_text(agent)
@@ -767,6 +1241,7 @@ class Relay:
                 return
             self.dictating = False
             self.dictation = None
+            self.rctrl_hold = False
             self._sync_enter_block()
             if window.child is not None and window.poll():  # not one that Ctrl+Z closed meanwhile
                 self.window = window
@@ -852,9 +1327,13 @@ class Relay:
     def escaped(self):
         """A plain Esc went to the agent, where it also closes an open dialog. While the window shows a red error it
         closes the window as well; nothing is inserted, the text stays for the next dictation key. Esc never reaches
-        the window itself: its keyboard went back to the terminal with the handover."""
+        the window itself: its keyboard went back to the terminal with the handover. While a dictation runs and the
+        terminal still has the keyboard, Esc pauses the recording without transcribing."""
         if self.alert:
             self.close_window()
+        if self.phase == RelayPhase.DICTATING:
+            self.rctrl_hold = False
+            self.tell_window(RelayState.RCTRL_PAUSE)
 
     def deliver(self, path):
         reason = self.blocked()

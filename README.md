@@ -212,6 +212,7 @@ Every supported coding tool receives text through its own official draft path. W
 
 - **Default shortcut <kbd>Ctrl+Alt+V</kbd>** avoids standard bindings in GNOME, KDE Plasma, Xfce, Cinnamon, tmux, screen, and zellij, and works over SSH. Known limits: `xterm` requires `metaSendsEscape: true`. Over SSH or in `tmux`, pressing `Esc` immediately followed by `Ctrl+V` can arrive as the same bytes, and custom desktop or terminal bindings can still intercept it.
 - **Optional one-hand shortcut <kbd>Meta+Space</kbd>** works only when the desktop leaves it free (free on KDE Plasma, Xfce, MATE, and Hyprland, taken by default on GNOME, Cinnamon, Budgie, Pantheon, COSMIC, and Sway) and the terminal reports the Meta key or kitty keyboard protocol (tested in Konsole 26.08, WezTerm with `config.enable_kitty_keyboard = true`, and Herdr 0.9.5, unsupported in VTE terminals, xterm, tmux, and GNU screen, and in Aider only Konsole reports it).
+- **<kbd>Right Ctrl</kbd> alone** in agents started with a launcher above (not Aider): tap to record hands-free, hold for 250 ms or longer to record until release. It needs a terminal with the kitty keyboard protocol (tested in Konsole 26.12 and WezTerm with `config.enable_kitty_keyboard = true`); Herdr 0.9.5, tmux and GNU screen do not pass it on (see [docs/setup.md#right-ctrl-in-the-terminal](docs/setup.md#right-ctrl-in-the-terminal)).
 - Run `whisptastic --key-test` in the terminal you dictate in to check what actually arrives and which layer intercepts a key, or choose a different extra key in **Settings › Dictation key** (see [docs/setup.md#dictation-key](docs/setup.md#dictation-key)).
 
 ### Keys inside the Whisptastic window
@@ -219,7 +220,7 @@ Every supported coding tool receives text through its own official draft path. W
 | Key | Action |
 | --- | --- |
 | <kbd>Space</kbd> | Record, pause, continue (depends on selected Space mode) |
-| <kbd>Right Ctrl</kbd> | In the ready window with no earlier segments, tap to start hands-free and tap again to finish; hold for 250 ms or longer to record until release and transcribe once |
+| <kbd>Right Ctrl</kbd> | In the ready window with no earlier segments, tap to start hands-free and tap again to finish; hold for 250 ms or longer to record until release and transcribe once (also from the terminal, see above) |
 | <kbd>Enter</kbd> | Start hands-free, or finish and transcribe |
 | <kbd>Backspace</kbd> | Discard recording (press twice within 2.5 s from 30 s of audio) |
 | <kbd>M</kbd> | Switch Space mode |

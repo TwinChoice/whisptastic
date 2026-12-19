@@ -9,6 +9,20 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ## [Unreleased]
 
+### Added
+
+- **Right Ctrl alone starts a dictation from the terminal.** In an agent started with a launcher (`whisptastic-agent
+  claude`, `codex-voice`, `opencode-voice`, `agy-voice`, `pi-voice`), a tap of Right Ctrl opens Whisptastic recording
+  hands-free and the next tap finishes; holding it for 250 ms or longer records until release and transcribes once.
+  Right Ctrl with another key stays a shortcut for the agent, and Esc or leaving the window pauses without
+  transcribing. It needs a terminal with the kitty keyboard protocol (tested in Konsole 26.12 and WezTerm) and an agent
+  that asks for it; elsewhere Ctrl+Alt+V and the extra key work as before. The relay asks the terminal for all keys as
+  escape codes while the agent runs and translates every other key back to what the agent asked for. Herdr 0.9.5 does
+  not pass Right Ctrl alone on to its panes. The settings switch is now called **Right Ctrl dictation** and covers the
+  window and the terminal.
+- **`whisptastic --key-test` checks Right Ctrl alone.** After the dictation key it asks for a tap of Right Ctrl and says
+  whether the key and its release arrive, and which multiplexer keeps it.
+
 ### Changed
 
 - **Clearer, staged installer output (`install.sh` and `--check`).** Both modes now open with the installed version

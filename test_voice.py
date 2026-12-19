@@ -4762,6 +4762,7 @@ class RelayNoticeTests(unittest.TestCase):
                         patch.object(self.keytest.os, 'isatty', return_value=True), \
                         patch.object(self.keytest, 'detect', return_value=('kitty', [])), \
                         patch.object(self.keytest, 'run_test', return_value=(outcome, b'')), \
+                        patch.object(self.keytest, 'run_right_ctrl_test', return_value='nothing'), \
                         patch.object(self.keytest.hotkey, 'desktop_owner', return_value=None), \
                         patch('sys.stdout', out):
                     os.environ.pop('WHISPTASTIC_RELAY', None)
@@ -4772,6 +4773,7 @@ class RelayNoticeTests(unittest.TestCase):
                         patch.object(self.keytest.os, 'isatty', return_value=True), \
                         patch.object(self.keytest, 'detect', return_value=('kitty', [])), \
                         patch.object(self.keytest, 'run_test', return_value=(outcome, b'')), \
+                        patch.object(self.keytest, 'run_right_ctrl_test', return_value='nothing'), \
                         patch.object(self.keytest.hotkey, 'desktop_owner', return_value=None), \
                         patch('sys.stdout', out):
                     self.keytest.main()
@@ -4843,7 +4845,7 @@ class LastDictationTests(unittest.TestCase):
 
     def test_the_window_is_told_only_when_there_is_something_to_offer(self):
         class Quiet(self.bridge.Dictation):
-            def start(self, host, relay=True):
+            def start(self, host, relay=True, right_ctrl=None):
                 self.started = True
 
             def read_text(self, parent):
@@ -5144,17 +5146,19 @@ class CloseConfirmHardeningTests(unittest.TestCase):
 
 
 class RelayProtocolStateBaselineTests(unittest.TestCase):
-    """Baseline contract for the 7 documented relay protocol states and wait reasons."""
+    """Baseline contract for the documented relay protocol states and wait reasons."""
 
-    def test_all_seven_relay_states_and_two_wait_reasons_are_defined(self):
+    def test_all_relay_states_and_two_wait_reasons_are_defined(self):
         self.assertEqual(
             voice.RELAY_STATES,
-            ('delivering', 'waiting', 'late', 'not_taken', 'failed', 'done', 'again'),
+            ('delivering', 'waiting', 'late', 'not_taken', 'failed', 'done', 'again', 'rctrl_tap', 'rctrl_release',
+             'rctrl_pause'),
         )
         self.assertEqual(voice.RELAY_REASONS, ('busy', 'editor'))
 
     def test_relay_state_parses_every_documented_state(self):
-        for state in ('delivering', 'late', 'not_taken', 'failed', 'done', 'again'):
+        for state in ('delivering', 'late', 'not_taken', 'failed', 'done', 'again', 'rctrl_tap', 'rctrl_release',
+                      'rctrl_pause'):
             line = json.dumps({'state': state}).encode('ascii')
             self.assertEqual(voice.relay_state(line), (state, None))
         for reason in ('busy', 'editor'):
@@ -5463,8 +5467,8 @@ def tearDownModule():
     shutil.rmtree(voice.SETTINGS.parent, ignore_errors=True)  # the private settings folder of this test run
 
 
-class RightCtrlDictationTests(unittest.TestCase):
-    """Window-local Right Ctrl dictation logic (tap=toggle / >=250 ms hold)."""
+class MockWindowTestCase(unittest.TestCase):
+    """A VoiceWindow without GTK widgets: audio, timers and the clock are stand-ins the tests drive."""
 
     RCTRL = voice.Gdk.KEY_Control_R
     RCTRL_CODE = 105
@@ -5547,6 +5551,10 @@ class RightCtrlDictationTests(unittest.TestCase):
             if item is not None:
                 _delay, cb, args = item
                 cb(*args)
+
+
+class RightCtrlDictationTests(MockWindowTestCase):
+    """Window-local Right Ctrl dictation logic (tap=toggle / >=250 ms hold)."""
 
     def test_249ms_tap_starts_hands_free_and_next_press_finishes_once(self):
         self.w.press(None, self.RCTRL, self.RCTRL_CODE, 0)
@@ -5826,7 +5834,7 @@ class RightCtrlUiTests(unittest.TestCase):
             if hasattr(child, 'get_text'):
                 card_texts.append(child.get_text())
             child = child.get_next_sibling()
-        self.assertIn('Rechte Strg im Fenster', card_texts)
+        self.assertIn('Diktieren mit rechter Strg', card_texts)
 
         # Invalid hand-edited settings fall back to default True.
         self.assertTrue(voice.right_ctrl_dictation({}))
@@ -5867,6 +5875,913 @@ class RightCtrlUiTests(unittest.TestCase):
         self.w.audio.transcript.return_value = 'Eigenständiger Entwurf'
         self.assertTrue(self.w.tick())
         self.assertEqual(self.w.state, voice.WindowState.PREVIEW)
+
+    def test_terminal_start_tap_and_hold_on_real_window(self):
+        # Virtual Wayland GTK4 window launched with --start-right-ctrl=tap and =hold records immediately on show.
+        for gesture in ('tap', 'hold'):
+            read_fd, write_fd = os.pipe()
+            self.addCleanup(os.close, read_fd)
+            self.addCleanup(os.close, write_fd)
+            with patch('voice.load_settings', return_value={}):
+                win = voice.VoiceWindow(SimpleNamespace(
+                    host='Claude Code', language='de', relay=True, start_right_ctrl=gesture))
+            self.addCleanup(win.window.destroy)
+            win.in_fd = read_fd
+            win.relay_input = voice.RelayInput()
+            win.audio = Mock()
+            win.audio.segments = 0
+            win.audio.size = 0
+            win.audio.stop.return_value = True
+            win.audio.progress.return_value = None
+            win.audio.transcript.return_value = None
+            win.microphone = Mock(return_value='test-mic')
+            win.window.is_active = Mock(return_value=True)
+            win.window.get_visible = Mock(return_value=True)
+            with patch('voice.GLib.timeout_add', return_value=1), \
+                    patch('voice.load_settings', return_value={}), \
+                    patch('voice.dictation_words', return_value=()):
+                win.show_now()
+                self.assertEqual(win.state, voice.WindowState.RECORD, gesture)
+                win.audio.start.assert_called_once()
+                self.assertTrue(win.done_button.get_sensitive(), gesture)
+                win.audio.segments = 1
+                if gesture == 'tap':
+                    self.assertTrue(win.right_ctrl.tapped_recording)
+                    win.activated_at = 0.0
+                    win.shown_at = 0.0
+                    win.press(None, voice.Gdk.KEY_Control_R, 105, 0)
+                    win.release(None, voice.Gdk.KEY_Control_R, 105, voice.Gdk.ModifierType.CONTROL_MASK)
+                else:
+                    self.assertEqual(win.record_key, voice.TERMINAL_HOLD)
+                    os.write(write_fd, b'{"state":"rctrl_release"}\n')
+                    self.assertTrue(win.read_relay())
+                self.assertEqual(win.state, voice.WindowState.TRANSCRIBE, gesture)
+                win.audio.transcribe.assert_called_once()
+
+
+# Keys as Konsole 26.12 and WezTerm 20261213 sent them on a German layout (KWin 6.8.4, keys pressed through its
+# virtual keyboard), each once with the agent's flags alone, as the agent reads them without the relay, and once with
+# the agent's flags plus relay.WIDE, as the relay reads them while it listens for Right Ctrl.
+# (terminal, agent's flags, key, read with WIDE, read with the agent's flags alone)
+KEY_CAPTURES = (
+    ('konsole', 0, 'a', b'\x1b[97;1;97u\x1b[97;1:3;97u', b'a'),
+    ('konsole', 0, 'ä', b'\x1b[228;1;228u\x1b[228;1:3;228u', b'\xc3\xa4'),
+    ('konsole', 0, 'shift+tab', b'\x1b[57441;2u\x1b[9;2u\x1b[9;2:3u\x1b[57441;1:3u', b'\x1b[Z'),
+    ('konsole', 0, 'backspace', b'\x1b[127u\x1b[127;1:3u', b'\x7f'),
+    ('konsole', 0, 'esc', b'\x1b[27u\x1b[27;1:3u', b'\x1b'),
+    ('konsole', 0, 'ctrl+c', b'\x1b[57442;5u\x1b[99;5u\x1b[99;5:3u\x1b[57442;1:3u', b'\x03'),
+    ('konsole', 0, 'ctrl+d', b'\x1b[57442;5u\x1b[100;5u\x1b[100;5:3u\x1b[57442;1:3u', b'\x04'),
+    ('konsole', 0, 'ctrl+g', b'\x1b[57442;5u\x1b[103;5u\x1b[103;5:3u\x1b[57442;1:3u', b'\x07'),
+    ('konsole', 0, 'ctrl+r', b'\x1b[57442;5u\x1b[114;5u\x1b[114;5:3u\x1b[57442;1:3u', b'\x12'),
+    ('konsole', 0, 'ctrl+x', b'\x1b[57442;5u\x1b[120;5u\x1b[120;5:3u\x1b[57442;1:3u', b'\x18'),
+    ('konsole', 0, 'ctrl+y', b'\x1b[57442;5u\x1b[121;5u\x1b[121;5:3u\x1b[57442;1:3u', b'\x19'),
+    ('konsole', 0, 'alt+enter', b'\x1b[57443;3u\x1b[13;3;13u\x1b[13;3:3;13u\x1b[57443;1:3u', b'\x1b\r'),
+    ('konsole', 0, 'alt+b', b'\x1b[57443;3u\x1b[98;3;98u\x1b[98;3:3;98u\x1b[57443;1:3u', b'\x1bb'),
+    ('konsole', 0, 'ctrl+left', b'\x1b[57442;5u\x1b[1;5D\x1b[1;5:3D\x1b[57442;1:3u', b'\x1b[1;5D'),
+    ('konsole', 0, 'f1', b'\x1bOP\x1b[1;1:3P', b'\x1bOP'),
+    ('konsole', 0, 'ctrl+space', b'\x1b[57442;5u\x1b[32;5u\x1b[32;5:3u\x1b[57442;1:3u', b'\x00'),
+    ('konsole', 0, 'ctrl+ä', b'\x1b[57442;5u\x1b[228;5;228u\x1b[228;5:3;228u\x1b[57442;1:3u', b'\xc3\xa4'),
+    ('konsole', 1, 'a', b'\x1b[97;1;97u\x1b[97;1:3;97u', b'a'),
+    ('konsole', 1, 'ä', b'\x1b[228;1;228u\x1b[228;1:3;228u', b'\xc3\xa4'),
+    ('konsole', 1, 'shift+ä', b'\x1b[57441;2u\x1b[196;2;196u\x1b[196;2:3;196u\x1b[57441;1:3u', b'\xc3\x84'),
+    ('konsole', 1, 'ß', b'\x1b[223;1;223u\x1b[223;1:3;223u', b'\xc3\x9f'),
+    ('konsole', 1, 'altgr+q', b'\x1b[64;1;64u\x1b[64;1:3;64u', b'@'),
+    ('konsole', 1, 'dead ^ then e', b'\xc3\xaa', b'\xc3\xaa'),
+    ('konsole', 1, 'space', b'\x1b[32;1;32u\x1b[32;1:3;32u', b' '),
+    ('konsole', 1, 'enter', b'\x1b[13;1;13u\x1b[13;1:3;13u', b'\r'),
+    ('konsole', 1, 'tab', b'\x1b[9;1;9u\x1b[9;1:3;9u', b'\t'),
+    ('konsole', 1, 'backspace', b'\x1b[127u\x1b[127;1:3u', b'\x7f'),
+    ('konsole', 1, 'ctrl+c', b'\x1b[57442;5u\x1b[99;5u\x1b[99;5:3u\x1b[57442;1:3u', b'\x1b[99;5u'),
+    ('konsole', 1, 'ctrl+g', b'\x1b[57442;5u\x1b[103;5u\x1b[103;5:3u\x1b[57442;1:3u', b'\x1b[103;5u'),
+    ('konsole', 1, 'ctrl+shift+c', b'\x1b[57442;5u\x1b[57441;6u\x1b[99;6u\x1b[99;6:3u\x1b[57441;5:3u\x1b[57442;1:3u',
+     b'\x1b[99;6u'),
+    ('konsole', 1, 'alt+enter', b'\x1b[57443;3u\x1b[13;3;13u\x1b[13;3:3;13u\x1b[57443;1:3u', b'\x1b[13;3u'),
+    ('konsole', 1, 'shift+enter', b'\x1b[57441;2u\x1b[13;2;13u\x1b[13;2:3;13u\x1b[57441;1:3u', b'\x1b[13;2u'),
+    ('konsole', 1, 'alt+ä', b'\x1b[57443;3u\x1b[228;3;228u\x1b[228;3:3;228u\x1b[57443;1:3u', b'\x1b[228;3u'),
+    ('konsole', 1, 'left', b'\x1b[D\x1b[1;1:3D', b'\x1b[D'),
+    ('konsole', 1, 'home', b'\x1b[H\x1b[1;1:3H', b'\x1b[H'),
+    ('konsole', 1, 'delete', b'\x1b[3~\x1b[3;1:3~', b'\x1b[3~'),
+    ('konsole', 1, 'f5', b'\x1b[15~\x1b[15;1:3~', b'\x1b[15~'),
+    ('konsole', 1, 'keypad 1', b'\x1b[F\x1b[1;1:3F', b'\x1b[F'),
+    ('konsole', 1, 'shift alone', b'\x1b[57441;2u\x1b[57441;1:3u', b''),
+    ('konsole', 1, 'left ctrl alone', b'\x1b[57442;5u\x1b[57442;1:3u', b''),
+    ('konsole', 5, 'ä', b'\x1b[228::39;1;228u\x1b[228::39;1:3;228u', b'\xc3\xa4'),
+    ('konsole', 5, 'shift+ä', b'\x1b[57441;2u\x1b[196::39;2;196u\x1b[196::39;2:3;196u\x1b[57441;1:3u', b'\xc3\x84'),
+    ('konsole', 5, 'ctrl+c', b'\x1b[57442;5u\x1b[99;5u\x1b[99;5:3u\x1b[57442;1:3u', b'\x1b[99;5u'),
+    ('konsole', 5, 'ctrl+d', b'\x1b[57442;5u\x1b[100;5u\x1b[100;5:3u\x1b[57442;1:3u', b'\x1b[100;5u'),
+    ('konsole', 5, 'ctrl+r', b'\x1b[57442;5u\x1b[114;5u\x1b[114;5:3u\x1b[57442;1:3u', b'\x1b[114;5u'),
+    ('konsole', 5, 'ctrl+x', b'\x1b[57442;5u\x1b[120;5u\x1b[120;5:3u\x1b[57442;1:3u', b'\x1b[120;5u'),
+    ('konsole', 5, 'ctrl+y', b'\x1b[57442;5u\x1b[121::122;5u\x1b[121::122;5:3u\x1b[57442;1:3u', b'\x1b[121::122;5u'),
+    ('konsole', 7, 'a', b'\x1b[97;1;97u\x1b[97;1:3;97u', b'a\x1b[97;1:3u'),
+    ('konsole', 7, 'ä', b'\x1b[228::39;1;228u\x1b[228::39;1:3;228u', b'\xc3\xa4\x1b[228::39;1:3u'),
+    ('konsole', 7, 'shift+tab', b'\x1b[57441;2u\x1b[9;2u\x1b[9;2:3u\x1b[57441;1:3u', b'\x1b[9;2u\x1b[9;2:3u'),
+    ('konsole', 7, 'shift+enter', b'\x1b[57441;2u\x1b[13;2;13u\x1b[13;2:3;13u\x1b[57441;1:3u',
+     b'\x1b[13;2u\x1b[13;2:3u'),
+    ('konsole', 7, 'ctrl+c', b'\x1b[57442;5u\x1b[99;5u\x1b[99;5:3u\x1b[57442;1:3u', b'\x1b[99;5u\x1b[99;5:3u'),
+    ('konsole', 7, 'left', b'\x1b[D\x1b[1;1:3D', b'\x1b[D\x1b[1;1:3D'),
+    ('konsole', 7, 'shift alone', b'\x1b[57441;2u\x1b[57441;1:3u', b''),
+    ('wezterm', 0, 'a', b'a\x1b[97;1:3u', b'a'),
+    ('wezterm', 0, 'ctrl+c', b'\x1b[57442;1u\x03\x1b[99;5:3u\x1b[57442;5:3u', b'\x03'),
+    ('wezterm', 1, 'a', b'a\x1b[97;1:3u', b'a'),
+    ('wezterm', 1, 'ä', b'\x1b[228;1;228u\x1b[228;1:3u', b'\xc3\xa4'),
+    ('wezterm', 1, 'enter', b'\x1b[13;1;13u\x1b[13;1:3u', b'\r'),
+    ('wezterm', 1, 'ctrl+c', b'\x1b[57442;1u\x1b[99;5;99u\x1b[99;5:3u\x1b[57442;5:3u', b'\x1b[99;5u'),
+    ('wezterm', 1, 'shift alone', b'\x1b[57441;1u\x1b[57441;2:3u', b''),
+    ('wezterm', 1, 'left ctrl alone', b'\x1b[57442;1u\x1b[57442;5:3u', b''),
+)
+# Right Ctrl+C from the same captures: the press and release of Right Ctrl around the key.
+RIGHT_CTRL_C = (
+    ('konsole', 0, b'\x1b[57448;5u\x1b[99;5u\x1b[99;5:3u\x1b[57448;1:3u', b'\x03'),
+    ('konsole', 1, b'\x1b[57448;5u\x1b[99;5u\x1b[99;5:3u\x1b[57448;1:3u', b'\x1b[99;5u'),
+    ('konsole', 5, b'\x1b[57448;5u\x1b[99;5u\x1b[99;5:3u\x1b[57448;1:3u', b'\x1b[99;5u'),
+    ('konsole', 7, b'\x1b[57448;5u\x1b[99;5u\x1b[99;5:3u\x1b[57448;1:3u', b'\x1b[99;5u\x1b[99;5:3u'),
+    ('wezterm', 0, b'\x1b[57448;1u\x03\x1b[99;5:3u\x1b[57448;5:3u', b'\x03'),
+    ('wezterm', 1, b'\x1b[57448;1u\x1b[99;5;99u\x1b[99;5:3u\x1b[57448;5:3u', b'\x1b[99;5u'),
+)
+# Right Ctrl alone, press and release, as these terminals send it with WIDE on (the same encoding as around Right Ctrl+C).
+RIGHT_CTRL_ALONE = {'konsole': (b'\x1b[57448;5u', b'\x1b[57448;1:3u'), 'wezterm': (b'\x1b[57448;1u', b'\x1b[57448;5:3u')}
+# Claude Code 2.1.341 at start (read behind a pseudo terminal): colour and version questions, the protocol question
+# with DA1, then it replaces the top entry with its own flags 5.
+CLAUDE_START = (b'\x1b[?2004h\x1b[?1004h\x1b]11;?\x07\x1b[c\x1b[>0q\x1b[?u\x1b]7501;?\x07\x1b[c\x1b[<u\x1b[>5u'
+                b'\x1b[>4;2m')
+KONSOLE_ANSWERS = b'\x1b[?62;1;4c\x1b[?0u\x1b[?62;1;4c'  # Konsole 26.12 to both DA1 questions and to the protocol's
+
+
+def wide_keys(agent_flags):
+    """The relay's key filter while it listens for Right Ctrl: the agent pushed its flags, then WIDE went on."""
+    relay = load_relay()
+    flags = relay.AgentFlags()
+    if agent_flags:
+        flags.output(b'\x1b[>%du' % agent_flags)
+    flags.widen()
+    keys = relay.KeyFilter()
+    keys.flags = flags
+    return keys
+
+
+class KittyTerminal:
+    """The keyboard flags of a terminal with the kitty keyboard protocol, as the protocol describes them
+    (https://sw.kovidgoyal.net/kitty/keyboard-protocol/): a stack per screen whose top entry counts, push, pop, set
+    (1 replace, 2 add, 3 remove), a pop that empties the stack resets all flags, the full reset forgets everything."""
+
+    def __init__(self):
+        self.stacks = {False: [0], True: [0]}
+        self.alt = False
+        self.unfinished = b''  # a request cut off at the end of a write: the next write completes it
+
+    @property
+    def stack(self):
+        return self.stacks[self.alt]
+
+    def write(self, data):
+        data = self.unfinished + data
+        cut = re.search(rb'\x1b(?:\[[<>=?]?[0-9;]*)?\Z', data)
+        self.unfinished = data[cut.start():] if cut else b''
+        for match in re.finditer(rb'\x1b\[([<>=])([0-9;]*)u|\x1b\[\?(1049|1047|47)([hl])|\x1bc',
+                                 data[:cut.start()] if cut else data):
+            if match.group(0) == b'\x1bc':
+                self.stacks, self.alt = {False: [0], True: [0]}, False
+                continue
+            if match.group(3):
+                self.alt = match.group(4) == b'h'
+                continue
+            fields = [int(f) if f else None for f in match.group(2).split(b';')]
+            stack = self.stack
+            if match.group(1) == b'>':
+                stack.append(fields[0] or 0)
+            elif match.group(1) == b'<':
+                for _ in range(fields[0] or 1):
+                    if len(stack) > 1:
+                        stack.pop()
+                    else:
+                        stack[0] = 0
+            else:
+                value, mode = fields[0] or 0, (fields[1] if len(fields) > 1 and fields[1] else 1)
+                stack[-1] = {1: value, 2: stack[-1] | value, 3: stack[-1] & ~value}[mode]
+
+
+class TerminalKeyTranslationTests(unittest.TestCase):
+    """Right Ctrl alone starts a dictation in the terminal, which needs keys the agent never asked for. Every other key
+    must reach the agent as the same terminal sends it without the relay, so typing stays the same."""
+
+    def test_every_captured_key_reaches_the_agent_as_without_the_relay(self):
+        for terminal, agent, name, wide, direct in KEY_CAPTURES:
+            keys = wide_keys(agent)
+            out, presses = keys.feed(wide)
+            self.assertEqual((out + keys.flush(), presses), (direct, 0), (terminal, agent, name))
+
+    def test_a_key_split_over_reads_arrives_whole(self):
+        for terminal, agent, name, wide, direct in KEY_CAPTURES:
+            keys = wide_keys(agent)
+            out = b''.join(keys.feed(wide[n:n + 1])[0] for n in range(len(wide)))
+            self.assertEqual(out + keys.flush(), direct, (terminal, agent, name))
+
+    def test_right_ctrl_alone_is_for_the_relay_and_never_reaches_the_agent(self):
+        relay = load_relay()
+        for terminal, (press, release) in RIGHT_CTRL_ALONE.items():
+            for agent in (0, 1, 5, 7):
+                keys = wide_keys(agent)
+                self.assertEqual(keys.feed(press + release), (b'', 0), (terminal, agent))
+                self.assertEqual(keys.gestures, [relay.PRESS, relay.RELEASE], (terminal, agent))
+
+    def test_right_ctrl_with_another_key_reaches_the_agent_as_a_shortcut(self):
+        relay = load_relay()
+        for terminal, agent, wide, direct in RIGHT_CTRL_C:
+            keys = wide_keys(agent)
+            self.assertEqual(keys.feed(wide), (direct, 0), (terminal, agent))
+            self.assertEqual(keys.gestures, [relay.PRESS, relay.KEY, relay.RELEASE], (terminal, agent))
+
+    def test_a_paste_passes_untouched(self):
+        relay = load_relay()
+        paste = b'\x1b[200~L\xc3\xb6sung:\r\x1b[57448;5u\x1b[97;1;97u\x1b\x16\x1b[201~'
+        keys = wide_keys(5)
+        self.assertEqual(keys.feed(paste), (paste, 0))
+        self.assertEqual(keys.gestures, [relay.KEY])
+
+    def test_focus_loss_reaches_the_agent_and_ends_a_right_ctrl_press(self):
+        relay = load_relay()
+        keys = wide_keys(5)
+        press, release = RIGHT_CTRL_ALONE['konsole']
+        self.assertEqual(keys.feed(press + b'\x1b[O' + release), (b'\x1b[O', 0))
+        self.assertEqual(keys.gestures, [relay.PRESS, relay.BLUR, relay.RELEASE])
+
+    def test_mouse_reports_and_answers_during_a_tap_leave_it_a_tap(self):
+        relay = load_relay()
+        keys = wide_keys(5)
+        press, release = RIGHT_CTRL_ALONE['konsole']
+        other = b'\x1b[<0;10;5M\x1b[?62;1;4c'  # a mouse click, Konsole's DA1 answer
+        self.assertEqual(keys.feed(press + other + release), (other, 0))
+        self.assertEqual(keys.gestures, [relay.PRESS, relay.RELEASE])
+
+    def test_the_agent_hears_its_own_flags_and_never_the_relays_question(self):
+        relay = load_relay()
+        flags = relay.AgentFlags()
+        self.assertEqual(flags.output(CLAUDE_START), CLAUDE_START)  # before WIDE: the agent's output as it is
+        keys = relay.KeyFilter()
+        keys.flags = flags
+        self.assertEqual(keys.feed(KONSOLE_ANSWERS)[0], KONSOLE_ANSWERS)
+        self.assertEqual(flags.widen(), b'\x1b[=31;1u\x1b[?u')
+        self.assertEqual(flags.output(b'\x1b[?u'), b'\x1b[?u')  # the agent asks again later
+        # the terminal answers in order: first the relay's question, then the agent's
+        self.assertEqual(keys.feed(b'\x1b[?31u\x1b[?31u')[0], b'\x1b[?5u')
+        self.assertEqual(keys.checked, [31])
+
+
+class AgentFlagsTests(unittest.TestCase):
+    """While the relay adds WIDE, the terminal's top entry holds the agent's flags plus WIDE and every other entry the
+    agent's own: a pop, a screen switch or the end of the agent never leaves WIDE behind, and after narrowing the
+    terminal holds exactly what the agent left (a shell after the agent gets plain keys)."""
+
+    # Agents' requests in pieces as they come out: Claude Code 2.1.341 at start; a program that pushes flags 7 before it
+    # asks, again on the alternate screen, and pops both on the way out; Antigravity CLI's start; and the other kinds of
+    # request the protocol has (set modes, a pop past the bottom, the full reset), split inside a request.
+    SESSIONS = {
+        'claude code': (CLAUDE_START, b'\x1b[<u'),
+        'flags 7 on two screens': (b'\x1b[>7u', b'\x1b[?u\x1b[c', b'\x1b[?1049h\x1b[>7u', b'\x1b[<u\x1b[?1049l',
+                                   b'\x1b[<u'),
+        'antigravity': (b'\x1b[>4m\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[>4;2m\x1b[>5u\x1b[?u', b'\x1b[?1049l'),
+        'set modes and pops': (b'\x1b[>1u', b'\x1b[=4;2u', b'x\x1b[=1;3u', b'\x1b[>', b'5u', b'\x1b[<9u', b'\x1b[=3u'),
+        'full reset': (b'\x1b[>5u\x1b[?1049h\x1b[>7u', b'\x1bc', b'\x1b[>1u'),
+    }
+
+    def check(self, name, alone, via, wide):
+        relay = load_relay()
+        top = alone.stack[-1] | (relay.WIDE if wide else 0)
+        self.assertEqual(via.stack, alone.stack[:-1] + [top], name)
+        self.assertEqual(via.stacks[not via.alt], alone.stacks[not alone.alt], name)
+        self.assertEqual(via.alt, alone.alt, name)
+
+    def test_the_terminal_holds_wide_only_in_its_top_entry_and_the_agents_flags_after(self):
+        relay = load_relay()
+        for name, chunks in self.SESSIONS.items():
+            for widen_at in range(len(chunks) + 1):
+                flags, alone, via = relay.AgentFlags(), KittyTerminal(), KittyTerminal()
+                for n in range(len(chunks) + 1):
+                    if n >= widen_at and not flags.wide:  # the relay wants WIDE from here on and tries after output
+                        via.write(flags.widen())
+                        self.check(name, alone, via, flags.wide)
+                    if n < len(chunks):
+                        alone.write(chunks[n])
+                        via.write(flags.output(chunks[n]))
+                        if not flags.held:
+                            self.check(name, alone, via, flags.wide)
+                self.assertTrue(flags.wide, (name, widen_at))
+                via.write(flags.narrow_terminal())
+                self.assertEqual((via.stacks, via.alt), (alone.stacks, alone.alt), (name, widen_at))
+
+    def test_an_unfinished_request_goes_out_after_the_wait_as_it_was(self):
+        relay = load_relay()
+        flags = relay.AgentFlags()
+        flags.output(b'\x1b[>5u')
+        flags.widen()
+        self.assertEqual(flags.output(b'abc\x1b['), b'abc')
+        self.assertIsNotNone(flags.deadline())
+        self.assertEqual(flags.flush(), b'\x1b[')  # not a request after all (no rest within ESCAPE_WAIT)
+        self.assertEqual(flags.output(b'2J'), b'2J')
+
+    def test_narrowing_puts_an_unfinished_request_after_its_own(self):
+        relay = load_relay()
+        flags = relay.AgentFlags()
+        flags.output(b'\x1b[>5u')
+        flags.widen()
+        flags.output(b'\x1b[<')
+        self.assertEqual(flags.narrow_terminal(), b'\x1b[=5;1u\x1b[<')
+        self.assertEqual(flags.output(b'u'), b'u')
+        self.assertEqual(flags.flags, 0)  # read along: the pop counts
+
+
+class RelayRightCtrlTests(unittest.TestCase):
+    """The relay in the terminal: a tap of Right Ctrl alone opens Whisptastic recording hands-free, a hold of 250 ms
+    records until it is let go, Right Ctrl with another key stays a shortcut, focus loss or Esc pause without
+    transcribing, and a terminal without the protocol or the switched-off setting keeps the keys of before."""
+
+    def setUp(self):
+        import bridge
+        self.relay = load_relay()
+        self.runtime = Path(tempfile.mkdtemp())
+        self.runtime.chmod(0o700)
+        self.addCleanup(shutil.rmtree, self.runtime)
+        self.now = 100.0
+        for p in (patch.object(bridge, 'runtime_dir', return_value=self.runtime),
+                  patch.object(self.relay, 'notify'),
+                  patch.object(self.relay.time, 'monotonic', side_effect=lambda: self.now)):
+            p.start()
+            self.addCleanup(p.stop)
+        thread = patch.object(self.relay.threading, 'Thread')
+        self.thread = thread.start()
+        self.addCleanup(thread.stop)
+        self.r = self.make()
+
+    def make(self):
+        import bridge
+        r = self.relay.Relay('Claude Code', ['/bin/true'], bridge.AGENTS['claude'].key)
+        self.terminal = bytearray()
+        r.write_out = self.terminal.extend
+        read, self.agent_w = os.pipe()
+        r.master = read
+        os.set_blocking(read, False)
+        self.addCleanup(os.close, read)
+        self.addCleanup(os.close, self.agent_w)
+        return r
+
+    def agent(self, data):
+        os.write(self.agent_w, data)
+        self.r.from_agent()
+
+    def start(self, answers=KONSOLE_ANSWERS, checked=b'\x1b[?31u'):
+        """Claude Code starts in Konsole and the relay asks for WIDE on top of its flags 5."""
+        self.agent(CLAUDE_START)
+        self.r.user_input(answers)
+        if checked:
+            self.r.user_input(checked)
+        self.r.to_agent.clear()
+
+    def key(self, data, ms=0):
+        """data from the terminal ms after the last read (b'': only time passes)."""
+        self.now += ms / 1000
+        if data:
+            self.r.user_input(data)
+        self.r.check_hold()
+        self.r.check_escapes()
+
+    def opened(self):
+        """right_ctrl of each dictation started ('tap', 'hold', or None for the dictation key)."""
+        return [c.kwargs['args'][1] for c in self.thread.call_args_list]
+
+    def test_widen_only_after_the_terminal_answered_the_agents_question(self):
+        self.agent(CLAUDE_START)
+        self.assertEqual(bytes(self.terminal), CLAUDE_START)
+        self.r.user_input(KONSOLE_ANSWERS)
+        self.assertEqual(bytes(self.terminal), CLAUDE_START + b'\x1b[=31;1u\x1b[?u')
+        self.assertEqual(bytes(self.r.to_agent), KONSOLE_ANSWERS)
+
+    def test_a_tap_opens_whisptastic_recording_hands_free(self):
+        for terminal, (press, release) in RIGHT_CTRL_ALONE.items():
+            self.thread.reset_mock()
+            self.r = self.make()
+            self.start()
+            self.key(press)
+            self.key(release, 120)
+            self.assertEqual(self.opened(), ['tap'], terminal)
+            self.assertEqual(bytes(self.r.to_agent), b'', terminal)
+
+    def test_a_hold_records_until_right_ctrl_is_let_go(self):
+        press, release = RIGHT_CTRL_ALONE['konsole']
+        self.start()
+        self.key(press)
+        self.key(b'', 249)
+        self.assertEqual(self.opened(), [])
+        self.key(b'', 1)
+        self.assertEqual(self.opened(), ['hold'])
+        window = self.r.dictation
+        self.key(release, 600)
+        self.key(release, 10)  # a second release (repeated by the terminal) ends nothing more
+        self.assertEqual(window.early, [('rctrl_release', None)])  # the window gets it as soon as it started
+
+    def test_right_ctrl_with_another_key_opens_nothing(self):
+        press, release = RIGHT_CTRL_ALONE['konsole']
+        self.start()
+        self.key(press + b'\x1b[99;5u\x1b[99;5:3u' + release)
+        self.key(b'', 300)
+        self.assertEqual(self.opened(), [])
+        self.assertEqual(bytes(self.r.to_agent), b'\x1b[99;5u')
+
+    def test_shift_then_right_ctrl_opens_nothing(self):
+        for terminal, seq in (
+                ('konsole', b'\x1b[57441;2u\x1b[57448;6u\x1b[57448;2:3u\x1b[57441;1:3u'),
+                ('wezterm', b'\x1b[57441;1u\x1b[57448;2u\x1b[57448;6:3u\x1b[57441;2:3u')):
+            self.thread.reset_mock()
+            self.r = self.make()
+            self.start()
+            self.key(seq)
+            self.key(b'', 300)
+            self.assertEqual(self.opened(), [], terminal)
+
+    def test_next_tap_works_after_a_hold_released_in_the_window(self):
+        press, release = RIGHT_CTRL_ALONE['konsole']
+        self.start()
+        self.key(press)
+        self.key(b'', 250)
+        self.assertEqual(self.opened(), ['hold'])
+        # The window took focus and received the release; the terminal never saw it.
+        self.key(b'\x1b[O', 50)
+        self.r.results.put((None, False, self.r.dictation))
+        self.r.handle_results()
+        self.key(press, 200)
+        self.key(release, 80)
+        self.assertEqual(self.opened(), ['hold', 'tap'])
+
+    def test_another_key_during_a_hold_pauses_without_transcribing(self):
+        press, release = RIGHT_CTRL_ALONE['konsole']
+        self.start()
+        self.key(press)
+        self.key(b'', 250)
+        window = self.r.dictation
+        self.key(b'\x1b[97;1;97u\x1b[97;1:3;97u', 300)
+        self.key(release, 100)
+        self.assertEqual(window.early, [('rctrl_pause', None)])
+        self.assertEqual(bytes(self.r.to_agent), b'a')
+
+    def test_while_the_window_opens_the_terminal_passes_taps_and_esc_to_it(self):
+        press, release = RIGHT_CTRL_ALONE['konsole']
+        self.start()
+        self.key(press)
+        self.key(release, 80)
+        window = self.r.dictation
+        self.key(b'\x1b[27u\x1b[27;1:3u', 500)  # Konsole's Esc: pause
+        self.key(press, 500)
+        self.key(release, 90)  # a tap: as in the window, start or finish hands-free
+        self.assertEqual(self.opened(), ['tap'])
+        self.assertEqual(window.early, [('rctrl_pause', None), ('rctrl_tap', None)])
+        self.assertEqual(bytes(self.r.to_agent), b'\x1b[27u')  # Esc also reaches the agent, in the form of its flag 1
+
+    def test_focus_loss_ends_a_press_without_opening(self):
+        press, release = RIGHT_CTRL_ALONE['konsole']
+        self.start()
+        self.key(press)
+        self.key(b'\x1b[O', 100)
+        self.key(release, 400)
+        self.assertEqual(self.opened(), [])
+
+    def test_the_dictation_key_still_opens_whisptastic_as_before(self):
+        self.start()
+        self.key(b'\x1b[57442;5u\x1b[57443;7u\x1b[118;7u\x1b[118;7:3u\x1b[57443;5:3u\x1b[57442;1:3u')  # Konsole's Ctrl+Alt+V
+        self.assertEqual(self.opened(), [None])
+
+    def test_switching_the_setting_off_gives_the_terminal_the_agents_flags_at_once(self):
+        self.start()
+        voice.SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+        voice.SETTINGS.write_text('{"right_ctrl_dictation": false}')
+        self.addCleanup(voice.SETTINGS.unlink, missing_ok=True)
+        self.terminal.clear()
+        self.key(b'\x1b[97;1;97u\x1b[97;1:3;97u')  # the next key the relay reads
+        self.assertEqual(bytes(self.terminal), b'\x1b[=5;1u')
+        voice.SETTINGS.write_text('{"right_ctrl_dictation": true, "ui_language": "de"}')
+        self.key(b'b')  # the agent's form, as Konsole sends it with flags 5
+        self.assertEqual(bytes(self.terminal), b'\x1b[=5;1u\x1b[=31;1u\x1b[?u')
+        self.assertEqual(bytes(self.r.to_agent), b'ab')
+
+    def test_a_terminal_without_the_protocol_gets_no_flags_from_the_relay(self):
+        self.agent(CLAUDE_START)
+        self.r.user_input(b'\x1b[?65;1;9c\x1b[?65;1;9c')  # VTE answers both DA1 questions, not the protocol's
+        self.key(b'\x1b\x16')  # Ctrl+Alt+V
+        self.assertEqual(bytes(self.terminal), CLAUDE_START)
+        self.assertEqual(self.opened(), [None])
+
+    def test_a_terminal_that_did_not_take_wide_goes_back_to_the_agents_flags(self):
+        self.start(checked=b'\x1b[?5u')
+        self.assertEqual(bytes(self.terminal), CLAUDE_START + b'\x1b[=31;1u\x1b[?u\x1b[=5;1u')
+        self.key(b'\x1b[57448;5u')
+        self.key(b'\x1b[57448;1:3u', 100)
+        self.assertEqual(self.opened(), [])
+
+
+class PtyTerminal:
+    """The user's terminal around a program under test: what the program writes, and keys typed into it."""
+
+    def __init__(self, test, argv, env):
+        self.fd, slave = os.openpty()
+        self.proc = subprocess.Popen(argv, env=env, stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
+        os.close(slave)
+        self.seen = b''
+        self.mark = 0  # read() looks for its marker after the last one found
+        test.addCleanup(self.close)
+
+    def read(self, until=None, seconds=3.0):
+        """Output until `until` appears after the last marker found, or for `seconds`."""
+        import select as sel
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if until is not None and until in self.seen[self.mark:]:
+                self.mark = self.seen.index(until, self.mark) + len(until)
+                return True
+            if sel.select([self.fd], [], [], 0.05)[0]:
+                try:
+                    data = os.read(self.fd, 4096)
+                except OSError:
+                    data = b''
+                if not data:
+                    break
+                self.seen += data
+        return until is None
+
+    def type(self, *keys, pause=0.05):
+        for key in keys:
+            os.write(self.fd, key)
+            self.read(seconds=pause)
+
+    def close(self):
+        if self.proc.poll() is None:
+            self.proc.kill()
+            self.proc.wait()
+        try:
+            os.close(self.fd)
+        except OSError:
+            pass
+
+
+class RelayRightCtrlEndToEndTests(unittest.TestCase):
+    """The real relay on a pseudo terminal that answers like Konsole 26.12, with Claude Code's start sequence: Right Ctrl
+    alone opens Whisptastic (a stand-in that logs how it was started) recording at once, keys reach the agent in its own
+    form, and on exit the terminal holds the agent's flags again. A terminal without the protocol, or the setting
+    switched off, gets no flags from the relay and keeps Ctrl+Alt+V."""
+
+    def session(self, settings=None):
+        here = Path(__file__).resolve().parent
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base)
+        self.base = base
+        (base / '.local/bin').mkdir(parents=True)
+        if settings is not None:
+            (base / '.config/whisptastic').mkdir(parents=True)
+            (base / '.config/whisptastic/settings.json').write_text(json.dumps(settings))
+        fake = base / '.local/bin/whisptastic'
+        fake.write_text(f'''#!/bin/sh
+printf '%s\\n' "$*" >> {str(base / 'argv.log')!r}
+case "$*" in *--start-right-ctrl=hold*)
+    while IFS= read -r line; do
+        printf '%s\\n' "$line" >> {str(base / 'lines.log')!r}
+        case "$line" in *rctrl_release*) break;; esac
+    done;;
+esac
+cat >/dev/null &
+printf '{{"version":1,"text":"Hallo Strg"}}'
+''')
+        fake.chmod(0o755)
+        agent = base / 'agent.py'
+        agent.write_text(f'''import os, sys, tty
+sys.path.insert(0, {str(here)!r})
+import bridge
+tty.setraw(0)
+os.write(1, {CLAUDE_START!r})
+seen = b''
+while not seen.endswith((b'\\x03', b'\\x1b[99;5u')):  # Ctrl+C ends it
+    b = os.read(0, 1)
+    if not b:
+        break
+    seen += b
+    if b == b'\\x07':
+        seen += b'[' + (bridge.take_pending() or b'NONE') + b']'
+os.write(1, b'\\x1b[<u')
+open({str(base / 'agent.log')!r}, 'wb').write(seen)
+''')
+        return PtyTerminal(self, ['/usr/bin/python3', '-EsB', str(here / 'relay.py'), 'Test', '--', '/usr/bin/python3',
+                                  str(agent)], private_env(self, base))
+
+    def finish(self, term):
+        term.type(b'\x1b[57442;5u\x1b[99;5u\x1b[99;5:3u\x1b[57442;1:3u')  # Konsole's Ctrl+C with WIDE on
+        term.read(seconds=1.5)
+        self.assertEqual(term.proc.wait(timeout=10), 0)
+
+    def wait_for(self, path, seconds=5.0):
+        end = time.monotonic() + seconds
+        while not path.exists() and time.monotonic() < end:
+            time.sleep(0.05)
+
+    def test_a_tap_opens_whisptastic_recording_and_the_terminal_gets_the_agents_flags_back(self):
+        term = self.session()
+        self.assertTrue(term.read(b'\x1b[c\x1b[<u\x1b[>5u'))
+        term.type(KONSOLE_ANSWERS)
+        self.assertTrue(term.read(b'\x1b[=31;1u\x1b[?u'))  # WIDE on top of Claude Code's flags 5, asked back
+        term.type(b'\x1b[?31u', b'\x1b[228::39;1;228u\x1b[228::39;1:3;228u',
+                  b'\x1b[57442;5u\x1b[121::122;5u\x1b[121::122;5:3u\x1b[57442;1:3u')  # ä, Ctrl+Y
+        term.type(b'\x1b[57448;5u', pause=0.1)
+        term.type(b'\x1b[57448;1:3u', pause=2.0)
+        self.finish(term)
+        self.assertEqual((self.base / 'argv.log').read_text(), '--host Test --relay --start-right-ctrl=tap\n')
+        # the terminal's answers to the agent's questions, never the one to the relay's
+        self.assertEqual((self.base / 'agent.log').read_bytes(),
+                         KONSOLE_ANSWERS + b'\xc3\xa4\x1b[121::122;5u\x07[Hallo Strg]\x1b[99;5u')
+        alone, via = KittyTerminal(), KittyTerminal()
+        alone.write(CLAUDE_START + b'\x1b[<u')
+        via.write(term.seen)
+        self.assertEqual(via.stacks, alone.stacks)  # the shell after it gets plain keys
+
+    def test_a_hold_records_until_the_release_in_the_terminal(self):
+        term = self.session()
+        self.assertTrue(term.read(b'\x1b[c\x1b[<u\x1b[>5u'))
+        term.type(KONSOLE_ANSWERS)
+        self.assertTrue(term.read(b'\x1b[=31;1u\x1b[?u'))
+        term.type(b'\x1b[?31u')
+        term.type(b'\x1b[57448;5u', pause=0.6)
+        term.type(b'\x1b[57448;1:3u', pause=2.0)
+        self.finish(term)
+        self.assertEqual((self.base / 'argv.log').read_text(), '--host Test --relay --start-right-ctrl=hold\n')
+        self.assertEqual((self.base / 'lines.log').read_text(), '{"state": "rctrl_release"}\n')
+        self.assertEqual((self.base / 'agent.log').read_bytes(), KONSOLE_ANSWERS + b'\x07[Hallo Strg]\x1b[99;5u')
+
+    def test_without_the_protocol_or_with_the_setting_off_the_relay_changes_no_flags(self):
+        # VTE answers DA1 only and sends keys the old way; Konsole sends them with Claude Code's flags 5
+        for answers, settings, ctrl_alt_v, ctrl_c in (
+                (b'\x1b[?65;1;9c\x1b[?65;1;9c', None, b'\x1b\x16', b'\x03'),
+                (KONSOLE_ANSWERS, {'right_ctrl_dictation': False}, b'\x1b[118;7u', b'\x1b[99;5u')):
+            with self.subTest(settings=settings):
+                term = self.session(settings)
+                self.assertTrue(term.read(b'\x1b[c\x1b[<u\x1b[>5u'))
+                term.type(answers, pause=0.3)
+                term.type(ctrl_alt_v, pause=2.0)
+                term.type(ctrl_c)
+                term.read(seconds=1.5)
+                self.assertEqual(term.proc.wait(timeout=10), 0)
+                self.assertEqual(term.seen, CLAUDE_START + b'\x1b[<u')
+                self.assertEqual((self.base / 'argv.log').read_text(), '--host Test --relay\n')
+                self.assertEqual((self.base / 'agent.log').read_bytes(), answers + b'\x07[Hallo Strg]' + ctrl_c)
+
+
+class DictationEarlyLineTests(unittest.TestCase):
+    """The relay may see the end of a Right Ctrl hold while the window still starts: the line waits and reaches the
+    window first thing, so the hold never records on after it was let go."""
+
+    def test_a_line_sent_before_the_window_started_reaches_it(self):
+        import bridge
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base)
+        (base / '.local/bin').mkdir(parents=True)
+        fake = base / '.local/bin/whisptastic'
+        fake.write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$*" > {str(base / "argv.log")!r}\n'
+                        f'cat > {str(base / "lines.log")!r}\n')
+        fake.chmod(0o755)
+        window = bridge.Dictation()
+        self.assertTrue(window.send(bridge.RelayState.RCTRL_RELEASE))
+        with patch.dict(os.environ, {'HOME': str(base)}):
+            window.start('Claude Code', right_ctrl='hold')
+        window.drop_input()
+        window.child.wait(timeout=10)
+        window.child.stdout.close()
+        self.assertEqual((base / 'argv.log').read_text(), '--host Claude Code --relay --start-right-ctrl=hold\n')
+        self.assertEqual((base / 'lines.log').read_text(), '{"state": "rctrl_release"}\n')
+
+
+class TerminalRightCtrlWindowTests(MockWindowTestCase):
+    """The window that Right Ctrl in the terminal opened: it records as soon as it shows, a hold ends with the release
+    (from the relay or as its own key), and Esc, another key or focus loss pause it without transcribing."""
+
+    def setUp(self):
+        super().setUp()
+        self.w.args = SimpleNamespace(host='Claude Code', language='de', relay=True)
+        self.w.relay_input = voice.RelayInput()
+        read, self.relay_w = os.pipe()
+        self.w.in_fd = read
+        self.addCleanup(os.close, read)
+        self.addCleanup(os.close, self.relay_w)
+
+    def relay(self, state):
+        """A line from the relay, read as the window reads its stdin."""
+        os.write(self.relay_w, json.dumps({'state': state}).encode() + b'\n')
+        self.assertTrue(self.w.read_relay())
+
+    def opened(self, gesture):
+        self.w.start_gesture = gesture
+        self.w.show_now()
+
+    def test_a_tap_records_at_once_and_the_next_tap_in_the_terminal_transcribes(self):
+        self.opened('tap')
+        self.w.audio.start.assert_called_once()
+        self.assertEqual(self.w.state, voice.WindowState.RECORD)
+        self.w.audio.segments = 1
+        self.relay('rctrl_tap')
+        self.w.audio.transcribe.assert_called_once_with('de', voice.engine_options({}), ())
+        self.assertEqual(self.w.state, voice.WindowState.TRANSCRIBE)
+
+    def test_a_tap_records_at_once_and_the_next_tap_in_the_window_transcribes(self):
+        self.opened('tap')
+        self.w.audio.segments = 1
+        self.w.press(None, self.RCTRL, self.RCTRL_CODE, 0)
+        self.w.release(None, self.RCTRL, self.RCTRL_CODE, voice.Gdk.ModifierType.CONTROL_MASK)
+        self.w.audio.transcribe.assert_called_once_with('de', voice.engine_options({}), ())
+
+    def test_a_hold_transcribes_once_on_the_release_the_relay_saw(self):
+        self.opened('hold')
+        self.w.audio.start.assert_called_once()
+        self.w.audio.segments = 1
+        self.relay('rctrl_release')
+        self.w.release(None, self.RCTRL, self.RCTRL_CODE, voice.Gdk.ModifierType.CONTROL_MASK)  # it came here too
+        self.relay('rctrl_release')
+        self.w.audio.stop.assert_called_once()
+        self.w.audio.transcribe.assert_called_once_with('de', voice.engine_options({}), ())
+
+    def test_a_hold_transcribes_once_on_the_release_in_the_window(self):
+        self.opened('hold')
+        self.w.audio.segments = 1
+        self.w.release(None, self.RCTRL, self.RCTRL_CODE, voice.Gdk.ModifierType.CONTROL_MASK)
+        self.relay('rctrl_release')
+        self.w.audio.transcribe.assert_called_once_with('de', voice.engine_options({}), ())
+
+    def test_a_hold_let_go_unseen_while_the_window_took_the_keyboard_counts_as_let_go(self):
+        self.opened('hold')
+        self.w.audio.segments = 1
+        keyboard = self.w.window.get_display.return_value.get_default_seat.return_value.get_keyboard.return_value
+        keyboard.get_modifier_state.return_value = voice.Gdk.ModifierType.CONTROL_MASK
+        self.fire_timers()
+        self.w.audio.transcribe.assert_not_called()  # still held
+        self.w.focus_changed()  # the window got the keyboard (again)
+        keyboard.get_modifier_state.return_value = voice.Gdk.ModifierType(0)
+        self.fire_timers()
+        self.w.audio.transcribe.assert_called_once_with('de', voice.engine_options({}), ())
+
+    def test_let_go_or_tapped_again_before_the_window_showed_records_nothing(self):
+        for gesture, line in (('hold', 'rctrl_release'), ('tap', 'rctrl_tap'), ('tap', 'rctrl_pause')):
+            self.w.start_gesture = gesture
+            self.relay(line)
+            self.w.show_now()
+            self.w.audio.start.assert_not_called()
+            self.assertEqual(self.w.state, voice.WindowState.PAUSE, (gesture, line))
+
+    def test_queued_release_in_stdin_stops_start_before_mic_opens(self):
+        self.w.start_gesture = 'hold'
+        os.write(self.relay_w, json.dumps({'state': 'rctrl_release'}).encode() + b'\n')
+        self.w.show_now()
+        self.w.audio.start.assert_not_called()
+        self.assertEqual(self.w.state, voice.WindowState.PAUSE)
+
+    def test_esc_in_window_during_long_terminal_hold_pauses_and_keeps_30s_guard(self):
+        self.opened('hold')
+        self.w.audio.segments = 1
+        self.w.audio.size = int(31 * voice.RATE * 2)
+        self.w.press(None, voice.Gdk.KEY_Escape, 9, 0)
+        self.assertEqual(self.w.state, voice.WindowState.PAUSE)
+        self.assertTrue(self.w.close_pending())
+        self.w.release(None, self.RCTRL, self.RCTRL_CODE, voice.Gdk.ModifierType.CONTROL_MASK)
+        self.relay('rctrl_release')
+        self.w.audio.transcribe.assert_not_called()
+
+    def test_esc_another_key_or_focus_loss_pause_without_transcribing(self):
+        def esc():
+            self.relay('rctrl_pause')
+
+        def other_key():
+            self.w.press(None, voice.Gdk.KEY_c, 54, voice.Gdk.ModifierType.CONTROL_MASK)
+
+        def focus_loss():
+            self.w.window.is_active.return_value = False
+            self.w.focus_changed()
+        for gesture, stop in (('hold', esc), ('tap', esc), ('hold', other_key), ('hold', focus_loss),
+                              ('tap', focus_loss)):
+            self.w.audio.reset_mock()
+            self.w.held.clear()
+            self.w.window.is_active.return_value = True
+            self.w.state = voice.WindowState.PAUSE
+            self.w.audio.segments = 0
+            self.opened(gesture)
+            self.w.audio.segments = 1
+            stop()
+            self.w.audio.stop.assert_called_once()
+            self.w.audio.transcribe.assert_not_called()
+            self.assertEqual(self.w.state, voice.WindowState.PAUSE, (gesture, stop.__name__))
+
+    def test_terminal_keys_after_the_handover_change_nothing(self):
+        self.opened('tap')
+        self.w.handed = True
+        self.w.audio.segments = 1
+        self.relay('rctrl_tap')
+        self.relay('rctrl_pause')
+        self.w.audio.stop.assert_not_called()
+
+    def test_with_right_ctrl_switched_off_the_window_waits_as_before(self):
+        self.w.right_ctrl_enabled = False
+        self.opened('tap')
+        self.relay('rctrl_tap')
+        self.w.audio.start.assert_not_called()
+
+    def test_the_start_gesture_needs_the_relay(self):
+        for argv in (['whisptastic', '--start-right-ctrl=tap'],
+                     ['whisptastic', '--host', 'Claude Code', '--start-right-ctrl=hold']):
+            with patch('sys.argv', argv), patch.object(voice, 'harden_process'):
+                self.assertEqual(voice.main(), 2, argv)
+        with patch('sys.argv', ['whisptastic', '--relay', '--host', 'Claude Code', '--start-right-ctrl=long']), \
+                patch.object(voice, 'harden_process'), patch('sys.stderr', io.StringIO()), \
+                self.assertRaises(SystemExit):
+            voice.main()
+
+
+class RightCtrlKeyTestTests(unittest.TestCase):
+    """whisptastic --key-test also checks Right Ctrl alone: whether the key and its release reach programs in this
+    terminal, and an honest word on the multiplexer that keeps them."""
+
+    def test_right_ctrl_and_its_release_in_each_terminals_form(self):
+        import keytest
+        for terminal, (press, release) in RIGHT_CTRL_ALONE.items():
+            self.assertEqual(keytest.right_ctrl_events(press + release), ['press', 'release'], terminal)
+
+    def test_other_keys_quit_or_count_as_another_key(self):
+        import keytest
+        for data, want in ((b'\x1b[57442;5u\x1b[57442;1:3u', []),  # Konsole's left Ctrl alone: nothing to report
+                           (b'\x1b[57448;6u\x1b[57448;2:3u', ['other', 'release']),  # Shift+Right Ctrl: not solo
+                           (b'\x1b[97;5u', ['other']),  # Ctrl+A as Konsole sent it during the test
+                           (b'a', ['other']),  # a terminal that sends text the old way
+                           (b'\x1b[57448;5u\x1b[99;5u', ['press', 'quit']),  # Right Ctrl+C ends the test
+                           (b'\x1b[57448;1u\x03\x1b[99;5:3u', ['press', 'quit']),  # WezTerm Right Ctrl+C
+                           (b'q\x1b[113;1:3u', ['quit']),  # WezTerm q with release
+                           (b'q', ['quit']), (b'\x1b[27u', ['quit'])):
+            self.assertEqual(keytest.right_ctrl_events(data), want, data)
+
+    def test_advice_for_every_outcome_and_multiplexer_in_both_languages(self):
+        import keytest
+        muxes = [name for name, _ in keytest.MULTIPLEXERS]
+        for lang in i18n.LANGUAGES:
+            i18n.set_language(lang)
+            try:
+                fixed = keytest.label('ctrl+alt+v')
+                for outcome in keytest.RightCtrlOutcome:
+                    lines = keytest.right_ctrl_advice(outcome, muxes)
+                    self.assertTrue(lines and all(line.strip() for line in lines), (lang, outcome))
+                    told = outcome in ('nothing', 'no_release')
+                    self.assertEqual(len(lines), 1 + len(muxes) if told else 1, (lang, outcome))
+                    if outcome in ('nothing', 'no_release', 'no_protocol'):
+                        self.assertIn(fixed, lines[0], (lang, outcome))
+                herdr, *others = keytest.right_ctrl_advice('nothing', muxes)[1:]
+                self.assertIn('Herdr', herdr)
+                self.assertIn('0.9.5', herdr)  # the version it was measured with
+                for mux, line in zip(muxes[1:], others):
+                    self.assertIn(keytest.t(f'keytest.name.{mux}'), line)
+            finally:
+                i18n.set_language('de')
+
+    def test_interactive_right_ctrl_part_on_a_pseudo_terminal(self):
+        """The real test program after the dictation key: Right Ctrl and its release arrive (Konsole, WezTerm), only the
+        press, nothing (also inside Herdr), no protocol, the setting off, and Right Ctrl+C to quit."""
+        here = Path(__file__).resolve().parent
+        script = f"""import sys
+sys.path.insert(0, {str(here)!r})
+import keytest, hotkey
+hotkey.desktop_owner = lambda name: None
+keytest.KEY_WAIT = 1.5
+keytest.RELEASE_WAIT = 0.5
+sys.exit(keytest.main())
+"""
+        konsole, wezterm = RIGHT_CTRL_ALONE['konsole'], RIGHT_CTRL_ALONE['wezterm']
+        protocol, da1_only = b'\x1b[?0u\x1b[?62;1;4c', b'\x1b[?65;1;9c'
+        for name, settings, env, answer, keys, want in (
+                ('konsole', {}, {}, protocol, konsole[0] + konsole[1], b'Right Ctrl and its release arrive here'),
+                ('wezterm', {}, {}, protocol, wezterm[0] + wezterm[1], b'Right Ctrl and its release arrive here'),
+                ('press only', {}, {}, protocol, konsole[0], b'its release did not'),
+                ('nothing in herdr', {}, {'HERDR_ENV': '1'}, protocol, b'', b'(checked with Herdr 0.9.5)'),
+                ('no protocol', {}, {}, da1_only, b'', b'this terminal did not answer for it'),
+                ('switched off', {'right_ctrl_dictation': False}, {}, None, b'', b'Right Ctrl dictation is switched off'),
+                ('right ctrl+c', {}, {}, protocol, konsole[0] + b'\x1b[99;5u', b'Test ended, nothing measured')):
+            with self.subTest(name):
+                base = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, base)
+                (base / '.config/whisptastic').mkdir(parents=True)
+                (base / '.config/whisptastic/settings.json').write_text(json.dumps({'ui_language': 'en', **settings}))
+                term = PtyTerminal(self, ['/usr/bin/python3', '-EsB', '-c', script],
+                                   {'HOME': str(base), 'PATH': '/usr/bin', 'TERM': 'xterm-256color',
+                                    'KONSOLE_VERSION': '261200', **env})
+                self.assertTrue(term.read(b'\x1b[?u\x1b[c'))
+                term.type(protocol)
+                self.assertTrue(term.read(b'Space'))
+                term.type(b'\x1b[32;9u')  # the dictation key arrives: on to Right Ctrl
+                if answer is not None:
+                    self.assertTrue(term.read(b'\x1b[?u\x1b[c'))
+                    term.type(answer)
+                    if answer == protocol:
+                        self.assertTrue(term.read(b'\x1b[>11uNow tap Right Ctrl alone'))
+                    if keys:
+                        term.type(keys)
+                term.read(seconds=3.0)
+                self.assertEqual(term.proc.wait(timeout=10), 0)  # the dictation key's result
+                self.assertIn(want, term.seen)
+                self.assertEqual(term.seen.count(b'\x1b[<u'), term.seen.count(b'\x1b[>'))  # off again when on
 
 
 class WhisptasticAgentUsageTests(unittest.TestCase):
