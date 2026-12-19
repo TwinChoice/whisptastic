@@ -57,7 +57,7 @@ cd whisptastic
 What it does:
 
 1. Checks required system packages and diagnoses Wayland, PipeWire, bubblewrap user namespaces and whether
-   `~/.local/bin` is on `PATH` (showing the absolute launcher path if not). Optional packages appear as `info`.
+   `~/.local/bin` is on `PATH` (showing the launcher path if not). Optional packages appear as `info`.
 2. Checks all target paths and file ownership conflicts before copying anything. Symlinks and foreign files whose content
    is not proven to be Whisptastic's own (via `~/.local/share/whisptastic/.install-manifest.sha256` or known shipped
    versions) are never deleted or overwritten.

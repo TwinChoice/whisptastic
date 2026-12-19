@@ -274,6 +274,39 @@ wrap_todo_items() {
   fi
 }
 
+COLLAPSED_ITEMS=()
+collapse_stage_files() {
+  local -a top=() dirs=()
+  local -A dir_count=() dir_first=()
+  local item folder
+  for item in "$@"; do
+    if [[ $item != */* ]]; then
+      top+=("$item")
+    else
+      if [[ $item == tests/fixtures/* ]]; then
+        folder="tests/fixtures/"
+      else
+        folder="${item%%/*}/"
+      fi
+      if [[ -z ${dir_count[$folder]:-} ]]; then
+        dirs+=("$folder")
+        dir_count[$folder]=1
+        dir_first[$folder]=$item
+      else
+        dir_count[$folder]=$((dir_count[$folder] + 1))
+      fi
+    fi
+  done
+  COLLAPSED_ITEMS=("${top[@]+"${top[@]}"}")
+  for folder in "${dirs[@]+"${dirs[@]}"}"; do
+    if ((dir_count[$folder] == 1)); then
+      COLLAPSED_ITEMS+=("${dir_first[$folder]}")
+    else
+      COLLAPSED_ITEMS+=("${folder} (${dir_count[$folder]} files)")
+    fi
+  done
+}
+
 record_stage_open() {
   local msg=$1
   if ((STAGE_INDEX > 0)) && [[ -z ${STAGE_FIRST_OPEN[STAGE_INDEX]:-} ]]; then
@@ -1380,6 +1413,7 @@ if verify_engine_dir "$WHISPER_DIR"; then
       rel=${f#build-vulkan/}
       [[ -f "$vstage/$rel" ]] || fail "Vulkan build incomplete: missing $rel"
     done
+    SWITCHED_ANY=1
     rm -rf -- "$WHISPER_DIR/build-vulkan"
     mv -- "$vstage" "$WHISPER_DIR/build-vulkan"
     write_engine_stamp "$WHISPER_DIR"
@@ -1539,8 +1573,9 @@ if [[ "$HERE" != "$TARGET" ]]; then
   p_total=$((p_changed + p_same))
   if ((CHECK)); then
     if ((p_changed > 0)); then
+      collapse_stage_files "${PUT_GROUP_CHANGED[@]}"
       todo_group "$p_changed" "update $p_changed of $p_total files" \
-        "$p_changed of $p_total to update:" "${PUT_GROUP_CHANGED[@]}"
+        "$p_changed of $p_total to update:" "${COLLAPSED_ITEMS[@]}"
       ((p_same > 0)) && ok "$p_same up to date"
     else
       ok "all $p_total files up to date"

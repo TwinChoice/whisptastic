@@ -1163,7 +1163,32 @@ class InstallerOutputStructureTests(unittest.TestCase):
         self.sb = InstallerSandbox()
         self.addCleanup(self.sb.cleanup)
 
-    def _run_in_pty(self, args, extra_env=None, *, ctrlc_marker=None, cols=100, timeout=20):
+    @staticmethod
+    def _kill_session(sid):
+        for entry in os.listdir('/proc'):
+            if not entry.isdigit():
+                continue
+            p = int(entry)
+            try:
+                stat_text = Path(f'/proc/{p}/stat').read_text(encoding='utf-8')
+            except OSError:
+                continue
+            rparen = stat_text.rfind(')')
+            if rparen < 0:
+                continue
+            fields = stat_text[rparen + 2:].split()
+            # fields[3] is the session id (sid) in /proc/<pid>/stat.
+            if len(fields) >= 4 and int(fields[3]) == sid:
+                try:
+                    os.kill(p, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+        try:
+            os.killpg(sid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    def _exec_in_pty(self, cmd, extra_env=None, *, ctrlc_marker=None, cols=100, timeout=20):
         env = {
             'HOME': str(self.sb.home),
             'PATH': f'{self.sb.fakebin}:{self.sb.home}/.local/bin:/usr/bin:/bin',
@@ -1177,7 +1202,7 @@ class InstallerOutputStructureTests(unittest.TestCase):
         pid, fd = pty.fork()
         if pid == 0:
             signal.signal(signal.SIGINT, signal.SIG_DFL)
-            os.execve('/usr/bin/bash', ['/usr/bin/bash', str(self.sb.src / 'install.sh'), *args], env)
+            os.execve(cmd[0], cmd, env)
 
         fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 40, cols, 0, 0))
         out = bytearray()
@@ -1186,12 +1211,13 @@ class InstallerOutputStructureTests(unittest.TestCase):
         sent = False
         done = 0
         status = 0
+        timed_out = False
         try:
             while time.monotonic() < deadline:
                 if ctrlc_marker is not None and not sent:
                     if marker_seen_at is None and ctrlc_marker.exists():
                         marker_seen_at = time.monotonic()
-                    elif marker_seen_at is not None and (time.monotonic() - marker_seen_at) >= 0.3:
+                    elif marker_seen_at is not None and (time.monotonic() - marker_seen_at) >= 0.35:
                         os.write(fd, b'\x03')
                         sent = True
                 r, _, _ = select.select([fd], [], [], 0.05)
@@ -1199,10 +1225,9 @@ class InstallerOutputStructureTests(unittest.TestCase):
                     try:
                         chunk = os.read(fd, 4096)
                     except OSError:
-                        break
-                    if not chunk:
-                        break
-                    out.extend(chunk)
+                        chunk = b''
+                    if chunk:
+                        out.extend(chunk)
                 done, st = os.waitpid(pid, os.WNOHANG)
                 if done:
                     status = st
@@ -1219,10 +1244,116 @@ class InstallerOutputStructureTests(unittest.TestCase):
                         out.extend(chunk)
                     break
             if not done:
+                done, status = os.waitpid(pid, os.WNOHANG)
+            if not done:
+                timed_out = True
+                self._kill_session(pid)
                 _, status = os.waitpid(pid, 0)
+                while True:
+                    r2, _, _ = select.select([fd], [], [], 0.05)
+                    if not r2:
+                        break
+                    try:
+                        chunk = os.read(fd, 4096)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    out.extend(chunk)
         finally:
             os.close(fd)
-        return out.decode('utf-8', errors='replace'), status
+        text = out.decode('utf-8', errors='replace')
+        if timed_out:
+            self.fail(f'PTY command timed out after {timeout}s:\n{text}')
+        return text, status
+
+    def _run_in_pty(self, args, extra_env=None, *, ctrlc_marker=None, cols=100, timeout=20):
+        return self._exec_in_pty(
+            ['/usr/bin/bash', str(self.sb.src / 'install.sh'), *args],
+            extra_env=extra_env,
+            ctrlc_marker=ctrlc_marker,
+            cols=cols,
+            timeout=timeout,
+        )
+
+    def _run_in_pty_session(self, args, extra_env=None, *, ctrlc_marker=None, cols=100, timeout=20):
+        """Run install.sh under a SIGINT-ignoring session-leader wrapper so leaked children are not masked by SIGHUP."""
+        tag = time.monotonic_ns()
+        result_file = self.sb.root / f'pty-session-{tag}.json'
+        wrapper = self.sb.root / f'pty-leader-{tag}.py'
+        wrapper.write_text('''import json, os, pathlib, signal, subprocess, sys, time
+
+result_path = pathlib.Path(sys.argv[1])
+cmd = sys.argv[2:]
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+signal.signal(signal.SIGTTIN, signal.SIG_IGN)
+
+def _child_setup():
+    os.setpgid(0, 0)
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    signal.signal(signal.SIGTTOU, signal.SIG_DFL)
+    signal.signal(signal.SIGTTIN, signal.SIG_DFL)
+
+proc = subprocess.Popen(cmd, preexec_fn=_child_setup)
+pgid = proc.pid
+try:
+    os.setpgid(pgid, pgid)
+except OSError:
+    pass
+os.tcsetpgrp(0, pgid)
+_, inst_status = os.waitpid(proc.pid, 0)
+os.tcsetpgrp(0, os.getpgrp())
+
+def _group_survivors():
+    found = []
+    for entry in os.listdir('/proc'):
+        if not entry.isdigit():
+            continue
+        p = int(entry)
+        try:
+            stat_text = pathlib.Path(f'/proc/{p}/stat').read_text(encoding='utf-8')
+        except OSError:
+            continue
+        rparen = stat_text.rfind(')')
+        if rparen < 0:
+            continue
+        comm = stat_text[stat_text.find('(') + 1:rparen]
+        fields = stat_text[rparen + 2:].split()
+        if len(fields) >= 3 and fields[0] != 'Z' and int(fields[2]) == pgid:
+            found.append([p, comm])
+    return found
+
+deadline = time.monotonic() + 0.6
+survivors = _group_survivors()
+while survivors and time.monotonic() < deadline:
+    time.sleep(0.05)
+    survivors = _group_survivors()
+
+payload = {
+    'signaled': os.WIFSIGNALED(inst_status),
+    'termsig': os.WTERMSIG(inst_status) if os.WIFSIGNALED(inst_status) else None,
+    'exitcode': os.WEXITSTATUS(inst_status) if os.WIFEXITED(inst_status) else None,
+    'pgid': pgid,
+    'survivors': survivors,
+}
+result_path.write_text(json.dumps(payload), encoding='utf-8')
+if survivors:
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+''', encoding='utf-8')
+        text, _ = self._exec_in_pty(
+            ['/usr/bin/python3', '-B', str(wrapper), str(result_file),
+             '/usr/bin/bash', str(self.sb.src / 'install.sh'), *args],
+            extra_env=extra_env,
+            ctrlc_marker=ctrlc_marker,
+            cols=cols,
+            timeout=timeout,
+        )
+        self.assertTrue(result_file.is_file(), f'session-leader wrapper produced no result:\n{text}')
+        return text, json.loads(result_file.read_text(encoding='utf-8'))
 
     def test_piped_and_no_color_output_contains_no_escape_bytes(self):
         """Piped, NO_COLOR and TERM=dumb output emit zero ESC bytes; TTY without NO_COLOR uses basic 8-color ANSI."""
@@ -1272,11 +1403,11 @@ class InstallerOutputStructureTests(unittest.TestCase):
                               f'only the 8 basic ANSI colours are allowed, saw SGR {code!r}')
 
     def test_update_check_groups_todo_lines_and_prints_stage_summary(self):
-        """Update --check groups put() results into a handful of TODO lines, avoids ok on missing optional models, and summarizes every open stage."""
+        """Update --check groups put() results, collapses multi-file subfolders, avoids ok on missing optional models, and summarizes every open stage."""
         first = self.sb.run_install()
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
 
-        # Simulate an outdated 1.13.1 install: older engine missing, model in legacy only, 10 program files and 3 launchers differing, old claude-voice + claude-editor.
+        # Outdated 1.13.1 install: missing engine, legacy model, 15 differing program files (including bin/, tests/fixtures/, icons/), 3 launchers, old claude-voice + claude-editor.
         target = self.sb.home / '.local/share/whisptastic'
         shutil.rmtree(target / 'engine')
         (target / 'models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin').unlink()
@@ -1293,6 +1424,9 @@ class InstallerOutputStructureTests(unittest.TestCase):
         changed_prog = [
             'VERSION', 'backend.py', 'bridge.py', 'relay.py', 'hotkey.py',
             'keytest.py', 'dictionary.py', 'i18n.py', 'voice.py', 'settings_window.py',
+            'icons/whisptastic-mini-symbolic.svg',
+            'tests/fixtures/herdr-voice-v1.6.2.tar.gz', 'tests/fixtures/v1.13.2/claude-editor',
+            'bin/whisptastic', 'bin/whisptastic-agent',
         ]
         for rel in changed_prog:
             p = target / rel
@@ -1331,11 +1465,15 @@ class InstallerOutputStructureTests(unittest.TestCase):
         self.assertNotRegex(s4, r'  ok    .*whisper-small')
         self.assertIn('  info  not installed: whisper-small (--model <id>)', s4)
 
-        # Stage 5: 10 changed program files collapse into ONE TODO line, not 10.
+        # Stage 5: 15 changed program files collapse into ONE TODO line with subfolder counts.
         s5 = out[out.find('== 5/8 '):out.find('== 6/8 ')]
         self.assertEqual(s5.count('  TODO  '), 1, s5)
-        self.assertIn('10 of 47 to update:', s5)
-        self.assertIn('37 up to date', s5)
+        self.assertIn('15 of 47 to update:', s5)
+        self.assertIn('tests/fixtures/ (2 files)', s5)
+        self.assertIn('bin/ (2 files)', s5)
+        self.assertIn('icons/whisptastic-mini-symbolic.svg', s5)
+        self.assertNotIn('bin/whisptastic ', s5)
+        self.assertIn('32 up to date', s5)
 
         # Stage 6: 3 launchers + 2 claude-voice + 1 claude-editor = 3 TODO lines (6 open items).
         s6 = out[out.find('== 6/8 '):out.find('== 7/8 ')]
@@ -1344,15 +1482,15 @@ class InstallerOutputStructureTests(unittest.TestCase):
         self.assertIn('2 old claude-voice launchers to remove', s6)
         self.assertIn('claude-editor to replace with a forwarder to agent-editor', s6)
 
-        # Closing Summary names all 4 open stages and total 1 + 1 + 10 + 6 = 18 open items.
+        # Closing Summary names all 4 open stages and total 1 + 1 + 15 + 6 = 23 open items.
         summary = out[out.find('\nSummary\n'):]
         self.assertIn('3 Speech engine', summary)
         self.assertIn('4 Models', summary)
         self.assertIn('5 Program files', summary)
-        self.assertIn('10 open', summary)
+        self.assertIn('15 open', summary)
         self.assertIn('6 Launchers, menu', summary)
         self.assertIn('6 open', summary)
-        self.assertIn('Incomplete or outdated installation: 18 open items in 4 stages.', summary)
+        self.assertIn('Incomplete or outdated installation: 23 open items in 4 stages.', summary)
 
     def test_install_overview_this_run_and_grouped_updates(self):
         """Install mode prints This run: preflight, plain started/done lines, grouped counts, aligned agents and Summary."""
@@ -1373,7 +1511,7 @@ class InstallerOutputStructureTests(unittest.TestCase):
         self.assertIn('Whisptastic is fully set up.', out)
 
     def test_ctrl_c_in_pty_prints_stop_line_ends_by_sigint_and_cleans_up(self):
-        """Ctrl+C in a pty prints the stop line, ends by SIGINT, removes staging dir, and leaves no build process alive."""
+        """Ctrl+C in a pty under a persistent session leader prints stop, ends by SIGINT, removes staging dir, and leaves no printer or build process in the installer group."""
         first = self.sb.run_install()
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
         target = self.sb.home / '.local/share/whisptastic'
@@ -1413,10 +1551,12 @@ sys.exit(proc.wait())
 
         self.addCleanup(_cleanup_fake_build)
 
-        out, st = self._run_in_pty([], ctrlc_marker=marker)
-        self.assertTrue(os.WIFSIGNALED(st), f'expected SIGINT termination, got status {st}\n{out}')
-        self.assertEqual(os.WTERMSIG(st), signal.SIGINT)
+        out, meta = self._run_in_pty_session([], ctrlc_marker=marker)
+        self.assertTrue(meta['signaled'], f'expected SIGINT termination, got {meta}\n{out}')
+        self.assertEqual(meta['termsig'], signal.SIGINT)
+        self.assertEqual(meta['survivors'], [], f'leaked processes survived in installer group: {meta["survivors"]}')
         clean = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', out)
+        self.assertIn('30%', clean)
         self.assertIn('stop', clean)
         self.assertIn('Interrupted in stage 3/8, Speech engine (CPU build).', clean)
         self.assertIn('Nothing was switched over: installed 1.13.1 is unchanged.', clean)
@@ -1427,17 +1567,100 @@ sys.exit(proc.wait())
                          'staging directory must be removed after Ctrl+C')
 
         self.assertTrue(pid_file.is_file(), 'slow fake cmake never started')
-        pids = [int(p) for p in pid_file.read_text(encoding='utf-8').split()]
-        deadline = time.monotonic() + 3.0
-        for p in pids:
-            while time.monotonic() < deadline:
-                try:
-                    os.kill(p, 0)
-                except ProcessLookupError:
-                    break
-                time.sleep(0.05)
+        for p in [int(tok) for tok in pid_file.read_text(encoding='utf-8').split()]:
             with self.assertRaises(ProcessLookupError, msg=f'build process {p} still alive after Ctrl+C'):
                 os.kill(p, 0)
+
+    def test_model_download_live_progress_and_ctrlc_cleanup(self):
+        """Colour PTY shows live model download MB/percent progress and done line; Ctrl+C during download cleans up with no group survivors and reflects prior in-place GPU switch."""
+        first = self.sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+
+        # Replace catalog default model with a 2 MB deterministic payload so progress_printer uses the MB counter.
+        payload = b'WHISPTASTIC-2MB-' * 125_000  # 2,000,000 bytes
+        payload_sha = hashlib.sha256(payload).hexdigest()
+        payload_file = self.sb.fakebin / 'model-2mb.bin'
+        payload_file.write_bytes(payload)
+        cat_path = self.sb.src / 'models.json'
+        cat = json.loads(cat_path.read_text(encoding='utf-8'))
+        for m in cat['models']:
+            if m['id'] == 'parakeet-compact':
+                m['bytes'] = len(payload)
+                m['sha256'] = payload_sha
+        cat_path.write_text(json.dumps(cat, indent=2), encoding='utf-8')
+        # Keep installed models.json aligned so preflight sees no conflict when updating.
+        target = self.sb.home / '.local/share/whisptastic'
+        (target / 'models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin').unlink()
+
+        # Part A: live colour PTY download completion with MB/percent counter.
+        _write_exec(self.sb.fakebin / 'curl', f'''#!/usr/bin/python3
+import pathlib, sys, time
+out = sys.argv[sys.argv.index('-o') + 1]
+data = pathlib.Path({str(payload_file)!r}).read_bytes()
+step = len(data) // 4
+with open(out, 'wb') as f:
+    for off in range(0, len(data), step):
+        f.write(data[off:off + step])
+        f.flush()
+        time.sleep(0.18)
+''')
+        dl_out, dl_st = self._run_in_pty([])
+        self.assertEqual(os.waitstatus_to_exitcode(dl_st), 0, dl_out)
+        dl_clean = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', dl_out)
+        self.assertIn('Downloading parakeet-compact', dl_clean)
+        self.assertRegex(dl_clean, r'\d+% \(\d+/2 MB\)')
+        self.assertIn('parakeet-compact downloaded and verified', dl_clean)
+        installed_model = target / 'models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+        self.assertEqual(installed_model.read_bytes(), payload)
+
+        # Part B: Ctrl+C during model download under persistent session leader (nothing switched yet).
+        installed_model.unlink()
+        marker = self.sb.root / 'curl-ready'
+        _write_exec(self.sb.fakebin / 'curl', f'''#!/usr/bin/python3
+import pathlib, subprocess, sys
+out = sys.argv[sys.argv.index('-o') + 1]
+with open(out, 'wb') as f:
+    f.write(b'x' * 600_000)
+    f.flush()
+pathlib.Path({str(marker)!r}).touch()
+sys.exit(subprocess.Popen(['/usr/bin/sleep', '30']).wait())
+''')
+        int_out, int_meta = self._run_in_pty_session([], ctrlc_marker=marker)
+        self.assertTrue(int_meta['signaled'], f'expected SIGINT, got {int_meta}\n{int_out}')
+        self.assertEqual(int_meta['termsig'], signal.SIGINT)
+        self.assertEqual(int_meta['survivors'], [], f'leaked processes after download Ctrl+C: {int_meta["survivors"]}')
+        int_clean = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', int_out)
+        self.assertIn('Downloading parakeet-compact', int_clean)
+        self.assertIn('Interrupted in stage 4/8, Models (Downloading parakeet-compact).', int_clean)
+        self.assertIn('Nothing was switched over: installed 1.16.0 is unchanged.', int_clean)
+        self.assertFalse(installed_model.exists())
+        self.assertFalse(list((target / 'models').glob('.download.*')))
+
+        # Part C (F2): after an in-place Vulkan GPU build on an active engine, Ctrl+C in stage 4 must report Partly updated.
+        engine_dir = target / f'engine/whisper.cpp-v1.9.5-{WHISPER_COMMIT[:12]}'
+        vulkan_dir = engine_dir / 'build-vulkan'
+        if vulkan_dir.is_dir():
+            shutil.rmtree(vulkan_dir)
+            stamp = engine_dir / '.whisptastic-build.sha256'
+            kept_lines = [l for l in stamp.read_text(encoding='utf-8').splitlines() if 'build-vulkan/' not in l]
+            stamp.write_text('\n'.join(kept_lines) + '\n', encoding='utf-8')
+            marker2 = self.sb.root / 'curl-ready-2'
+            _write_exec(self.sb.fakebin / 'curl', f'''#!/usr/bin/python3
+import pathlib, subprocess, sys
+out = sys.argv[sys.argv.index('-o') + 1]
+with open(out, 'wb') as f:
+    f.write(b'x' * 600_000)
+    f.flush()
+pathlib.Path({str(marker2)!r}).touch()
+sys.exit(subprocess.Popen(['/usr/bin/sleep', '30']).wait())
+''')
+            part_out, part_meta = self._run_in_pty_session([], ctrlc_marker=marker2)
+            self.assertTrue(part_meta['signaled'], f'expected SIGINT, got {part_meta}\n{part_out}')
+            self.assertEqual(part_meta['termsig'], signal.SIGINT)
+            self.assertEqual(part_meta['survivors'], [], f'leaked processes: {part_meta["survivors"]}')
+            part_clean = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', part_out)
+            self.assertIn('Partly updated, run ./install.sh again to finish.', part_clean)
+            self.assertNotIn('Nothing was switched over', part_clean)
 
     def test_failing_cmake_prints_build_log_tail_and_exits_one(self):
         """A failing build prints the last 20 lines of build.log and the log path to stderr, then ERROR, and exits 1."""

@@ -60,7 +60,7 @@ cd whisptastic
 Was es macht:
 
 1. Prüft die Pflichtpakete und diagnostiziert Wayland, PipeWire, Bubblewrap-Benutzer-Namespaces sowie ob `~/.local/bin`
-   im `PATH` liegt (zeigt sonst den absoluten Starter-Pfad). Optionale Pakete erscheinen als `info`.
+   im `PATH` liegt (zeigt sonst den Starter-Pfad). Optionale Pakete erscheinen als `info`.
 2. Prüft vor dem Kopieren alle Zielpfade und Dateikonflikte. Symlinks und fremde Dateien, deren Herkunft nicht als
    Whisptastic-eigen belegt ist (über `~/.local/share/whisptastic/.install-manifest.sha256` oder bekannte ausgelieferte
    Versionen), werden nie gelöscht oder überschrieben.
