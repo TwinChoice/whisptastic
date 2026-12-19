@@ -271,7 +271,7 @@ class AgentFlags:
                 del stack[0]
             return before + b'\x1b[>%du' % (flags | WIDE) if wide else match.group(0)
         if kind == b'<':
-            for _ in range(min(number(fields[0], 1), STACK_LIMIT + 1)):
+            for _ in range(min(number(fields[0], 1) or 1, STACK_LIMIT + 1)):
                 if len(stack) > 1:
                     stack.pop()
                 else:
@@ -602,6 +602,8 @@ class KeyFilter:
     def flush(self):
         """Held bytes after ESCAPE_WAIT: they were not our key."""
         held, self.held, self.held_since = self.held, b'', 0.0
+        if held:
+            self.note(KEY)
         self.escapes += held == b'\x1b'
         return held
 
@@ -936,6 +938,7 @@ class Relay:
             due = self.flags.deadline()
             if due and time.monotonic() >= due:
                 self.write_out(self.flags.flush())
+            self.gestures()
             self.check_hold()
             self.check_escapes()
             if self.master in readable:
@@ -1327,11 +1330,12 @@ class Relay:
     def escaped(self):
         """A plain Esc went to the agent, where it also closes an open dialog. While the window shows a red error it
         closes the window as well; nothing is inserted, the text stays for the next dictation key. Esc never reaches
-        the window itself: its keyboard went back to the terminal with the handover. While a dictation runs and the
-        terminal still has the keyboard, Esc pauses the recording without transcribing."""
+        the window itself: its keyboard went back to the terminal with the handover. While a dictation runs under
+        Right Ctrl tracking and the terminal still has the keyboard, Esc pauses a Right Ctrl recording without
+        transcribing."""
         if self.alert:
             self.close_window()
-        if self.phase == RelayPhase.DICTATING:
+        if self.phase == RelayPhase.DICTATING and (self.flags.wide or self.rctrl_hold):
             self.rctrl_hold = False
             self.tell_window(RelayState.RCTRL_PAUSE)
 

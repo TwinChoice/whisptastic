@@ -61,7 +61,11 @@ nur lesbar.
   auslagert. Das Fenster erfährt nur, dass ein Text da ist, nicht was darin steht.
 - **Relay.** Die `*-voice`-Starter starten den Agenten auf einem privaten Pseudo-Terminal. Das Relay sieht
   jede Taste, die du dort tippst, wie jedes Terminal und jeder Multiplexer. Es speichert nichts Getipptes, schreibt nichts davon
-  auf die Platte und reagiert nur auf die Diktiertasten (Strg+Alt+V und die Zusatztaste aus den Einstellungen). Die einzige Taste, die es selbst erzeugt, ist die Editor-Taste des Agenten, und
+  auf die Platte und reagiert nur auf die Diktiertasten (Strg+Alt+V, die Zusatztaste aus den Einstellungen sowie – in
+  Terminals mit bestätigtem Kitty-Tastaturprotokoll bei eingeschaltetem Diktieren mit rechter Strg – die rechte Strg
+  allein). Für die rechte Strg allein bittet das Relay das Terminal vorübergehend zusätzlich zu den Flags des Agenten um
+  die Kitty-Tastatur-Flags 2, 8 und 16, übersetzt jede andere Taste zurück in das, was der Agent erbeten hat, und gibt
+  beim Beenden, bei Strg+Z oder beim Abschalten die Flags des Agenten zurück. Die einzige Taste, die es selbst erzeugt, ist die Editor-Taste des Agenten, und
   nur nach einem fertigen Diktat. Solange dein eigener Editor aus dieser Taste offen ist, hält er eine Sperre
   (`whisptastic-pending/relay-<id>.editor`), und das Relay wartet mit seiner Taste, bis dieser Editor zu ist. So landet
   die Taste nie in nano oder vim. Bei Aider wartet es außerdem, solange Aider antwortet (sein Terminal ist im
@@ -93,9 +97,11 @@ nur lesbar.
   die Platte. Das Relay tut dies erst nach dem Start des Agenten, sodass der Agent selbst unberührt bleibt.
 - Live-Pegel und Mikrotest lesen dieselbe Aufnahme. Es gibt keinen zweiten Mikrofonzugriff.
 - **Fensterzustand** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice): Das Relay meldet dem Fenster, wenn ein
-  letztes Diktat bereitliegt (`{"state":"again"}`), und nach der Textzeile, wie die Übergabe läuft, als JSON-Zeilen auf
-  dessen stdin (`{"state":"late"}`). Das Fenster nimmt nur sieben bekannte Zustände und zwei Gründe an, höchstens
-  256 Byte pro Zeile und 4 KiB pro Lesen; alles andere wird verworfen.
+  letztes Diktat bereitliegt (`{"state":"again"}`), reicht vor der Übergabe Terminal-Ereignisse für die rechte Strg und
+  Esc weiter (`rctrl_tap`, `rctrl_release`, `rctrl_pause`) und meldet nach der Textzeile, wie die Übergabe läuft, als JSON-Zeilen auf
+  dessen stdin (`{"state":"late"}`). Das Fenster nimmt nur zehn bekannte Zustände und zwei Gründe an, höchstens
+  256 Byte pro Zeile und 4 KiB pro Lesen; alles andere wird verworfen, Terminal-Tastenzeilen werden nach der Übergabe
+  und Übergabezustände davor ignoriert.
   Den Agentennamen, den es zeigt, kennt es aus seinem eigenen `--host`, nie aus diesen Zeilen. Das Relay schreibt, ohne
   zu blockieren: Ein Fenster, das nicht liest, gilt als geschlossen, dann übernimmt eine Desktop-Meldung. Das Fenster
   läuft in eigener Sitzung, Strg+Z im Agenten kann es also nicht mit gehaltener Mikrofon-Sperre anhalten; Sperre und

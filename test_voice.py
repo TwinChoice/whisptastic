@@ -6140,7 +6140,8 @@ class AgentFlagsTests(unittest.TestCase):
         'flags 7 on two screens': (b'\x1b[>7u', b'\x1b[?u\x1b[c', b'\x1b[?1049h\x1b[>7u', b'\x1b[<u\x1b[?1049l',
                                    b'\x1b[<u'),
         'antigravity': (b'\x1b[>4m\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[>4;2m\x1b[>5u\x1b[?u', b'\x1b[?1049l'),
-        'set modes and pops': (b'\x1b[>1u', b'\x1b[=4;2u', b'x\x1b[=1;3u', b'\x1b[>', b'5u', b'\x1b[<9u', b'\x1b[=3u'),
+        'set modes and pops': (b'\x1b[>1u', b'\x1b[=4;2u', b'x\x1b[=1;3u', b'\x1b[>', b'5u', b'\x1b[<0u', b'\x1b[<9u',
+                               b'\x1b[=3u'),
         'full reset': (b'\x1b[>5u\x1b[?1049h\x1b[>7u', b'\x1bc', b'\x1b[>1u'),
     }
 
@@ -6375,6 +6376,37 @@ class RelayRightCtrlTests(unittest.TestCase):
         self.key(b'\x1b[57448;1:3u', 100)
         self.assertEqual(self.opened(), [])
 
+    def test_flushed_held_legacy_key_cancels_right_ctrl_before_hold(self):
+        # WezTerm under agent flags 0 sends Ctrl+X (0x18, held for Konsole SUPER_PREFIX) and raw Esc (0x1b, held for
+        # ESCAPE_WAIT) as legacy bytes; flushing either after the wait must cancel a Right Ctrl press before hold.
+        press, release = RIGHT_CTRL_ALONE['wezterm']
+        for held in (b'\x18', b'\x1b'):
+            self.thread.reset_mock()
+            self.r = self.make()
+            self.start()
+            self.key(press)
+            self.key(held, 20)
+            self.assertEqual(self.r.keys.held, held)
+            self.now += self.relay.ESCAPE_WAIT + 0.01
+            self.r.to_agent += self.r.keys.flush()
+            self.r.gestures()
+            self.key(b'', 250)
+            self.key(release, 20)
+            self.assertEqual(self.opened(), [], held)
+            self.assertEqual(bytes(self.r.to_agent), held, held)
+
+    def test_esc_in_non_kitty_terminal_does_not_send_rctrl_pause(self):
+        self.agent(CLAUDE_START)
+        self.r.user_input(b'\x1b[?65;1;9c\x1b[?65;1;9c')  # VTE: no Kitty protocol, flags.wide stays False
+        self.key(b'\x1b\x16')  # Ctrl+Alt+V opens dictation
+        self.assertEqual(self.opened(), [None])
+        window = self.r.dictation
+        self.key(b'\x1b', 50)
+        self.now += self.relay.ESCAPE_WAIT + 0.01
+        self.r.to_agent += self.r.keys.flush()
+        self.r.check_escapes()
+        self.assertEqual(window.early, [])
+
 
 class PtyTerminal:
     """The user's terminal around a program under test: what the program writes, and keys typed into it."""
@@ -6551,6 +6583,51 @@ class DictationEarlyLineTests(unittest.TestCase):
         self.assertEqual((base / 'argv.log').read_text(), '--host Claude Code --relay --start-right-ctrl=hold\n')
         self.assertEqual((base / 'lines.log').read_text(), '{"state": "rctrl_release"}\n')
 
+    def test_concurrent_send_and_close_keep_order_and_never_crash(self):
+        import bridge
+        import threading
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base)
+        (base / '.local/bin').mkdir(parents=True)
+        fake = base / '.local/bin/whisptastic'
+        fake.write_text(f'#!/bin/sh\ncat > {str(base / "lines.log")!r}\n')
+        fake.chmod(0o755)
+        window = bridge.Dictation()
+        self.assertTrue(window.send(bridge.RelayState.RCTRL_PAUSE))
+        real_write = bridge.os.write
+        errors = []
+        racer_entered = threading.Event()
+        racer_done = threading.Event()
+        second = None
+
+        def racing_write(fd, data):
+            nonlocal second
+            if second is None and b'rctrl_pause' in data:
+                # Main thread sends a second line and closes while start() is still flushing early lines.
+                def racer():
+                    racer_entered.set()
+                    try:
+                        window.send(bridge.RelayState.RCTRL_RELEASE)
+                        window.drop_input()
+                    except Exception as exc:  # noqa: BLE001
+                        errors.append(exc)
+                    finally:
+                        racer_done.set()
+                second = threading.Thread(target=racer)
+                second.start()
+                racer_entered.wait(timeout=2)
+                self.assertFalse(racer_done.wait(timeout=0.05))  # racer must wait for start() to finish early flush
+            return real_write(fd, data)
+
+        with patch.dict(os.environ, {'HOME': str(base)}), patch.object(bridge.os, 'write', side_effect=racing_write):
+            window.start('Claude Code', right_ctrl='hold')
+        second.join(timeout=5)
+        window.child.wait(timeout=10)
+        window.child.stdout.close()
+        self.assertEqual(errors, [])
+        self.assertEqual((base / 'lines.log').read_text().splitlines(),
+                         ['{"state": "rctrl_pause"}', '{"state": "rctrl_release"}'])
+
 
 class TerminalRightCtrlWindowTests(MockWindowTestCase):
     """The window that Right Ctrl in the terminal opened: it records as soon as it shows, a hold ends with the release
@@ -6675,6 +6752,15 @@ class TerminalRightCtrlWindowTests(MockWindowTestCase):
         self.w.audio.segments = 1
         self.relay('rctrl_tap')
         self.relay('rctrl_pause')
+        self.w.audio.stop.assert_not_called()
+
+    def test_rctrl_pause_does_not_pause_space_recording(self):
+        self.w.space_mode = 'tap'
+        self.w.show_now()
+        self.w.start_recording(None, voice.Gdk.KEY_space)
+        self.w.audio.segments = 1
+        self.relay('rctrl_pause')
+        self.assertEqual(self.w.state, voice.WindowState.RECORD)
         self.w.audio.stop.assert_not_called()
 
     def test_with_right_ctrl_switched_off_the_window_waits_as_before(self):

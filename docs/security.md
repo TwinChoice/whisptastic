@@ -57,7 +57,10 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   what it says.
 - **Relay.** The `*-voice` launchers run the agent on a private pseudo terminal. The relay sees every key you
   type there, like any terminal or multiplexer does. It keeps nothing you type, writes none of it to disk and only acts on
-  the dictation keys (Ctrl+Alt+V and the extra key from the settings). The only key it creates itself is the agent's editor key, and only after a finished dictation.
+  the dictation keys (Ctrl+Alt+V, the extra key from the settings and, in terminals that confirm the kitty keyboard
+  protocol while Right Ctrl dictation is on, Right Ctrl alone). For Right Ctrl alone the relay temporarily asks the
+  terminal for kitty keyboard flags 2, 8 and 16 on top of the agent's own flags, translates every other key back to
+  what the agent asked for and restores the agent's flags on exit, Ctrl+Z or when switched off. The only key it creates itself is the agent's editor key, and only after a finished dictation.
   While your own editor from that key is open, it holds a lock (`whisptastic-pending/relay-<id>.editor`), and the relay
   waits with its key until that editor is closed, so the key never lands in nano or vim. For Aider it also waits while
   Aider answers (its terminal is in line mode), runs a program (`/run`, `/test`, a lint) or asks a yes/no question (the
@@ -88,9 +91,11 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   starting the agent, so the agent itself is not affected.
 - Live level and mic test read the same recording. There is no second mic access.
 - **Window state** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice): the relay tells the window when a last
-  dictation is available (`{"state":"again"}`) and, after the text line, how the handover goes, as JSON lines on the
-  window's stdin (`{"state":"late"}`). The window takes only seven known states and two reasons, at most 256 bytes per
-  line and 4 KiB per read; anything else is dropped. The agent's
+  dictation is available (`{"state":"again"}`), forwards terminal Right Ctrl and Esc events before handover
+  (`rctrl_tap`, `rctrl_release`, `rctrl_pause`) and, after the text line, reports how the handover goes, as JSON lines on the
+  window's stdin (`{"state":"late"}`). The window takes only ten known states and two reasons, at most 256 bytes per
+  line and 4 KiB per read; anything else is dropped, terminal key lines are ignored after handover and handover states
+  before it. The agent's
   name it shows comes from its own `--host`, never from these lines. The relay writes without blocking: a window that
   does not read counts as closed, then a desktop notification takes over. The window runs in its own session, so
   Ctrl+Z in the agent cannot stop it with the microphone lock held; it gives up the lock and the microphone as soon

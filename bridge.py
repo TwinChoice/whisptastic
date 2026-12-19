@@ -98,10 +98,10 @@ class RelayState(TextEnum):
     DONE = 'done'
     AGAIN = 'again'  # a last dictation is on offer (key R)
     # Right Ctrl and Esc in the terminal while the window has no keyboard yet (it opens, or the compositor kept the
-    # focus in the terminal). The window acts on them at any time, not only after the handover.
+    # focus in the terminal). The window acts on them only before the handover (ignored once handed over).
     RCTRL_TAP = 'rctrl_tap'  # Right Ctrl tapped alone: as a tap in the window (start or finish hands-free)
     RCTRL_RELEASE = 'rctrl_release'  # the hold that opened the window (--start-right-ctrl=hold) ended: transcribe
-    RCTRL_PAUSE = 'rctrl_pause'  # Esc: pause without transcribing
+    RCTRL_PAUSE = 'rctrl_pause'  # Esc or another key during a terminal Right Ctrl hold: pause without transcribing
 
 
 TERMINAL_KEYS = frozenset({RelayState.RCTRL_TAP, RelayState.RCTRL_RELEASE, RelayState.RCTRL_PAUSE})
@@ -154,10 +154,11 @@ class Dictation:
             self.child = child
             self.fd = child.stdin.fileno()
             early, self.early = self.early, []
-        for state, reason in early:
-            self.send(state, reason)
-        if self.closed:
-            self.close()
+            if self.closed:
+                self._close_locked()
+            else:
+                for state, reason in early:
+                    self._write_locked(state, reason)
 
     def read_text(self, parent):
         """The cleaned text, AGAIN if the window asked for the last text once more, or None if the dictation was
@@ -200,14 +201,7 @@ class Dictation:
             raise VoiceError('Invalid reply from the dictation window.')
         return clean_text(reply['text'].encode('utf-8'), speech=False).encode('utf-8')
 
-    def send(self, state, reason=None):
-        """Tell the window a handover state; False if it cannot take it (closed, gone, not reading). Before the window
-        started, the line waits for it."""
-        with self.lock:
-            if self.child is None and not self.closed:
-                if len(self.early) < 8:
-                    self.early.append((state, reason))
-                return True
+    def _write_locked(self, state, reason=None):
         if self.fd is None:
             return False
         line = json.dumps({'state': state, **({'reason': reason} if reason else {})}).encode('ascii') + b'\n'
@@ -216,11 +210,10 @@ class Dictation:
                 return True
         except OSError:  # BrokenPipeError: gone; BlockingIOError: it does not read
             pass
-        self.drop_input()
+        self._drop_input_locked()
         return False
 
-    def drop_input(self):
-        """EOF for the window: it closes itself."""
+    def _drop_input_locked(self):
         if self.fd is not None:
             self.fd = None
             try:
@@ -228,26 +221,47 @@ class Dictation:
             except OSError:
                 pass
 
-    def poll(self):
-        """True while the window runs. Reaps it without waiting; kills it once close() gave it KILL_AFTER."""
-        if self.child is None:
-            return False
-        if self.child.poll() is not None:
-            self.drop_input()
-            return False
-        if self.kill_at is not None and time.monotonic() >= self.kill_at:
-            self.child.kill()
-            self.kill_at = None
-        return True
-
-    def close(self):
-        """End the window now, without waiting: EOF and SIGTERM, SIGKILL later through poll()."""
+    def _close_locked(self):
         self.closed = True
-        self.drop_input()
+        self.early.clear()
+        self._drop_input_locked()
         if self.child is not None and self.child.poll() is None:
             self.child.terminate()
             if self.kill_at is None:
                 self.kill_at = time.monotonic() + self.KILL_AFTER
+
+    def send(self, state, reason=None):
+        """Tell the window a handover state; False if it cannot take it (closed, gone, not reading). Before the window
+        started, the line waits for it."""
+        with self.lock:
+            if self.child is None and not self.closed:
+                if len(self.early) < 8:
+                    self.early.append((state, reason))
+                return True
+            return self._write_locked(state, reason)
+
+    def drop_input(self):
+        """EOF for the window: it closes itself."""
+        with self.lock:
+            self._drop_input_locked()
+
+    def poll(self):
+        """True while the window runs. Reaps it without waiting; kills it once close() gave it KILL_AFTER."""
+        with self.lock:
+            if self.child is None:
+                return False
+            if self.child.poll() is not None:
+                self._drop_input_locked()
+                return False
+            if self.kill_at is not None and time.monotonic() >= self.kill_at:
+                self.child.kill()
+                self.kill_at = None
+            return True
+
+    def close(self):
+        """End the window now, without waiting: EOF and SIGTERM, SIGKILL later through poll()."""
+        with self.lock:
+            self._close_locked()
 
 
 LIMIT = 1024 * 1024  # larger drafts are left untouched

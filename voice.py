@@ -1108,9 +1108,13 @@ class VoiceWindow:
                 self.end_terminal_hold(transcribe=True)
             elif state == RelayState.RCTRL_PAUSE:
                 self.start_gesture = None
+                is_rctrl = (self.record_key == TERMINAL_HOLD or self.right_ctrl.tapped_recording
+                            or self.right_ctrl.active)
                 self.right_ctrl.reset_all()
-                if self.state == WindowState.RECORD:
+                if is_rctrl and self.state == WindowState.RECORD:
                     self.pause()
+                elif is_rctrl and self.state == WindowState.PAUSE and self.pending_action is None:
+                    self.mode_selector.set_sensitive(True)
             elif state == RelayState.RCTRL_TAP and self.right_ctrl_enabled and self.pending_action is None:
                 if self.start_gesture == 'tap':
                     self.start_gesture = None  # tapped twice before the window was shown: nothing to record
