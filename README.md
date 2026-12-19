@@ -55,7 +55,7 @@ cd whisptastic
 
 If `./install.sh --check` lists missing packages, install them with the command it prints (see [docs/setup.md#packages](docs/setup.md#packages)), then run `./install.sh`.
 
-- **Safe to re-run:** `install.sh` checks packages and file ownership before changing anything, never deletes or overwrites foreign files or symlinks, builds `whisper.cpp` inside Whisptastic's own versioned directory (`~/.local/share/whisptastic/engine/`, leaving `~/.local/src/whisper.cpp` untouched), and exits non-zero if self-tests fail. It never edits your coding-tool or terminal config (except removing pre-1.10.0 Herdr key bindings with a backup) and installs its own extension files for Pi and OMP.
+- **Safe to re-run:** `install.sh` checks packages and file ownership before changing anything, never deletes or overwrites foreign files or symlinks, builds `whisper.cpp` inside Whisptastic's own versioned directory (`~/.local/share/whisptastic/engine/`, leaving `~/.local/src/whisper.cpp` untouched), and exits non-zero if self-tests fail. It never edits your coding-tool or terminal config (except removing pre-1.10.0 Herdr key bindings with a backup), touches your shell startup files only when you ask with `--shell-integration` (backup first), and installs its own extension files for Pi and OMP.
 - **PATH note:** Launchers go into `~/.local/bin/`. If that folder is not on your `PATH`, start `~/.local/bin/whisptastic` (or add `~/.local/bin` to `PATH`).
 - **Pi and OMP:** Their extensions are installed only when `~/.pi/agent` or `~/.omp/agent` already exists. After running Pi or OMP for the first time, run `./install.sh` again, then type `/reload` in Pi or restart OMP.
 
@@ -208,6 +208,8 @@ Every supported coding tool receives text through its own official draft path. W
 | **Codex** | `codex-voice` | <kbd>Ctrl+Alt+V</kbd> or <kbd>Meta+Space</kbd> | Relay → `Ctrl+G` external editor |
 | **Antigravity CLI** | `agy-voice` (handover not yet live-tested) | <kbd>Ctrl+Alt+V</kbd> or <kbd>Meta+Space</kbd> | Relay → `Ctrl+G` external editor |
 
+**Without typing a launcher:** `./install.sh --shell-integration` lets plain `claude`, `codex`, `opencode`, `aider` and `agy` start with dictation in bash, zsh and fish shells opened afterwards; `./install.sh --no-shell-integration` takes it out again ([details](docs/setup.md#shell-integration)).
+
 **About dictation shortcuts (verify with `whisptastic --key-test`):**
 
 - **Default shortcut <kbd>Ctrl+Alt+V</kbd>** avoids standard bindings in GNOME, KDE Plasma, Xfce, Cinnamon, tmux, screen, and zellij, and works over SSH. Known limits: `xterm` requires `metaSendsEscape: true`. Over SSH or in `tmux`, pressing `Esc` immediately followed by `Ctrl+V` can arrive as the same bytes, and custom desktop or terminal bindings can still intercept it.
@@ -286,7 +288,7 @@ First step for almost any issue: `./install.sh --check` (reports missing package
 | Problem | Cause and fix |
 | --- | --- |
 | *"Hardly any signal"* or red mic test | Microphone is muted (hardware switch/LED) or input gain is at zero. |
-| <kbd>Ctrl+Alt+V</kbd> does nothing | Tool was started without its `*-voice` launcher (including `--resume`), or desktop/terminal intercepted the key. Run `whisptastic --key-test`. |
+| <kbd>Ctrl+Alt+V</kbd> does nothing | Tool was started without its `*-voice` launcher (including `--resume`) and without the shell integration, or desktop/terminal intercepted the key. Run `whisptastic --key-test`. |
 | <kbd>Meta+Space</kbd> types a space or does nothing | Desktop claims `Super+Space` (e.g. GNOME) or terminal lacks Meta/kitty keyboard protocol. Run `whisptastic --key-test` or use <kbd>Ctrl+Alt+V</kbd>. |
 | *"Not taken"* in window or notification | A dialog was open in the tool. Press <kbd>Esc</kbd> to close it, then trigger dictation again (draft waits up to 10 min). |
 | *"Waiting for Aider"* | Aider is answering, running a command, or asking `(Y)es/(N)o`. Answer or let it finish, and the draft inserts at the next prompt. |
@@ -305,11 +307,11 @@ git pull
 ./install.sh
 ```
 
-Then run `/reload` in Pi, restart OMP, and restart any sessions started with a `*-voice` launcher.
+Then run `/reload` in Pi, restart OMP, and restart any sessions started with a `*-voice` launcher or through the shell integration.
 
 **Uninstall:**
 
-1. Close Whisptastic.
+1. Close Whisptastic. If you turned on the shell integration, run `./install.sh --no-shell-integration` first.
 2. Remove `~/.local/share/whisptastic/` (also holds Whisptastic's engine build and models), `~/.config/whisptastic/`, and `~/.local/state/whisptastic/`.
 3. Remove `~/.local/bin/whisptastic`, `~/.local/bin/whisptastic-agent`, `~/.local/bin/codex-voice`, `~/.local/bin/opencode-voice`, `~/.local/bin/aider-voice`, `~/.local/bin/agy-voice`, `~/.local/bin/pi-voice`, `~/.local/share/applications/whisptastic.desktop`, `~/.local/share/icons/hicolor/scalable/apps/whisptastic.svg`, `~/.pi/agent/extensions/whisptastic.ts`, and `~/.omp/agent/extensions/whisptastic.ts`.
 4. Optional: if an older version created `~/.local/src/whisper.cpp/`, remove it only if it contains no other files you want to keep.

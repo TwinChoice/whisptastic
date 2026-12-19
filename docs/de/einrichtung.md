@@ -55,6 +55,8 @@ cd whisptastic
 ./install.sh                       # installieren oder reparieren, darf beliebig oft laufen (Exit != 0 bei Konflikten oder rotem Selbsttest)
 ./install.sh --list-models         # Modellkatalog und was installiert ist
 ./install.sh --model whisper-turbo # weiteres Katalogmodell laden
+./install.sh --shell-integration   # optional: einfaches claude, codex, ... startet mit Diktat (siehe Shell-Integration)
+./install.sh --no-shell-integration # nimmt das wieder heraus
 ```
 
 Was es macht:
@@ -80,21 +82,63 @@ Was es macht:
    nachweislich von Whisptastic stammen.
 7. Schreibt die Pi- und OMP-Erweiterung, wenn `~/.pi/agent` oder `~/.omp/agent` schon existiert. Wenn du Pi oder OMP
    erst später installierst oder startest, `./install.sh` danach erneut ausführen, dann in Pi `/reload` bzw. OMP neu
-   starten.
+   starten. Mit `--shell-integration` bindet es Whisptastic auch in deine Shells ein, siehe
+   [Shell-Integration](#shell-integration).
 8. Lässt die Unit-Tests als Selbsttest laufen und beendet bei Fehlern mit Exit-Code ungleich 0, Diagnose und
    Wiederholbefehl.
 
 Ohne Coding-Tool: `whisptastic` (oder `~/.local/bin/whisptastic`, falls `~/.local/bin` nicht im `PATH` steht) bzw.
 **Whisptastic** im Anwendungsmenü starten, diktieren und auf **Kopieren** klicken.
 
-Die Konfiguration deines Agenten oder Terminals ändert es nie. Einzige Ausnahme: Es entfernt die Herdr-Tastenbelegung, die
-Versionen vor 1.10.0 eingetragen haben, mit Sicherung neben der Konfiguration. Optionale Extras zeigt es als `info`, sie
+Die Konfiguration deines Agenten oder Terminals ändert es nie, die Startdateien deiner Shell nur, wenn du es mit
+`--shell-integration` verlangst. Einzige Ausnahme: Es entfernt die Herdr-Tastenbelegung, die Versionen vor 1.10.0
+eingetragen haben, mit Sicherung neben der Konfiguration. Optionale Extras zeigt es als `info`, sie
 lassen die Installation nie scheitern.
 
 Modelle nicht von einem anderen Rechner kopieren. `install.sh` lädt und prüft sie selbst. Details zu Sandboxen und
 Speicherorten stehen in [Sicherheit](sicherheit.md).
 
 ## Je Agent
+
+### Shell-Integration
+
+Optional. Damit starten einfaches `claude`, `codex`, `opencode`, `aider` und `agy` mit Diktat, so wie
+`whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice` und `agy-voice`. Pi und OMP brauchen sie
+nicht: Ihre Erweiterungen bringen das Diktat schon mit.
+
+```sh
+./install.sh --shell-integration     # an, in Shells, die ab jetzt aufgehen
+./install.sh --no-shell-integration  # wieder aus
+```
+
+`--shell-integration` hängt einen markierten Block (von `# >>> whisptastic >>>` bis `# <<< whisptastic <<<`) an das
+Ende von `~/.bashrc` und `~/.zshrc` (`$ZDOTDIR/.zshrc`, wenn gesetzt), wenn die Datei existiert oder zu deiner
+Login-Shell gehört, und schreibt `~/.config/fish/conf.d/whisptastic.fish`, wenn fish installiert oder eingerichtet ist.
+Bevor es eine Startdatei ändert, legt es eine Kopie daneben (`~/.bashrc.before-whisptastic.<Zeitstempel>`), und außerhalb
+des Blocks ändert sich nichts. Der Block lädt `~/.local/share/whisptastic/shell-init.sh` (fish: `shell-init.fish`), das
+die fünf Befehle in interaktiven Shells zu Shell-Funktionen macht. Die Programme selbst, in `~/.local/bin` oder
+anderswo, bleiben, wie sie sind. Spätere Läufe von `./install.sh` behalten die Integration und frischen sie auf,
+`./install.sh --check` meldet sie. `--no-shell-integration` nimmt Block und fish-Datei wieder heraus. Eine fish-Datei,
+die du geändert hast, bleibt mit einem Hinweis liegen.
+
+Sie wirkt in Terminals und Herdr-Bereichen, die danach aufgehen. In einer schon offenen Shell `exec bash`, `exec zsh`
+oder `exec fish` ausführen.
+
+Ein Befehl geht ohne Diktat direkt an das Programm, wenn
+
+- seine Ein- oder Ausgabe kein Terminal ist (`claude -p "..." | less`, Skripte, Programme, die selbst einen Agenten
+  starten),
+- er `--version`, `-v`, `--help`, `-h`, `-p` oder `--print` enthält (vor einem `--`),
+- sein erstes Argument `exec`, `update`, `login`, `logout`, `mcp`, `plugin`, `plugins`, `acp`, `server`, `usage`,
+  `features`, `models`, `conversations`, `run` oder `serve` ist,
+- `WHISPTASTIC_NO_RELAY=1` gesetzt ist oder die Shell schon in einer Diktat-Sitzung läuft.
+
+`command claude` umgeht die Funktion einmal, `export WHISPTASTIC_NO_RELAY=1` für die ganze Shell. Die Schalter gelten für
+jeden Agenten, daher starten `codex -p <profil>` und `aider -v` ohne Diktat: Dafür `codex-voice -p <profil>` und
+`aider-voice -v` nehmen. Eine eigene Shell-Funktion mit einem der fünf Namen bleibt und wird nicht umhüllt.
+
+Herdr erkennt den Agenten in seinem Bereich weiterhin, und `herdr agent start` funktioniert: Die Funktion nennt Herdr den
+Agenten (`HERDR_AGENT`), da es sonst nur das Relay davor sieht. Aider kennt Herdr nicht.
 
 ### Claude Code
 
@@ -104,7 +148,8 @@ Hinweis liegen. Sitzungen, die noch mit `claude-voice` gestartet wurden, laufen 
 `claude-editor` in `~/.local/share/whisptastic/` wird zur Weiterleitung auf `agent-editor`, wenn es Whisptastics eigenes
 ist. Ein von dir geändertes bleibt unverändert mit einem Hinweis liegen.
 
-Claude mit `whisptastic-agent claude` statt `claude` starten. Alle Argumente gehen durch (`whisptastic-agent claude --resume`). Dann im
+Claude mit `whisptastic-agent claude` statt `claude` starten, oder mit der [Shell-Integration](#shell-integration)
+einfach `claude`. Alle Argumente gehen durch (`whisptastic-agent claude --resume`). Dann im
 Eingabefeld das Standardkürzel **Strg+Alt+V** drücken (oder **Meta+Leertaste**, wo unterstützt; mit
 `whisptastic --key-test` prüfen, siehe [Diktiertaste](#diktiertaste)). Das Gespräch bleibt beim Diktieren sichtbar, im
 klassischen und im Vollbildmodus (`"tui"`), auch in tmux, zellij, screen oder Herdr.
@@ -119,14 +164,16 @@ wenn keiner gesetzt war). Strg+Z, Größenänderung und der Exit-Status funktion
 
 ### Codex
 
-Codex mit `codex-voice` statt `codex` starten. Alle Argumente gehen durch. Im Eingabefeld **Meta+Leertaste** oder
+Codex mit `codex-voice` statt `codex` starten (oder einfach `codex` mit der [Shell-Integration](#shell-integration)).
+Alle Argumente gehen durch. Im Eingabefeld **Meta+Leertaste** oder
 **Strg+Alt+V** drücken. Es
 funktioniert wie bei Claude Code (Relay, Strg+G bleibt Codex' normale Editor-Taste). Getestet mit codex-cli 0.165.0.
 Codex legt seine Entwurfsdatei in `~/.codex/editor/` auf der Festplatte ab, siehe [sicherheit.md](sicherheit.md).
 
 ### OpenCode
 
-OpenCode mit `opencode-voice` statt `opencode` starten. Alle Argumente gehen durch. Im Eingabefeld **Meta+Leertaste**
+OpenCode mit `opencode-voice` statt `opencode` starten (oder einfach `opencode` mit der
+[Shell-Integration](#shell-integration)). Alle Argumente gehen durch. Im Eingabefeld **Meta+Leertaste**
 oder **Strg+Alt+V** drücken. Getestet mit OpenCode 2.4.0.
 
 Nur für diese Sitzung ergänzt `opencode-voice` eine Taste für OpenCodes externen Editor, **Strg+Alt+G**, neben deiner
@@ -142,7 +189,8 @@ eine Meldung, der Text wartet, und die nächste Diktiertaste bietet ihn erneut a
 
 ### Aider
 
-Aider mit `aider-voice` statt `aider` starten. Alle Argumente gehen durch (`aider-voice --model <modell>`).
+Aider mit `aider-voice` statt `aider` starten (oder einfach `aider` mit der [Shell-Integration](#shell-integration)).
+Alle Argumente gehen durch (`aider-voice --model <modell>`).
 Im Eingabefeld **Strg+Alt+V** drücken. Getestet mit aider 0.86.2.
 
 Das Relay drückt **Strg+X Strg+E**, Aiders eigene Taste für den externen Editor. Dieselbe Taste öffnet, von dir gedrückt,
@@ -156,7 +204,8 @@ braucht `metaSendsEscape: true`).
 
 ### Antigravity CLI
 
-Antigravity CLI mit `agy-voice` statt `agy` starten. Alle Argumente gehen durch. Die Übergabe über den externen Editor ist noch nicht live getestet. Im Eingabefeld **Meta+Leertaste**
+Antigravity CLI mit `agy-voice` statt `agy` starten (oder einfach `agy` mit der
+[Shell-Integration](#shell-integration)). Alle Argumente gehen durch. Die Übergabe über den externen Editor ist noch nicht live getestet. Im Eingabefeld **Meta+Leertaste**
 oder **Strg+Alt+V** drücken. Das Relay drückt **Strg+G**, Antigravitys eigene Taste für den externen Editor
 (`$VISUAL`), und `draft-editor` hängt das Diktat an die Entwurfsdatei im privaten `$TMPDIR` der Sitzung an. Strg+G
 von dir gedrückt öffnet weiter deinen normalen Editor.
@@ -311,7 +360,9 @@ git pull
 ./install.sh
 ```
 
-Danach in Pi `/reload`, OMP und die mit einem `*-voice`-Starter gestarteten Agenten neu starten.
+Danach in Pi `/reload`, OMP und die mit einem `*-voice`-Starter oder über die Shell-Integration gestarteten Agenten neu
+starten. Eine eingeschaltete Shell-Integration bleibt an und wird aufgefrischt, Shells, die danach aufgehen, nutzen die
+neue Version.
 
 **Von einer Version vor 1.10.0**: Das Diktat in Claude und Codex liegt jetzt auf Meta+Leertaste und Strg+Alt+V statt Strg+G. Laufende
 Sitzungen neu mit `whisptastic-agent claude` oder `codex-voice` starten. `install.sh` entfernt die Herdr-Tastenbelegung älterer
@@ -329,7 +380,9 @@ Caches bleiben zur eigenen Prüfung erhalten. Ein Git-Checkout wird nicht berein
 Nur eindeutig eigene Whisptastic-Dateien entfernen (die genaue Liste der auf diesem Rechner installierten Dateien steht
 in `~/.local/share/whisptastic/.install-manifest.sha256`):
 
-1. Whisptastic schließen.
+1. Whisptastic schließen. Wenn du die [Shell-Integration](#shell-integration) eingeschaltet hast, zuerst
+   `./install.sh --no-shell-integration` ausführen (oder in `~/.bashrc` und `~/.zshrc` die Zeilen von
+   `# >>> whisptastic >>>` bis `# <<< whisptastic <<<` löschen, dazu `~/.config/fish/conf.d/whisptastic.fish`).
 2. `~/.local/share/whisptastic/` (enthält das Programm, die eigene whisper.cpp-Engine unter `engine/` und die Modelle
    unter `models/`), `~/.config/whisptastic/` und `~/.local/state/whisptastic/` löschen.
 3. Die eigenen installierten Starter und Einträge löschen: `~/.local/bin/whisptastic`, `~/.local/bin/whisptastic-agent`,

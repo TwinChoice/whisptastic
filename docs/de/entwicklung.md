@@ -12,14 +12,18 @@ VOICE_INTEGRATION=1 /usr/bin/python3 -B -m unittest -v  # plus echte Erkennung m
 
 GitHub lässt die Unit-Tests nur bei einem Push laufen ([tests.yml](../../.github/workflows/tests.yml)): Fedora 44,
 Debian 13, Ubuntu 24.04 und Arch Linux, jeweils im Container, GTK auf einem Wayland-Compositor ohne Bildschirm
-(weston), ohne Mikro, ohne Modelle, ohne Netzwerk aus den Tests. Derselbe Job prüft `install.sh`, alle acht Starter
-in `bin/`, das JavaScript-Harness und den Modellkatalog; ein Syntaxfehler in einem Starter lässt den Job fehlschlagen.
+(weston), ohne Mikro, ohne Modelle, ohne Netzwerk aus den Tests, mit bash, zsh und fish für die Tests der
+Shell-Integration. Derselbe Job prüft `install.sh`, alle acht Starter in `bin/`, `shell-init.sh` mit bash und zsh,
+`shell-init.fish` mit fish, das JavaScript-Harness und den Modellkatalog; ein Syntaxfehler in einer dieser Dateien lässt
+den Job fehlschlagen.
 
 Abgedeckt: Space-Modi, Start beim Drücken, Verwerfen mit Rückfrage, Startschutz, Fokusverlust, ausgefallene Abschnitte,
 Signalverlust, das 15-Minuten-Limit, Rückfall von Grafikkarte auf Prozessor, Dateigrößen-Limits, Pegelanzeige und
 Stumm-Erkennung, die Geräteliste (Systemnamen, USB, intern, Bluetooth-Zustände, Ersatzgerät, feindliche Gerätenamen),
 Wahl der Grafikkarte, Prüfung der Einstellungen, Platzierung und Ansichten, der Aufbau der Sandboxen, das Terminal-Relay
-(Tastenerkennung, Durchreichen, Enter-Schutz, wartender Text) und die Entwurfsübergabe an die Terminal-Agenten.
+(Tastenerkennung, Durchreichen, Enter-Schutz, wartender Text), die Entwurfsübergabe an die Terminal-Agenten und die
+Shell-Integration (welche Aufrufe hinter dem Relay starten, in bash, zsh und fish, und wie `install.sh` sie einträgt und
+entfernt).
 
 ## Dateien
 
@@ -37,6 +41,7 @@ Wahl der Grafikkarte, Prüfung der Einstellungen, Platzierung und Ansichten, der
 | `agent-editor`, `bin/whisptastic-agent` | Adapter und Starter für Claude Code |
 | `codex-editor`, `bin/codex-voice` | Adapter und Starter für Codex |
 | `draft-editor`, `bin/agent-voice`, `bin/opencode-voice`, `bin/aider-voice` | Adapter und Starter für Agenten, die ihren Entwurf in `$TMPDIR` schreiben (OpenCode, Aider) |
+| `shell-init.sh`, `shell-init.fish` | Shell-Integration (`./install.sh --shell-integration`): einfaches `claude`, `codex`, `agy`, `opencode` und `aider` starten in interaktiven bash-, zsh- und fish-Shells über ihren Starter |
 | `harness.mjs` | Adapter für Pi und OMP (`registerVoice`) |
 | `bin/whisptastic` | Starter, lädt `gtk4-layer-shell` vor |
 | `models.json` | Modellkatalog |

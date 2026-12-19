@@ -22,6 +22,13 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   window and the terminal.
 - **`whisptastic --key-test` checks Right Ctrl alone.** After the dictation key it asks for a tap of Right Ctrl and says
   whether the key and its release arrive, and which multiplexer keeps it.
+- **Plain `claude`, `codex`, `opencode`, `aider` and `agy` can start with dictation.**
+  `./install.sh --shell-integration` adds a marked block to `~/.bashrc` and `~/.zshrc` and a fish file in `conf.d`,
+  after backing up each startup file. In shells opened afterwards these commands start through their launcher, behind
+  the dictation relay, without typing `whisptastic-agent` or a `-voice` launcher. Pipes, scripts, `--version`, `--help`,
+  `-p` and management subcommands go straight to the program, and Herdr still recognizes the agent in its pane.
+  `./install.sh --no-shell-integration` takes it out again, `./install.sh --check` reports it. Pi and OMP keep their
+  extensions.
 
 ### Changed
 

@@ -12,14 +12,16 @@ VOICE_INTEGRATION=1 /usr/bin/python3 -B -m unittest -v  # plus real recognition 
 
 GitHub runs the unit tests only on pushes ([tests.yml](../.github/workflows/tests.yml)): Fedora 44, Debian 13,
 Ubuntu 24.04 and Arch Linux, each in a container, GTK on a headless Wayland compositor (weston), no mic, no models, no
-network from the tests. The same job runs `bash -n` on `install.sh` and all eight launchers in `bin/`, checks the
-JavaScript harness, and validates the model catalog; a syntax error in any launcher fails the job.
+network from the tests, with bash, zsh and fish installed for the shell integration tests. The same job runs `bash -n`
+on `install.sh` and all eight launchers in `bin/`, parses `shell-init.sh` with bash and zsh and `shell-init.fish` with
+fish, checks the JavaScript harness, and validates the model catalog; a syntax error in any of them fails the job.
 
 Covered: Space modes, start on key down, discard with confirmation, start-up guard, focus loss, failed segments, signal
 loss, the 15 minute limit, GPU to CPU fallback, file size limits, level meter and mute detection, the device list
 (system names, USB, internal, Bluetooth states, fallback, hostile device names), GPU choice, settings validation,
-placement and views, the sandbox layout, the terminal relay (key detection, pass-through, Enter guard, pending text)
-and the draft hand-over of the terminal agents.
+placement and views, the sandbox layout, the terminal relay (key detection, pass-through, Enter guard, pending text),
+the draft hand-over of the terminal agents, and the shell integration (which calls start behind the relay, in bash, zsh
+and fish, and how `install.sh` adds and removes it).
 
 ## Files
 
@@ -37,6 +39,7 @@ and the draft hand-over of the terminal agents.
 | `agent-editor`, `bin/whisptastic-agent` | Claude Code adapter and launcher |
 | `codex-editor`, `bin/codex-voice` | Codex adapter and launcher |
 | `draft-editor`, `bin/agent-voice`, `bin/opencode-voice`, `bin/aider-voice` | adapter and launchers for agents that write their draft into `$TMPDIR` (OpenCode, Aider) |
+| `shell-init.sh`, `shell-init.fish` | shell integration (`./install.sh --shell-integration`): plain `claude`, `codex`, `agy`, `opencode` and `aider` start through their launcher in interactive bash, zsh and fish |
 | `harness.mjs` | Pi and OMP adapter (`registerVoice`) |
 | `bin/whisptastic` | launcher, preloads `gtk4-layer-shell` |
 | `models.json` | model catalog |

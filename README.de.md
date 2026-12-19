@@ -55,7 +55,7 @@ cd whisptastic
 
 Wenn `./install.sh --check` fehlende Pakete meldet, installiere sie mit dem angezeigten Befehl (siehe [docs/de/einrichtung.md#pakete](docs/de/einrichtung.md#pakete)) und starte danach `./install.sh`.
 
-- **Beliebig oft ausführbar:** `install.sh` prüft Pakete und Dateibesitz vor Änderungen, löscht oder überschreibt nie fremde Dateien oder Symlinks, baut `whisper.cpp` im eigenen versionierten Verzeichnis (`~/.local/share/whisptastic/engine/`, `~/.local/src/whisper.cpp` bleibt unberührt) und endet mit Fehlerstatus, wenn Selbsttests fehlschlagen. Es verändert nie die Konfiguration deines Coding-Tools oder Terminals (außer dass es die Herdr-Tastenbelegung von Versionen vor 1.10.0 mit Sicherung entfernt) und legt für Pi und OMP nur seine eigene Erweiterungsdatei an.
+- **Beliebig oft ausführbar:** `install.sh` prüft Pakete und Dateibesitz vor Änderungen, löscht oder überschreibt nie fremde Dateien oder Symlinks, baut `whisper.cpp` im eigenen versionierten Verzeichnis (`~/.local/share/whisptastic/engine/`, `~/.local/src/whisper.cpp` bleibt unberührt) und endet mit Fehlerstatus, wenn Selbsttests fehlschlagen. Es verändert nie die Konfiguration deines Coding-Tools oder Terminals (außer dass es die Herdr-Tastenbelegung von Versionen vor 1.10.0 mit Sicherung entfernt), ändert die Startdateien deiner Shell nur auf Wunsch mit `--shell-integration` (vorher mit Sicherung) und legt für Pi und OMP nur seine eigene Erweiterungsdatei an.
 - **Suchpfad (`PATH`):** Die Starter landen in `~/.local/bin/`. Liegt der Ordner nicht im `PATH`, starte `~/.local/bin/whisptastic` direkt (oder nimm `~/.local/bin` in den `PATH` auf).
 - **Pi und OMP:** Deren Erweiterungen werden nur angelegt, wenn `~/.pi/agent` bzw. `~/.omp/agent` bereits vorhanden sind. Nach dem ersten Start von Pi oder OMP einfach `./install.sh` erneut ausführen, dann in Pi `/reload` eingeben bzw. OMP neu starten.
 
@@ -208,6 +208,8 @@ Jedes unterstützte Coding-Tool erhält den Text über seinen eigenen offizielle
 | **Codex** | `codex-voice` | <kbd>Strg+Alt+V</kbd> oder <kbd>Meta+Leertaste</kbd> | Relay → `Strg+G` externer Editor |
 | **Antigravity CLI** | `agy-voice` (Übergabe noch nicht live getestet) | <kbd>Strg+Alt+V</kbd> oder <kbd>Meta+Leertaste</kbd> | Relay → `Strg+G` externer Editor |
 
+**Ohne Starter zu tippen:** `./install.sh --shell-integration` lässt einfaches `claude`, `codex`, `opencode`, `aider` und `agy` in danach geöffneten bash-, zsh- und fish-Shells mit Diktat starten; `./install.sh --no-shell-integration` nimmt das wieder heraus ([Details](docs/de/einrichtung.md#shell-integration)).
+
 **Zu den Diktatkürzeln (mit `whisptastic --key-test` prüfen):**
 
 - **Standardkürzel <kbd>Strg+Alt+V</kbd>** vermeidet Standardbelegungen in GNOME, KDE Plasma, Xfce, Cinnamon, tmux, screen und zellij und funktioniert auch über SSH. Bekannte Grenzen: `xterm` benötigt `metaSendsEscape: true`. Über SSH oder in `tmux` kann `Esc` direkt gefolgt von `Strg+V` dieselben Bytes senden, und eigene Desktop- oder Terminalkürzel können die Taste weiterhin abfangen.
@@ -286,7 +288,7 @@ Erster Schritt bei fast jedem Problem: `./install.sh --check` (zeigt fehlende Pa
 | Problem | Ursache und Lösung |
 | --- | --- |
 | *„Kaum Signal“* oder roter Mikrofontest | Mikrofon stummgeschaltet (Hardware-Schalter/LED) oder Eingangspegel auf Null. |
-| <kbd>Strg+Alt+V</kbd> bewirkt nichts | Tool wurde ohne `*-voice`-Starter gestartet (auch bei `--resume`) oder Desktop/Terminal fängt die Taste ab. `whisptastic --key-test` ausführen. |
+| <kbd>Strg+Alt+V</kbd> bewirkt nichts | Tool wurde ohne `*-voice`-Starter (auch bei `--resume`) und ohne Shell-Integration gestartet oder Desktop/Terminal fängt die Taste ab. `whisptastic --key-test` ausführen. |
 | <kbd>Meta+Leertaste</kbd> tippt ein Leerzeichen oder tut nichts | Desktop belegt `Super+Leertaste` (z. B. GNOME) oder Terminal meldet kein Meta-/Kitty-Protokoll. `whisptastic --key-test` prüfen oder <kbd>Strg+Alt+V</kbd> nutzen. |
 | *„Nicht übernommen“* im Fenster oder als Hinweis | Im Tool war ein Dialog offen. <kbd>Esc</kbd> schließt ihn, danach Diktatkürzel erneut drücken (Entwurf wartet bis 10 Min.). |
 | *„Wartet auf Aider“* | Aider antwortet, führt einen Befehl aus oder stellt eine `(Y)es/(N)o`-Frage. Frage beantworten bzw. Befehl abwarten, dann folgt der Entwurf am nächsten Prompt. |
@@ -305,11 +307,11 @@ git pull
 ./install.sh
 ```
 
-Danach in Pi `/reload` ausführen, OMP neu starten und Sitzungen mit `*-voice`-Starter neu starten.
+Danach in Pi `/reload` ausführen, OMP neu starten und Sitzungen mit `*-voice`-Starter oder über die Shell-Integration neu starten.
 
 **Deinstallieren:**
 
-1. Whisptastic schließen.
+1. Whisptastic schließen. Wenn die Shell-Integration an ist, zuerst `./install.sh --no-shell-integration` ausführen.
 2. `~/.local/share/whisptastic/` (enthält auch Whisptastics Engine-Build und Modelle), `~/.config/whisptastic/` und `~/.local/state/whisptastic/` entfernen.
 3. `~/.local/bin/whisptastic`, `~/.local/bin/whisptastic-agent`, `~/.local/bin/codex-voice`, `~/.local/bin/opencode-voice`, `~/.local/bin/aider-voice`, `~/.local/bin/agy-voice`, `~/.local/bin/pi-voice`, `~/.local/share/applications/whisptastic.desktop`, `~/.local/share/icons/hicolor/scalable/apps/whisptastic.svg`, `~/.pi/agent/extensions/whisptastic.ts` und `~/.omp/agent/extensions/whisptastic.ts` entfernen.
 4. Optional: Falls eine ältere Version `~/.local/src/whisper.cpp/` angelegt hat, nur entfernen, wenn darin keine eigenen Daten liegen.
