@@ -57,10 +57,15 @@ jobs:
         run: python3 -B -c "import backend; backend.load_catalog(strict=True)"
 
       - name: Unit tests
+        # as an ordinary user: get-whisptastic.sh refuses root, so its tests would too
         run: |
+          mkdir -p /tmp/tester && chown 4242:4242 /tmp/tester
+          cat > /tmp/unit.sh <<'EOF'
           export XDG_RUNTIME_DIR=/dev/shm/runtime
           mkdir -m 700 -p "$XDG_RUNTIME_DIR"
-          weston --backend=headless --socket=wayland-ci --idle-time=0 > /tmp/weston.log 2>&1 &
+          weston --backend=headless --socket=wayland-ci --idle-time=0 > /tmp/tester/weston.log 2>&1 &
           for _ in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/wayland-ci" ] && break; sleep 0.1; done
           export WAYLAND_DISPLAY=wayland-ci
           python3 -B -m unittest -v
+          EOF
+          setpriv --reuid=4242 --regid=4242 --clear-groups env HOME=/tmp/tester bash -e /tmp/unit.sh
