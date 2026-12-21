@@ -55,6 +55,9 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   any state line to the window), only handed to the agent like a new dictation, and dropped when the relay ends. Like
   any process memory it can end up in swap if your system swaps to disk. The window only learns that a text exists, not
   what it says.
+- **Key bridge around Herdr.** `whisptastic-agent herdr` (plain `herdr` with the shell integration) runs Herdr on a
+  private pseudo terminal. Everything you type into Herdr passes through it. It keeps and writes none of it, starts no
+  dictation and changes one thing only: Right Ctrl becomes F25 on its way into Herdr.
 - **Relay.** The `*-voice` launchers run the agent on a private pseudo terminal. The relay sees every key you
   type there, like any terminal or multiplexer does. It keeps nothing you type, writes none of it to disk and only acts on
   the dictation keys (Ctrl+Alt+V, the extra key from the settings and, in terminals that confirm the kitty keyboard

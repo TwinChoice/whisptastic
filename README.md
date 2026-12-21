@@ -10,7 +10,7 @@
   </p>
 
   <p>
-    <a href="CHANGELOG.md"><img alt="Version 1.16.0" src="https://img.shields.io/badge/version-1.16.0-0096d6?style=flat"></a>
+    <a href="CHANGELOG.md"><img alt="Version 1.17.0" src="https://img.shields.io/badge/version-1.17.0-0096d6?style=flat"></a>
     <a href="docs/setup.md"><img alt="Docs" src="https://img.shields.io/badge/docs-setup%20%26%20usage-2ea44f?style=flat&logo=readthedocs&logoColor=white"></a>
     <a href="https://github.com/LabHali/whisptastic/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/LabHali/whisptastic/actions/workflows/tests.yml/badge.svg?branch=main"></a>
     <img alt="Platform Linux (Wayland & PipeWire)" src="https://img.shields.io/badge/platform-Linux%20(Wayland)-2563eb?style=flat&logo=linux&logoColor=white">
@@ -208,13 +208,13 @@ Every supported coding tool receives text through its own official draft path. W
 | **Codex** | `codex-voice` | <kbd>Ctrl+Alt+V</kbd> or <kbd>Meta+Space</kbd> | Relay → `Ctrl+G` external editor |
 | **Antigravity CLI** | `agy-voice` (handover not yet live-tested) | <kbd>Ctrl+Alt+V</kbd> or <kbd>Meta+Space</kbd> | Relay → `Ctrl+G` external editor |
 
-**Without typing a launcher:** `./install.sh --shell-integration` lets plain `claude`, `codex`, `opencode`, `aider` and `agy` start with dictation in bash, zsh and fish shells opened afterwards; `./install.sh --no-shell-integration` takes it out again ([details](docs/setup.md#shell-integration)).
+**Without typing a launcher:** `./install.sh --shell-integration` lets plain `claude`, `codex`, `opencode`, `aider` and `agy` start with dictation in bash, zsh and fish shells opened afterwards, and lets plain `herdr` pass Right Ctrl on to its panes; `./install.sh --no-shell-integration` takes it out again ([details](docs/setup.md#shell-integration)).
 
 **About dictation shortcuts (verify with `whisptastic --key-test`):**
 
 - **Default shortcut <kbd>Ctrl+Alt+V</kbd>** avoids standard bindings in GNOME, KDE Plasma, Xfce, Cinnamon, tmux, screen, and zellij, and works over SSH. Known limits: `xterm` requires `metaSendsEscape: true`. Over SSH or in `tmux`, pressing `Esc` immediately followed by `Ctrl+V` can arrive as the same bytes, and custom desktop or terminal bindings can still intercept it.
 - **Optional one-hand shortcut <kbd>Meta+Space</kbd>** works only when the desktop leaves it free (free on KDE Plasma, Xfce, MATE, and Hyprland, taken by default on GNOME, Cinnamon, Budgie, Pantheon, COSMIC, and Sway) and the terminal reports the Meta key or kitty keyboard protocol (tested in Konsole 26.08, WezTerm with `config.enable_kitty_keyboard = true`, and Herdr 0.9.5, unsupported in VTE terminals, xterm, tmux, and GNU screen, and in Aider only Konsole reports it).
-- **<kbd>Right Ctrl</kbd> alone** in agents started with a launcher above (not Aider): tap to record hands-free, hold for 250 ms or longer to record until release. It needs a terminal with the kitty keyboard protocol (tested in Konsole 26.12 and WezTerm with `config.enable_kitty_keyboard = true`); Herdr 0.9.5, tmux and GNU screen do not pass it on (see [docs/setup.md#right-ctrl-in-the-terminal](docs/setup.md#right-ctrl-in-the-terminal)).
+- **<kbd>Right Ctrl</kbd> alone** in agents started with a launcher above (not Aider): tap to record hands-free, hold for 250 ms or longer to record until release. It needs a terminal with the kitty keyboard protocol (tested in Konsole 26.12 and WezTerm with `config.enable_kitty_keyboard = true`); tmux and GNU screen do not pass it on, Herdr 0.9.5 only when Whisptastic starts it (`herdr` with the shell integration, or `whisptastic-agent herdr`) (see [docs/setup.md#right-ctrl-in-the-terminal](docs/setup.md#right-ctrl-in-the-terminal)).
 - Run `whisptastic --key-test` in the terminal you dictate in to check what actually arrives and which layer intercepts a key, or choose a different extra key in **Settings › Dictation key** (see [docs/setup.md#dictation-key](docs/setup.md#dictation-key)).
 
 ### Keys inside the Whisptastic window

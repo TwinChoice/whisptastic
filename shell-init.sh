@@ -3,7 +3,8 @@
 # Whisptastic shell integration for bash and zsh. ./install.sh --shell-integration sources this file from ~/.bashrc
 # and ~/.zshrc, ./install.sh --no-shell-integration takes that out again. Plain claude, codex, agy, opencode and aider
 # then start behind the dictation relay, as whisptastic-agent claude, codex-voice, agy-voice, opencode-voice and
-# aider-voice do. Pi and OMP are not wrapped: their extensions bring dictation already.
+# aider-voice do. Pi and OMP are not wrapped: their extensions bring dictation already. herdr starts as
+# whisptastic-agent herdr does, so Right Ctrl reaches the agents in its panes.
 # Only interactive shells get the functions: scripts and programs that start a harness themselves never see them.
 # `command claude` skips the function once, WHISPTASTIC_NO_RELAY=1 skips it for a whole shell.
 
@@ -22,6 +23,11 @@ __whisptastic_relay_wanted() {
   # The launchers refuse to start without the user's own runtime folder (su keeps the first user's).
   [ -d "${XDG_RUNTIME_DIR-}" ] && [ -O "${XDG_RUNTIME_DIR-}" ] || return 1
   [ -x "$HOME/.local/share/whisptastic/bin/agent-voice" ] || return 1
+  if [ "$1" = herdr ]; then
+    shift
+    __whisptastic_herdr_screen "$@"
+    return
+  fi
   shift
   case ${1-} in
     exec | update | login | logout | mcp | plugin | plugins | acp | server | usage | features | models | conversations | run | serve)
@@ -37,11 +43,24 @@ __whisptastic_relay_wanted() {
   return 0
 }
 
+# herdr ARGS...: succeeds when the call shows Herdr in this terminal. Its other commands talk to its server.
+__whisptastic_herdr_screen() {
+  [ "${HERDR_ENV-}" != 1 ] || return 1  # Herdr refuses to start inside its own pane
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --session | --remote | --remote-keybindings) [ $# -ge 2 ] || return 1; shift 2 ;;
+      --session=* | --remote=* | --remote-keybindings=* | --handoff) shift ;;
+      session) [ "${2-}" = attach ]; return ;;
+      *) return 1 ;;
+    esac
+  done
+}
+
 __whisptastic_relay_start() {  # NAME [ARGS...]
   local name=$1 bin="$HOME/.local/share/whisptastic/bin"
   shift
   case $name in
-    claude) set -- "$bin/whisptastic-agent" claude "$@" ;;
+    claude | herdr) set -- "$bin/whisptastic-agent" "$name" "$@" ;;
     codex) set -- "$bin/codex-voice" "$@" ;;
     *) set -- "$bin/agent-voice" "$name" "$@" ;;
   esac
@@ -76,4 +95,5 @@ __whisptastic_free codex && function codex { __whisptastic_route codex "$@"; }
 __whisptastic_free agy && function agy { __whisptastic_route agy "$@"; }
 __whisptastic_free opencode && function opencode { __whisptastic_route opencode "$@"; }
 __whisptastic_free aider && function aider { __whisptastic_route aider "$@"; }
+__whisptastic_free herdr && function herdr { __whisptastic_route herdr "$@"; }
 unset -f __whisptastic_free

@@ -4462,6 +4462,28 @@ class ShellIntegrationTests(unittest.TestCase):
             self.assertEqual([(s['argv'], s['env']['WHISPTASTIC_RELAY']) for s in seen], [(['q'], None)])
         self.each_shell(check)
 
+    def test_herdr_starts_behind_the_key_bridge_when_it_shows_its_screen(self):
+        # The bridge passes Right Ctrl on to the panes. Commands that only talk to the Herdr server go straight to it.
+        fake = self.fakes / 'herdr'
+        fake.write_text('''#!/usr/bin/python3
+import json, os, sys
+parent = open(f'/proc/{os.getppid()}/cmdline', 'rb').read().split(b'\\0')
+with open(os.environ['WHISPTASTIC_TEST_SEEN'], 'a') as f:
+    f.write(json.dumps({'argv': sys.argv[1:], 'bridged': b'--herdr' in parent}) + '\\n')
+''')
+        fake.chmod(0o755)
+        screen = ['', '--session work', '--session=work', '--remote box --handoff', 'session attach work']
+        other = ['server stop', 'pane list', 'session list', 'status', 'update', '--version', '--session work pane list']
+
+        def check(argv):
+            for commands, env, bridged in ((screen, {}, True), (other, {}, False), (screen, {'HERDR_ENV': '1'}, False),
+                                           (screen, {'WHISPTASTIC_NO_RELAY': '1'}, False)):
+                code, seen = self.run_shell(argv, [f'herdr {c}' for c in commands], env)
+                self.assertEqual(code, 0)
+                self.assertEqual([(s['argv'], s['bridged']) for s in seen], [(c.split(), bridged) for c in commands],
+                                 env)
+        self.each_shell(check)
+
     def test_inside_herdr_the_agent_is_named_for_herdr(self):
         # Behind the relay Herdr sees the launcher and Python in its pane, HERDR_AGENT tells it which agent runs.
 
@@ -6206,6 +6228,8 @@ RIGHT_CTRL_C = (
 )
 # Right Ctrl alone, press and release, as these terminals send it with WIDE on (the same encoding as around Right Ctrl+C).
 RIGHT_CTRL_ALONE = {'konsole': (b'\x1b[57448;5u', b'\x1b[57448;1:3u'), 'wezterm': (b'\x1b[57448;1u', b'\x1b[57448;5:3u')}
+# What a Herdr 0.9.5 pane gets when the bridge around Herdr renamed Right Ctrl to F25 (read in a pane of Herdr).
+RIGHT_CTRL_FROM_HERDR = (b'\x1b[57388;5u', b'\x1b[57388;5:3u')
 # Claude Code 2.1.341 at start (read behind a pseudo terminal): colour and version questions, the protocol question
 # with DA1, then it replaces the top entry with its own flags 5.
 CLAUDE_START = (b'\x1b[?2004h\x1b[?1004h\x1b]11;?\x07\x1b[c\x1b[>0q\x1b[?u\x1b]7501;?\x07\x1b[c\x1b[<u\x1b[>5u'
@@ -6455,6 +6479,20 @@ class RelayRightCtrlTests(unittest.TestCase):
         """right_ctrl of each dictation started ('tap', 'hold', or None for the dictation key)."""
         return [c.kwargs['args'][1] for c in self.thread.call_args_list]
 
+    def test_the_f25_from_herdr_is_right_ctrl(self):
+        self.start()
+        press, release = RIGHT_CTRL_FROM_HERDR
+        self.key(press)
+        self.key(release, ms=80)
+        self.assertEqual(self.opened(), ['tap'])
+        self.assertEqual(bytes(self.r.to_agent), b'')  # the agent asked for flags 5: no bare modifier for it
+        self.r = self.make()
+        self.thread.reset_mock()
+        self.start()
+        self.key(press)
+        self.key(b'', ms=300)
+        self.assertEqual(self.opened(), ['hold'])
+
     def test_widen_only_after_the_terminal_answered_the_agents_question(self):
         self.agent(CLAUDE_START)
         self.assertEqual(bytes(self.terminal), CLAUDE_START)
@@ -6612,6 +6650,50 @@ class RelayRightCtrlTests(unittest.TestCase):
         self.r.to_agent += self.r.keys.flush()
         self.r.check_escapes()
         self.assertEqual(window.early, [])
+
+
+class HerdrBridgeTests(unittest.TestCase):
+    """Asked for: Right Ctrl opens Whisptastic in WezTerm with Herdr. Herdr 0.9.5 drops the key, so the relay around
+    Herdr renames it to F25, which Herdr passes on, and leaves every other byte as the terminal sent it."""
+
+    def test_right_ctrl_reaches_herdr_as_f25_and_everything_else_unchanged(self):
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base)
+        here = Path(__file__).resolve().parent
+        log, marked = base / 'input', base / 'marked'
+        program = base / 'herdr.py'
+        program.write_text(f'''import os, tty
+tty.setraw(0)
+open({str(marked)!r}, 'w').write(os.environ.get('WHISPTASTIC_RELAY', 'unmarked'))
+os.write(1, b'ready')
+seen = b''
+while not seen.endswith(b'q'):
+    seen += os.read(0, 4096)
+open({str(log)!r}, 'wb').write(seen)
+raise SystemExit(7)
+''')
+        env = private_env(self, base)
+        env.pop('WHISPTASTIC_RELAY', None)
+        term = PtyTerminal(self, ['/usr/bin/python3', '-EsB', str(here / 'relay.py'), '--herdr', '--',
+                                  '/usr/bin/python3', str(program)], env)
+        self.assertTrue(term.read(b'ready'))
+        press, release = RIGHT_CTRL_ALONE['wezterm']
+        others = 'aü\x1b[97;5u\x1b[57442;5u\x1b[5~\x1b[118;7u'.encode()
+        term.type(press, release, others, pause=0.2)
+        term.type(b'\x1b', pause=0.2)  # a lone Esc is not kept waiting for a rest that never comes
+        term.type(b'q')
+        self.assertEqual(term.proc.wait(timeout=10), 7)
+        self.assertEqual(log.read_bytes(), b'\x1b[57388;1u\x1b[57388;5:3u' + others + b'\x1bq')
+        # A Herdr server started from here passes its environment to every pane: marked as a relay session, plain
+        # claude in a pane would start without its own relay.
+        self.assertEqual(marked.read_text(), 'unmarked')
+
+    def test_a_right_ctrl_cut_off_by_the_end_of_a_read_is_renamed(self):
+        press = RIGHT_CTRL_ALONE['wezterm'][0]
+        for cut in range(1, len(press)):
+            keys = load_relay().HerdrKeys()
+            out = keys.feed(b'a' + press[:cut]) + keys.feed(press[cut:] + b'b')
+            self.assertEqual(out, b'a\x1b[57388;1ub', cut)
 
 
 class PtyTerminal:
@@ -6992,7 +7074,7 @@ class RightCtrlKeyTestTests(unittest.TestCase):
 
     def test_right_ctrl_and_its_release_in_each_terminals_form(self):
         import keytest
-        for terminal, (press, release) in RIGHT_CTRL_ALONE.items():
+        for terminal, (press, release) in [*RIGHT_CTRL_ALONE.items(), ('herdr', RIGHT_CTRL_FROM_HERDR)]:
             self.assertEqual(keytest.right_ctrl_events(press + release), ['press', 'release'], terminal)
 
     def test_other_keys_quit_or_count_as_another_key(self):

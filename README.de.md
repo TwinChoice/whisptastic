@@ -10,7 +10,7 @@
   </p>
 
   <p>
-    <a href="CHANGELOG.md"><img alt="Version 1.16.0" src="https://img.shields.io/badge/version-1.16.0-0096d6?style=flat"></a>
+    <a href="CHANGELOG.md"><img alt="Version 1.17.0" src="https://img.shields.io/badge/version-1.17.0-0096d6?style=flat"></a>
     <a href="docs/de/einrichtung.md"><img alt="Doku" src="https://img.shields.io/badge/doku-einrichtung%20%26%20bedienung-2ea44f?style=flat&logo=readthedocs&logoColor=white"></a>
     <a href="https://github.com/LabHali/whisptastic/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/LabHali/whisptastic/actions/workflows/tests.yml/badge.svg?branch=main"></a>
     <img alt="Plattform Linux (Wayland & PipeWire)" src="https://img.shields.io/badge/platform-Linux%20(Wayland)-2563eb?style=flat&logo=linux&logoColor=white">
@@ -208,13 +208,13 @@ Jedes unterstützte Coding-Tool erhält den Text über seinen eigenen offizielle
 | **Codex** | `codex-voice` | <kbd>Strg+Alt+V</kbd> oder <kbd>Meta+Leertaste</kbd> | Relay → `Strg+G` externer Editor |
 | **Antigravity CLI** | `agy-voice` (Übergabe noch nicht live getestet) | <kbd>Strg+Alt+V</kbd> oder <kbd>Meta+Leertaste</kbd> | Relay → `Strg+G` externer Editor |
 
-**Ohne Starter zu tippen:** `./install.sh --shell-integration` lässt einfaches `claude`, `codex`, `opencode`, `aider` und `agy` in danach geöffneten bash-, zsh- und fish-Shells mit Diktat starten; `./install.sh --no-shell-integration` nimmt das wieder heraus ([Details](docs/de/einrichtung.md#shell-integration)).
+**Ohne Starter zu tippen:** `./install.sh --shell-integration` lässt einfaches `claude`, `codex`, `opencode`, `aider` und `agy` in danach geöffneten bash-, zsh- und fish-Shells mit Diktat starten und einfaches `herdr` die rechte Strg an seine Bereiche weiterreichen; `./install.sh --no-shell-integration` nimmt das wieder heraus ([Details](docs/de/einrichtung.md#shell-integration)).
 
 **Zu den Diktatkürzeln (mit `whisptastic --key-test` prüfen):**
 
 - **Standardkürzel <kbd>Strg+Alt+V</kbd>** vermeidet Standardbelegungen in GNOME, KDE Plasma, Xfce, Cinnamon, tmux, screen und zellij und funktioniert auch über SSH. Bekannte Grenzen: `xterm` benötigt `metaSendsEscape: true`. Über SSH oder in `tmux` kann `Esc` direkt gefolgt von `Strg+V` dieselben Bytes senden, und eigene Desktop- oder Terminalkürzel können die Taste weiterhin abfangen.
 - **Optionales Einhand-Kürzel <kbd>Meta+Leertaste</kbd>** funktioniert nur, wenn der Desktop die Taste frei lässt (frei unter KDE Plasma, Xfce, MATE und Hyprland, standardmäßig belegt unter GNOME, Cinnamon, Budgie, Pantheon, COSMIC und Sway) und das Terminal Meta bzw. das Kitty-Tastaturprotokoll meldet (getestet in Konsole 26.08, WezTerm mit `config.enable_kitty_keyboard = true` und Herdr 0.9.5, nicht unterstützt in VTE-Terminals, xterm, tmux und GNU screen, und in Aider meldet nur Konsole die Taste).
-- **<kbd>Rechte Strg</kbd> allein** in Agenten, die mit einem Starter oben laufen (nicht Aider): tippen nimmt freihändig auf, ab 250 ms halten nimmt bis zum Loslassen auf. Das braucht ein Terminal mit Kitty-Tastaturprotokoll (getestet in Konsole 26.12 und WezTerm mit `config.enable_kitty_keyboard = true`); Herdr 0.9.5, tmux und GNU screen reichen sie nicht weiter (siehe [docs/de/einrichtung.md#rechte-strg-im-terminal](docs/de/einrichtung.md#rechte-strg-im-terminal)).
+- **<kbd>Rechte Strg</kbd> allein** in Agenten, die mit einem Starter oben laufen (nicht Aider): tippen nimmt freihändig auf, ab 250 ms halten nimmt bis zum Loslassen auf. Das braucht ein Terminal mit Kitty-Tastaturprotokoll (getestet in Konsole 26.12 und WezTerm mit `config.enable_kitty_keyboard = true`); tmux und GNU screen reichen sie nicht weiter, Herdr 0.9.5 nur, wenn Whisptastic es startet (`herdr` mit Shell-Integration oder `whisptastic-agent herdr`) (siehe [docs/de/einrichtung.md#rechte-strg-im-terminal](docs/de/einrichtung.md#rechte-strg-im-terminal)).
 - Führe `whisptastic --key-test` direkt in deinem Terminal aus, um zu prüfen, was wirklich ankommt und welche Schicht eine Taste abfängt, oder wähle unter **Einstellungen › Diktiertaste** eine andere Zusatztaste (siehe [docs/de/einrichtung.md#diktiertaste](docs/de/einrichtung.md#diktiertaste)).
 
 ### Tasten im Whisptastic-Fenster

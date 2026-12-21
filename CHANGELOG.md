@@ -9,6 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-21
+
 ### Added
 
 - **Right Ctrl alone starts a dictation from the terminal.** In an agent started with a launcher (`whisptastic-agent
@@ -17,9 +19,11 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   Right Ctrl with another key stays a shortcut for the agent, and Esc or leaving the window pauses without
   transcribing. It needs a terminal with the kitty keyboard protocol (tested in Konsole 26.12 and WezTerm) and an agent
   that asks for it; elsewhere Ctrl+Alt+V and the extra key work as before. The relay asks the terminal for all keys as
-  escape codes while the agent runs and translates every other key back to what the agent asked for. Herdr 0.9.5 does
-  not pass Right Ctrl alone on to its panes. The settings switch is now called **Right Ctrl dictation** and covers the
+  escape codes while the agent runs and translates every other key back to what the agent asked for. The settings switch is now called **Right Ctrl dictation** and covers the
   window and the terminal.
+- **Right Ctrl reaches agents inside Herdr.** Herdr 0.9.5 drops a modifier key pressed alone. When Whisptastic starts
+  Herdr (`herdr` with the shell integration, or `whisptastic-agent herdr`), a small relay around it passes Right Ctrl on
+  as F25, which the dictation relay in the pane reads as Right Ctrl, so tap and hold work there too.
 - **`whisptastic --key-test` checks Right Ctrl alone.** After the dictation key it asks for a tap of Right Ctrl and says
   whether the key and its release arrive, and which multiplexer keeps it.
 - **Plain `claude`, `codex`, `opencode`, `aider` and `agy` can start with dictation.**
@@ -27,6 +31,7 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   after backing up each startup file. In shells opened afterwards these commands start through their launcher, behind
   the dictation relay, without typing `whisptastic-agent` or a `-voice` launcher. Pipes, scripts, `--version`, `--help`,
   `-p` and management subcommands go straight to the program, and Herdr still recognizes the agent in its pane.
+  Plain `herdr` starts through `whisptastic-agent herdr`; commands that only talk to its server go straight to it.
   `./install.sh --no-shell-integration` takes it out again, `./install.sh --check` reports it. Pi and OMP keep their
   extensions.
 
@@ -623,7 +628,8 @@ First release.
 - Settings: microphone with live test, model, GPU (AMD/Vulkan), threads, Space mode, language (English/German).
 - `install.sh` with `--check` and `--herdr`.
 
-[Unreleased]: https://github.com/LabHali/whisptastic/compare/v1.16.0...HEAD
+[Unreleased]: https://github.com/LabHali/whisptastic/compare/v1.17.0...HEAD
+[1.17.0]: https://github.com/LabHali/whisptastic/compare/v1.16.0...v1.17.0
 [1.16.0]: https://github.com/LabHali/whisptastic/compare/v1.13.2...v1.16.0
 [1.15.0]: https://github.com/LabHali/whisptastic/compare/v1.13.2...v1.16.0
 [1.14.2]: https://github.com/LabHali/whisptastic/compare/v1.13.2...v1.16.0

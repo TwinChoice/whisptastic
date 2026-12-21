@@ -59,6 +59,9 @@ nur lesbar.
   Benachrichtigung, auch nicht in einer Zustandszeile ans Fenster), reicht ihn nur wie ein neues Diktat an den Agenten
   weiter und verwirft ihn, wenn das Relay endet. Wie jeder Prozessspeicher kann er im Swap landen, wenn dein System
   auslagert. Das Fenster erfährt nur, dass ein Text da ist, nicht was darin steht.
+- **Tastenbrücke um Herdr.** `whisptastic-agent herdr` (einfaches `herdr` mit Shell-Integration) startet Herdr auf
+  einem privaten Pseudo-Terminal. Alles, was du in Herdr tippst, geht durch sie. Sie speichert und schreibt nichts davon,
+  startet kein Diktat und ändert nur eines: Die rechte Strg wird auf dem Weg zu Herdr zu F25.
 - **Relay.** Die `*-voice`-Starter starten den Agenten auf einem privaten Pseudo-Terminal. Das Relay sieht
   jede Taste, die du dort tippst, wie jedes Terminal und jeder Multiplexer. Es speichert nichts Getipptes, schreibt nichts davon
   auf die Platte und reagiert nur auf die Diktiertasten (Strg+Alt+V, die Zusatztaste aus den Einstellungen sowie – in

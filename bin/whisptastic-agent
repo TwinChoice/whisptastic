@@ -5,11 +5,30 @@
 # conversation stays visible, in any terminal. The text reaches the draft through Claude's own external editor
 # (the relay presses Ctrl+G, never text or Enter). Ctrl+G by the user keeps opening the normal editor.
 set -eu
-# whisptastic-agent AGENT [ARGS...]: only claude so far. Named after Whisptastic, not after the agent it starts.
+# whisptastic-agent NAME [ARGS...]: claude, or herdr (no agent: Herdr drops Right Ctrl pressed alone, relay.py around
+# it passes the key on to the panes). Named after Whisptastic, not after the program it starts.
 case ${1:-} in
-  claude) shift ;;
-  *) printf 'Usage: whisptastic-agent claude [ARGS...]\n' >&2; exit 2 ;;
+  claude | herdr) name=$1; shift ;;
+  *) printf 'Usage: whisptastic-agent claude [ARGS...]\n       whisptastic-agent herdr [ARGS...]\n' >&2; exit 2 ;;
 esac
+# The program from PATH (native installer, npm or a package), never this script itself nor a Whisptastic forwarder in
+# the program folder (bin, shims), which would start this launcher again.
+self=$(readlink -f -- "${BASH_SOURCE[0]}")
+own_bin=$(readlink -m -- "$HOME/.local/share/whisptastic/bin") own_shims=$(readlink -m -- "$HOME/.local/share/whisptastic/shims")
+program=
+IFS=: read -r -a dirs <<< "${PATH:-}"
+for dir in "${dirs[@]}" "$HOME/.local/bin"; do
+  candidate="$dir/$name"
+  [[ $dir == /* && -x $candidate && ! -d $candidate ]] || continue
+  resolved=$(readlink -f -- "$candidate")
+  [[ $resolved != "$self" && $resolved != "$own_bin/"* && $resolved != "$own_shims/"* ]] || continue
+  program=$candidate
+  break
+done
+[[ -n $program ]] || { printf '%s not found in PATH.\n' "$name" >&2; exit 127; }
+if [[ $name == herdr ]]; then
+  exec /usr/bin/python3 -EsB "$HOME/.local/share/whisptastic/relay.py" --herdr -- "$program" "$@"
+fi
 user_umask=$(umask)
 umask 077  # only for the launcher's own folders, Claude gets the user's umask back below
 runtime=${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}
@@ -17,21 +36,6 @@ if [[ ! -d "$runtime" || -L "$runtime" || ! -O "$runtime" || $(stat -c %a -- "$r
   printf 'No private tmpfs runtime directory (XDG_RUNTIME_DIR) available.\n' >&2
   exit 1
 fi
-# Claude from PATH (native installer, npm or a package), never this script itself nor a Whisptastic forwarder in
-# the program folder (bin, shims), which would start this launcher again.
-self=$(readlink -f -- "${BASH_SOURCE[0]}")
-own_bin=$(readlink -m -- "$HOME/.local/share/whisptastic/bin") own_shims=$(readlink -m -- "$HOME/.local/share/whisptastic/shims")
-claude=
-IFS=: read -r -a dirs <<< "${PATH:-}"
-for dir in "${dirs[@]}" "$HOME/.local/bin"; do
-  candidate="$dir/claude"
-  [[ $dir == /* && -x $candidate && ! -d $candidate ]] || continue
-  resolved=$(readlink -f -- "$candidate")
-  [[ $resolved != "$self" && $resolved != "$own_bin/"* && $resolved != "$own_shims/"* ]] || continue
-  claude=$candidate
-  break
-done
-[[ -n $claude ]] || { printf 'claude not found in PATH.\n' >&2; exit 127; }
 pending="$runtime/whisptastic-pending"  # before 1.10.0 undelivered texts of the Herdr key were named after the draft folder
 # Remove draft folders left behind by a crashed session. Each folder holds a lock that Claude and all
 # its child processes inherit (fd 9). While any of them lives the lock is held and the folder stays.
@@ -54,4 +58,4 @@ export TMPDIR="$work" WHISPTASTIC_CLAUDE_TMP="$work"
 export WHISPTASTIC_USER_EDITOR="${VISUAL:-${EDITOR:-}}"
 export VISUAL="$HOME/.local/share/whisptastic/agent-editor" EDITOR="$HOME/.local/share/whisptastic/agent-editor"
 umask "$user_umask"  # files Claude writes into a project keep their usual modes
-/usr/bin/python3 -EsB "$HOME/.local/share/whisptastic/relay.py" --agent claude -- "$claude" "$@"
+/usr/bin/python3 -EsB "$HOME/.local/share/whisptastic/relay.py" --agent claude -- "$program" "$@"

@@ -14,7 +14,10 @@ private pending file and presses the agent's own external-editor key (bridge.AGE
 presses Enter. While the agent does not read keys one by one (its terminal is in line mode, Aider while it
 answers), the key would only be echoed and wait in the line: the text waits instead.
 
+Around Herdr the relay only passes Right Ctrl on to the panes (HerdrKeys).
+
 Usage: relay.py --agent NAME -- PROGRAM [ARGS...]   (NAME from bridge.AGENTS, e.g. claude)
+       relay.py --herdr -- PROGRAM [ARGS...]        (whisptastic-agent herdr)
        relay.py HOST -- PROGRAM [ARGS...]           (before 1.11.0: HOST is the name shown, the key is Ctrl+G)
 """
 from collections import namedtuple
@@ -107,6 +110,13 @@ def escape_press(params, final):
 # the text of a key: an umlaut, AltGr+Q or a dead key arrives as the text the layout made.
 WIDE = 2 | 8 | 16
 RIGHT_CTRL = 57448
+# Herdr 0.9.5 drops a modifier key pressed alone, its press and its release, but passes F25 on with both (F26 and higher
+# it drops too). Around Herdr, Right Ctrl therefore travels as F25 (HerdrKeys) and the relay in the pane takes either.
+HERDR_RIGHT_CTRL = 57388
+RIGHT_CTRL_CODES = (RIGHT_CTRL, HERDR_RIGHT_CTRL)
+RIGHT_CTRL_START = re.compile(rb'\x1b\[%d(?=[;u])' % RIGHT_CTRL)
+# The start of a Right Ctrl sequence cut off by the end of a read: held until the rest arrives.
+RIGHT_CTRL_CUT = re.compile(rb'\x1b(?:\[(?:5(?:7(?:4(?:4(?:8)?)?)?)?)?)?\Z')
 SHIFT, ALT, CTRL, SUPER, HYPER, META, CAPS_LOCK, NUM_LOCK = 1, 2, 4, 8, 16, 32, 64, 128
 LOCKS = CAPS_LOCK | NUM_LOCK
 MODIFIER_KEYS = range(57441, 57455)  # left shift ... iso level 5 shift: reported only with flag 8
@@ -480,7 +490,8 @@ class KeyFilter:
             if match.group(0) == FOCUS_OUT:
                 self.gestures.append(BLUR)
             return False
-        if event.code == RIGHT_CTRL and final == b'u':
+        if event.code in RIGHT_CTRL_CODES and final == b'u':
+            event = event._replace(code=RIGHT_CTRL, keys=b'%d' % RIGHT_CTRL, number=RIGHT_CTRL)
             if event.event == RELEASE:
                 self.gestures.append(RELEASE)
             elif (event.mods - 1) & ~(CTRL | LOCKS):
@@ -605,6 +616,33 @@ class KeyFilter:
         if held:
             self.note(KEY)
         self.escapes += held == b'\x1b'
+        return held
+
+
+class HerdrKeys:
+    """What the terminal sends on its way to Herdr: Right Ctrl renamed to F25, every other byte as it is. Stands in
+    for KeyFilter in Relay.loop."""
+
+    def __init__(self):
+        self.held = b''
+        self.held_since = 0.0
+        self.gestures = []
+        self.escapes = 0
+        self.paste = False
+        self.paste_allowed = False
+
+    def deadline(self):
+        return self.held_since + ESCAPE_WAIT if self.held else None
+
+    def feed(self, data):
+        data = RIGHT_CTRL_START.sub(b'\x1b[%d' % HERDR_RIGHT_CTRL, self.held + data)
+        cut = RIGHT_CTRL_CUT.search(data)
+        self.held = data[cut.start():] if cut else b''
+        self.held_since = time.monotonic()
+        return data[:len(data) - len(self.held)]
+
+    def flush(self):
+        held, self.held = self.held, b''
         return held
 
 
@@ -800,6 +838,8 @@ POLL_PHASES = frozenset({RelayPhase.WAITING, RelayPhase.DELIVERING, RelayPhase.L
 
 
 class Relay:
+    marks_session = True  # WHISPTASTIC_RELAY in the program's environment: an agent's session with its own dictation
+
     def __init__(self, host, argv, editor_key=CTRL_G, alone=False, question=None):
         self.host = host
         self.editor_key = editor_key
@@ -874,7 +914,8 @@ class Relay:
     def run(self):
         self.attrs = termios.tcgetattr(0)
         prev_relay = os.environ.get('WHISPTASTIC_RELAY')
-        os.environ['WHISPTASTIC_RELAY'] = self.relay_id
+        if self.marks_session:
+            os.environ['WHISPTASTIC_RELAY'] = self.relay_id
         try:
             remove_stale()
             wake_r, wake_w = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
@@ -1427,9 +1468,26 @@ class Relay:
                 pass
 
 
+class KeyBridge(Relay):
+    """Around Herdr: no dictation here, the relay of each agent in a pane does that. Only HerdrKeys changes what the
+    terminal sends."""
+
+    # A Herdr server started from here keeps its environment for every pane: marked as a session, no agent in a pane
+    # would start behind its own relay (shell-init).
+    marks_session = False
+
+    def __init__(self, argv):
+        super().__init__('Herdr', argv)
+        self.keys = HerdrKeys()
+
+    def user_input(self, data):
+        self.to_agent += self.keys.feed(data)
+
+
 def main(argv):
     agent = AGENTS.get(argv[2]) if len(argv) > 2 and argv[1] == '--agent' else None
     first = 3 if agent else 2
+    herdr = argv[1:2] == ['--herdr']
     if (len(argv) < first + 2 or argv[first] != '--' or not argv[first + 1].startswith('/')
             or (argv[1] == '--agent' and agent is None)):
         print('Usage: relay.py --agent NAME -- /path/to/program [ARGS...]', file=sys.stderr)
@@ -1440,7 +1498,8 @@ def main(argv):
     if not (os.isatty(0) and os.isatty(1)):
         os.execv(program[0], program)  # no terminal (pipe, script): nothing to relay, no dictation key
     try:
-        status = Relay(host, program, key, alone, question).run()
+        relay = KeyBridge(program) if herdr else Relay(host, program, key, alone, question)
+        status = relay.run()
     except (OSError, termios.error) as exc:
         print(f'whisptastic relay: {exc}', file=sys.stderr)
         return 1

@@ -128,6 +128,10 @@ A command goes straight to the program, without dictation, when
 agent, so `codex -p <profile>` and `aider -v` start without dictation: use `codex-voice -p <profile>` and
 `aider-voice -v` for those. A shell function of your own with one of the five names stays and is not wrapped.
 
+Plain `herdr` becomes a function too: a call that shows Herdr in this terminal (no arguments, `--session`, `--remote`,
+`session attach`) starts as `whisptastic-agent herdr`, so [Right Ctrl](#right-ctrl-in-the-terminal) reaches its panes.
+Its other commands go straight to Herdr, and so does every call with `WHISPTASTIC_NO_RELAY=1`.
+
 Herdr still recognizes the agent in its pane, and `herdr agent start` works: the function names the agent for Herdr
 (`HERDR_AGENT`), which otherwise sees only the relay in front of it. Herdr does not know Aider.
 
@@ -302,8 +306,15 @@ agent as before. On exit and on Ctrl+Z the terminal gets the agent's own flags b
 
 | Right Ctrl alone | Terminals and agents |
 | --- | --- |
-| tested | Konsole 26.12 and WezTerm with `config.enable_kitty_keyboard = true` |
-| does not work | terminals without the kitty keyboard protocol (VTE terminals, xterm, tmux, GNU screen), Herdr 0.9.5 (it asks the terminal around it for key releases but not for single modifier keys, so Right Ctrl alone never reaches its panes), agents that never ask for the protocol (Aider) |
+| tested | Konsole 26.12, WezTerm with `config.enable_kitty_keyboard = true`, and Herdr 0.9.5 in WezTerm when Whisptastic starts Herdr (below) |
+| does not work | terminals without the kitty keyboard protocol (VTE terminals, xterm, tmux, GNU screen), Herdr 0.9.5 started on its own (it drops a modifier key pressed alone, so Right Ctrl never reaches its panes), agents that never ask for the protocol (Aider) |
+
+**In Herdr**, let Whisptastic start it: `herdr` with the [shell integration](#shell-integration), or
+`whisptastic-agent herdr` (arguments pass through). A small relay around Herdr renames Right Ctrl to F25, which Herdr
+passes on, and the dictation relay of the agent in the pane reads it as Right Ctrl. Every other byte goes through
+unchanged. A Herdr window that is already open keeps dropping the key: close it and start `herdr` again, the panes and
+their programs keep running. Agents in the panes need their own relay as everywhere, so restart those that were started
+without it. A program in a pane that asks for all keys and has no relay sees F25 for Right Ctrl.
 
 Where it does not work, Ctrl+Alt+V and the extra key work as before. `whisptastic --key-test` checks the dictation key
 first and then Right Ctrl alone with its release. If the relay is killed with `kill -9`, the terminal keeps sending

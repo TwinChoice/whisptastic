@@ -137,6 +137,11 @@ Ein Befehl geht ohne Diktat direkt an das Programm, wenn
 jeden Agenten, daher starten `codex -p <profil>` und `aider -v` ohne Diktat: Dafür `codex-voice -p <profil>` und
 `aider-voice -v` nehmen. Eine eigene Shell-Funktion mit einem der fünf Namen bleibt und wird nicht umhüllt.
 
+Auch einfaches `herdr` wird zur Funktion: Ein Aufruf, der Herdr in diesem Terminal zeigt (ohne Argumente, `--session`,
+`--remote`, `session attach`), startet wie `whisptastic-agent herdr`, damit die
+[rechte Strg](#rechte-strg-im-terminal) seine Bereiche erreicht. Die übrigen Befehle gehen direkt an Herdr, mit
+`WHISPTASTIC_NO_RELAY=1` jeder Aufruf.
+
 Herdr erkennt den Agenten in seinem Bereich weiterhin, und `herdr agent start` funktioniert: Die Funktion nennt Herdr den
 Agenten (`HERDR_AGENT`), da es sonst nur das Relay davor sieht. Aider kennt Herdr nicht.
 
@@ -315,8 +320,16 @@ die Flags des Agenten zurück.
 
 | Rechte Strg allein | Terminals und Agenten |
 | --- | --- |
-| getestet | Konsole 26.12 und WezTerm mit `config.enable_kitty_keyboard = true` |
-| geht nicht | Terminals ohne Kitty-Tastaturprotokoll (VTE-Terminals, xterm, tmux, GNU screen), Herdr 0.9.5 (es fragt das Terminal darum herum nach dem Loslassen von Tasten, nicht nach einzelnen Modifikatortasten, die rechte Strg allein erreicht seine Bereiche also nie), Agenten, die nie nach dem Protokoll fragen (Aider) |
+| getestet | Konsole 26.12, WezTerm mit `config.enable_kitty_keyboard = true` und Herdr 0.9.5 in WezTerm, wenn Whisptastic Herdr startet (unten) |
+| geht nicht | Terminals ohne Kitty-Tastaturprotokoll (VTE-Terminals, xterm, tmux, GNU screen), Herdr 0.9.5, wenn es für sich allein gestartet wird (es verwirft eine einzeln gedrückte Modifikatortaste, die rechte Strg erreicht seine Bereiche also nie), Agenten, die nie nach dem Protokoll fragen (Aider) |
+
+**In Herdr** lässt du Whisptastic Herdr starten: `herdr` mit der [Shell-Integration](#shell-integration) oder
+`whisptastic-agent herdr` (Argumente werden durchgereicht). Ein kleines Relay um Herdr benennt die rechte Strg in F25 um,
+das Herdr weiterreicht, und das Diktat-Relay des Agenten im Bereich liest es als rechte Strg. Alle anderen Bytes gehen
+unverändert durch. Ein schon offenes Herdr-Fenster verwirft die Taste weiter: schließen und `herdr` neu starten, die
+Bereiche und ihre Programme laufen weiter. Agenten in den Bereichen brauchen wie überall ihr eigenes Relay, ohne
+gestartete also neu starten. Ein Programm in einem Bereich, das alle Tasten anfordert und kein Relay hat, sieht für die
+rechte Strg F25.
 
 Wo es nicht geht, gehen Strg+Alt+V und die Zusatztaste wie bisher. `whisptastic --key-test` prüft erst die Diktiertaste
 und dann die rechte Strg allein samt Loslassen. Wird das Relay mit `kill -9` beendet, schickt das Terminal jede Taste als

@@ -32,14 +32,14 @@ and fish, and how `install.sh` adds and removes it).
 | `backend.py` | recording, sandboxes, device list, model choice, GPU |
 | `i18n.py` | all visible texts in English and German, language choice |
 | `bridge.py` | shared part of the external-editor adapters: table of terminal agents (`AGENTS`), start Whisptastic, pending text, append to the draft |
-| `relay.py` | terminal relay of the `*-voice` launchers: takes the dictation keys out, presses the agent's editor key after a dictation, waits while the agent is busy; follows the agent's kitty keyboard flags, widens them for Right Ctrl alone and translates other keys back |
+| `relay.py` | terminal relay of the `*-voice` launchers: takes the dictation keys out, presses the agent's editor key after a dictation, waits while the agent is busy; follows the agent's kitty keyboard flags, widens them for Right Ctrl alone and translates other keys back; `--herdr` only renames Right Ctrl to F25 on its way into Herdr |
 | `hotkey.py` | dictation key names, their terminal encodings, which keys are refused, desktop check |
 | `keytest.py` | `whisptastic --key-test`: measures whether the extra key and Right Ctrl alone reach programs in this terminal, and the relay's one-time notice |
 | `dictionary.py` | personal dictionary: file format, Whisper hint, replacements |
 | `agent-editor`, `bin/whisptastic-agent` | Claude Code adapter and launcher |
 | `codex-editor`, `bin/codex-voice` | Codex adapter and launcher |
 | `draft-editor`, `bin/agent-voice`, `bin/opencode-voice`, `bin/aider-voice` | adapter and launchers for agents that write their draft into `$TMPDIR` (OpenCode, Aider) |
-| `shell-init.sh`, `shell-init.fish` | shell integration (`./install.sh --shell-integration`): plain `claude`, `codex`, `agy`, `opencode` and `aider` start through their launcher in interactive bash, zsh and fish |
+| `shell-init.sh`, `shell-init.fish` | shell integration (`./install.sh --shell-integration`): plain `claude`, `codex`, `agy`, `opencode` and `aider` start through their launcher in interactive bash, zsh and fish, `herdr` through `whisptastic-agent herdr` |
 | `harness.mjs` | Pi and OMP adapter (`registerVoice`) |
 | `bin/whisptastic` | launcher, preloads `gtk4-layer-shell` |
 | `models.json` | model catalog |

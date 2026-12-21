@@ -431,7 +431,7 @@ def right_ctrl_events(data):
         event = relay.key_event(match.group(1), match.group(2)) if match.group(2) in relay.KEY_FINALS else None
         if event is None:
             continue
-        if event.code == relay.RIGHT_CTRL and match.group(2) == b'u':
+        if event.code in relay.RIGHT_CTRL_CODES and match.group(2) == b'u':
             if event.event == relay.RELEASE:
                 found.append('release')
             elif (event.mods - 1) & ~(relay.CTRL | relay.LOCKS):

@@ -4,6 +4,7 @@
 # conf.d/whisptastic.fish, which sources this file, ./install.sh --no-shell-integration removes it. Plain claude,
 # codex, agy, opencode and aider then start behind the dictation relay, as whisptastic-agent claude, codex-voice,
 # agy-voice, opencode-voice and aider-voice do. Pi and OMP are not wrapped: their extensions bring dictation already.
+# herdr starts as whisptastic-agent herdr does, so Right Ctrl reaches the agents in its panes.
 # Only interactive shells get the functions. `command claude` skips the function once, WHISPTASTIC_NO_RELAY=1 for a
 # whole shell.
 
@@ -16,6 +17,10 @@ if status is-interactive
         test -n "$XDG_RUNTIME_DIR"; and test -d "$XDG_RUNTIME_DIR"; and test -O "$XDG_RUNTIME_DIR"; or return 1
         test -x "$HOME/.local/share/whisptastic/bin/agent-voice"; or return 1
         set -l args $argv[2..-1]
+        if test "$argv[1]" = herdr
+            __whisptastic_herdr_screen $args
+            return
+        end
         switch "$args[1]"
             case exec update login logout mcp plugin plugins acp server usage features models conversations run serve
                 return 1
@@ -31,13 +36,33 @@ if status is-interactive
         return 0
     end
 
+    # herdr ARGS...: succeeds when the call shows Herdr in this terminal. Its other commands talk to its server.
+    function __whisptastic_herdr_screen
+        test "$HERDR_ENV" != 1; or return 1  # Herdr refuses to start inside its own pane
+        while set -q argv[1]
+            switch $argv[1]
+                case --session --remote --remote-keybindings
+                    set -q argv[2]; or return 1
+                    set -e argv[1..2]
+                case '--session=*' '--remote=*' '--remote-keybindings=*' --handoff
+                    set -e argv[1]
+                case session
+                    test "$argv[2]" = attach
+                    return
+                case '*'
+                    return 1
+            end
+        end
+        return 0
+    end
+
     function __whisptastic_relay_start  # NAME [ARGS...]
         set -l name $argv[1]
         set -l bin "$HOME/.local/share/whisptastic/bin"
         set -l launch
         switch $name
-            case claude
-                set launch "$bin/whisptastic-agent" claude
+            case claude herdr
+                set launch "$bin/whisptastic-agent" $name
             case codex
                 set launch "$bin/codex-voice"
             case '*'
@@ -61,7 +86,7 @@ if status is-interactive
     end
 
     # A function of the user's with one of these names stays; one from this file (sourced twice) is redefined.
-    for __whisptastic_name in claude codex agy opencode aider
+    for __whisptastic_name in claude codex agy opencode aider herdr
         if not functions -q $__whisptastic_name; or functions $__whisptastic_name | string match -q '*__whisptastic_route*'
             function $__whisptastic_name --wraps $__whisptastic_name --inherit-variable __whisptastic_name \
                     --description "$__whisptastic_name, with Whisptastic dictation"

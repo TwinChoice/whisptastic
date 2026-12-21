@@ -324,12 +324,14 @@ STRINGS = {
                                 'without {mux}.',
                           'de': '{mux} behält vielleicht eine einzelne rechte Strg oder ihr Loslassen. Den Test einmal '
                                 'im selben Terminal ohne {mux} starten.'},
-    'keytest.rctrl.mux.herdr': {'en': 'Herdr does not pass Right Ctrl alone on (checked with Herdr 0.9.5): it asks the '
-                                      'terminal for key releases, not for single modifier keys. In Herdr use {fixed} or '
-                                      'the key under Settings › Dictation key.',
-                                'de': 'Herdr reicht die rechte Strg allein nicht weiter (geprüft mit Herdr 0.9.5): Es '
-                                      'fragt das Terminal nach dem Loslassen von Tasten, nicht nach einzelnen '
-                                      'Modifikatortasten. In Herdr {fixed} oder die Taste unter Einstellungen › '
+    'keytest.rctrl.mux.herdr': {'en': 'Herdr does not pass Right Ctrl alone on (checked with Herdr 0.9.5). Whisptastic '
+                                      'passes it on when it starts Herdr: close this Herdr window and run herdr in a new '
+                                      'shell with the shell integration, or whisptastic-agent herdr. Until then use '
+                                      '{fixed} or the key under Settings › Dictation key.',
+                                'de': 'Herdr reicht die rechte Strg allein nicht weiter (geprüft mit Herdr 0.9.5). '
+                                      'Whisptastic reicht sie weiter, wenn es Herdr startet: dieses Herdr-Fenster '
+                                      'schließen und in einer neuen Shell mit Shell-Integration herdr starten, oder '
+                                      'whisptastic-agent herdr. Bis dahin {fixed} oder die Taste unter Einstellungen › '
                                       'Diktiertaste nutzen.'},
     'keytest.name.konsole': {'en': 'Konsole', 'de': 'Konsole'},
     'keytest.name.kitty': {'en': 'kitty', 'de': 'kitty'},
