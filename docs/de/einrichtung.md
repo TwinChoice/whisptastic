@@ -42,6 +42,25 @@ oder Hyprland sind ungetestet. Sonst, zum Beispiel unter GNOME, öffnet es ein n
 verarbeiten. Details dazu, was im Speicher bleibt, was auf Platte landet und was die Zielprogramme behalten, stehen in
 [Sicherheit und Datenschutz](sicherheit.md).
 
+## Ein Befehl
+
+```sh
+curl -fsSL https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh | bash
+```
+
+`get-whisptastic.sh` gehört zu einem Release: Es nennt dessen Version, Größe und SHA-256, verweigert root und eine
+neuere installierte Version, entpackt in einen privaten Ordner unter `~/.cache/whisptastic`, den es danach entfernt,
+schaut nie in den Ordner, in dem du den Befehl getippt hast, und startet `install.sh`. Ein halb abgebrochener Download
+führt nichts aus. Vorher lesen:
+
+```sh
+curl -fsSLO https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh &&
+less get-whisptastic.sh &&
+bash get-whisptastic.sh
+```
+
+`whisptastic --version` zeigt die installierte Version und den Commit.
+
 ## install.sh
 
 Voraussetzungen für die Erstinstallation: `git`, System-Python (`/usr/bin/python3`), C++-Build-Werkzeuge,
@@ -49,10 +68,11 @@ Internetzugang für den Erstbezug, der Kompilier-Schritt für `whisper.cpp` **v1
 Standardmodell (`parakeet-compact`).
 
 ```sh
-git clone https://github.com/LabHali/whisptastic.git
+git clone https://github.com/LabHali/whisptastic.git &&
 cd whisptastic
+./install.sh --self-test           # Unit-Tests dieses Ordners, installiert nichts
 ./install.sh --check               # nur prüfen, ändert nichts (unterscheidet Erstinstallation von unvollständig/defekt; Exit-Code 1 bis fertig)
-./install.sh                       # installieren oder reparieren, darf beliebig oft laufen (Exit != 0 bei Konflikten oder rotem Selbsttest)
+./install.sh                       # installieren oder reparieren, darf beliebig oft laufen (Exit != 0 bei Konflikten oder wenn sich das Fenster nicht öffnet)
 ./install.sh --list-models         # Modellkatalog und was installiert ist
 ./install.sh --model whisper-turbo # weiteres Katalogmodell laden
 ./install.sh --shell-integration   # optional: einfaches claude, codex, ... startet mit Diktat (siehe Shell-Integration)
@@ -61,7 +81,7 @@ cd whisptastic
 
 Was es macht:
 
-1. Prüft die Pflichtpakete und diagnostiziert Wayland, PipeWire, Bubblewrap-Benutzer-Namespaces sowie ob `~/.local/bin`
+1. Prüft die Pflichtpakete (im Terminal zeigt es den Installationsbefehl und führt ihn nach deinem Ja aus) und diagnostiziert Wayland, PipeWire, Bubblewrap-Benutzer-Namespaces sowie ob `~/.local/bin`
    im `PATH` liegt (zeigt sonst den Starter-Pfad). Optionale Pakete erscheinen als `info`.
 2. Prüft vor dem Kopieren alle Zielpfade und Dateikonflikte. Symlinks und fremde Dateien, deren Herkunft nicht als
    Whisptastic-eigen belegt ist (über `~/.local/share/whisptastic/.install-manifest.sha256` oder bekannte ausgelieferte
@@ -84,8 +104,19 @@ Was es macht:
    erst später installierst oder startest, `./install.sh` danach erneut ausführen, dann in Pi `/reload` bzw. OMP neu
    starten. Mit `--shell-integration` bindet es Whisptastic auch in deine Shells ein, siehe
    [Shell-Integration](#shell-integration).
-8. Lässt die Unit-Tests als Selbsttest laufen und beendet bei Fehlern mit Exit-Code ungleich 0, Diagnose und
-   Wiederholbefehl.
+8. Öffnet das installierte Fenster mit dem Befehl des Menüeintrags und über das Terminal-Relay mit simulierter rechter
+   Strg. Es öffnet kein Mikrofon und schreibt keinen Text. Öffnet es sich nicht, kommt jede in diesem Lauf ersetzte
+   Datei Byte für Byte zurück, und der Lauf endet mit Exit-Code 1, Grund und Protokoll
+   `~/.local/state/whisptastic/open.log`; Strg+C ab Stufe 5 tut dasselbe. Eine Erstinstallation behält ihre Dateien und
+   sagt, dass sie nicht funktioniert. Über SSH oder ohne Desktop sagt es, dass nicht geöffnet wurde. Ein offenes
+   Whisptastic-Fenster muss zuerst geschlossen werden.
+   Im Terminal bittet es danach, die rechte Strg zu drücken (Enter überspringt). Kommt die Taste nicht an, bleibt die
+   neue Version, und die letzte Zeile nennt Strg+Alt+V. Einmal fragt es, ob auch einfaches `claude` und `codex` mit
+   Diktat starten sollen ([Shell-Integration](#shell-integration)).
+
+Die letzten Zeilen nennen Version und Commit, sagen, was belegt ist, führen entfernte Befehle mit Ersatz auf und
+erinnern daran: Laufende Agenten behalten die alte Version, bis du sie beendest, ein neues Terminal oder einen neuen
+Herdr-Bereich öffnest (oder in einer alten bash `exec bash` tippst) und sie neu startest.
 
 Ohne Coding-Tool: `whisptastic` (oder `~/.local/bin/whisptastic`, falls `~/.local/bin` nicht im `PATH` steht) bzw.
 **Whisptastic** im Anwendungsmenü starten, diktieren und auf **Kopieren** klicken.
@@ -287,7 +318,8 @@ mit im Profil abgeschaltetem Protokoll sieht diese Meldung das Terminal darum he
 | geht nicht | VTE-Terminals (GNOME Terminal, Ptyxis, GNOME Console, Tilix, Terminator, Xfce-Terminal, MATE Terminal, LXTerminal), xterm, urxvt, st, Tabby, Konsole vor 26.08, tmux (aus Meta wird Alt), GNU screen |
 
 Desktops, die Meta+Leertaste von sich aus belegen: GNOME (Ubuntu, Fedora), Cinnamon, Budgie, Pantheon und COSMIC wechseln
-das Tastaturlayout, sway schaltet den Fokusmodus um. KDE Plasma, Xfce, MATE und Hyprland lassen sie frei. Nutze das
+das Tastaturlayout, sway schaltet den Fokusmodus um. Xfce, MATE und Hyprland lassen sie frei. KDE Plasma öffnet damit unter Umständen seine Suche (KRunner): unter
+Systemeinstellungen › Tastatur › Kurzbefehle prüfen. Nutze das
 Standardkürzel `Strg+Alt+V` (mit `whisptastic --key-test` prüfen; `xterm` braucht `metaSendsEscape: true`).
 
 Tasten, die das Terminal selbst braucht, werden abgelehnt: Tasten ohne Strg, Alt oder Meta, Strg+C, Strg+D, Strg+Z, Strg+X,
@@ -367,9 +399,11 @@ Klammeraffe -> @
 
 ## Update
 
+Den Installationsbefehl erneut ausführen, oder aus dem Quellcode:
+
 ```sh
-cd whisptastic
-git pull
+cd whisptastic &&
+git pull &&
 ./install.sh
 ```
 

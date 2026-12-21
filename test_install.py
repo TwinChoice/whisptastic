@@ -95,7 +95,7 @@ class InstallerSandbox:
         # Copy all files install.sh installs from the real worktree.
         copy_files = [
             'backend.py', 'bridge.py', 'relay.py', 'hotkey.py', 'keytest.py',
-            'dictionary.py', 'i18n.py', 'voice.py', 'settings_window.py', 'sound.py',
+            'dictionary.py', 'i18n.py', 'voice.py', 'settings_window.py', 'sound.py', 'opencheck.py',
             'voice.css', 'harness.mjs', 'agent-editor', 'codex-editor', 'draft-editor',
             'shell-init.sh', 'shell-init.fish', 'whisptastic.svg', 'whisptastic-mark.svg',
             'icons/whisptastic-mini-symbolic.svg', 'icons/whisptastic-expand-symbolic.svg',
@@ -104,10 +104,6 @@ class InstallerSandbox:
             'sounds/dialog-error-serious.oga', 'sounds/dialog-error-serious.oga.license',
             'LICENSE', 'LICENSES/CC-BY-SA-4.0.txt', 'THIRD_PARTY.md', 'SECURITY.md',
             'install.sh', 'VERSION', 'CHANGELOG.md',
-            'tests/fixtures/herdr-voice-v1.6.2.tar.gz',
-            'tests/fixtures/v1.4.0/whisptastic-pill-symbolic.svg',
-            'tests/fixtures/v1.4.0/whisptastic-studio-symbolic.svg',
-            'tests/fixtures/v1.13.2/claude-editor',
             'bin/whisptastic', 'bin/whisptastic-agent', 'bin/codex-voice',
             'bin/agent-voice', 'bin/opencode-voice', 'bin/aider-voice',
             'bin/agy-voice', 'bin/pi-voice',
@@ -153,19 +149,12 @@ class InstallerSandbox:
         }
         (self.src / 'models.json').write_text(json.dumps(catalog, indent=2), encoding='utf-8')
 
-        # Lightweight self-test module so install.sh self-test runs fast and deterministically.
-        test_body = (
+        # A source folder's own unit tests, which only --self-test runs; a stand-in keeps that run fast.
+        (self.src / 'test_voice.py').write_text(
             'import unittest\n'
             'class SmokeTests(unittest.TestCase):\n'
-            f'    def test_smoke(self): self.assertTrue({bool(test_passes)})\n'
-        )
-        (self.src / 'test_voice.py').write_text(test_body, encoding='utf-8')
-        if (REPO / 'test_install.py').is_file():
-            # Keep a tiny placeholder if install.sh copies test_install.py too.
-            (self.src / 'test_install.py').write_text(
-                'import unittest\nclass PlaceholderTests(unittest.TestCase):\n    def test_ok(self): pass\n',
-                encoding='utf-8',
-            )
+            f'    def test_smoke(self): self.assertTrue({bool(test_passes)})\n',
+            encoding='utf-8')
 
     def _populate_fakebin(self):
         # Fake git: simulates clone/describe/rev-parse/status cleanly without network.
@@ -263,6 +252,12 @@ for ((i=0; i<${{#args[@]}}; i++)); do
   if [[ ${{args[i]}} == -o ]]; then out=${{args[i+1]}}; fi
 done
 url="${{args[-1]}}"
+for ((i=0; i<${{#args[@]}}; i++)); do
+  if [[ ${{args[i]}} == https://github.com/LabHali/whisptastic/releases/* ]]; then url=${{args[i]}}; fi
+done
+if [[ $url == https://github.com/LabHali/whisptastic/releases/* ]]; then
+  exec cp -- "$FAKE_RELEASE_DIR/${{url##*/}}" "$out"
+fi
 mode=${{FAKE_CURL_MODE:-ok}}
 if [[ $mode == fail ]]; then
   printf 'partial-data' > "$out"
@@ -494,22 +489,27 @@ class InstallerLegacyDataSafetyTests(unittest.TestCase):
         for name in ('whisptastic-pill-symbolic.svg', 'whisptastic-studio-symbolic.svg'):
             self.assertFalse((old / name).exists())
 
-    def test_fixtures_are_available_to_installed_self_tests(self):
-        result = self.sb.run_install()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        installed = self.sb.home / '.local/share/whisptastic/tests/fixtures'
-        for rel in ('herdr-voice-v1.6.2.tar.gz', 'v1.4.0/whisptastic-pill-symbolic.svg',
-                    'v1.4.0/whisptastic-studio-symbolic.svg', 'v1.13.2/claude-editor'):
-            self.assertEqual((installed / rel).read_bytes(), (REPO / 'tests/fixtures' / rel).read_bytes())
+    def test_update_removes_only_the_test_files_the_manifest_proves_ours(self):
+        """Approved plan of the one-command install: unit tests leave the installed program."""
+        self.assertEqual(self.sb.run_install().returncode, 0)
         target = self.sb.home / '.local/share/whisptastic'
-        shutil.copyfile(REPO / 'test_install.py', target / 'test_install.py')
-        env = os.environ.copy()
-        env.update(HOME=str(self.sb.home), XDG_RUNTIME_DIR=str(self.sb.runtime))
-        nested = subprocess.run(['/usr/bin/python3', '-B', '-m', 'unittest',
-                                 'test_install.InstallerLegacyDataSafetyTests.test_pre_17_modified_editor_is_preserved',
-                                 'test_install.InstallerClaudeVoiceRenameTests.test_changed_old_editor_is_kept_with_a_note'],
-                                cwd=target, env=env, capture_output=True, text=True, timeout=30)
-        self.assertEqual(nested.returncode, 0, nested.stdout + nested.stderr)
+        self.assertFalse((target / 'test_voice.py').exists())
+        # as 1.17.0 left it: its tests installed and recorded, one of them edited since
+        (target / 'tests/fixtures/v1.13.2').mkdir(parents=True)
+        ours = [target / 'test_voice.py', target / 'tests/fixtures/v1.13.2/claude-editor']
+        edited = target / 'test_install.py'
+        with open(target / '.install-manifest.sha256', 'a', encoding='utf-8') as manifest:
+            for path in (*ours, edited):
+                path.write_bytes(OLD_CLAUDE_EDITOR.read_bytes())
+                manifest.write(f'{hashlib.sha256(path.read_bytes()).hexdigest()}  {path}\n')
+        edited.write_text('# my own change\n', encoding='utf-8')
+
+        result = self.sb.run_install()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([path.exists() for path in ours], [False, False])
+        self.assertFalse((target / 'tests').exists())
+        self.assertEqual(edited.read_text(encoding='utf-8'), '# my own change\n')
 
     def test_pre_17_release_does_not_follow_linked_subdirectories(self):
         old = self._old_release()
@@ -932,16 +932,16 @@ class InstallerEngineAndDownloadTests(unittest.TestCase):
 class InstallerStatusAndUxTests(unittest.TestCase):
     """Self-test failures exit non-zero, optional hints stay info, prereqs & --check UX are clear."""
 
-    def test_selftest_failure_exits_nonzero_with_diagnosis_and_retry_hint(self):
-        sb = InstallerSandbox(test_passes=False)
-        self.addCleanup(sb.cleanup)
-
-        res = sb.run_install()
-        self.assertNotEqual(res.returncode, 0, 'failed self-test must exit non-zero outside --check mode')
-        combined = res.stdout + res.stderr
-        self.assertNotIn('Whisptastic is fully set up', combined)
-        self.assertIn('unittest', combined)
-        self.assertRegex(combined.lower(), r'fail|fehler')
+    def test_self_test_reports_the_source_folders_tests_and_installs_nothing(self):
+        """Approved plan of the one-command install: the tests run as --self-test from a source folder."""
+        for passes, code, verdict in ((True, 0, 'OK'), (False, 1, 'FAILED')):
+            with self.subTest(passes=passes):
+                sb = InstallerSandbox(test_passes=passes)
+                self.addCleanup(sb.cleanup)
+                res = sb.run_install('--self-test')
+                self.assertEqual(res.returncode, code, res.stdout + res.stderr)
+                self.assertIn(verdict, res.stderr)
+                self.assertEqual(list(sb.home.rglob('*')), [])
 
     def test_optional_hints_do_not_fail_or_count_as_todos(self):
         sb = InstallerSandbox(test_passes=True)
@@ -1367,9 +1367,12 @@ if survivors:
         self.assertNotIn(str(self.sb.home), chk_pipe.stdout + chk_pipe.stderr)
 
         # Piped summary with a failure must also emit zero ESC bytes on stdout and stderr.
-        sb_fail = InstallerSandbox(test_passes=False)
+        sb_fail = InstallerSandbox()
         self.addCleanup(sb_fail.cleanup)
-        res_fail = sb_fail.run_install()
+        foreign = sb_fail.home / '.local/bin/whisptastic'
+        foreign.parent.mkdir(parents=True)
+        foreign.write_text('#!/bin/sh\n', encoding='utf-8')
+        res_fail = sb_fail.run_install('--check')
         self.assertEqual(res_fail.returncode, 1)
         self.assertNotIn('\x1b', res_fail.stdout + res_fail.stderr)
 
@@ -1407,7 +1410,7 @@ if survivors:
         first = self.sb.run_install()
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
 
-        # Outdated 1.13.1 install: missing engine, legacy model, 15 differing program files (including bin/, tests/fixtures/, icons/), 3 launchers, old claude-voice + claude-editor.
+        # Outdated 1.13.1 install: missing engine, legacy model, 13 differing program files (including bin/, icons/), 3 launchers, old claude-voice + claude-editor.
         target = self.sb.home / '.local/share/whisptastic'
         shutil.rmtree(target / 'engine')
         (target / 'models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin').unlink()
@@ -1425,7 +1428,6 @@ if survivors:
             'VERSION', 'backend.py', 'bridge.py', 'relay.py', 'hotkey.py',
             'keytest.py', 'dictionary.py', 'i18n.py', 'voice.py', 'settings_window.py',
             'icons/whisptastic-mini-symbolic.svg',
-            'tests/fixtures/herdr-voice-v1.6.2.tar.gz', 'tests/fixtures/v1.13.2/claude-editor',
             'bin/whisptastic', 'bin/whisptastic-agent',
         ]
         for rel in changed_prog:
@@ -1465,15 +1467,14 @@ if survivors:
         self.assertNotRegex(s4, r'  ok    .*whisper-small')
         self.assertIn('  info  not installed: whisper-small (--model <id>)', s4)
 
-        # Stage 5: 15 changed program files collapse into ONE TODO line with subfolder counts.
+        # Stage 5: 13 changed program files collapse into ONE TODO line with subfolder counts.
         s5 = out[out.find('== 5/8 '):out.find('== 6/8 ')]
         self.assertEqual(s5.count('  TODO  '), 1, s5)
-        self.assertIn('15 of 49 to update:', s5)
-        self.assertIn('tests/fixtures/ (2 files)', s5)
+        self.assertIn('13 of 44 to update:', s5)
         self.assertIn('bin/ (2 files)', s5)
         self.assertIn('icons/whisptastic-mini-symbolic.svg', s5)
         self.assertNotIn('bin/whisptastic ', s5)
-        self.assertIn('34 up to date', s5)
+        self.assertIn('31 up to date', s5)
 
         # Stage 6: 3 launchers + 2 claude-voice + 1 claude-editor = 3 TODO lines (6 open items).
         s6 = out[out.find('== 6/8 '):out.find('== 7/8 ')]
@@ -1482,15 +1483,15 @@ if survivors:
         self.assertIn('2 old claude-voice launchers to remove', s6)
         self.assertIn('claude-editor to replace with a forwarder to agent-editor', s6)
 
-        # Closing Summary names all 4 open stages and total 1 + 1 + 15 + 6 = 23 open items.
+        # Closing Summary names all 4 open stages and total 1 + 1 + 13 + 6 = 21 open items.
         summary = out[out.find('\nSummary\n'):]
         self.assertIn('3 Speech engine', summary)
         self.assertIn('4 Models', summary)
         self.assertIn('5 Program files', summary)
-        self.assertIn('15 open', summary)
+        self.assertIn('13 open', summary)
         self.assertIn('6 Launchers, menu', summary)
         self.assertIn('6 open', summary)
-        self.assertIn('Incomplete or outdated installation: 23 open items in 4 stages.', summary)
+        self.assertIn('Incomplete or outdated installation: 21 open items in 4 stages.', summary)
 
     def test_install_overview_this_run_and_grouped_updates(self):
         """Install mode prints This run: preflight, plain started/done lines, grouped counts, aligned agents and Summary."""
@@ -1504,11 +1505,12 @@ if survivors:
         self.assertIn('download parakeet-compact', header)
         self.assertIn('  ...   CPU build started, log: ~/.local/share/whisptastic/engine/build.log', out)
         self.assertRegex(out, r'  ok    CPU build done \(\d+:\d\d\)')
-        self.assertIn('  ok    49 installed', out)
+        self.assertIn('  ok    44 installed', out)
         self.assertIn('  ok    Claude Code  whisptastic-agent claude  Ctrl+Alt+V', out)
         self.assertIn('  info  not installed, skipped:', out)
         self.assertIn('\nSummary\n', out)
-        self.assertIn('Whisptastic is fully set up.', out)
+        self.assertNotIn('fully set up', out)
+        self.assertTrue(out.rstrip().endswith('is installed but was not opened: this shell has no desktop.'), out)
 
     def test_ctrl_c_in_pty_prints_stop_line_ends_by_sigint_and_cleans_up(self):
         """Ctrl+C in a pty under a persistent session leader prints stop, ends by SIGINT, removes staging dir, and leaves no printer or build process in the installer group."""
@@ -1726,6 +1728,281 @@ exit 1
         self.assertEqual(snapshot_before, snapshot_after, '--check modified files under HOME')
         self.assertFalse(build_log.exists(), '--check must not create build.log')
 
+
+
+def _home_state(home):
+    """Every file under home with its bytes; the check's own log and toolkit caches are not the installation."""
+    skip = (home / '.cache', home / '.local/state', home / '.local/share/gvfs-metadata')
+    return {str(p.relative_to(home)): os.readlink(p) if p.is_symlink() else p.read_bytes()
+            for p in sorted(home.rglob('*'))
+            if not any(p.is_relative_to(s) for s in skip) and (p.is_symlink() or p.is_file())}
+
+
+class InstallerReleaseTests(unittest.TestCase):
+    """get-whisptastic.sh as tools/release/pack.sh publishes it, piped into bash as `curl ... | bash` does."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.sb = InstallerSandbox()
+        shutil.copytree(REPO / 'tools', cls.sb.src / 'tools')
+        cls.dist = cls.sb.root / 'dist'
+        git = ['/usr/bin/git', '-C', str(cls.sb.src), '-c', 'user.name=test', '-c', 'user.email=test@example.invalid']
+        for args in (['init', '-q'], ['add', '-A'], ['commit', '-qm', 'release']):
+            subprocess.run(git + args, check=True, capture_output=True, timeout=30)
+        cls.commit = subprocess.run(git + ['rev-parse', '--short=7', 'HEAD'], check=True, capture_output=True,
+                                    text=True, timeout=30).stdout.strip()
+        cls.version = (REPO / 'VERSION').read_text(encoding='utf-8').strip().removesuffix('-dev')
+        subprocess.run(['/usr/bin/bash', str(cls.sb.src / 'tools/release/pack.sh'), cls.version, str(cls.dist)],
+                       check=True, capture_output=True, timeout=30)
+        cls.script = (cls.dist / 'get-whisptastic.sh').read_bytes()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.sb.cleanup()
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix='whisptastic-release-'))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.home = self.root / 'home'
+        self.home.mkdir(mode=0o700)
+        # the folder the command is typed in already holds something called whisptastic, and a trap
+        self.here = self.root / 'here'
+        (self.here / 'whisptastic').mkdir(parents=True)
+        (self.here / 'whisptastic/notes.txt').write_text('mine\n', encoding='utf-8')
+        _write_exec(self.here / 'install.sh', '#!/usr/bin/bash\necho "ran the wrong install.sh"\nexit 9\n')
+
+    def _get(self, script=None, release=None):
+        env = {'HOME': str(self.home), 'PATH': f'{self.sb.fakebin}:/usr/bin:/bin:.', 'LANG': 'C.UTF-8',
+               'XDG_RUNTIME_DIR': str(self.sb.runtime), 'FAKE_RELEASE_DIR': str(release or self.dist)}
+        # its own session: no terminal to ask on, as in a script
+        return subprocess.run(['/usr/bin/bash'], input=self.script if script is None else script, cwd=self.here,
+                              env=env, capture_output=True, timeout=60, start_new_session=True)
+
+    def test_installs_the_release_and_leaves_the_current_folder_alone(self):
+        """One command installs, from whatever folder it is typed in, and leaves that folder alone."""
+        before = _home_state(self.here)
+
+        res = self._get()
+
+        out = (res.stdout + res.stderr).decode()
+        self.assertEqual(res.returncode, 0, out)
+        self.assertNotIn('wrong install.sh', out)
+        self.assertEqual(_home_state(self.here), before)
+        launcher = subprocess.run([str(self.home / '.local/bin/whisptastic'), '--version'], capture_output=True,
+                                  text=True, timeout=30, env={'HOME': str(self.home), 'PATH': '/usr/bin'})
+        self.assertEqual(launcher.stdout, f'Whisptastic {self.version} (commit {self.commit})\n')
+        self.assertIn(f'Whisptastic {self.version} (commit {self.commit}) is installed', out.splitlines()[-1])
+        self.assertEqual(list((self.home / '.cache/whisptastic').iterdir()), [])
+        self.assertFalse((self.home / '.local/share/whisptastic/test_voice.py').exists())
+
+    def test_changed_archive_changes_nothing(self):
+        """Approved plan of the one-command install: size and SHA-256 are checked before anything runs."""
+        name = f'whisptastic-{self.version}.tar.gz'
+        data = (self.dist / name).read_bytes()
+        for label, changed, reason in (('longer', data + b'x', 'wrong size'),
+                                       ('one byte', data[:-1] + bytes([data[-1] ^ 1]), 'wrong SHA-256')):
+            with self.subTest(label):
+                release = self.root / f'release-{label[0]}'
+                release.mkdir()
+                (release / name).write_bytes(changed)
+                res = self._get(release=release)
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn(reason, res.stderr.decode())
+                self.assertEqual(_home_state(self.home), {})
+
+    def test_cut_off_script_runs_nothing(self):
+        """Approved plan of the one-command install: a download that stops halfway runs nothing."""
+        ends = [len(self.script) * part // 7 for part in range(1, 7)]
+        last = self.script.rindex(b'{ main "$@"; }')
+        ends += [last + len(b'{ main'), last + len(b'{ main "$@";'), len(self.script) - 2]
+        for end in ends:
+            with self.subTest(bytes=end):
+                res = self._get(script=self.script[:end])
+                self.assertNotIn(b'Fetching', res.stdout)
+                self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_older_release_than_the_installed_version_changes_nothing(self):
+        """Approved plan of the one-command install: a newer installed version stops the run."""
+        target = self.home / '.local/share/whisptastic'
+        target.mkdir(parents=True)
+        (target / 'VERSION').write_text('1.99.0-dev\n', encoding='utf-8')
+
+        res = self._get()
+
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn('newer than this release', res.stderr.decode())
+        self.assertEqual(_home_state(self.home), {'.local/share/whisptastic/VERSION': b'1.99.0-dev\n'})
+
+
+def _drive(argv, env, answers, timeout=90):
+    """Run argv on a pseudo terminal that knows the kitty keyboard protocol. answers: (text to wait for, bytes to
+    type), used in order. Returns (exit code, everything shown)."""
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execve(argv[0], argv, env)
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 200, 0, 0))
+    shown, unanswered, unread, queries, waiting = b'', b'', b'', 0, list(answers)
+    due = None
+    deadline = time.monotonic() + timeout
+    try:
+        while time.monotonic() < deadline:
+            if due is not None and time.monotonic() >= due[0]:
+                os.write(fd, due[1])
+                due = None
+            if not select.select([fd], [], [], 0.1)[0]:
+                continue
+            try:
+                data = os.read(fd, 4096)
+            except OSError:
+                break
+            if not data:
+                break
+            shown += data
+            unanswered += data
+            unread += data
+            while (at := unanswered.find(b'\x1b[?u')) >= 0:
+                unanswered = unanswered[at + 4:]
+                queries += 1
+                os.write(fd, b'\x1b[?0u\x1b[?62c' if queries % 2 else b'\x1b[?31u')
+            if waiting and due is None and waiting[0][0] in unread:
+                due = (time.monotonic() + 1.0, waiting.pop(0)[1])  # once the relay listens
+                unread = b''
+        else:
+            os.killpg(pid, signal.SIGKILL)
+    finally:
+        os.close(fd)
+    status = os.waitpid(pid, 0)[1]
+    return os.waitstatus_to_exitcode(status), shown.decode('utf-8', 'replace').replace('\r', '')
+
+
+class InstallerPackageOfferTests(unittest.TestCase):
+    """Stage 1 on a terminal with a package missing. sudo is a stand-in that records what it was asked to run."""
+
+    def setUp(self):
+        self.sb = InstallerSandbox()
+        self.addCleanup(self.sb.cleanup)
+        # every system command except cmake
+        self.system = self.sb.root / 'system'
+        self.system.mkdir()
+        for tool in os.scandir('/usr/bin'):
+            if tool.name not in ('cmake', 'sudo'):
+                os.symlink(tool.path, self.system / tool.name)
+        (self.sb.fakebin / 'cmake').rename(self.sb.root / 'cmake-package')
+        self.asked = self.sb.root / 'sudo.log'
+        _write_exec(self.sb.fakebin / 'sudo', f'#!/usr/bin/bash\necho "$*" >> {self.asked}\n'
+                                             f'cp {self.sb.root}/cmake-package {self.sb.fakebin}/cmake\n')
+
+    def _install(self, answer):
+        env = {'HOME': str(self.sb.home), 'PATH': f'{self.sb.fakebin}:{self.system}', 'LANG': 'C.UTF-8',
+               'XDG_RUNTIME_DIR': str(self.sb.runtime)}
+        return _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')], env, [(b'Run it now? [y/N]', answer)])
+
+    def test_packages_are_installed_only_after_a_yes(self):
+        """Approved plan of the one-command install: the exact command is shown and runs only after a yes."""
+        code, shown = self._install(b'n\r')
+        self.assertEqual(code, 1, shown)
+        self.assertRegex(shown, r'sudo (dnf|apt|pacman) .*cmake')
+        self.assertFalse(self.asked.exists())
+        self.assertEqual(list(self.sb.home.iterdir()), [])
+
+        code, shown = self._install(b'y\r')
+        self.assertEqual(code, 0, shown)
+        self.assertRegex(self.asked.read_text(encoding='utf-8'), r'^(dnf|apt|pacman) .*cmake')
+        self.assertTrue((self.sb.home / '.local/bin/whisptastic').is_file())
+
+
+class InstallerRunningWindowTests(unittest.TestCase):
+    def test_an_open_window_stops_an_update_before_anything_is_switched(self):
+        """Approved plan of the one-command install: Whisptastic already open is closed first."""
+        sb = InstallerSandbox()
+        self.addCleanup(sb.cleanup)
+        runtime = Path(tempfile.mkdtemp(prefix='whisptastic-insttest-', dir='/dev/shm'))  # a private tmpfs
+        self.addCleanup(shutil.rmtree, runtime, ignore_errors=True)
+        sb.runtime = runtime
+        self.assertEqual(sb.run_install().returncode, 0)
+        with open(sb.src / 'voice.py', 'a', encoding='utf-8') as source:
+            source.write('# next version\n')
+        before = _home_state(sb.home)
+        lock = backend.lock_runtime(runtime)  # what a running window holds
+        self.addCleanup(os.close, lock)
+
+        res = sb.run_install()
+
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn('Whisptastic is open', res.stderr)
+        self.assertEqual(_home_state(sb.home), before)
+
+
+def _wayland_socket():
+    display, runtime = os.environ.get('WAYLAND_DISPLAY'), os.environ.get('XDG_RUNTIME_DIR', '')
+    path = os.path.join(runtime, display) if display else ''
+    return path if path and Path(path).is_socket() else None
+
+
+@unittest.skipUnless(_wayland_socket(), 'needs a Wayland display')
+class InstallerOpeningCheckTests(unittest.TestCase):
+    """The installed window is really opened on this Wayland display, in a throwaway home and runtime folder."""
+
+    def setUp(self):
+        self.sb = InstallerSandbox()
+        self.addCleanup(self.sb.cleanup)
+        self.sb.runtime = Path(tempfile.mkdtemp(prefix='whisptastic-insttest-', dir='/dev/shm'))
+        self.addCleanup(shutil.rmtree, self.sb.runtime, ignore_errors=True)
+        self.env = {'WAYLAND_DISPLAY': _wayland_socket()}
+        first = self.sb.run_install(extra_env=self.env)
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.assertIn('  ok    opened from the menu entry', first.stdout)
+        self.assertIn('  ok    opened through the right Ctrl path', first.stdout)
+
+    def _break(self, after, line):
+        voice = self.sb.src / 'voice.py'
+        source = voice.read_text(encoding='utf-8')
+        self.assertIn(after, source)
+        voice.write_text(source.replace(after, after + line, 1), encoding='utf-8')
+        (self.sb.src / 'VERSION').write_text('1.99.0\n', encoding='utf-8')
+
+    def test_a_window_that_does_not_open_puts_the_earlier_version_back(self):
+        """An update whose window does not open puts the earlier version back byte for byte."""
+        breaks = {'a module that is missing': ('import opencheck\n', 'import sound_that_is_missing\n'),
+                  'a broken right Ctrl start': ("self.open_check = getattr(args, 'open_check', False)\n",
+                                                "        if args.start_right_ctrl: raise RuntimeError('broken')\n")}
+        good = (self.sb.src / 'voice.py').read_text(encoding='utf-8')
+        before = _home_state(self.sb.home)
+        for label, (after, line) in breaks.items():
+            with self.subTest(label):
+                (self.sb.src / 'voice.py').write_text(good, encoding='utf-8')
+                self._break(after, line)
+
+                res = self.sb.run_install(extra_env=self.env)
+
+                out = res.stdout + res.stderr
+                self.assertEqual(res.returncode, 1, out)
+                self.assertIn('FAIL  the window did not open', out)
+                self.assertIn('is back in place', out)
+                self.assertEqual(res.stderr.splitlines()[-1], '1.99.0 was not installed.')
+                self.assertEqual(_home_state(self.sb.home), before)
+
+    def test_a_key_that_does_not_arrive_keeps_the_version_and_names_ctrl_alt_v(self):
+        """Approved plan: only the key missing keeps the new version and names Ctrl+Alt+V; the shell question
+        comes once, its answer kept."""
+        env = {'HOME': str(self.sb.home), 'PATH': f'{self.sb.home}/.local/bin:{self.sb.fakebin}:/usr/bin:/bin',
+               'LANG': 'C.UTF-8', 'SHELL': '/usr/bin/bash', 'XDG_RUNTIME_DIR': str(self.sb.runtime), **self.env}
+        argv = ['/usr/bin/bash', str(self.sb.src / 'install.sh')]
+        ctrl_alt_v = b'\x1b[118;7u'
+
+        code, shown = _drive(argv, env, [(b'Press Ctrl+Alt+V now', ctrl_alt_v), (b'[Y/n]', b'\r')])
+
+        self.assertEqual(code, 0, shown)
+        self.assertIn('your right Ctrl did not arrive here', shown)
+        last = re.sub(r'\x1b\[[0-9;?<>=]*[a-zA-Z]', '', shown).rstrip().splitlines()[-1]
+        self.assertTrue(last.endswith('has opened. Right Ctrl does not work here, use Ctrl+Alt+V.'), last)
+        self.assertIn('# >>> whisptastic >>>', (self.sb.home / '.bashrc').read_text(encoding='utf-8'))
+
+        code, shown = _drive(argv, env, [(b'Press right Ctrl now', b'\r')])
+
+        self.assertEqual(code, 0, shown)
+        self.assertNotIn('[Y/n]', shown)
+        self.assertIn('Right Ctrl not tested.', shown)
 
 
 class InstallerShellIntegrationTests(unittest.TestCase):

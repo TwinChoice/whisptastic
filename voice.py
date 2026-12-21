@@ -17,6 +17,7 @@ import time
 from bridge import AGENTS, KEEP_SECONDS, RELAY_REASONS, RELAY_STATES, TERMINAL_KEYS, RelayState, TextEnum, WaitReason
 from i18n import t
 import dictionary
+import opencheck
 from hotkey import RIGHT_CTRL_HOLD_MS, right_ctrl_dictation
 import i18n
 import keytest
@@ -647,6 +648,7 @@ class VoiceWindow:
     again_offered = False  # the relay holds a last dictation that this window may ask for (key R)
     right_ctrl_enabled = True
     start_gesture = None  # --start-right-ctrl until the window has shown and started recording
+    open_check = False  # --open-check: the installer's window, which closes after its first frame
 
     @property
     def right_ctrl(self):
@@ -745,9 +747,12 @@ class VoiceWindow:
         self.drag_start = None
         self.drag_offset = None
         settings = load_settings()
+        self.open_check = getattr(args, 'open_check', False)
         self.right_ctrl_enabled = right_ctrl_dictation(settings)
         # --start-right-ctrl: Right Ctrl in the terminal opened the window, it records as soon as it is shown
         self.start_gesture = getattr(args, 'start_right_ctrl', None) if self.right_ctrl_enabled else None
+        if self.open_check:
+            self.start_gesture = None  # the installer's check must never start a recording
         self.position = share(settings.get('position'), DEFAULT_POSITION)
         self.lift = share(settings.get('lift'), None)  # bottom margin as share of the free height
         self.placement = settings.get('placement', DEFAULT_PLACEMENT)
@@ -1069,7 +1074,26 @@ class VoiceWindow:
         self.window.set_opacity(1)
         if self.shown_at is None:
             self.shown_at = time.monotonic()
+        if self.open_check:
+            self.report_first_frame()
         self.start_from_terminal()
+
+    def report_first_frame(self):
+        """--open-check: once a frame has really been painted, say so on stdout and close."""
+        clock = self.window.get_frame_clock()
+
+        def painted(clock):
+            clock.disconnect(handler)
+            print(opencheck.SHOWN, flush=True)
+            self.finish(0)
+
+        handler = clock.connect('after-paint', painted)
+        self.window.queue_draw()
+
+    def open_check_timeout(self):
+        print(f'The window was not painted within {opencheck.PAINT_SECONDS} seconds.', file=sys.stderr, flush=True)
+        self.finish()
+        return False
 
     def start_from_terminal(self):
         """--start-right-ctrl: a tap records hands-free (the next tap transcribes), a hold records until Right Ctrl is let
@@ -2101,12 +2125,18 @@ class VoiceWindow:
                 self.runtime = path
                 self.audio = Audio(path)
                 self.present_state(t('state.ready'), '', '')
-                try:
-                    self.microphone()  # show which microphone "auto" picks before recording
-                except VoiceError as exc:
-                    self.detail.set_text(str(exc))
+                if not self.open_check:
+                    try:
+                        self.microphone()  # show which microphone "auto" picks before recording
+                    except VoiceError as exc:
+                        self.detail.set_text(str(exc))
             except (OSError, VoiceError) as exc:
+                if self.open_check:
+                    print(exc, file=sys.stderr, flush=True)
+                    return 2
                 self.fail(exc)
+            if self.open_check:
+                GLib.timeout_add_seconds(opencheck.PAINT_SECONDS, self.open_check_timeout)
             self.window.present()
             if not self.layered:
                 self.show_now()
@@ -2203,6 +2233,8 @@ def main():
     parser.add_argument('--relay', action='store_true', help=argparse.SUPPRESS)
     # the relay saw Right Ctrl alone in the terminal: record at once, hands-free (tap) or until it is let go (hold)
     parser.add_argument('--start-right-ctrl', choices=('tap', 'hold'), help=argparse.SUPPRESS)
+    # the installer's opening check: show the window, report the first painted frame, close; no microphone
+    parser.add_argument('--open-check', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.relay and args.host not in AGENT_HOSTS or args.start_right_ctrl and not args.relay:
         return 2

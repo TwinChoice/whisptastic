@@ -40,16 +40,36 @@ Elsewhere, for example on GNOME, it opens as a normal window.
 **Privacy:** Whisptastic records locally and does not submit the draft. The target program may store or process it. See
 [Security and privacy](security.md) for what stays in memory, what touches disk and what the target tools keep.
 
+## One command
+
+```sh
+curl -fsSL https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh | bash
+```
+
+`get-whisptastic.sh` belongs to one release: it names that release's version, size and SHA-256, refuses root and a
+newer installed version, unpacks into a private folder under `~/.cache/whisptastic` that it removes afterwards, never
+looks at the folder you typed the command in, and runs `install.sh`. A download cut off halfway runs nothing. To read
+it first:
+
+```sh
+curl -fsSLO https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh &&
+less get-whisptastic.sh &&
+bash get-whisptastic.sh
+```
+
+`whisptastic --version` shows the installed version and commit.
+
 ## install.sh
 
 Prerequisites for the first install: `git`, system Python (`/usr/bin/python3`), C++ build tools, internet access for the
 first fetch, the `whisper.cpp` **v1.9.5** compile step, and about **416 MB** for the default model (`parakeet-compact`).
 
 ```sh
-git clone https://github.com/LabHali/whisptastic.git
+git clone https://github.com/LabHali/whisptastic.git &&
 cd whisptastic
+./install.sh --self-test           # unit tests of this folder, installs nothing
 ./install.sh --check               # report only, changes nothing (distinguishes fresh install from incomplete/broken; exit 1 until ready)
-./install.sh                       # install or repair, safe to run again (exits non-zero on conflicts or failed self-test)
+./install.sh                       # install or repair, safe to run again (exits non-zero on conflicts or if the window does not open)
 ./install.sh --list-models         # model catalog and what is installed
 ./install.sh --model whisper-turbo # download another catalog model
 ./install.sh --shell-integration   # optional: plain claude, codex, ... start with dictation (see Shell integration)
@@ -58,7 +78,7 @@ cd whisptastic
 
 What it does:
 
-1. Checks required system packages and diagnoses Wayland, PipeWire, bubblewrap user namespaces and whether
+1. Checks required system packages (on a terminal it shows the install command and runs it after your yes) and diagnoses Wayland, PipeWire, bubblewrap user namespaces and whether
    `~/.local/bin` is on `PATH` (showing the launcher path if not). Optional packages appear as `info`.
 2. Checks all target paths and file ownership conflicts before copying anything. Symlinks and foreign files whose content
    is not proven to be Whisptastic's own (via `~/.local/share/whisptastic/.install-manifest.sha256` or known shipped
@@ -79,7 +99,18 @@ What it does:
 7. Writes the Pi and OMP extensions if `~/.pi/agent` or `~/.omp/agent` already exists. If you install or start Pi or OMP
    later, run `./install.sh` again, then `/reload` in Pi or restart OMP. With `--shell-integration` it also hooks
    Whisptastic into your shells, see [Shell integration](#shell-integration).
-8. Runs the unit test self-test and exits non-zero with diagnosis and retry command if it fails.
+8. Opens the installed window from the menu entry's own command and through the terminal relay with a simulated Right
+   Ctrl. It opens no microphone and writes no text. If it does not open, every file this run replaced is put back byte
+   for byte, and the run exits 1 with the reason and the log `~/.local/state/whisptastic/open.log`; Ctrl+C from stage 5
+   on does the same. A first install keeps its files and says it is not working. Over SSH or without a desktop it says
+   that it was not opened. A running Whisptastic window has to be closed first.
+   On a terminal it then asks you to press Right Ctrl (Enter skips). If the key does not arrive, the new version stays
+   and the last line names Ctrl+Alt+V. Once, it asks whether plain `claude` and `codex` should start with dictation
+   ([Shell integration](#shell-integration)).
+
+The last lines name version and commit, say what was proven, list removed commands with their replacement, and remind
+you that running agents keep the old version until you quit them, open a new terminal or Herdr pane (or type
+`exec bash` in an old bash one) and start them again.
 
 Without a coding tool, start `whisptastic` (or `~/.local/bin/whisptastic` if `~/.local/bin` is not on `PATH`) or open
 **Whisptastic** from the app menu, dictate, and click **Copy**.
@@ -276,7 +307,8 @@ that notice cannot see the terminal around them, the key test can.
 | does not work | VTE terminals (GNOME Terminal, Ptyxis, GNOME Console, Tilix, Terminator, Xfce Terminal, MATE Terminal, LXTerminal), xterm, urxvt, st, Tabby, Konsole before 26.08, tmux (Meta becomes Alt), GNU screen |
 
 Desktops that use Meta+Space themselves by default: GNOME (Ubuntu, Fedora), Cinnamon, Budgie, Pantheon and COSMIC switch
-the keyboard layout, sway toggles window focus mode. KDE Plasma, Xfce, MATE and Hyprland leave it free. Use the default
+the keyboard layout, sway toggles window focus mode. Xfce, MATE and Hyprland leave it free. KDE Plasma can open its
+search (KRunner) with it: check under System Settings › Keyboard › Shortcuts. Use the default
 shortcut `Ctrl+Alt+V` (check with `whisptastic --key-test`; `xterm` needs `metaSendsEscape: true`).
 
 Keys the terminal needs itself are refused: keys without Ctrl, Alt or Meta, Ctrl+C, Ctrl+D, Ctrl+Z, Ctrl+S, Ctrl+Q, Ctrl+X,
@@ -348,9 +380,11 @@ at sign -> @
 
 ## Update
 
+Run the install command again, or from source:
+
 ```sh
-cd whisptastic
-git pull
+cd whisptastic &&
+git pull &&
 ./install.sh
 ```
 

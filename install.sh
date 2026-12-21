@@ -6,6 +6,7 @@
 #
 #   ./install.sh --check   only report what is missing or different, change nothing
 #   ./install.sh           install / repair (idempotent: safe to run again)
+#   ./install.sh --self-test            run the unit tests of this source folder, install nothing
 #   ./install.sh --list-models          show the model catalog (models.json) and what is installed
 #   ./install.sh --model <id> [...]     additionally download these catalog models (SHA256-checked)
 #   ./install.sh --shell-integration    also let plain claude, codex, agy, opencode and aider start with dictation
@@ -17,7 +18,8 @@
 # builds whisper.cpp v1.9.5 in Whisptastic's own versioned engine directory (CPU and, if possible, Vulkan)
 # and switches to it only after a successful build, downloads the Parakeet model and verifies its size and
 # SHA256 before first use, installs program files, launchers, icon, start menu entry and Pi/OMP extensions
-# (recording all managed files in a manifest), migrates proven old herdr-voice files, then runs the tests.
+# (recording all managed files in a manifest), migrates proven old herdr-voice files, then opens the installed
+# window from the menu entry and through the relay. If it does not open, the replaced files go back byte for byte.
 # Foreign files and symlinks are never deleted or overwritten. ~/.local/src/whisper.cpp is never modified.
 set -euo pipefail
 umask 077
@@ -41,6 +43,7 @@ MODELS_DIR="$TARGET/models"
 LEGACY_WHISPER="$HOME/.local/src/whisper.cpp"  # read-only legacy location, never modified or deleted
 
 CHECK=0
+SELF_TEST=0
 LIST_MODELS=0
 WANTED=()     # --model <id>: extra catalog models to download
 SHELL_INT=    # on: --shell-integration, off: --no-shell-integration, empty: keep it as it is
@@ -51,13 +54,14 @@ for arg in "$@"; do
     --check) CHECK=1 ;;
     --herdr) printf 'Note: --herdr is no longer needed, Ctrl+Alt+V works in Herdr without a key binding.\n' ;;
     --list-models) LIST_MODELS=1 ;;
+    --self-test) SELF_TEST=1 ;;
     --model) expect_model=1 ;;
     --shell-integration | --no-shell-integration)
       want=on; [[ $arg == --no-* ]] && want=off
       [[ -z $SHELL_INT || $SHELL_INT == "$want" ]] || {
         printf -- '--shell-integration and --no-shell-integration exclude each other\n' >&2; exit 2; }
       SHELL_INT=$want ;;
-    *) printf 'Unknown option: %s (allowed: --check, --list-models, --model <id>, --shell-integration, --no-shell-integration)\n' "$arg" >&2; exit 2 ;;
+    *) printf 'Unknown option: %s (allowed: --check, --list-models, --model <id>, --shell-integration, --no-shell-integration, --self-test)\n' "$arg" >&2; exit 2 ;;
   esac
 done
 ((expect_model)) && { printf -- '--model needs an id, see --list-models\n' >&2; exit 2; }
@@ -83,8 +87,71 @@ cleanup_tmp() {
   for p in "${TMP_PATHS[@]+"${TMP_PATHS[@]}"}"; do
     [[ -n $p && -e $p ]] && rm -rf -- "$p"
   done
+  return 0  # under set -e a false last test in the EXIT trap would turn success into exit 1
 }
-trap cleanup_tmp EXIT
+KEEP_DIR=  # set while an earlier version can still be put back, see keep()
+on_exit() {
+  [[ -z $KEEP_DIR ]] || restore_previous
+  cleanup_tmp
+}
+trap on_exit EXIT
+trap 'exit 129' HUP
+trap 'exit 143' TERM
+
+# The command that runs this installer again. get-whisptastic.sh sets it: the folder it runs from is removed.
+RERUN=${WHISPTASTIC_RERUN:-./install.sh}
+
+if ((SELF_TEST)); then
+  [[ -f $HERE/test_voice.py ]] || {
+    printf 'No unit tests here: --self-test runs from a source folder, not from an install or a release.\n' >&2; exit 1; }
+  # without the relay id of a whisptastic-agent session this may run in: no test can reach that session
+  if (cd "$HERE" && env -u WHISPTASTIC_RELAY /usr/bin/python3 -B -m unittest); then exit 0; fi
+  [[ -n ${WAYLAND_DISPLAY:-} ]] || printf 'WAYLAND_DISPLAY is unset; the GTK tests need a Wayland session (or headless weston).\n' >&2
+  exit 1
+fi
+
+# Package names differ per distribution, the checks do not: they look for commands and files.
+. /etc/os-release 2>/dev/null || true
+case " ${ID:-} ${ID_LIKE:-} " in
+  *" fedora "*|*" rhel "*)
+    PKG="sudo dnf install"
+    BASE_PKGS="python3-gobject gtk4 bubblewrap pipewire-utils util-linux curl git cmake make gcc-c++"
+    LAYER_PKGS="gtk4-layer-shell"
+    GPU_PKGS="vulkan-headers vulkan-loader-devel glslc spirv-headers-devel mesa-vulkan-drivers" ;;
+  *" debian "*|*" ubuntu "*)
+    PKG="sudo apt install"
+    BASE_PKGS="python3-gi python3-gi-cairo gir1.2-gtk-4.0 bubblewrap pipewire-bin util-linux curl git cmake make g++"
+    LAYER_PKGS="libgtk4-layer-shell0 gir1.2-gtk4layershell-1.0 (Debian 13 and newer, not packaged in Ubuntu 24.04)"
+    GPU_PKGS="libvulkan-dev glslc spirv-headers mesa-vulkan-drivers" ;;
+  *" arch "*)
+    PKG="sudo pacman -S --needed"
+    BASE_PKGS="python-gobject python-cairo gtk4 bubblewrap pipewire pipewire-audio util-linux curl git cmake make gcc"
+    LAYER_PKGS="gtk4-layer-shell"
+    GPU_PKGS="vulkan-headers vulkan-icd-loader shaderc spirv-headers vulkan-radeon" ;;
+  *)
+    PKG="install with your package manager:"
+    BASE_PKGS="PyGObject with cairo support, GTK 4, bubblewrap, PipeWire tools (pw-record, pw-dump), util-linux, curl, git, cmake, make, a C++ compiler"
+    LAYER_PKGS="gtk4-layer-shell with its GObject introspection data"
+    GPU_PKGS="Vulkan headers and loader, glslc, SPIR-V headers, Mesa RADV" ;;
+esac
+
+# offer_packages MISSING: shows the exact install command and runs it only after a yes in a terminal.
+offer_packages() {
+  local answer=
+  local -a command=()
+  if ((CHECK)) || [[ $PKG != sudo\ * || ! -t 0 || ! -t 1 ]]; then return 1; fi
+  printf '\nMissing: %s\nThis installs them, with your password:\n  %s %s\n' "$1" "$PKG" "$BASE_PKGS"
+  read -r -p 'Run it now? [y/N] ' answer || return 1
+  [[ $answer == [Yy] || $answer == [Yy][Ee][Ss] ]] || return 1
+  read -r -a command <<< "$PKG $BASE_PKGS"
+  "${command[@]}" || return 1
+}
+
+# The model catalog below needs Python already.
+if [[ ! -x /usr/bin/python3 ]] && ! offer_packages python3; then
+  printf 'Missing: python3\n  %s %s\n' "$PKG" "$BASE_PKGS" >&2
+  exit 1
+fi
 
 # Model catalog: models.json is the single source (file, id, URL, SHA256 from Hugging Face LFS, size).
 # One line per model: id file sha256 bytes default url. Only catalog files are ever installed.
@@ -192,7 +259,7 @@ STAGES=(
   "Program files|Program files"
   "Launchers, menu|Launchers, icon, menu entry"
   "Agents|Agent integrations"
-  "Self test|Self test"
+  "Opens|Does it open?"
 )
 STAGE_TOTAL=${#STAGES[@]}
 STAGE_INDEX=0
@@ -201,6 +268,17 @@ CURRENT_SUBSTEP=
 INSTALLED_VERSION=
 THIS_VERSION=$(head -n 1 -- "$HERE/VERSION" 2>/dev/null | tr -d '[:space:]' || true)
 [[ -n $THIS_VERSION ]] || THIS_VERSION=unknown
+# A packed release carries its commit in COMMIT, a checkout is asked (its own only, never one around it).
+THIS_COMMIT=
+if [[ -e $HERE/.git ]] && command -v git >/dev/null 2>&1; then
+  if THIS_COMMIT=$(GIT_OPTIONAL_LOCKS=0 git -C "$HERE" log -1 --abbrev=7 --format='%h of %cs' 2>/dev/null) \
+     && [[ -n $THIS_COMMIT ]]; then
+    [[ -z $(GIT_OPTIONAL_LOCKS=0 git -C "$HERE" status --porcelain 2>/dev/null) ]] || THIS_COMMIT+=", with changed files"
+  fi
+elif [[ -f $HERE/COMMIT ]]; then
+  THIS_COMMIT=$(head -n 1 -- "$HERE/COMMIT")
+fi
+THIS_LABEL="$THIS_VERSION${THIS_COMMIT:+ (commit $THIS_COMMIT)}"
 if [[ -f "$TARGET/VERSION" && ! -L "$TARGET/VERSION" ]]; then
   _inst_ver=$(head -n 1 -- "$TARGET/VERSION" 2>/dev/null | tr -d '[:space:]' || true)
   [[ $_inst_ver =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] && INSTALLED_VERSION=$_inst_ver
@@ -293,11 +371,7 @@ collapse_stage_files() {
     if [[ $item != */* ]]; then
       top+=("$item")
     else
-      if [[ $item == tests/fixtures/* ]]; then
-        folder="tests/fixtures/"
-      else
-        folder="${item%%/*}/"
-      fi
+      folder="${item%%/*}/"
       if [[ -z ${dir_count[$folder]:-} ]]; then
         dirs+=("$folder")
         dir_count[$folder]=1
@@ -417,6 +491,69 @@ step() {
   printf '\n%s== %d/%d%s %s%s%s\n' "$C_HN" "$STAGE_INDEX" "$total" "$C_RST" "$C_H" "$title" "$C_RST"
 }
 
+# From stage 5 until the opening check has passed, every file is copied before it changes (keep), so a failed
+# check, an error or Ctrl+C puts the earlier version back.
+STATE_DIR="$HOME/.local/state/whisptastic"
+KEPT_PATHS=()
+declare -A KEPT=()
+MOVED_FROM=
+MOVED_TO=
+RESTORED=0
+
+keep() {  # keep PATH, before the first change of it
+  local path=$1 n
+  [[ -n $KEEP_DIR && -z ${KEPT[$path]:-} ]] || return 0
+  n=${#KEPT_PATHS[@]}
+  if [[ -e $path || -L $path ]]; then
+    cp -a -- "$path" "$KEEP_DIR/$n" || fail "could not keep a copy of $path, so it is not replaced"
+  fi
+  KEPT[$path]=$((n + 1))
+  KEPT_PATHS+=("$path")
+}
+
+drop() {  # remove a file the earlier version may need back
+  keep "$1"
+  rm -f -- "$1"
+}
+
+arm_restore() {
+  mkdir -p -- "$STATE_DIR"
+  KEEP_DIR=$(mktemp -d "$STATE_DIR/previous.XXXXXX")
+}
+
+discard_previous() {
+  [[ -n $KEEP_DIR ]] || return 0
+  rm -rf -- "$KEEP_DIR"
+  KEEP_DIR=
+}
+
+restore_previous() {
+  [[ -n $KEEP_DIR ]] || return 0
+  local i path dir=$KEEP_DIR failed=0
+  KEEP_DIR=
+  for ((i = ${#KEPT_PATHS[@]} - 1; i >= 0; i--)); do
+    path=${KEPT_PATHS[i]}
+    if [[ -e $dir/$i || -L $dir/$i ]]; then
+      { mkdir -p -- "$(dirname -- "$path")" && rm -f -- "$path" && cp -a -- "$dir/$i" "$path"; } || failed=1
+    else
+      rm -f -- "$path" || failed=1
+    fi
+  done
+  if [[ -n $MOVED_TO && -d $MOVED_TO && ! -e $MOVED_FROM ]]; then mv -- "$MOVED_TO" "$MOVED_FROM" || failed=1; fi
+  refresh_menu_caches
+  if ((failed)); then
+    printf 'Not every file could be put back. The earlier copies are in %s\n' "$dir" >&2
+    return 0
+  fi
+  RESTORED=1
+  rm -rf -- "$dir"
+}
+
+refresh_menu_caches() {
+  gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
+  command -v kbuildsycoca6 >/dev/null && kbuildsycoca6 >/dev/null 2>&1 || true
+}
+
 on_int() {
   INTERRUPTED=1
   trap - INT
@@ -433,15 +570,21 @@ on_int() {
   printf '\n\n  %sstop%s  Interrupted in %s.\n' "$CE_STOP" "$CE_RST" "$stage_desc" >&2
   if ((CHECK)); then
     printf '        Check stopped; nothing was modified.\n' >&2
+  elif [[ -n $KEEP_DIR ]]; then
+    restore_previous
+    if ((RESTORED)); then
+      printf '        %s is back in place.\n' "${INSTALLED_VERSION:-The earlier version}" >&2
+    fi
+    printf '        Run %s again to finish.\n' "$RERUN" >&2
   elif ((STAGE_INDEX < 5 && ! SWITCHED_ANY)); then
     if [[ -n $INSTALLED_VERSION ]]; then
       printf '        Nothing was switched over: installed %s is unchanged.\n' "$INSTALLED_VERSION" >&2
     else
       printf '        Nothing was switched over.\n' >&2
     fi
-    printf '        Run ./install.sh again to finish.\n' >&2
+    printf '        Run %s again to finish.\n' "$RERUN" >&2
   else
-    printf '        Partly updated, run ./install.sh again to finish.\n' >&2
+    printf '        Partly updated, run %s again to finish.\n' "$RERUN" >&2
   fi
   # Re-raising SIGINT bypasses bash's EXIT trap, so run cleanup before terminating by signal.
   cleanup_tmp
@@ -641,11 +784,15 @@ PROGRAM_FILES=(
   sounds/bell-window-system.oga sounds/bell-window-system.oga.license
   sounds/dialog-error.oga sounds/dialog-error.oga.license
   sounds/dialog-error-serious.oga sounds/dialog-error-serious.oga.license
+  opencheck.py
+  LICENSE LICENSES/CC-BY-SA-4.0.txt THIRD_PARTY.md SECURITY.md
+  install.sh models.json VERSION CHANGELOG.md
+)
+# Installed up to 1.17.0; removed only when the manifest proves them ours.
+OLD_TEST_FILES=(
   test_voice.py test_install.py tests/fixtures/herdr-voice-v1.6.2.tar.gz
   tests/fixtures/v1.4.0/whisptastic-pill-symbolic.svg tests/fixtures/v1.4.0/whisptastic-studio-symbolic.svg
   tests/fixtures/v1.13.2/claude-editor
-  LICENSE LICENSES/CC-BY-SA-4.0.txt THIRD_PARTY.md SECURITY.md
-  install.sh models.json VERSION CHANGELOG.md
 )
 PROGRAM_BINS=(whisptastic whisptastic-agent codex-voice agent-voice opencode-voice aider-voice agy-voice pi-voice)
 LAUNCHERS=(whisptastic whisptastic-agent codex-voice opencode-voice aider-voice agy-voice pi-voice)
@@ -692,6 +839,7 @@ save_manifest() {
   ((MANIFEST_DIRTY)) || [[ ! -f $MANIFEST ]] || return 0
   [[ -d $TARGET && ! -L $TARGET ]] || return 0
   local tmp k
+  keep "$MANIFEST"
   tmp=$(mktemp "$TARGET/.install-manifest.tmp.XXXXXX")
   TMP_PATHS+=("$tmp")
   {
@@ -1070,7 +1218,7 @@ check_put_target() {
     rm -f -- "$tmp"
     return 0
   fi
-  conflict "$path already exists and does not match any known Whisptastic file or install manifest; left untouched. Move or back it up manually, then run ./install.sh again"
+  conflict "$path already exists and does not match any known Whisptastic file or install manifest; left untouched. Move or back it up manually, then run $RERUN again"
   rm -f -- "$tmp"
   return 1
 }
@@ -1129,6 +1277,7 @@ put() {  # put <role> <mode> <path>  (content on stdin)
     cp -p -- "$path" "$backup_dest"
     info "Backed up pre-manifest $path to $backup_dest"
   fi
+  keep "$path"
   dir=$(dirname -- "$path")
   mkdir -p -- "$dir"
   stage=$(mktemp "$dir/.whisptastic-put.XXXXXX")
@@ -1219,30 +1368,6 @@ switch_engine_current() {
   SWITCHED_ANY=1
 }
 
-# Package names differ per distribution, the checks below do not: they look for commands and files.
-. /etc/os-release 2>/dev/null || true
-case " ${ID:-} ${ID_LIKE:-} " in
-  *" fedora "*|*" rhel "*)
-    PKG="sudo dnf install"
-    BASE_PKGS="python3-gobject gtk4 bubblewrap pipewire-utils util-linux curl git cmake make gcc-c++"
-    LAYER_PKGS="gtk4-layer-shell"
-    GPU_PKGS="vulkan-headers vulkan-loader-devel glslc spirv-headers-devel mesa-vulkan-drivers" ;;
-  *" debian "*|*" ubuntu "*)
-    PKG="sudo apt install"
-    BASE_PKGS="python3-gi python3-gi-cairo gir1.2-gtk-4.0 bubblewrap pipewire-bin util-linux curl git cmake make g++"
-    LAYER_PKGS="libgtk4-layer-shell0 gir1.2-gtk4layershell-1.0 (Debian 13 and newer, not packaged in Ubuntu 24.04)"
-    GPU_PKGS="libvulkan-dev glslc spirv-headers mesa-vulkan-drivers" ;;
-  *" arch "*)
-    PKG="sudo pacman -S --needed"
-    BASE_PKGS="python-gobject python-cairo gtk4 bubblewrap pipewire pipewire-audio util-linux curl git cmake make gcc"
-    LAYER_PKGS="gtk4-layer-shell"
-    GPU_PKGS="vulkan-headers vulkan-icd-loader shaderc spirv-headers vulkan-radeon" ;;
-  *)
-    PKG="install with your package manager:"
-    BASE_PKGS="PyGObject with cairo support, GTK 4, bubblewrap, PipeWire tools (pw-record, pw-dump), util-linux, curl, git, cmake, make, a C++ compiler"
-    LAYER_PKGS="gtk4-layer-shell with its GObject introspection data"
-    GPU_PKGS="Vulkan headers and loader, glslc, SPIR-V headers, Mesa RADV" ;;
-esac
 [[ -e /lib64/ld-linux-x86-64.so.2 ]] || { printf 'Whisptastic supports x86_64 Linux only (no /lib64/ld-linux-x86-64.so.2).\n' >&2; exit 1; }
 LIB_DIR=$(dirname -- "$(readlink -f /lib64/ld-linux-x86-64.so.2)")
 
@@ -1271,10 +1396,11 @@ fi
 
 DEFAULT_MODEL_MB=$(((MODEL_BYTES[$REQUIRED_MODEL] + 500000) / 1000000))
 PROGRAM_TOTAL=$((${#PROGRAM_FILES[@]} + ${#PROGRAM_BINS[@]}))
+[[ -z $THIS_COMMIT ]] || PROGRAM_TOTAL=$((PROGRAM_TOTAL + 1))
 AGENT_LAUNCHER_COUNT=$((${#LAUNCHERS[@]} - 1))
 
 if ((CHECK)); then
-  printf '%sWhisptastic %s installer %s check only, changes nothing%s\n' "$C_H" "$THIS_VERSION" "$SEP" "$C_RST"
+  printf '%sWhisptastic %s installer %s check only, changes nothing%s\n' "$C_H" "$THIS_LABEL" "$SEP" "$C_RST"
   if ((FRESH_INSTALL)); then
     printf 'Not installed yet (fresh first install) %s this folder: %s\n' "$SEP" "$THIS_VERSION"
   elif [[ -n $INSTALLED_VERSION ]]; then
@@ -1287,7 +1413,7 @@ if ((CHECK)); then
     printf 'Installed: partial or unknown version %s this folder: %s\n' "$SEP" "$THIS_VERSION"
   fi
 else
-  printf '%sWhisptastic %s installer %s install or update%s\n' "$C_H" "$THIS_VERSION" "$SEP" "$C_RST"
+  printf '%sWhisptastic %s installer %s install or update%s\n' "$C_H" "$THIS_LABEL" "$SEP" "$C_RST"
   if ((FRESH_INSTALL)); then
     printf 'Not installed yet %s installing %s\n' "$SEP" "$THIS_VERSION"
   elif [[ -n $INSTALLED_VERSION ]]; then
@@ -1360,6 +1486,9 @@ if ((! CHECK)); then
         _prog_diff=$((_prog_diff + 1))
       fi
     done
+    if [[ -n $THIS_COMMIT ]] && [[ $(head -n 1 -- "$TARGET/COMMIT" 2>/dev/null || true) != "$THIS_COMMIT" ]]; then
+      _prog_diff=$((_prog_diff + 1))
+    fi
     for _f in "${PROGRAM_BINS[@]}"; do
       if [[ -f "$HERE/bin/$_f" ]] && { [[ ! -f "$TARGET/bin/$_f" || -L "$TARGET/bin/$_f" ]] || ! cmp -s -- "$HERE/bin/$_f" "$TARGET/bin/$_f"; }; then
         _prog_diff=$((_prog_diff + 1))
@@ -1382,7 +1511,7 @@ if ((! CHECK)); then
   elif ((_launch_diff > 1)); then _run_items+=("$_verb $_launch_diff launchers"); fi
 
   if ((${#_run_items[@]} == 0)); then
-    wrap_plain_line 0 "This run: verify installation and run self-tests."
+    wrap_plain_line 0 "This run: verify installation and check that it opens."
   else
     _joined=""
     _n=${#_run_items[@]}
@@ -1400,12 +1529,21 @@ if ((! CHECK)); then
 fi
 
 step
+find_missing() {
+  local cmd
+  for cmd in python3 bwrap pw-record pw-dump prlimit flock findmnt sha256sum curl git cmake make c++; do
+    command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
+  done
+  /usr/bin/python3 -c 'import cairo, gi; gi.require_foreign("cairo"); gi.require_version("Gtk", "4.0"); from gi.repository import Gtk' \
+    2>/dev/null || missing+=("PyGObject with cairo/GTK 4")
+}
 missing=()
-for cmd in python3 bwrap pw-record pw-dump prlimit flock findmnt sha256sum curl git cmake make c++; do
-  command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
-done
-/usr/bin/python3 -c 'import cairo, gi; gi.require_foreign("cairo"); gi.require_version("Gtk", "4.0"); from gi.repository import Gtk' \
-  2>/dev/null || missing+=("PyGObject with cairo/GTK 4")
+find_missing
+if ((${#missing[@]})) && offer_packages "${missing[*]}"; then
+  hash -r
+  missing=()
+  find_missing
+fi
 if ((${#missing[@]})); then
   fail "Missing: ${missing[*]}
         $PKG $BASE_PKGS"
@@ -1449,7 +1587,7 @@ if [[ -L $MODELS_DIR || ( -e $MODELS_DIR && ! -d $MODELS_DIR ) ]]; then
 fi
 if [[ -e $WHISPER_DIR || -L $WHISPER_DIR ]]; then
   if ! verify_engine_dir "$WHISPER_DIR"; then
-    conflict "$WHISPER_DIR exists with unexpected or modified contents and was left untouched. Inspect or move it aside before rerunning ./install.sh"
+    conflict "$WHISPER_DIR exists with unexpected or modified contents and was left untouched. Inspect or move it aside before rerunning $RERUN"
   fi
 fi
 if [[ "$HERE" != "$TARGET" ]]; then
@@ -1461,6 +1599,7 @@ if [[ "$HERE" != "$TARGET" ]]; then
     [[ -f "$HERE/bin/$f" ]] || fail "Missing source file in $HERE: bin/$f"
     check_put_target target "$TARGET/bin/$f" < "$HERE/bin/$f" || true
   done
+  [[ -z $THIS_COMMIT ]] || check_put_target target "$TARGET/COMMIT" < <(printf '%s\n' "$THIS_COMMIT") || true
 fi
 for f in "${LAUNCHERS[@]}"; do
   check_put_target launcher "$HOME/.local/bin/$f" < "$HERE/bin/$f" || true
@@ -1511,16 +1650,16 @@ fi
 # In --check mode on a completely fresh account, summarize cleanly instead of listing dozens of uninstalled files.
 if ((CHECK && FRESH_INSTALL)); then
   info "Whisptastic is not installed yet (fresh first install)."
-  info "Running ./install.sh will install $PROGRAM_TOTAL program files ($TARGET), build whisper.cpp $WHISPER_TAG ($ENGINE_ROOT), download $REQUIRED_MODEL (~$DEFAULT_MODEL_MB MB), and add ${#LAUNCHERS[@]} launchers in $HOME/.local/bin."
-  if [[ -d "$HOME/.pi/agent" ]]; then info "Pi detected: ./install.sh will install its extension"; else
-    info "Pi not found (~/.pi/agent missing); after starting Pi for the first time, run ./install.sh again, then /reload in Pi"; fi
-  if [[ -d "$HOME/.omp/agent" ]]; then info "OMP detected: ./install.sh will install its extension"; else
-    info "OMP not found (~/.omp/agent missing); after starting OMP for the first time, run ./install.sh again, then restart OMP"; fi
+  info "Running $RERUN will install $PROGRAM_TOTAL program files ($TARGET), build whisper.cpp $WHISPER_TAG ($ENGINE_ROOT), download $REQUIRED_MODEL (~$DEFAULT_MODEL_MB MB), and add ${#LAUNCHERS[@]} launchers in $HOME/.local/bin."
+  if [[ -d "$HOME/.pi/agent" ]]; then info "Pi detected: $RERUN will install its extension"; else
+    info "Pi not found (~/.pi/agent missing); after starting Pi for the first time, run $RERUN again, then /reload in Pi"; fi
+  if [[ -d "$HOME/.omp/agent" ]]; then info "OMP detected: $RERUN will install its extension"; else
+    info "OMP not found (~/.omp/agent missing); after starting OMP for the first time, run $RERUN again, then restart OMP"; fi
   printf '\n'
   if ((CONFLICTS)); then
-    printf 'Fresh install blocked by %d conflict(s) (see CONFLICT above). Resolve them, then run ./install.sh.\n' "$CONFLICTS"
+    printf 'Fresh install blocked by %d conflict(s) (see CONFLICT above). Resolve them, then run %s.\n' "$CONFLICTS" "$RERUN"
   else
-    printf 'Not installed yet (fresh first install). System packages are ready; run ./install.sh to install.\n'
+    printf 'Not installed yet (fresh first install). System packages are ready; run %s to install.\n' "$RERUN"
   fi
   exit 1
 fi
@@ -1637,7 +1776,7 @@ for id in "${MODEL_IDS[@]}"; do
        && [[ $(sha256sum -- "$path" | cut -d' ' -f1) == "${MODEL_SHA[$id]}" ]]; then
       ok "$id (SHA256 verified)"
     else
-      fail "$id: checksum or size wrong in $path. Do not use the file; inspect or remove it and rerun ./install.sh"
+      fail "$id: checksum or size wrong in $path. Do not use the file; inspect or remove it and rerun $RERUN"
     fi
   elif [[ -L "$path" ]]; then
     fail "$path is a symlink; refusing to overwrite or use it"
@@ -1706,6 +1845,20 @@ if ((${#opt_missing[@]})); then
   info "not installed: $(join_comma "${opt_missing[@]}") (--model <id>)"
 fi
 
+# The opening check needs the window closed, and a running window would keep the old program.
+window_is_open() { /usr/bin/python3 -EsB "$HERE/opencheck.py" running 2>/dev/null; }
+if ((! CHECK)) && window_is_open; then
+  if [[ -t 0 && -t 1 ]]; then
+    printf '\n'
+    while window_is_open; do
+      read -r -p 'Whisptastic is open. Close its window, then press Enter: ' _ || break
+    done
+  fi
+  window_is_open && fail "Whisptastic is open. Close its window and run $RERUN again. Nothing was switched over."
+fi
+# A first install has nothing to go back to: its files stay, and it says that it is not working.
+if ((! CHECK && ! FRESH_INSTALL)); then arm_restore; fi
+
 step
 if [[ "$HERE" != "$TARGET" ]]; then
   put_group_begin "$TARGET"
@@ -1714,6 +1867,7 @@ if [[ "$HERE" != "$TARGET" ]]; then
     put target "$mode" "$TARGET/$f" < "$HERE/$f"
   done
   for f in "${PROGRAM_BINS[@]}"; do put target 700 "$TARGET/bin/$f" < "$HERE/bin/$f"; done
+  [[ -z $THIS_COMMIT ]] || put target 600 "$TARGET/COMMIT" < <(printf '%s\n' "$THIS_COMMIT")
   put_group_end
   p_changed=${#PUT_GROUP_CHANGED[@]}
   p_same=${#PUT_GROUP_SAME[@]}
@@ -1735,6 +1889,26 @@ if [[ "$HERE" != "$TARGET" ]]; then
     else
       ok "all $p_total unchanged"
     fi
+  fi
+  old_tests=0
+  for f in "${OLD_TEST_FILES[@]}"; do
+    [[ -e $TARGET/$f || -L $TARGET/$f ]] || continue
+    if ! manifest_matches "$TARGET/$f"; then
+      info "kept $TARGET/$f (not recognized as an installed test file)"
+      continue
+    fi
+    old_tests=$((old_tests + 1))
+    ((CHECK)) && continue
+    drop "$TARGET/$f"
+    unset "MANIFEST_MAP[$TARGET/$f]"
+    MANIFEST_DIRTY=1
+  done
+  if ((old_tests && CHECK)); then todo "$old_tests old test files (removed on install)"
+  elif ((old_tests)); then
+    for d in tests/fixtures/v1.4.0 tests/fixtures/v1.13.2 tests/fixtures tests; do
+      rmdir -- "$TARGET/$d" 2>/dev/null || true
+    done
+    ok "$old_tests old test files removed"
   fi
 else
   ok "already running from $TARGET"
@@ -1822,14 +1996,14 @@ for old in "$TARGET/whisptastic-pill-symbolic.svg" "$TARGET/whisptastic-studio-s
     info "kept $old (not recognized as an old Whisptastic icon)"
     continue
   fi
-  if ((CHECK)); then todo "Old icon $old (removed on install)"; else rm -f -- "$old"; ok "$old removed"; fi
+  if ((CHECK)); then todo "Old icon $old (removed on install)"; else drop "$old"; ok "$old removed"; fi
 done
 
 # Entries of the earlier name VOX: removed only if proven to be Whisptastic's own.
 old="$HOME/.local/share/applications/herdr-voice.desktop"
 if [[ -e $old || -L $old ]]; then
   if is_known_herdr_desktop "$old"; then
-    if ((CHECK)); then todo "Old VOX entry $old (removed on install)"; else rm -f -- "$old"; ok "$old removed"; fi
+    if ((CHECK)); then todo "Old VOX entry $old (removed on install)"; else drop "$old"; ok "$old removed"; fi
   else
     info "kept $old (not recognized as a Whisptastic desktop entry)"
   fi
@@ -1837,7 +2011,7 @@ fi
 old="$HOME/.local/share/icons/hicolor/scalable/apps/vox.svg"
 if [[ -e $old || -L $old ]]; then
   if [[ -f $old && ! -L $old ]] && { manifest_matches "$old" || is_known_svg_hash "$(file_sha256 "$old")"; }; then
-    if ((CHECK)); then todo "Old VOX icon $old (removed on install)"; else rm -f -- "$old"; ok "$old removed"; fi
+    if ((CHECK)); then todo "Old VOX icon $old (removed on install)"; else drop "$old"; ok "$old removed"; fi
   else
     info "kept $old (not recognized as a Whisptastic icon)"
   fi
@@ -1969,14 +2143,20 @@ is_known_pre17_file() {
 # only if their content is proven to be Whisptastic's own, the old folder only file by file and never if it
 # is a git checkout, so nothing foreign is ever deleted.
 retire() {  # retire <path> <reason>
-  if ((CHECK)); then todo "$1 ($2, removed on install)"; else rm -f -- "$1"; ok "$1 removed ($2)"; fi
+  if ((CHECK)); then todo "$1 ($2, removed on install)"; return 0; fi
+  drop "$1"; ok "$1 removed ($2)"
+  case $1 in
+    "$HOME/.local/bin/claude-voice") REMOVED_COMMANDS+=("claude-voice, use whisptastic-agent claude instead") ;;
+    "$HOME/.local/bin/herdr-voice") REMOVED_COMMANDS+=("herdr-voice, use whisptastic instead") ;;
+  esac
 }
+REMOVED_COMMANDS=()
 OLD_CONFIG="$HOME/.config/herdr-voice"
 NEW_CONFIG="$HOME/.config/whisptastic"
 if [[ -d $OLD_CONFIG && ! -L $OLD_CONFIG ]]; then
   if [[ -e $NEW_CONFIG || -L $NEW_CONFIG ]]; then todo "Old settings $OLD_CONFIG next to $NEW_CONFIG: check the old folder and delete it"
   elif ((CHECK)); then todo "Settings $OLD_CONFIG will move to $NEW_CONFIG"
-  else mv -- "$OLD_CONFIG" "$NEW_CONFIG"; ok "Settings moved to $NEW_CONFIG"; fi
+  else MOVED_FROM=$OLD_CONFIG MOVED_TO=$NEW_CONFIG; mv -- "$OLD_CONFIG" "$NEW_CONFIG"; ok "Settings moved to $NEW_CONFIG"; fi
 fi
 old="$HOME/.local/bin/herdr-voice"
 if [[ -e $old || -L $old ]]; then
@@ -2005,7 +2185,10 @@ if ((${#claude_voice_retire[@]} > 1)); then
     todo_group "${#claude_voice_retire[@]}" "remove ${#claude_voice_retire[@]} old claude-voice launchers" \
       "${#claude_voice_retire[@]} old claude-voice launchers to remove"
   else
-    for old in "${claude_voice_retire[@]}"; do rm -f -- "$old"; done
+    for old in "${claude_voice_retire[@]}"; do
+      drop "$old"
+      [[ $old != "$HOME/.local/bin/claude-voice" ]] || REMOVED_COMMANDS+=("claude-voice, use whisptastic-agent claude instead")
+    done
     ok "${#claude_voice_retire[@]} old claude-voice launchers removed"
   fi
 elif ((${#claude_voice_retire[@]} == 1)); then
@@ -2089,8 +2272,7 @@ elif [[ -e $OLD_TARGET || -L $OLD_TARGET ]]; then
   info "kept $OLD_TARGET (linked, a checkout, or the current source folder)"
 fi
 if ! ((CHECK)); then
-  gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" >/dev/null 2>&1 || true
-  command -v kbuildsycoca6 >/dev/null && kbuildsycoca6 >/dev/null 2>&1 || true
+  refresh_menu_caches
 fi
 s6_legacy_open=$(( ${STAGE_TODOS[STAGE_INDEX]:-0} - s6_before_legacy ))
 if ((CHECK)); then
@@ -2120,62 +2302,67 @@ if [[ -d "$HOME/.omp/agent" ]]; then
 fi
 # Shell integration: only on request (--shell-integration), then kept and refreshed by later runs until
 # --no-shell-integration. Each startup file is backed up before it changes; nothing outside the block is touched.
-SHELL_ACTIVE=0  # a startup file or the fish file loads the integration now
-SHELL_FOUND=0   # a shell to add it to
-for rc in "$BASH_RC" "$ZSH_RC"; do
-  state=${RC_STATE[$rc]}
-  wanted=0  # a startup file that is there, or the login shell's
-  if [[ $SHELL_INT == on ]]; then
-    [[ -f $rc ]] && wanted=1
-    [[ $rc == "$BASH_RC" && $LOGIN_SHELL == bash ]] && wanted=1
-    [[ $rc == "$ZSH_RC" && $LOGIN_SHELL == zsh ]] && wanted=1
-  fi
-  [[ -z $SHELL_INT && ( $state == current || $state == outdated ) ]] && wanted=1
-  ((wanted)) && SHELL_FOUND=1
-  if [[ $state == broken ]]; then
-    todo "$rc: the Whisptastic block markers are unpaired; left untouched. Remove the lines from '# >>> whisptastic >>>' to '# <<< whisptastic <<<' yourself, then run ./install.sh again"
-  elif [[ $state == unreadable ]]; then
-    # Only a file the integration should go into, or may still be in, is worth a note.
-    if ((wanted)) || [[ $SHELL_INT == off && -f $rc ]]; then
-      todo "$rc cannot be read or is not a regular file (a dangling link?); left untouched, shell integration not changed there"
+shell_integration() {
+  SHELL_ACTIVE=0  # a startup file or the fish file loads the integration now
+  SHELL_FOUND=0   # a shell to add it to
+  for rc in "$BASH_RC" "$ZSH_RC"; do
+    state=${RC_STATE[$rc]}
+    wanted=0  # a startup file that is there, or the login shell's
+    if [[ $SHELL_INT == on ]]; then
+      [[ -f $rc ]] && wanted=1
+      [[ $rc == "$BASH_RC" && $LOGIN_SHELL == bash ]] && wanted=1
+      [[ $rc == "$ZSH_RC" && $LOGIN_SHELL == zsh ]] && wanted=1
     fi
-  elif [[ $SHELL_INT == off ]]; then
-    [[ $state == current || $state == outdated ]] || continue
-    if ((CHECK)); then todo "shell integration in $rc (removed with --no-shell-integration)"; continue; fi
-    if backup=$(rc_block remove "$rc"); then ok "shell integration removed from $rc (backup: $backup)"
-    else todo "could not remove the shell integration from $rc"; fi
-  elif ((wanted)); then
-    if [[ $state == current ]]; then ok "shell integration in $rc"; SHELL_ACTIVE=1; continue; fi
-    if ((CHECK)); then todo "shell integration missing or outdated in $rc"; continue; fi
-    if ! backup=$(rc_block add "$rc"); then todo "could not add the shell integration to $rc"; continue; fi
-    SHELL_ACTIVE=1
-    if [[ -n $backup ]]; then ok "shell integration added to $rc (backup: $backup)"
-    else ok "shell integration added to $rc (new file)"; fi
+    [[ -z $SHELL_INT && ( $state == current || $state == outdated ) ]] && wanted=1
+    ((wanted)) && SHELL_FOUND=1
+    if [[ $state == broken ]]; then
+      todo "$rc: the Whisptastic block markers are unpaired; left untouched. Remove the lines from '# >>> whisptastic >>>' to '# <<< whisptastic <<<' yourself, then run $RERUN again"
+    elif [[ $state == unreadable ]]; then
+      # Only a file the integration should go into, or may still be in, is worth a note.
+      if ((wanted)) || [[ $SHELL_INT == off && -f $rc ]]; then
+        todo "$rc cannot be read or is not a regular file (a dangling link?); left untouched, shell integration not changed there"
+      fi
+    elif [[ $SHELL_INT == off ]]; then
+      [[ $state == current || $state == outdated ]] || continue
+      if ((CHECK)); then todo "shell integration in $rc (removed with --no-shell-integration)"; continue; fi
+      keep "$(realpath -m -- "$rc")"
+      if backup=$(rc_block remove "$rc"); then ok "shell integration removed from $rc (backup: $backup)"
+      else todo "could not remove the shell integration from $rc"; fi
+    elif ((wanted)); then
+      if [[ $state == current ]]; then ok "shell integration in $rc"; SHELL_ACTIVE=1; continue; fi
+      if ((CHECK)); then todo "shell integration missing or outdated in $rc"; continue; fi
+      keep "$(realpath -m -- "$rc")"
+      if ! backup=$(rc_block add "$rc"); then todo "could not add the shell integration to $rc"; continue; fi
+      SHELL_ACTIVE=1
+      if [[ -n $backup ]]; then ok "shell integration added to $rc (backup: $backup)"
+      else ok "shell integration added to $rc (new file)"; fi
+    fi
+  done
+  if [[ $SHELL_INT == off && ( -e $FISH_CONF || -L $FISH_CONF ) ]]; then
+    if ((FISH_OURS)) && ((CHECK)); then todo "$FISH_CONF (removed with --no-shell-integration)"
+    elif ((FISH_OURS)); then
+      drop "$FISH_CONF"
+      unset "MANIFEST_MAP[$FISH_CONF]"
+      MANIFEST_DIRTY=1
+      ok "$FISH_CONF removed"
+    else
+      todo "$FISH_CONF differs from Whisptastic's and was kept: delete it yourself to turn the fish integration off"
+    fi
+  elif ((WANT_FISH)); then
+    SHELL_FOUND=1
+    put fish_conf 644 "$FISH_CONF" < <(emit_fish_conf)
+    # put leaves it missing or different under --check
+    [[ -f $FISH_CONF && $(file_sha256 "$FISH_CONF") == "$(emit_fish_conf | sha256sum | cut -d' ' -f1)" ]] && SHELL_ACTIVE=1
   fi
-done
-if [[ $SHELL_INT == off && ( -e $FISH_CONF || -L $FISH_CONF ) ]]; then
-  if ((FISH_OURS)) && ((CHECK)); then todo "$FISH_CONF (removed with --no-shell-integration)"
-  elif ((FISH_OURS)); then
-    rm -f -- "$FISH_CONF"
-    unset "MANIFEST_MAP[$FISH_CONF]"
-    MANIFEST_DIRTY=1
-    ok "$FISH_CONF removed"
-  else
-    todo "$FISH_CONF differs from Whisptastic's and was kept: delete it yourself to turn the fish integration off"
+  if [[ $SHELL_INT == on ]] && ((!SHELL_FOUND)); then
+    info "no startup file for bash, zsh or fish found (login shell: ${LOGIN_SHELL:-unknown}), shell integration not added"
+  elif ((SHELL_ACTIVE)) && [[ $SHELL_INT == on ]] && ((!CHECK)); then
+    info "plain claude, codex, agy, opencode and aider start with dictation in shells opened from now on (new terminals, new Herdr panes)"
+  elif ((!SHELL_ACTIVE)) && [[ -z $SHELL_INT ]]; then
+    info "optional: $RERUN --shell-integration lets plain claude, codex, agy, opencode and aider start with dictation"
   fi
-elif ((WANT_FISH)); then
-  SHELL_FOUND=1
-  put fish_conf 644 "$FISH_CONF" < <(emit_fish_conf)
-  # put leaves it missing or different under --check
-  [[ -f $FISH_CONF && $(file_sha256 "$FISH_CONF") == "$(emit_fish_conf | sha256sum | cut -d' ' -f1)" ]] && SHELL_ACTIVE=1
-fi
-if [[ $SHELL_INT == on ]] && ((!SHELL_FOUND)); then
-  info "no startup file for bash, zsh or fish found (login shell: ${LOGIN_SHELL:-unknown}), shell integration not added"
-elif ((SHELL_ACTIVE)) && [[ $SHELL_INT == on ]] && ((!CHECK)); then
-  info "plain claude, codex, agy, opencode and aider start with dictation in shells opened from now on (new terminals, new Herdr panes)"
-elif ((!SHELL_ACTIVE)) && [[ -z $SHELL_INT ]]; then
-  info "optional: ./install.sh --shell-integration lets plain claude, codex, agy, opencode and aider start with dictation"
-fi
+}
+shell_integration
 HERDR_CONFIG="$HOME/.config/herdr/config.toml"
 # Before 1.10.0 Whisptastic added a Herdr key binding for Ctrl+Alt+V. The relay in whisptastic-agent and codex-voice now
 # handles the key in every terminal, Herdr included, so the binding is removed (backup first, restored if Herdr
@@ -2189,6 +2376,7 @@ HERDR_BIN=$(command -v herdr 2>/dev/null || true)
 [[ -z $HERDR_BIN && -x "$HOME/.local/bin/herdr" ]] && HERDR_BIN="$HOME/.local/bin/herdr"
 if [[ -f $HERDR_CONFIG ]] && grep -qsxF -e "${HERDR_CMDS[0]}" -e "${HERDR_CMDS[1]}" "$HERDR_CONFIG"; then
   if ((CHECK)); then info "old Whisptastic key binding in Herdr is no longer needed (removed on install)"; else
+    keep "$(realpath -m -- "$HERDR_CONFIG")"
     backup="$HERDR_CONFIG.before-whisptastic.$(date +%Y%m%d%H%M%S)"
     cp -p -- "$HERDR_CONFIG" "$backup"
     # Removes exactly the [[keys.command]] table holding one of these command lines, plus the comment line
@@ -2311,46 +2499,153 @@ if ((${#missing_agents[@]})); then
   info "not installed, skipped: $(join_comma "${missing_agents[@]}")"
 fi
 if [[ $pi_ext_state == absent && $omp_ext_state == absent ]]; then
-  info "Pi and OMP extensions skipped (~/.pi/agent, ~/.omp/agent not found); after starting them, run ./install.sh again, then /reload in Pi or restart OMP"
+  info "Pi and OMP extensions skipped (~/.pi/agent, ~/.omp/agent not found); after starting them, run $RERUN again, then /reload in Pi or restart OMP"
 elif [[ $pi_ext_state == absent ]]; then
-  info "Pi extension skipped (~/.pi/agent not found); after starting Pi, run ./install.sh again, then /reload in Pi"
+  info "Pi extension skipped (~/.pi/agent not found); after starting Pi, run $RERUN again, then /reload in Pi"
 elif [[ $omp_ext_state == absent ]]; then
-  info "OMP extension skipped (~/.omp/agent not found); after starting OMP, run ./install.sh again, then restart OMP"
+  info "OMP extension skipped (~/.omp/agent not found); after starting OMP, run $RERUN again, then restart OMP"
 fi
 STAGE_NOTE[STAGE_INDEX]="$found_agents found, ${#missing_agents[@]} not installed"
 
 save_manifest
 
 step
-if [[ -f "$TARGET/test_voice.py" ]]; then
-  # without the relay id of a whisptastic-agent session the installer may run in: no test can reach that session
-  test_log=$(mktemp)
-  TMP_PATHS+=("$test_log")
-  set +e
-  (cd "$TARGET" && env -u WHISPTASTIC_RELAY /usr/bin/python3 -B -m unittest) >"$test_log" 2>&1
-  test_rc=$?
-  set -e
-  test_summary=$(tail -n 1 "$test_log" 2>/dev/null || true)
-  if ((test_rc == 0)) && [[ $test_summary == OK* ]]; then
-    if [[ $test_summary =~ ^OK\ \(skipped=([0-9]+)\)$ ]]; then
-      ok "unit tests pass (${BASH_REMATCH[1]} skipped)"
-    elif [[ $test_summary == OK ]]; then
-      ok "unit tests pass"
-    else
-      ok "unit tests pass ($test_summary)"
-    fi
-  else
-    fail_item "unit tests failed (exit $test_rc: ${test_summary:-no output})"
-    tail -n 15 "$test_log" | sed 's/^/        /' >&2
-    if [[ -z ${WAYLAND_DISPLAY:-} ]]; then
-      info "WAYLAND_DISPLAY is unset; GTK UI tests require a Wayland session (or headless weston)"
-    fi
-    info "Retry after fixing: cd $TARGET && env -u WHISPTASTIC_RELAY /usr/bin/python3 -B -m unittest -v"
-  fi
+DESKTOP_FILE="$HOME/.local/share/applications/whisptastic.desktop"
+OPEN_LOG="$STATE_DIR/open.log"
+WINDOW=      # opened, failed, no-desktop, or empty: not tried
+KEY=         # works, fallback (only Ctrl+Alt+V), none, off, or empty: not tested
+
+has_desktop() {
+  local socket=${WAYLAND_DISPLAY:-}
+  [[ -n $socket ]] || return 1
+  [[ $socket == /* ]] || socket=${XDG_RUNTIME_DIR:-}/$socket
+  [[ -S $socket ]]
+}
+
+opencheck() { /usr/bin/python3 -EsB "$TARGET/opencheck.py" "$@"; }
+
+window_failed() {  # window_failed REASON
+  WINDOW=failed
+  fail_item "the window did not open"
+  printf '        %s\n' "$(disp "$1")" >&2
+  ((CHECK)) || printf '        log: %s\n' "$(disp "$OPEN_LOG")" >&2
+}
+
+check_window() {
+  local reason rc=0
+  reason=$(opencheck menu "$DESKTOP_FILE" "$OPEN_LOG") || { window_failed "$reason"; return; }
+  ok "opened from the menu entry"
+  reason=$(opencheck rightctrl "$OPEN_LOG") || rc=$?
+  case $rc in
+    0) ok "opened through the right Ctrl path" ;;
+    3) KEY=off; info "$reason" ;;
+    *) window_failed "$reason"; return ;;
+  esac
+  WINDOW=opened
+}
+
+if window_is_open; then
+  info "not checked: Whisptastic is open (close its window to check it)"
+elif ((CHECK && TODOS)); then
+  info "not checked: the installation is missing or not up to date"
+elif ! has_desktop; then
+  WINDOW=no-desktop
+  info "not opened: this shell has no desktop (SSH or a text console)"
+  info "open Whisptastic from the app menu on the desktop, or run $RERUN --check in a terminal there"
 elif ((CHECK)); then
-  todo "unit tests cannot run yet ($TARGET/test_voice.py missing)"
+  # nothing in the home folder may change: a log and a cache of the check's own
+  OPEN_LOG=$(mktemp)
+  TMP_PATHS+=("$OPEN_LOG")
+  check_cache=$(mktemp -d)
+  TMP_PATHS+=("$check_cache")
+  XDG_CACHE_HOME=$check_cache check_window
 else
-  fail_item "self test missing ($TARGET/test_voice.py not found)"
+  mkdir -p -- "$STATE_DIR"
+  rm -f -- "$OPEN_LOG"
+  : > "$OPEN_LOG"
+  check_window
+fi
+
+case $WINDOW in
+  opened | failed) ;;
+  *) STAGE_NOTE[STAGE_INDEX]="not opened" ;;
+esac
+
+if [[ $WINDOW == failed ]]; then
+  if [[ -n $KEEP_DIR ]]; then
+    restore_previous
+    ((RESTORED)) && ok "${INSTALLED_VERSION:-the earlier version} is back in place"
+  fi
+else
+  discard_previous
+fi
+
+# Which program receives the keys here, with its version, for the message about a key that did not arrive.
+key_place() {
+  local version= name=
+  if [[ ${HERDR_ENV:-} == 1 ]]; then
+    [[ -n $HERDR_BIN ]] && version=$("$HERDR_BIN" --version 2>/dev/null | head -n 1)
+    printf '%s' "${version:-Herdr}" | sed 's/^herdr /Herdr /'
+    return
+  fi
+  name=${TERM_PROGRAM:-}
+  if [[ -n $name ]]; then version=${TERM_PROGRAM_VERSION:-}
+  else name=$(/usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import keytest
+print(keytest.detect()[0] or "")' "$TARGET" 2>/dev/null || true)
+  fi
+  printf '%s%s' "${name:-this terminal}" "${version:+ $version}"
+}
+
+# Only a press that was received counts.
+check_key() {
+  local rc=0
+  opencheck key "$OPEN_LOG" "Press right Ctrl now (Enter skips)" || rc=$?
+  case $rc in
+    0) KEY=works; ok "your right Ctrl opened it here" ;;
+    3) info "right Ctrl not tested" ;;
+    *)
+      KEY=none
+      todo "your right Ctrl did not arrive here"
+      if [[ ${HERDR_ENV:-} == 1 ]]; then
+        printf '        You are inside %s. Right Ctrl reaches it only when Herdr was started\n' "$(key_place)"
+        printf '        after this install (whisptastic-agent herdr, or plain herdr with the shell integration).\n'
+      else
+        printf '        You are in %s.\n' "$(key_place)"
+      fi
+      rc=0
+      opencheck key "$OPEN_LOG" "Press Ctrl+Alt+V now (Enter skips)" || rc=$?
+      if ((rc == 0)); then KEY=fallback; ok "Ctrl+Alt+V works here"; else info "Ctrl+Alt+V did not open it either"; fi ;;
+  esac
+}
+
+ANSWER_FILE="$STATE_DIR/shell-integration-answer"
+ask_shell_integration() {
+  local answer=
+  read -r -p 'Right Ctrl for plain claude and codex too? [Y/n] ' answer || return 0
+  mkdir -p -- "$STATE_DIR"
+  if [[ -n $answer && $answer != [Yy] && $answer != [Yy][Ee][Ss] ]]; then
+    printf 'no\n' > "$ANSWER_FILE"
+    info "left as it is; $RERUN --shell-integration turns it on later"
+    return 0
+  fi
+  printf 'yes\n' > "$ANSWER_FILE"
+  SHELL_INT=on
+  if [[ -d $FISH_DIR || $LOGIN_SHELL == fish ]] || command -v fish >/dev/null 2>&1; then
+    check_put_target fish_conf "$FISH_CONF" < <(emit_fish_conf) && WANT_FISH=1
+  fi
+  shell_integration
+  save_manifest
+}
+
+if [[ $WINDOW == opened && -t 0 && -t 1 ]] && ((!CHECK)); then
+  if [[ $KEY != off ]]; then
+    if [[ -n ${WHISPTASTIC_RELAY:-} ]]; then
+      info "right Ctrl not tested: this shell runs inside an agent started by Whisptastic"
+    else
+      check_key
+    fi
+  fi
+  if [[ -z $SHELL_INT && ! -e $ANSWER_FILE ]] && ((!SHELL_ACTIVE)); then ask_shell_integration; fi
 fi
 
 printf '\n%sSummary%s\n' "$C_H" "$C_RST"
@@ -2394,6 +2689,10 @@ if ((FAILURES || CONFLICTS)); then
   printf '%sSetup failed: %d failure(s), %d conflict(s)' "$CE_ERR" "$FAILURES" "$CONFLICTS" >&2
   ((TODOS)) && printf ', %d open item(s)' "$TODOS" >&2
   printf '. See diagnosis above.%s\n' "$CE_RST" >&2
+  if [[ $WINDOW == failed ]] && ((!CHECK)); then
+    if ((RESTORED)); then printf '%s was not installed.\n' "$THIS_VERSION" >&2
+    else printf '%s is installed but not working: its window did not open.\n' "$THIS_VERSION" >&2; fi
+  fi
   exit 1
 fi
 if ((CHECK && TODOS)); then
@@ -2401,13 +2700,11 @@ if ((CHECK && TODOS)); then
   ((open_stages == 1)) && _stage_word="stage"
   printf '%sIncomplete or outdated installation: %d open items in %d %s.%s\n' \
     "$C_TODO" "$TODOS" "$open_stages" "$_stage_word" "$C_RST"
-  printf 'Run ./install.sh to update or repair.\n'
+  printf 'Run %s to update or repair.\n' "$RERUN"
   exit 1
 fi
 if ((TODOS)); then
   printf '%d open items (see TODO above).\n' "$TODOS"
-else
-  printf '%sWhisptastic is fully set up.%s\n' "$C_OK" "$C_RST"
 fi
 if ! ((CHECK)); then
   if ((ON_PATH && SHELL_ACTIVE)); then
@@ -2423,4 +2720,26 @@ if ! ((CHECK)); then
   printf 'Next:\n'
   printf '  Standalone: start %s (or from the app menu), record, then click Copy.\n' "$LAUNCHER_CMD"
   printf '  Coding tools: /reload in Pi (or pi-voice), restart OMP, or start with %s.\n' "$AGENT_CMDS"
+  printf '  Agents that are running keep the old version: quit them, open a new terminal or Herdr pane\n'
+  printf '  (or type exec bash in an old bash one), then start them again.\n'
+  for removed in "${REMOVED_COMMANDS[@]+"${REMOVED_COMMANDS[@]}"}"; do
+    printf '  Removed: %s.\n' "$removed"
+  done
 fi
+
+# The last line says what was proven.
+_verb="is installed"
+((CHECK)) && _verb="is installed (check only)"
+case $WINDOW in
+  opened)
+    case $KEY in
+      works) _proof="and has opened. Right Ctrl works here." ;;
+      fallback) _proof="and has opened. Right Ctrl does not work here, use Ctrl+Alt+V." ;;
+      none) _proof="and has opened. Right Ctrl does not work here, and Ctrl+Alt+V did not arrive either." ;;
+      off) _proof="and has opened. Right Ctrl dictation is switched off." ;;
+      *) _proof="and has opened. Right Ctrl not tested." ;;
+    esac ;;
+  no-desktop) _proof="but was not opened: this shell has no desktop." ;;
+  *) _proof="but was not opened." ;;
+esac
+printf '%s%s %s %s%s\n' "$C_OK" "Whisptastic $THIS_LABEL" "$_verb" "$_proof" "$C_RST"

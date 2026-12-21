@@ -6,6 +6,14 @@
 # The library is looked up in the folder of the system's own loader, which holds the 64-bit libraries
 # (Fedora /usr/lib64, Debian and Ubuntu /usr/lib/x86_64-linux-gnu, Arch /usr/lib).
 unset LD_PRELOAD
+# COMMIT is what install.sh recorded from the release or checkout it installed.
+if [[ ${1-} == --version ]]; then
+  version= commit=
+  { read -r version < "$HOME/.local/share/whisptastic/VERSION"; } 2>/dev/null || version=unknown
+  { read -r commit < "$HOME/.local/share/whisptastic/COMMIT"; } 2>/dev/null || commit=
+  printf 'Whisptastic %s%s\n' "$version" "${commit:+ (commit $commit)}"
+  exit 0
+fi
 # The key test runs in the terminal only: no window, no GTK.
 if [[ ${1-} == --key-test ]]; then exec /usr/bin/python3 -EsB "$HOME/.local/share/whisptastic/keytest.py"; fi
 loader=$(readlink -f /lib64/ld-linux-x86-64.so.2 2>/dev/null) || loader=

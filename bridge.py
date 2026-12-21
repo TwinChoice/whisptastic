@@ -127,6 +127,7 @@ class Dictation:
     The window runs in its own session, so Ctrl+Z in the terminal (killpg) never stops it.
     """
     KILL_AFTER = 1.2  # s after close() before a window that ignores SIGTERM is killed (by poll)
+    stderr = subprocess.DEVNULL  # the installer's opening check keeps the window's errors
     AGAIN = object()  # the window's reply when the user asked for the last dictation again (no text in it)
 
     def __init__(self):
@@ -139,6 +140,9 @@ class Dictation:
         self.lock = threading.Lock()
         self.early = []
 
+    def extra_args(self):
+        return []
+
     def start(self, host, relay=True, right_ctrl=None):
         """right_ctrl: 'tap' or 'hold' when Right Ctrl in the terminal opened it: the window records at once."""
         home = Path.home()
@@ -146,9 +150,9 @@ class Dictation:
                if k in os.environ}
         env.update(HOME=str(home), PATH='/usr/bin', LANG='C.UTF-8')
         argv = [str(home / '.local/bin/whisptastic'), '--host', host, *(['--relay'] if relay else []),
-                *([f'--start-right-ctrl={right_ctrl}'] if right_ctrl else [])]
+                *([f'--start-right-ctrl={right_ctrl}'] if right_ctrl else []), *self.extra_args()]
         child = subprocess.Popen(argv, env=env, cwd='/', stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                 stderr=subprocess.DEVNULL, start_new_session=True)
+                                 stderr=self.stderr, start_new_session=True)
         os.set_blocking(child.stdin.fileno(), False)
         with self.lock:
             self.child = child

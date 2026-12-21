@@ -9,6 +9,30 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ## [Unreleased]
 
+### Added
+
+- **One command installs and updates Whisptastic.** `curl -fsSL .../get-whisptastic.sh | bash` fetches the latest
+  release, checks its size and SHA-256 and runs its installer, without looking at the current folder. Releases are
+  built, installed and opened on Fedora, Debian, Ubuntu and Arch before they are published.
+- **The installer proves that Whisptastic opens.** Its last stage opens the installed window from the menu entry and
+  through the terminal relay with a simulated Right Ctrl, then asks for the real key (Enter skips). If the window does
+  not open, the earlier version is put back byte for byte. If only the key does not arrive, the new version stays and
+  the last line names Ctrl+Alt+V.
+- **Missing system packages are installed after a yes**, with the exact command shown first.
+- **`whisptastic --version`** shows version and commit; the installer's first and last lines name both.
+- The installer asks once whether Right Ctrl should also work in plain `claude` and `codex`.
+
+### Changed
+
+- The unit tests are no longer installed with the program. They run when a release is built, and as
+  `./install.sh --self-test` from a source folder.
+- The last lines say what was proven, which commands were removed and what replaces them, and that running agents need
+  a new terminal.
+
+### Fixed
+
+- The docs no longer call Meta+Space free on KDE Plasma, where it can open the desktop search.
+
 ## [1.17.0] - 2026-12-21
 
 ### Added

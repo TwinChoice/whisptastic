@@ -35,7 +35,27 @@
 
 ## Installieren
 
-Als normaler Benutzer ausführen (nie mit `sudo`). Die Ersteinrichtung benötigt `git`, das System-Python 3 sowie Internetzugang, um `whisper.cpp` v1.9.5 zu kompilieren und das Standardmodell (~416 MB, geprüft über Größe und SHA256) herunterzuladen.
+Ein Befehl, als normaler Benutzer (nie mit `sudo`):
+
+```sh
+curl -fsSL https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh | bash
+```
+
+Er holt das neueste Release, prüft Größe und SHA-256 und startet dessen Installer; derselbe Befehl aktualisiert. Die
+letzte Stufe **öffnet Whisptastic wirklich**: über den Menüeintrag und über das Terminal-Relay mit simulierter rechter
+Strg, ohne das Mikrofon zu benutzen oder irgendwo Text zu schreiben. Öffnet sich das Fenster nicht, kommt die vorige
+Version zurück. Danach bittet er dich, einmal die rechte Strg zu drücken (Enter überspringt), und fragt einmal, ob auch
+einfaches `claude` und `codex` mit Diktat starten sollen. Die Ausgabe des Installers ist englisch.
+
+Das Skript vorher lesen:
+
+```sh
+curl -fsSLO https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh &&
+less get-whisptastic.sh &&
+bash get-whisptastic.sh
+```
+
+Optionen von `install.sh` stehen nach `bash -s --`, zum Beispiel `... | bash -s -- --shell-integration`. Die Ersteinrichtung benötigt `git`, das System-Python 3 sowie Internetzugang, um `whisper.cpp` v1.9.5 zu kompilieren und das Standardmodell (~416 MB, geprüft über Größe und SHA256) herunterzuladen.
 
 Eingebaute Paketbefehle gibt es für diese Distributionen:
 
@@ -46,18 +66,20 @@ Eingebaute Paketbefehle gibt es für diese Distributionen:
   <a href="docs/de/einrichtung.md#pakete"><img alt="Arch Linux" src="https://img.shields.io/badge/Arch%20Linux-1793D1?style=flat&logo=archlinux&logoColor=white"></a>
 </p>
 
+Fehlen Systempakete, zeigt der Installer den genauen Befehl und führt ihn erst nach deinem Ja aus (siehe
+[docs/de/einrichtung.md#pakete](docs/de/einrichtung.md#pakete)).
+
+**Aus dem Quellcode** (braucht git; `./install.sh --check` prüft nur, `./install.sh --self-test` startet die Unit-Tests):
+
 ```sh
-git clone https://github.com/LabHali/whisptastic.git
-cd whisptastic
-./install.sh --check   # prüft Pakete und Installationsstand (Status 1, solange Punkte offen sind)
-./install.sh           # baut whisper.cpp, lädt und prüft das Standardmodell, führt Selbsttests aus
+git clone https://github.com/LabHali/whisptastic.git &&
+cd whisptastic &&
+./install.sh
 ```
 
-Wenn `./install.sh --check` fehlende Pakete meldet, installiere sie mit dem angezeigten Befehl (siehe [docs/de/einrichtung.md#pakete](docs/de/einrichtung.md#pakete)) und starte danach `./install.sh`.
-
-- **Beliebig oft ausführbar:** `install.sh` prüft Pakete und Dateibesitz vor Änderungen, löscht oder überschreibt nie fremde Dateien oder Symlinks, baut `whisper.cpp` im eigenen versionierten Verzeichnis (`~/.local/share/whisptastic/engine/`, `~/.local/src/whisper.cpp` bleibt unberührt) und endet mit Fehlerstatus, wenn Selbsttests fehlschlagen. Es verändert nie die Konfiguration deines Coding-Tools oder Terminals (außer dass es die Herdr-Tastenbelegung von Versionen vor 1.10.0 mit Sicherung entfernt), ändert die Startdateien deiner Shell nur auf Wunsch mit `--shell-integration` (vorher mit Sicherung) und legt für Pi und OMP nur seine eigene Erweiterungsdatei an.
+- **Beliebig oft ausführbar:** `install.sh` prüft Pakete und Dateibesitz vor Änderungen, löscht oder überschreibt nie fremde Dateien oder Symlinks, baut `whisper.cpp` im eigenen versionierten Verzeichnis (`~/.local/share/whisptastic/engine/`, `~/.local/src/whisper.cpp` bleibt unberührt) und endet mit Fehlerstatus, wenn sich das installierte Fenster nicht öffnet. Es verändert nie die Konfiguration deines Coding-Tools oder Terminals (außer dass es die Herdr-Tastenbelegung von Versionen vor 1.10.0 mit Sicherung entfernt), ändert die Startdateien deiner Shell nur auf Wunsch mit `--shell-integration` (vorher mit Sicherung) und legt für Pi und OMP nur seine eigene Erweiterungsdatei an.
 - **Suchpfad (`PATH`):** Die Starter landen in `~/.local/bin/`. Liegt der Ordner nicht im `PATH`, starte `~/.local/bin/whisptastic` direkt (oder nimm `~/.local/bin` in den `PATH` auf).
-- **Pi und OMP:** Deren Erweiterungen werden nur angelegt, wenn `~/.pi/agent` bzw. `~/.omp/agent` bereits vorhanden sind. Nach dem ersten Start von Pi oder OMP einfach `./install.sh` erneut ausführen, dann in Pi `/reload` eingeben bzw. OMP neu starten.
+- **Pi und OMP:** Deren Erweiterungen werden nur angelegt, wenn `~/.pi/agent` bzw. `~/.omp/agent` bereits vorhanden sind. Nach dem ersten Start von Pi oder OMP einfach den Installationsbefehl erneut ausführen, dann in Pi `/reload` eingeben bzw. OMP neu starten.
 
 ### Voraussetzungen und getestete Plattformen
 
@@ -213,7 +235,7 @@ Jedes unterstützte Coding-Tool erhält den Text über seinen eigenen offizielle
 **Zu den Diktatkürzeln (mit `whisptastic --key-test` prüfen):**
 
 - **Standardkürzel <kbd>Strg+Alt+V</kbd>** vermeidet Standardbelegungen in GNOME, KDE Plasma, Xfce, Cinnamon, tmux, screen und zellij und funktioniert auch über SSH. Bekannte Grenzen: `xterm` benötigt `metaSendsEscape: true`. Über SSH oder in `tmux` kann `Esc` direkt gefolgt von `Strg+V` dieselben Bytes senden, und eigene Desktop- oder Terminalkürzel können die Taste weiterhin abfangen.
-- **Optionales Einhand-Kürzel <kbd>Meta+Leertaste</kbd>** funktioniert nur, wenn der Desktop die Taste frei lässt (frei unter KDE Plasma, Xfce, MATE und Hyprland, standardmäßig belegt unter GNOME, Cinnamon, Budgie, Pantheon, COSMIC und Sway) und das Terminal Meta bzw. das Kitty-Tastaturprotokoll meldet (getestet in Konsole 26.08, WezTerm mit `config.enable_kitty_keyboard = true` und Herdr 0.9.5, nicht unterstützt in VTE-Terminals, xterm, tmux und GNU screen, und in Aider meldet nur Konsole die Taste).
+- **Optionales Einhand-Kürzel <kbd>Meta+Leertaste</kbd>** funktioniert nur, wenn der Desktop die Taste frei lässt (frei unter Xfce, MATE und Hyprland, standardmäßig belegt unter GNOME, Cinnamon, Budgie, Pantheon, COSMIC und Sway; KDE Plasma öffnet damit unter Umständen seine Suche) und das Terminal Meta bzw. das Kitty-Tastaturprotokoll meldet (getestet in Konsole 26.08, WezTerm mit `config.enable_kitty_keyboard = true` und Herdr 0.9.5, nicht unterstützt in VTE-Terminals, xterm, tmux und GNU screen, und in Aider meldet nur Konsole die Taste).
 - **<kbd>Rechte Strg</kbd> allein** in Agenten, die mit einem Starter oben laufen (nicht Aider): tippen nimmt freihändig auf, ab 250 ms halten nimmt bis zum Loslassen auf. Das braucht ein Terminal mit Kitty-Tastaturprotokoll (getestet in Konsole 26.12 und WezTerm mit `config.enable_kitty_keyboard = true`); tmux und GNU screen reichen sie nicht weiter, Herdr 0.9.5 nur, wenn Whisptastic es startet (`herdr` mit Shell-Integration oder `whisptastic-agent herdr`) (siehe [docs/de/einrichtung.md#rechte-strg-im-terminal](docs/de/einrichtung.md#rechte-strg-im-terminal)).
 - Führe `whisptastic --key-test` direkt in deinem Terminal aus, um zu prüfen, was wirklich ankommt und welche Schicht eine Taste abfängt, oder wähle unter **Einstellungen › Diktiertaste** eine andere Zusatztaste (siehe [docs/de/einrichtung.md#diktiertaste](docs/de/einrichtung.md#diktiertaste)).
 
@@ -299,15 +321,13 @@ Weitere Lösungen (Bluetooth-HFP-Profil, OpenCode-Strg+V-Timing, Upstream-PyGObj
 <details>
 <summary>Aktualisieren und Deinstallieren</summary>
 
-**Aktualisieren:**
+**Aktualisieren:** den Installationsbefehl erneut ausführen:
 
 ```sh
-cd whisptastic
-git pull
-./install.sh
+curl -fsSL https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh | bash
 ```
 
-Danach in Pi `/reload` ausführen, OMP neu starten und Sitzungen mit `*-voice`-Starter oder über die Shell-Integration neu starten.
+Aus dem Quellcode: `cd whisptastic && git pull && ./install.sh`. Danach in Pi `/reload` ausführen, OMP neu starten und Sitzungen mit `*-voice`-Starter oder über die Shell-Integration neu starten.
 
 **Deinstallieren:**
 

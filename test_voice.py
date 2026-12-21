@@ -34,8 +34,8 @@ import hotkey
 dictionary.PATH = voice.SETTINGS.parent / 'dictionary.txt'
 hotkey.SETTINGS = voice.SETTINGS
 hotkey.desktop_owner = lambda name: None  # never ask the real desktop from tests
-# Tests may run inside whisptastic-agent claude (also install.sh runs them). The inherited relay id would let a test that gives a
-# text back write into that real session's pending folder, and its next dictation key would offer the test text.
+# Tests may run inside whisptastic-agent claude (also install.sh --self-test runs them). The inherited relay id would
+# let a test that gives a text back write into that real session's pending folder, and its next dictation key would offer the test text.
 os.environ.pop('WHISPTASTIC_RELAY', None)
 
 
@@ -2275,7 +2275,7 @@ class ClaudeEditorTests(unittest.TestCase):
 def private_env(test, base):
     """Environment for a real relay in a test: its own runtime folder (still tmpfs, as the relay demands), no desktop
     session for notifications, no relay id, launcher marks, agent settings or multiplexer of the session the tests may
-    run in (the self-test of install.sh can run inside codex-voice or opencode-voice)."""
+    run in (install.sh --self-test can run inside codex-voice or opencode-voice)."""
     runtime = Path(tempfile.mkdtemp(dir=backend.runtime_dir(), prefix='whisptastic-test-'))
     runtime.chmod(0o700)
     test.addCleanup(shutil.rmtree, runtime, True)

@@ -1,0 +1,74 @@
+#!/usr/bin/bash
+# Copyright (C) 2026 LabHali
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Fetches one Whisptastic release, checks its size and SHA-256 and runs its install.sh. tools/release/pack.sh
+# fills in the three values of the release it is published with.
+#
+#   curl -fsSL https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh | bash
+#   ... | bash -s -- --shell-integration      options go to install.sh
+#
+# Everything sits in functions and the last line is one group, so a download cut off anywhere runs nothing.
+set -euo pipefail
+umask 077
+
+die() {
+  printf 'get-whisptastic: %s\nNothing was changed.\n' "$1" >&2
+  exit 1
+}
+
+# is_newer A B: version A is ahead of version B. A suffix such as -dev does not count: a release replaces it.
+is_newer() {
+  local a=${1%%[-+]*} b=${2%%[-+]*}
+  [[ $a != "$b" && $(printf '%s\n%s\n' "$a" "$b" | sort -V | tail -n 1) == "$a" ]]
+}
+
+main() {
+  local version='@VERSION@' size='@SIZE@' sha256='@SHA256@'
+  local releases=https://github.com/LabHali/whisptastic/releases
+  local archive="whisptastic-$version.tar.gz" installed='' cmd part path='' status=0
+  local -a parts=()
+
+  [[ $EUID != 0 ]] || die "run this as your own user, not as root: it installs into your home folder."
+  # nothing may be found through the folder this was started in
+  IFS=: read -r -a parts <<< "${PATH:-}"
+  for part in "${parts[@]+"${parts[@]}"}"; do
+    [[ $part != /* ]] || path+="${path:+:}$part"
+  done
+  PATH=${path:-/usr/bin:/bin}
+  for cmd in bash curl tar gzip sha256sum; do
+    command -v "$cmd" >/dev/null 2>&1 || die "$cmd is missing, install it and run the command again."
+  done
+  [[ ${HOME:-} == /* ]] || die "HOME is not set."
+
+  if [[ -f $HOME/.local/share/whisptastic/VERSION ]]; then
+    read -r installed < "$HOME/.local/share/whisptastic/VERSION" || true
+  fi
+  if [[ $installed =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] && is_newer "$installed" "$version"; then
+    die "Whisptastic $installed is installed, which is newer than this release $version."
+  fi
+
+  mkdir -p -- "$HOME/.cache/whisptastic"
+  work=$(mktemp -d "$HOME/.cache/whisptastic/get.XXXXXX")
+  trap 'rm -rf -- "$work"' EXIT
+  cd -- "$work"
+  printf 'Fetching Whisptastic %s\n' "$version"
+  curl -q -fsSL --proto '=https' --proto-redir '=https' --max-filesize "$size" \
+    -o "$work/$archive" "$releases/download/v$version/$archive" || die "the download of $archive failed."
+  [[ $(stat -c %s -- "$work/$archive") == "$size" ]] || die "$archive has the wrong size."
+  printf '%s  %s\n' "$sha256" "$work/$archive" | sha256sum --check --status || die "$archive has the wrong SHA-256."
+  mkdir -- "$work/source"
+  tar -xzf "$work/$archive" --no-same-owner --strip-components=1 -C "$work/source" || die "$archive cannot be unpacked."
+  [[ -f $work/source/install.sh ]] || die "$archive holds no install.sh."
+  cd -- "$work/source"
+
+  export WHISPTASTIC_RERUN="curl -fsSL $releases/latest/download/get-whisptastic.sh | bash -s --"
+  # stdin is this script when piped from curl; the installer asks its questions on the terminal
+  if { : < /dev/tty; } 2>/dev/null; then
+    bash ./install.sh "$@" < /dev/tty || status=$?
+  else
+    bash ./install.sh "$@" < /dev/null || status=$?
+  fi
+  exit "$status"
+}
+
+{ main "$@"; }

@@ -5,6 +5,8 @@ name: Tests
 
 on:
   push:
+    branches: ['**']  # tags run these through release.yml
+  workflow_call:
 
 permissions:
   contents: read
@@ -46,7 +48,7 @@ jobs:
 
       - name: Shell scripts and harness parse
         run: |
-          for script in install.sh bin/* shell-init.sh; do bash -n "$script" || exit; done
+          for script in install.sh bin/* shell-init.sh tools/release/*.sh; do bash -n "$script" || exit; done
           zsh -n shell-init.sh
           fish --no-execute shell-init.fish
           node --check harness.mjs

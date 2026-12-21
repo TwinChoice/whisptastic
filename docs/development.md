@@ -8,7 +8,10 @@
 /usr/bin/python3 -B -m unittest -v                      # unit tests, no mic, no model needed
 VOICE_INTEGRATION=1 /usr/bin/python3 -B -m unittest -v  # plus real recognition with eSpeak (Whisper, Parakeet CPU and GPU)
 ./install.sh --check                                    # check the installation
+./install.sh --self-test                                # the same unit tests, through the installer
 ```
+
+The tests are not installed with the program.
 
 GitHub runs the unit tests only on pushes ([tests.yml](../.github/workflows/tests.yml)): Fedora 44, Debian 13,
 Ubuntu 24.04 and Arch Linux, each in a container, GTK on a headless Wayland compositor (weston), no mic, no models, no
@@ -22,6 +25,15 @@ loss, the 15 minute limit, GPU to CPU fallback, file size limits, level meter an
 placement and views, the sandbox layout, the terminal relay (key detection, pass-through, Enter guard, pending text),
 the draft hand-over of the terminal agents, and the shell integration (which calls start behind the relay, in bash, zsh
 and fish, and how `install.sh` adds and removes it).
+
+## Releases and version numbers
+
+`VERSION` names the next release with `-dev` (`1.18.0-dev`). Pushing the tag `v1.18.0` makes the release
+([release.yml](../.github/workflows/release.yml)): the unit tests on the four distributions, then
+`tools/release/pack.sh` packs the archive (with `VERSION` 1.18.0 and its `COMMIT`), its checksum file and
+`get-whisptastic.sh`; `tools/release/ci-install.sh` installs that packed release on each distribution and opens the
+window on a headless screen; only then are the three files published. After a release, set `VERSION` to the next
+number with `-dev`.
 
 ## Files
 
@@ -45,6 +57,8 @@ and fish, and how `install.sh` adds and removes it).
 | `models.json` | model catalog |
 | `voice.css`, `whisptastic.svg`, `whisptastic-mark.svg`, `icons/` | look (light and dark), app icon, mark, symbolic icons |
 | `install.sh` | setup and checks |
+| `opencheck.py` | the installer's last stage: opens the window from the menu entry and through the relay |
+| `tools/release/` | the one-command script and what packs and tries a release |
 | `test_voice.py` | unit and integration tests |
 | `test_install.py` | installer data-safety, manifest, engine and lifecycle tests |
 

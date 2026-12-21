@@ -35,7 +35,27 @@
 
 ## Install
 
-Run as your normal user (never with `sudo`). Initial setup needs `git`, system Python 3, and internet access to build `whisper.cpp` v1.9.5 and download the default model (~416 MB, verified by size and SHA256).
+One command, as your normal user (never with `sudo`):
+
+```sh
+curl -fsSL https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh | bash
+```
+
+It fetches the latest release, checks its size and SHA-256 and runs its installer; the same command updates. The last
+stage **opens Whisptastic for real**: from the menu entry and through the terminal relay with a simulated Right Ctrl,
+without using the microphone or writing text anywhere. If the window does not open, the earlier version is put back.
+Then it asks you to press Right Ctrl once (Enter skips), and once whether plain `claude` and `codex` should start with
+dictation too.
+
+To read the script before it runs:
+
+```sh
+curl -fsSLO https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh &&
+less get-whisptastic.sh &&
+bash get-whisptastic.sh
+```
+
+Options of `install.sh` go after `bash -s --`, for example `... | bash -s -- --shell-integration`. Initial setup needs `git`, system Python 3, and internet access to build `whisper.cpp` v1.9.5 and download the default model (~416 MB, verified by size and SHA256).
 
 Built-in package commands exist for these distributions:
 
@@ -46,18 +66,20 @@ Built-in package commands exist for these distributions:
   <a href="docs/setup.md#packages"><img alt="Arch Linux" src="https://img.shields.io/badge/Arch%20Linux-1793D1?style=flat&logo=archlinux&logoColor=white"></a>
 </p>
 
+If system packages are missing, the installer shows the exact command and runs it only after your yes (see
+[docs/setup.md#packages](docs/setup.md#packages)).
+
+**From source** (needs git; `./install.sh --check` only reports, `./install.sh --self-test` runs the unit tests):
+
 ```sh
-git clone https://github.com/LabHali/whisptastic.git
-cd whisptastic
-./install.sh --check   # reports missing packages and install state (exits 1 while items are open)
-./install.sh           # builds whisper.cpp, downloads and verifies the default model, runs self-tests
+git clone https://github.com/LabHali/whisptastic.git &&
+cd whisptastic &&
+./install.sh
 ```
 
-If `./install.sh --check` lists missing packages, install them with the command it prints (see [docs/setup.md#packages](docs/setup.md#packages)), then run `./install.sh`.
-
-- **Safe to re-run:** `install.sh` checks packages and file ownership before changing anything, never deletes or overwrites foreign files or symlinks, builds `whisper.cpp` inside Whisptastic's own versioned directory (`~/.local/share/whisptastic/engine/`, leaving `~/.local/src/whisper.cpp` untouched), and exits non-zero if self-tests fail. It never edits your coding-tool or terminal config (except removing pre-1.10.0 Herdr key bindings with a backup), touches your shell startup files only when you ask with `--shell-integration` (backup first), and installs its own extension files for Pi and OMP.
+- **Safe to re-run:** `install.sh` checks packages and file ownership before changing anything, never deletes or overwrites foreign files or symlinks, builds `whisper.cpp` inside Whisptastic's own versioned directory (`~/.local/share/whisptastic/engine/`, leaving `~/.local/src/whisper.cpp` untouched), and exits non-zero if the installed window does not open. It never edits your coding-tool or terminal config (except removing pre-1.10.0 Herdr key bindings with a backup), touches your shell startup files only when you ask with `--shell-integration` (backup first), and installs its own extension files for Pi and OMP.
 - **PATH note:** Launchers go into `~/.local/bin/`. If that folder is not on your `PATH`, start `~/.local/bin/whisptastic` (or add `~/.local/bin` to `PATH`).
-- **Pi and OMP:** Their extensions are installed only when `~/.pi/agent` or `~/.omp/agent` already exists. After running Pi or OMP for the first time, run `./install.sh` again, then type `/reload` in Pi or restart OMP.
+- **Pi and OMP:** Their extensions are installed only when `~/.pi/agent` or `~/.omp/agent` already exists. After running Pi or OMP for the first time, run the install command again, then type `/reload` in Pi or restart OMP.
 
 ### Requirements and tested platforms
 
@@ -213,7 +235,7 @@ Every supported coding tool receives text through its own official draft path. W
 **About dictation shortcuts (verify with `whisptastic --key-test`):**
 
 - **Default shortcut <kbd>Ctrl+Alt+V</kbd>** avoids standard bindings in GNOME, KDE Plasma, Xfce, Cinnamon, tmux, screen, and zellij, and works over SSH. Known limits: `xterm` requires `metaSendsEscape: true`. Over SSH or in `tmux`, pressing `Esc` immediately followed by `Ctrl+V` can arrive as the same bytes, and custom desktop or terminal bindings can still intercept it.
-- **Optional one-hand shortcut <kbd>Meta+Space</kbd>** works only when the desktop leaves it free (free on KDE Plasma, Xfce, MATE, and Hyprland, taken by default on GNOME, Cinnamon, Budgie, Pantheon, COSMIC, and Sway) and the terminal reports the Meta key or kitty keyboard protocol (tested in Konsole 26.08, WezTerm with `config.enable_kitty_keyboard = true`, and Herdr 0.9.5, unsupported in VTE terminals, xterm, tmux, and GNU screen, and in Aider only Konsole reports it).
+- **Optional one-hand shortcut <kbd>Meta+Space</kbd>** works only when the desktop leaves it free (free on Xfce, MATE, and Hyprland, taken by default on GNOME, Cinnamon, Budgie, Pantheon, COSMIC, and Sway; KDE Plasma can open its search with it) and the terminal reports the Meta key or kitty keyboard protocol (tested in Konsole 26.08, WezTerm with `config.enable_kitty_keyboard = true`, and Herdr 0.9.5, unsupported in VTE terminals, xterm, tmux, and GNU screen, and in Aider only Konsole reports it).
 - **<kbd>Right Ctrl</kbd> alone** in agents started with a launcher above (not Aider): tap to record hands-free, hold for 250 ms or longer to record until release. It needs a terminal with the kitty keyboard protocol (tested in Konsole 26.12 and WezTerm with `config.enable_kitty_keyboard = true`); tmux and GNU screen do not pass it on, Herdr 0.9.5 only when Whisptastic starts it (`herdr` with the shell integration, or `whisptastic-agent herdr`) (see [docs/setup.md#right-ctrl-in-the-terminal](docs/setup.md#right-ctrl-in-the-terminal)).
 - Run `whisptastic --key-test` in the terminal you dictate in to check what actually arrives and which layer intercepts a key, or choose a different extra key in **Settings › Dictation key** (see [docs/setup.md#dictation-key](docs/setup.md#dictation-key)).
 
@@ -299,15 +321,13 @@ More fixes (Bluetooth HFP profiles, OpenCode Ctrl+V timing, PyGObject upstream w
 <details>
 <summary>Update and uninstall</summary>
 
-**Update:**
+**Update:** run the install command again:
 
 ```sh
-cd whisptastic
-git pull
-./install.sh
+curl -fsSL https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh | bash
 ```
 
-Then run `/reload` in Pi, restart OMP, and restart any sessions started with a `*-voice` launcher or through the shell integration.
+From source: `cd whisptastic && git pull && ./install.sh`. Then run `/reload` in Pi, restart OMP, and restart any sessions started with a `*-voice` launcher or through the shell integration.
 
 **Uninstall:**
 

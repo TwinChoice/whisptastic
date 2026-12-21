@@ -8,7 +8,10 @@
 /usr/bin/python3 -B -m unittest -v                      # Unit-Tests, ohne Mikro, ohne Modell
 VOICE_INTEGRATION=1 /usr/bin/python3 -B -m unittest -v  # plus echte Erkennung mit eSpeak (Whisper, Parakeet CPU und GPU)
 ./install.sh --check                                    # Installation prüfen
+./install.sh --self-test                                # dieselben Unit-Tests über den Installer
 ```
+
+Die Tests werden nicht mit dem Programm installiert.
 
 GitHub lässt die Unit-Tests nur bei einem Push laufen ([tests.yml](../../.github/workflows/tests.yml)): Fedora 44,
 Debian 13, Ubuntu 24.04 und Arch Linux, jeweils im Container, GTK auf einem Wayland-Compositor ohne Bildschirm
@@ -24,6 +27,15 @@ Wahl der Grafikkarte, Prüfung der Einstellungen, Platzierung und Ansichten, der
 (Tastenerkennung, Durchreichen, Enter-Schutz, wartender Text), die Entwurfsübergabe an die Terminal-Agenten und die
 Shell-Integration (welche Aufrufe hinter dem Relay starten, in bash, zsh und fish, und wie `install.sh` sie einträgt und
 entfernt).
+
+## Releases und Versionsnummern
+
+`VERSION` nennt das nächste Release mit `-dev` (`1.18.0-dev`). Das Pushen des Tags `v1.18.0` erzeugt das Release
+([release.yml](../../.github/workflows/release.yml)): die Unit-Tests auf den vier Distributionen, dann packt
+`tools/release/pack.sh` das Archiv (mit `VERSION` 1.18.0 und seinem `COMMIT`), dessen Prüfsummendatei und
+`get-whisptastic.sh`; `tools/release/ci-install.sh` installiert dieses gepackte Release auf jeder Distribution und
+öffnet das Fenster auf einem Bildschirm ohne Anzeige; erst dann werden die drei Dateien veröffentlicht. Nach einem
+Release `VERSION` auf die nächste Nummer mit `-dev` setzen.
 
 ## Dateien
 
