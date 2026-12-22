@@ -3132,6 +3132,19 @@ class ExtraKeyFilterTests(unittest.TestCase):
 class KeyTestTests(unittest.TestCase):
     """whisptastic --key-test and the relay's notice: which layer keeps a key from arriving, and what helps."""
 
+    def test_approved_handover_names_a_key_that_can_arrive_without_the_protocol(self):
+        import keytest
+        with tempfile.TemporaryDirectory() as directory:
+            settings = Path(directory) / 'settings.json'
+            with patch.object(hotkey, 'SETTINGS', settings):
+                for configured, expected in (('ctrl+space', 'Strg+Leertaste'),
+                                             ('super+space', 'Strg+Alt+V'),
+                                             ('alt+d', 'Strg+Alt+V'), ('', 'Strg+Alt+V')):
+                    with self.subTest(configured=configured):
+                        settings.write_text(json.dumps({'dictation_key': configured}), encoding='utf-8')
+                        self.assertEqual(keytest.dictation_keys(), expected)
+                        self.assertEqual(keytest.dictation_keys(brackets=True), f'[{expected}]')
+
     def test_plain_terminal_modes_skip_or_report_the_configured_key(self):
         import sys
         base = Path(tempfile.mkdtemp())

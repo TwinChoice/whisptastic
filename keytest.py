@@ -108,7 +108,8 @@ def dictation_keys(brackets=False):
         text = label(name)
         return f'[{text}]' if brackets else text
 
-    return display(hotkey.configured() or hotkey.FIXED)
+    extra = hotkey.configured()
+    return display(extra if extra and not needs_protocol(extra) else hotkey.FIXED)
 
 
 def relay_notice(env=None):
