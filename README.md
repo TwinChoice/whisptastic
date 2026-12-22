@@ -176,7 +176,7 @@ Every supported coding tool receives text through its own official draft path. W
 **Honest handover limits:**
 
 - **Claude Code, Codex, OpenCode, Aider, and Antigravity CLI (PTY relay + external editor):** On a floating Wayland layer (`gtk4-layer-shell`), the window stays open after Enter until the external-editor adapter confirms that the **draft file was written** (this confirms the file write, not that the target TUI finished rendering it afterwards). If a dialog blocks the editor key or Aider is busy running a command or yes/no prompt, Whisptastic warns (with your chosen error sound) and keeps the text ready for 10 minutes on the next dictation key. Press <kbd>R</kbd> in a fresh window to offer the relay's last dictation again. Without layer-shell (for example on GNOME), the window closes right after Enter and desktop notifications report handover errors.
-- **Pi and OMP (extensions via `setEditorText()`):** The Whisptastic window closes right after Enter. Once the process exits, the extension checks that the session is still idle and the draft unchanged. If anything changed in between, it **aborts the insert** and shows a chat notice instead of overwriting your text. On success it shows a confirmation notice in the chat (*"Dictation inserted. Not sent."*).
+- **Pi and OMP (extensions via `setEditorText()`):** The Whisptastic window closes right after Enter. Once the process exits, the extension checks that the session is still idle and the draft unchanged. If anything changed in between, it **does not insert** and shows a chat notice instead of overwriting your text; using dictation again inserts that text. On success it shows a confirmation notice in the chat (*"Dictation inserted. Not sent."*).
 
 <table>
   <tr>

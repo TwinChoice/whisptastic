@@ -73,8 +73,8 @@ Oben im Fenster, werden gespeichert.
   OpenCode) und das Fenster; eingefügt wird nichts, die im Fehler genannte Diktiertaste fügt den Text ein. Ein Fehler
   schließt nach 30 s.
 - In Pi und OMP schließt das Fenster nach Enter sofort; die Erweiterung wartet dann das Prozessende ab, prüft, ob
-  Sitzung und Eingabefeld unverändert sind (andernfalls bricht sie ab), fügt den Entwurf ohne Abschicken ein und
-  bestätigt das Einfügen im Chat. Strg+Z im Agenten schließt das Fenster; eine noch laufende Aufnahme wird verworfen,
+  Sitzung und Eingabefeld unverändert sind (andernfalls behält sie den Text, und die
+  nächste Diktat-Nutzung fügt ihn ein), fügt den Entwurf ohne Abschicken ein und bestätigt das Einfügen im Chat. Strg+Z im Agenten schließt das Fenster; eine noch laufende Aufnahme wird verworfen,
   ein fertiger Text kommt mit der nächsten Diktiertaste erneut.
 - **Letztes Diktat erneut.** Das Relay der Terminal-Agenten hält den zuletzt diktierten Text nur in seinem Arbeitsspeicher
   (siehe [sicherheit.md](sicherheit.md)). Ging ein Diktat im Agenten schief (Entwurf verworfen, falsche Eingabe), das

@@ -22,7 +22,7 @@ const TEXT = {
     cancelled: 'Dictation cancelled. Nothing inserted.', invalidReply: 'Invalid dictation reply. Nothing inserted.',
     unavailable: 'Dictation window not available.', ended: 'Dictation ended. Nothing inserted.',
     failed: 'Dictation window failed.', empty: 'Invalid or empty dictation. Nothing inserted.',
-    changed: 'Session or editor changed. Nothing inserted.', inserted: 'Dictation inserted. Not sent.',
+    changed: 'Session or editor changed. Not inserted yet: use dictation again to insert the text.', inserted: 'Dictation inserted. Not sent.',
     conflict: (c) => `Shortcut already taken. Use /${c} instead.`,
   },
   de: {
@@ -31,7 +31,7 @@ const TEXT = {
     cancelled: 'Diktat abgebrochen. Nichts eingefügt.', invalidReply: 'Ungültige Diktat-Antwort. Nichts eingefügt.',
     unavailable: 'Diktatfenster nicht verfügbar.', ended: 'Diktat beendet. Nichts eingefügt.',
     failed: 'Diktatfenster fehlgeschlagen.', empty: 'Ungültiges oder leeres Diktat. Nichts eingefügt.',
-    changed: 'Sitzung oder Editor hat sich verändert. Nichts eingefügt.', inserted: 'Diktat eingefügt. Nicht gesendet.',
+    changed: 'Sitzung oder Editor hat sich verändert. Noch nicht eingefügt: Diktat erneut auslösen, um den Text einzufügen.', inserted: 'Diktat eingefügt. Nicht gesendet.',
     conflict: (c) => `Tastenkürzel bereits belegt. Stattdessen /${c} verwenden.`,
   },
 };
@@ -113,6 +113,8 @@ function keyLabel(name, de) {
 export function registerVoice(pi, host, matchesKey, truncateToWidth, command = 'voice') {
   let cancelActive;
   let disposed = false;
+  // A finished text that could not go in, kept in this process's memory only until the next use inserts it.
+  let held;
   pi.on('session_shutdown', () => {
     disposed = true;
     cancelActive?.();
@@ -127,6 +129,11 @@ export function registerVoice(pi, host, matchesKey, truncateToWidth, command = '
     if (cancelActive || !ctx.isIdle() || ctx.hasPendingMessages()) {
       ctx.ui.notify(T().busy, 'warning');
       return;
+    }
+    if (held) {
+      const text = held;
+      held = undefined;
+      return insert(ctx, ctx.ui.getEditorText(), text);
     }
     // Preserve an existing draft; don't replace it if an outside action changed it.
     const draft = ctx.ui.getEditorText();
@@ -198,10 +205,15 @@ export function registerVoice(pi, host, matchesKey, truncateToWidth, command = '
     if ('notice' in reply) return ctx.ui.notify(reply.notice, 'info');
     if (ctx.sessionManager.getSessionId() !== session || ctx.sessionManager.getLeafId() !== leaf ||
         !ctx.isIdle() || ctx.hasPendingMessages() || ctx.ui.getEditorText() !== draft) {
+      held = reply.text;
       ctx.ui.notify(T().changed, 'warning');
       return;
     }
-    ctx.ui.setEditorText(draft.trim() ? `${draft}\n\n${reply.text}` : reply.text); // Never submit or synthesize keys.
+    insert(ctx, draft, reply.text);
+  }
+
+  function insert(ctx, draft, text) {
+    ctx.ui.setEditorText(draft.trim() ? `${draft}\n\n${text}` : text); // Never submit or synthesize keys.
     ctx.ui.notify(T().inserted, 'info');
   }
 

@@ -70,7 +70,7 @@ Shown at the top of the window, saved for next time.
   open dialog (OpenCode's command list, for example) and the window; nothing is inserted, and the dictation key named in
   the error inserts the text. An error closes after 30 s.
 - In Pi and OMP the window closes at once after Enter; the extension then waits for the process to exit, checks that the
-  session and input field have not changed (aborting if they did), inserts the draft without sending it, and confirms
+  session and input field have not changed (if they did, it keeps the text and the next use of dictation inserts it), inserts the draft without sending it, and confirms
   insertion in the chat. Ctrl+Z in the agent closes the window; a recording still running is discarded, a finished text
   is offered again by the next dictation key.
 - **Last dictation again.** The relay of the terminal agents keeps the last dictated text in its memory (only there,

@@ -2821,6 +2821,31 @@ class HotkeyTests(unittest.TestCase):
                              cwd=Path(__file__).parent, capture_output=True, text=True, timeout=20, check=True).stdout
         self.assertEqual(json.loads(out), ['ctrl+alt+v', 'super+space'])
 
+    @unittest.skipUnless(shutil.which('node'), 'node not installed')
+    def test_harness_keeps_a_finished_text_it_could_not_insert(self):
+        """The fault: an agent session that moved on during a dictation dropped the spoken text."""
+        # Pi's extension API: the window answers with a text while the session gains an entry, then stays quiet.
+        script = """
+            const { registerVoice } = await import('./harness.mjs');
+            let command, leaf = 'a1', editor = 'my draft', windows = 0;
+            const notices = [];
+            const pi = { on() {}, registerShortcut() {}, registerCommand(_, c) { command = c.handler; } };
+            const ctx = { mode: 'tui', isIdle: () => true, hasPendingMessages: () => false,
+              sessionManager: { getSessionId: () => 's1', getLeafId: () => leaf },
+              ui: { getEditorText: () => editor, setEditorText: (t) => { editor = t; },
+                notify: (text) => notices.push(text),
+                custom: async () => { windows += 1; leaf = 'b2'; return { text: 'Move the meeting to Friday.' }; } } };
+            registerVoice(pi, 'pi', () => false, (s) => s);
+            await command('', ctx);
+            const before = editor;
+            await command('', ctx);
+            console.log(JSON.stringify({ before, editor, windows }));
+        """
+        out = subprocess.run(['node', '--input-type=module', '-e', script], cwd=Path(__file__).parent,
+                             capture_output=True, text=True, timeout=20, check=True).stdout
+        self.assertEqual(json.loads(out), {'before': 'my draft', 'windows': 1,
+                                           'editor': 'my draft\n\nMove the meeting to Friday.'})
+
     def test_gnome_accelerators(self):
         import hotkey
         self.assertEqual(list(hotkey.gnome_accels("['<Super>space', 'XF86Keyboard']")),
