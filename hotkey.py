@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The dictation key: one name per user, how terminals encode it, and which names are safe.
 
-Ctrl+Alt+V always opens Whisptastic. settings.json "dictation_key" adds one more key, Meta+Space when the setting
+Ctrl+Alt+V always opens Whisptastic. settings.json "dictation_key" adds one more key, Ctrl+Space when the setting
 is missing, none when it is "". A name is written like the keys of Pi and OMP: modifiers in the order ctrl,
 shift, alt, super, then a letter, a digit or "space" ("super+space", "ctrl+shift+d").
 
@@ -22,7 +22,7 @@ import i18n
 
 SETTINGS = Path.home() / '.config/whisptastic/settings.json'
 FIXED = 'ctrl+alt+v'
-DEFAULT = 'super+space'
+DEFAULT = 'ctrl+space'
 RIGHT_CTRL_HOLD_MS = 250  # Right Ctrl alone: shorter is a tap (hands-free), from here on hold-to-talk
 MODIFIERS = ('ctrl', 'shift', 'alt', 'super')  # Pi's order
 BITS = {'shift': 1, 'alt': 2, 'ctrl': 4, 'super': 8}

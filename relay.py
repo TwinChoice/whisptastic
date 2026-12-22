@@ -1020,6 +1020,7 @@ class Relay:
         self.argv = argv
         self.relay_id = 'relay-' + secrets.token_hex(8)
         self.watcher = hotkey.Watcher()
+        self.fixed_key = hotkey.Key((hotkey.FIXED,))
         self.keys = KeyFilter(self.watcher.key)
         self.protocol = keytest.ProtocolWatch()
         self.flags = AgentFlags()
@@ -1252,7 +1253,7 @@ class Relay:
         """One notification per terminal that cannot send the extra key: it would type a space instead."""
         extra = hotkey.configured()
         if extra and keytest.needs_protocol(extra) and not keytest.already_told(keytest.fingerprint()):
-            notify(t('relay.no_protocol', key=keytest.label(extra), fixed=keytest.label(hotkey.FIXED)))
+            notify(t('relay.no_protocol', key=f'[{keytest.label(extra)}]', fixed=f'[{keytest.label(hotkey.FIXED)}]'))
 
     def handle_signals(self):
         while self.signals:
@@ -1337,7 +1338,9 @@ class Relay:
         """One read from the user's terminal."""
         self.check_protocol(data)
         self.keys.focus.typed(data)
-        self.keys.key = self.watcher.check()  # a key changed in the settings applies at once
+        watched = self.watcher.check()  # a key changed in the settings applies at once
+        # While the user's own editor is open from the agent, the extra key goes there; Ctrl+Alt+V still opens Whisptastic.
+        self.keys.key = self.fixed_key if self.editor_open() else watched
         out, presses = self.keys.feed(data)
         self.to_agent += out
         # after the read: the protocol answer in it sets the agent's flags first, and keys typed before the terminal
@@ -1579,7 +1582,7 @@ class Relay:
             self.close_window()  # gone or not reading
         key = NOTICES.get((state, reason))
         if key:
-            notify(t(key, keys=keytest.dictation_keys()))
+            notify(t(key, keys=keytest.dictation_keys(brackets=True)))
 
     def close_window(self):
         self.alert = False

@@ -9,8 +9,8 @@ import { join } from 'node:path';
 const MAX_REPLY = 2 * 96 * 1024 + 1024;
 const MAX_SETTINGS = 64 * 1024; // same limit as i18n.MAX_SETTINGS
 const SHORTCUT = 'ctrl+alt+v';
-// settings.json "dictation_key": one more key, Meta+Space when missing, none when "". Same rules as hotkey.py.
-const DEFAULT_KEY = 'super+space';
+// settings.json "dictation_key": one more key, Ctrl+Space when missing, none when "". Same rules as hotkey.py.
+const DEFAULT_KEY = 'ctrl+space';
 const MODIFIERS = ['ctrl', 'shift', 'alt', 'super'];
 const BLOCKED = new Set(['ctrl+c', 'ctrl+d', 'ctrl+z', 'ctrl+s', 'ctrl+q', 'ctrl+g', 'ctrl+x', 'ctrl+i', 'ctrl+j', 'ctrl+m',
   'ctrl+h', 'ctrl+alt+v']);

@@ -10,7 +10,7 @@ Usage: opencheck.py running                 exit 0 while a Whisptastic window wi
        opencheck.py menu DESKTOP_FILE LOG   start it the way the menu entry does
        opencheck.py rightctrl LOG           through the real relay, with a simulated Right Ctrl
        opencheck.py key LOG PROMPT KEY      through the real relay in this terminal, the user presses KEY
-                                            (rightctrl or ctrlaltv; no other dictation key counts)
+                                            (rightctrl, extra or ctrlaltv; other keys do not count)
        opencheck.py standin MODE DIR ...    (internal) the program behind the relay
 
 Exit 0: opened. 1: it did not open, the reason is on stdout. 3: not tried (Right Ctrl is switched off, or Enter
@@ -115,8 +115,7 @@ def menu(desktop, log):
 
 
 def relay_side(log, work, mode, prompt='', expected='rightctrl'):
-    """Run the installed relay on this process' terminal with a stand-in agent. The expected key, 'rightctrl' or
-    'ctrlaltv', opens the real window through the real launcher, only with --open-check added."""
+    """Run the installed relay with a stand-in agent and only the expected key enabled."""
     import bridge
     import hotkey
     import relay
@@ -159,11 +158,13 @@ def relay_side(log, work, mode, prompt='', expected='rightctrl'):
     class CheckRelay(relay.Relay):
         def __init__(self, *args):
             super().__init__(*args)
-            # without the extra key, which would pass for Ctrl+Alt+V: both arrive as "not Right Ctrl"
-            self.watcher.key = self.keys.key = hotkey.Key((hotkey.FIXED,))
+            extra = hotkey.configured()
+            names = (extra,) if expected == 'extra' and extra else ((hotkey.FIXED,) if expected == 'ctrlaltv' else ())
+            self.watcher.key = self.keys.key = hotkey.Key(names)
+            self.watcher.check = lambda: self.watcher.key
 
         def pressed(self, right_ctrl=None):
-            return (right_ctrl is None) == (expected == 'ctrlaltv') and super().pressed(right_ctrl)
+            return (right_ctrl is None) == (expected != 'rightctrl') and super().pressed(right_ctrl)
 
         def tell_no_protocol(self):
             pass  # the check does not take the extra key
@@ -188,12 +189,18 @@ def report(work, name, text):
 
 def standin(mode, work, prompt):
     """Stands where the agent would: asks the terminal for the keyboard protocol like one, then waits for the key."""
+    import keytest
     old = termios.tcgetattr(0)
-    tty.setraw(0)
+    signals = (signal.SIGTERM, signal.SIGHUP)
+    def interrupted(sig, _frame):
+        raise SystemExit(128 + sig)
+    handlers = [signal.signal(sig, interrupted) for sig in signals]
+    pushed = [False]
     try:
+        tty.setraw(0)
         if mode == 'key':
             os.write(1, b'  ' + os.fsencode(prompt) + b' ')
-        os.write(1, b'\x1b[?u\x1b[c\x1b[>1u')
+        keytest.push_protocol(b'\x1b[?u\x1b[c\x1b[>1u', pushed)
         deadline = time.monotonic() + KEY_SECONDS
         seen = b''
         while not (work / 'window').exists():
@@ -211,8 +218,15 @@ def standin(mode, work, prompt):
                     report(work, 'skip', '1')
                     break
     finally:
-        os.write(1, b'\x1b[<u' + (b'\r\n' if mode == 'key' else b''))
-        termios.tcsetattr(0, termios.TCSADRAIN, old)
+        for sig in signals:
+            signal.signal(sig, signal.SIG_IGN)
+        try:
+            if pushed[0]:
+                os.write(1, b'\x1b[<u' + (b'\r\n' if mode == 'key' else b''))
+        finally:
+            termios.tcsetattr(0, termios.TCSADRAIN, old)
+            for sig, handler in zip(signals, handlers):
+                signal.signal(sig, handler)
     return 0
 
 
@@ -321,7 +335,7 @@ def main(argv):
         return menu(*args)
     if command == 'rightctrl' and len(args) == 1:
         return rightctrl(*args)
-    if command == 'key' and len(args) == 3 and args[2] in ('rightctrl', 'ctrlaltv'):
+    if command == 'key' and len(args) == 3 and args[2] in ('rightctrl', 'extra', 'ctrlaltv'):
         return key(*args)
     if command == 'standin' and len(args) == 3:
         return standin(args[0], Path(args[1]), args[2])

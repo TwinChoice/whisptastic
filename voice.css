@@ -270,6 +270,12 @@ window.voice-window .voice-no-titlebar {
   font-size: 12px;
   font-weight: 400;
 }
+.voice-window .voice-key-text,
+.voice-window .voice-key-text > text {
+  background: transparent;
+  padding: 0;
+  margin: 0;
+}
 .voice-window .voice-key {
   font-family: "JetBrains Mono", monospace;
   font-size: 12px;

@@ -1757,8 +1757,11 @@ class SettingsWindowTests(unittest.TestCase):
 
     def test_dictation_key_is_recorded_and_checked(self):
         s, G = self.s, voice.Gdk
-        self.assertEqual(s.key_button.get_label(), 'Meta+Leertaste')
+        self.assertEqual(s.key_button.get_label(), 'Strg+Leertaste')
         self.assertIn('Zusätzlich zu Strg+Alt+V', s.key_sub.get_text())
+        self.assertTrue(s.key_button.get_child().has_css_class('voice-key'))
+        self.assertTrue(any(w.has_css_class('voice-key') and w.get_text() == 'Strg+Alt+V'
+                            for w in self.widgets(s.key_sub)))
         keys = voice.Gtk.EventControllerKey()
         s.window.add_controller(keys)
         with patch('voice.save_settings') as save:
@@ -2952,11 +2955,11 @@ class HotkeyTests(unittest.TestCase):
 
     def test_setting_missing_empty_or_broken(self):
         import hotkey
-        self.assertEqual(hotkey.configured({}), 'super+space')
+        self.assertEqual(hotkey.configured({}), 'ctrl+space')
         self.assertIsNone(hotkey.configured({'dictation_key': ''}))
-        self.assertEqual(hotkey.configured({'dictation_key': 'ctrl+space'}), 'ctrl+space')
+        self.assertEqual(hotkey.configured({'dictation_key': 'super+space'}), 'super+space')
         for broken in ('ctrl+c', 'ctrl+alt+v', ['x'], 3, 'junk'):
-            self.assertEqual(hotkey.configured({'dictation_key': broken}), 'super+space', broken)
+            self.assertEqual(hotkey.configured({'dictation_key': broken}), 'ctrl+space', broken)
         self.assertEqual(hotkey.keys({'dictation_key': ''}).names, ('ctrl+alt+v',))
 
     def test_watcher_follows_the_settings_file(self):
@@ -2965,9 +2968,9 @@ class HotkeyTests(unittest.TestCase):
             path = Path(tmp) / 'settings.json'
             with patch.object(hotkey, 'SETTINGS', path):
                 watcher = hotkey.Watcher()
-                self.assertEqual(watcher.key.names, ('ctrl+alt+v', 'super+space'))
-                path.write_text('{"dictation_key": "ctrl+space"}')
-                self.assertEqual(watcher.check().names, ('ctrl+alt+v', 'ctrl+space'))
+                self.assertEqual(watcher.key.names, ('ctrl+alt+v', 'ctrl+space'))
+                path.write_text('{"dictation_key": "super+space"}')
+                self.assertEqual(watcher.check().names, ('ctrl+alt+v', 'super+space'))
 
     def test_harness_blocks_the_same_keys(self):
         import hotkey
@@ -2993,7 +2996,7 @@ class HotkeyTests(unittest.TestCase):
         out = subprocess.run(['node', '--input-type=module', '-e',
                               "import('./harness.mjs').then(m => console.log(JSON.stringify(m.dictationKeys({}))))"],
                              cwd=Path(__file__).parent, capture_output=True, text=True, timeout=20, check=True).stdout
-        self.assertEqual(json.loads(out), ['ctrl+alt+v', 'super+space'])
+        self.assertEqual(json.loads(out), ['ctrl+alt+v', 'ctrl+space'])
 
     @unittest.skipUnless(shutil.which('node'), 'node not installed')
     def test_harness_keeps_a_finished_text_it_could_not_insert(self):
@@ -3061,7 +3064,7 @@ class HotkeyTests(unittest.TestCase):
 
 
 class ExtraKeyFilterTests(unittest.TestCase):
-    """The extra dictation key next to Ctrl+Alt+V: Meta+Space by default, Ctrl+X and pastes stay untouched."""
+    """The extra dictation key next to Ctrl+Alt+V: Ctrl+Space by default, Ctrl+X and pastes stay untouched."""
 
     def filter(self, *names):
         import hotkey
@@ -3125,7 +3128,98 @@ class ExtraKeyFilterTests(unittest.TestCase):
 
 
 class KeyTestTests(unittest.TestCase):
-    """whisptastic --key-test and the relay's notice: which layer keeps Meta+Space from arriving, and what helps."""
+    """whisptastic --key-test and the relay's notice: which layer keeps a key from arriving, and what helps."""
+
+    def test_plain_terminal_modes_skip_or_report_the_configured_key(self):
+        import sys
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base)
+        settings = base / '.config/whisptastic/settings.json'
+        settings.parent.mkdir(parents=True)
+        settings.write_text('{"ui_language":"en"}')
+        env = {'HOME': str(base), 'PATH': '/usr/bin', 'TERM': 'dumb'}
+        script = 'import sys, keytest; sys.exit(keytest.main())'
+        term = PtyTerminal(self, [sys.executable, '-B', '-c', script], env)
+        self.assertTrue(term.read(b'run whisptastic --key-test in a normal terminal.'))
+        self.assertEqual(term.proc.wait(timeout=5), 2)
+        self.assertIn(b'[Ctrl+Space] was not checked', term.seen)
+        self.assertNotIn(b'\x1b', term.seen)
+        env['TERM'] = 'xterm-256color'
+        pipe = subprocess.run([sys.executable, '-B', '-c', script], env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=5)
+        self.assertEqual(pipe.returncode, 2)
+        self.assertIn(b'[Ctrl+Space]', pipe.stdout)
+        self.assertNotIn(b'\x1b', pipe.stdout + pipe.stderr)
+
+    def test_keyboard_mode_and_terminal_are_restored_after_interruption(self):
+        """The no-colour clarification requires cleanup when either interactive checker is interrupted."""
+        import sys
+        import termios
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base)
+        env = {'HOME': str(base), 'PATH': '/usr/bin', 'TERM': 'xterm-256color', 'NO_COLOR': '1'}
+        programs = (
+            ('keytest', 'import keytest; keytest.run_test("ctrl+space")'),
+            ('installer', f'import opencheck; from pathlib import Path; opencheck.standin("key", Path({str(base)!r}), "Press")'),
+        )
+        for program, script in programs:
+            for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                with self.subTest(program=program, signal=sig):
+                    master, slave = os.openpty()
+                    before = termios.tcgetattr(slave)
+                    proc = subprocess.Popen([sys.executable, '-B', '-c', script], env=env, stdin=slave,
+                                            stdout=slave, stderr=slave, start_new_session=True)
+                    try:
+                        seen = b''
+                        answered = False
+                        end = time.monotonic() + 5
+                        while b'\x1b[>1u' not in seen and time.monotonic() < end:
+                            if select.select([master], [], [], max(0, end - time.monotonic()))[0]:
+                                seen += os.read(master, 4096)
+                                if program == 'keytest' and not answered and b'\x1b[?u\x1b[c' in seen:
+                                    os.write(master, b'\x1b[?0u\x1b[?62c')
+                                    answered = True
+                        self.assertIn(b'\x1b[>1u', seen)
+                        proc.send_signal(sig)
+                        end = time.monotonic() + 5
+                        while b'\x1b[<u' not in seen and time.monotonic() < end:
+                            if select.select([master], [], [], max(0, end - time.monotonic()))[0]:
+                                seen += os.read(master, 4096)
+                        self.assertIn(b'\x1b[<u', seen)
+                        proc.wait(timeout=5)
+                        self.assertEqual(termios.tcgetattr(slave), before)
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+                            proc.wait()
+                        os.close(master)
+                        os.close(slave)
+
+    def test_approved_key_blocks_follow_terminal_colour_settings(self):
+        import pty
+        import sys
+        script = 'import keytest; print(keytest.key_blocks("Press Ctrl+Space"))'
+        env = dict(os.environ, TERM='xterm-256color')
+        env.pop('NO_COLOR', None)
+        pipe = subprocess.run([sys.executable, '-B', '-c', script], env=env, capture_output=True, check=True)
+        self.assertEqual(pipe.stdout, b'Press [Ctrl+Space]\n')
+        for overrides, expected in (({}, b'Press \x1b[1;7m Ctrl+Space \x1b[0m\r\n'),
+                                    ({'NO_COLOR': ''}, b'Press [Ctrl+Space]\r\n'),
+                                    ({'TERM': 'dumb'}, b'Press [Ctrl+Space]\r\n')):
+            with self.subTest(overrides=overrides):
+                master, slave = pty.openpty()
+                try:
+                    proc = subprocess.Popen([sys.executable, '-B', '-c', script], env={**env, **overrides},
+                                            stdout=slave, stderr=subprocess.DEVNULL)
+                    os.close(slave)
+                    slave = -1
+                    output = os.read(master, 4096)
+                    self.assertEqual(proc.wait(timeout=5), 0)
+                    self.assertEqual(output, expected)
+                finally:
+                    os.close(master)
+                    if slave != -1:
+                        os.close(slave)
 
     def test_terminals_and_multiplexers_from_their_own_variables(self):
         import keytest
@@ -3218,7 +3312,7 @@ class KeyTestTests(unittest.TestCase):
                 r.check_protocol(b'\x1b[?62;22c')
             self.assertEqual(notify.call_count, want, (extra, told))
             if want:
-                self.assertIn('Meta+Leertaste', notify.call_args[0][0])
+                self.assertIn('[Meta+Leertaste]', notify.call_args[0][0])
                 self.assertIn('--key-test', notify.call_args[0][0])
 
     def test_shown_input_never_carries_control_characters(self):
@@ -3255,6 +3349,36 @@ class KeyTestTests(unittest.TestCase):
             finally:
                 i18n.set_language('de')
 
+    def test_approved_inline_keys_are_styled_widgets_in_both_languages(self):
+        self.addCleanup(i18n.set_language, 'de')
+        for lang, expected in (('en', 'Ctrl+Alt+V'), ('de', 'Strg+Alt+V')):
+            with self.subTest(lang=lang):
+                i18n.set_language(lang)
+                text = i18n.t('info.key.note')
+                widget = voice.KeyText(text, 'voice-detail')
+                def visible_keys(parent):
+                    child = parent.get_first_child()
+                    while child is not None:
+                        if child.has_css_class('voice-key') and child.get_opacity() > 0:
+                            yield child.get_text()
+                        yield from visible_keys(child)
+                        child = child.get_next_sibling()
+                self.assertEqual(list(visible_keys(widget)), [expected])
+                self.assertEqual(widget.get_text(), text)
+                for message, german in (('row.right_ctrl', 'rechter Strg'), ('key.right_ctrl', 'Rechte Strg')):
+                    heading = voice.KeyText(i18n.t(message))
+                    self.assertEqual(list(visible_keys(heading)), ['Right Ctrl' if lang == 'en' else german])
+
+    def test_approved_ctrl_space_advice_names_input_methods_not_vte_or_tmux_limits(self):
+        import keytest
+        self.addCleanup(i18n.set_language, 'de')
+        for lang in i18n.LANGUAGES:
+            with self.subTest(lang=lang):
+                i18n.set_language(lang)
+                lines = keytest.advice(keytest.KeyTestOutcome.NOTHING, 'vte', ['tmux'], 'ctrl+space')
+                self.assertIn('Fcitx 5', ' '.join(lines))
+                self.assertFalse(any('VTE' in line or 'tmux' in line for line in lines), lines)
+
     def test_interactive_test_on_a_pseudo_terminal(self):
         """The real test program: a terminal with the protocol, one without, and one where nothing arrives."""
         import select as sel
@@ -3271,11 +3395,11 @@ keytest.KEY_WAIT = 1.5
 sys.exit(keytest.main())
 """
         for reply, key, want_code, want_text in (
-                (b'\x1b[?0u\x1b[?62c', b'\x1b[32;9u', 0, b'arrives'),
+                (b'\x1b[?0u\x1b[?62c', b'\x1b[32;5u', 0, b'arrives'),
                 (b'\x1b[?62c', b' ', 1, b'a space'),
                 (b'\x1b[?0u\x1b[?62c', None, 1, b'Nothing arrived'),
                 (b'\x1b[?0u\x1b[?62c', b'q', 130, b'nothing measured'),
-                (None, b'\x1b[?0u\x1b[?62c\x1b[32;9u', 0, b'arrives')):  # a slow terminal: answer after the wait
+                (None, b'\x1b[?0u\x1b[?62c\x1b[32;5u', 0, b'arrives')):  # a slow terminal: answer after the wait
             env = {'HOME': str(base), 'PATH': '/usr/bin', 'TERM': 'xterm-256color', 'VTE_VERSION': '8002'}
             fd, slave = os.openpty()
             proc = subprocess.Popen(['/usr/bin/python3', '-EsB', '-c', script], env=env, stdin=slave,
@@ -3323,6 +3447,22 @@ class RelayGuardTests(unittest.TestCase):
         self.r = self.relay.Relay('Test', ['/bin/true'])
         os.environ['WHISPTASTIC_RELAY'] = self.r.relay_id
         self.addCleanup(os.environ.pop, 'WHISPTASTIC_RELAY', None)
+
+    def test_approved_extra_key_passes_to_own_editor_but_fixed_key_opens_dictation(self):
+        import bridge
+        import fcntl
+        import hotkey
+        fd = os.open(bridge.editor_lock(self.r.relay_id), os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        with patch.object(self.r.watcher, 'check', return_value=hotkey.keys({})), \
+             patch.object(self.r, 'pressed') as pressed:
+            self.r.user_input(b'\x00')
+            self.assertEqual(bytes(self.r.to_agent), b'\x00')
+            pressed.assert_not_called()
+            self.r.user_input(b'\x1b\x16')
+            pressed.assert_called_once()
+            self.assertEqual(bytes(self.r.to_agent), b'\x00')
 
     def test_text_waits_while_the_users_editor_is_open(self):
         import bridge
@@ -3516,6 +3656,7 @@ sys.exit(7)
         self.addCleanup(shutil.rmtree, base)
         (base / '.local/bin').mkdir(parents=True)
         (base / '.config/whisptastic').mkdir(parents=True)
+        (base / '.config/whisptastic/settings.json').write_text('{"dictation_key":"super+space"}')
         fake = base / '.local/bin/whisptastic'
         fake.write_text('#!/bin/sh\ncat >/dev/null &\nprintf \'{"version":1,"text":"Hallo Meta"}\'\n')
         fake.chmod(0o755)
@@ -4225,7 +4366,7 @@ class RelayHandoverTests(unittest.TestCase):
         self.window.close.assert_called_once()
         self.assertIsNone(self.r.window)
         self.assertEqual(self.r.closing, [self.window])
-        self.notify.assert_called_once_with(i18n.t('relay.not_taken', keys=load_relay().keytest.dictation_keys()))
+        self.notify.assert_called_once_with(i18n.t('relay.not_taken', keys=load_relay().keytest.dictation_keys(brackets=True)))
         self.r.report('late')
         self.r.report('done')
         self.r.report('waiting', 'editor')
@@ -4875,10 +5016,10 @@ class RelayProtocolTests(unittest.TestCase):
         self.assertIn('trotzdem', busy.detail)
         self.assertIn('Editor', editor.detail)
         self.assertEqual((refused.style, refused.sound, refused.title), ('alert', True, 'Nicht übernommen'))
-        self.assertIn('In OpenCode ist ein Dialog offen. Schließen, dann fügt Meta+Leertaste oder Strg+Alt+V den Text ein',
+        self.assertIn('In OpenCode ist ein Dialog offen. Schließen, dann fügt Strg+Leertaste oder Strg+Alt+V den Text ein',
                       refused.detail)
         self.assertTrue(refused.detail.endswith('Esc oder\xa0×\xa0schließt'))  # one Esc: the agent's dialog and the window
-        self.assertIn('Sobald es bereit ist: Meta+Leertaste oder Strg+Alt+V.', aider.detail)
+        self.assertIn('Sobald es bereit ist: Strg+Leertaste oder Strg+Alt+V.', aider.detail)
         with patch.object(hotkey, 'configured', return_value=None):  # no extra key: only the fixed one is named
             self.assertIn('dann fügt Strg+Alt+V den Text ein', voice.relay_view('not_taken', None, 'Codex').detail)
         self.assertNotEqual(aider.detail, refused.detail.replace('OpenCode', 'Aider'))  # Aider has no dialogs
@@ -7251,6 +7392,9 @@ class RelayRightCtrlTests(unittest.TestCase):
         # WezTerm under agent flags 0 sends Ctrl+X (0x18, held for Konsole SUPER_PREFIX) and raw Esc (0x1b, held for
         # ESCAPE_WAIT) as legacy bytes; flushing either after the wait must cancel a Right Ctrl press before hold.
         press, release = RIGHT_CTRL_ALONE['wezterm']
+        voice.SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+        voice.SETTINGS.write_text('{"dictation_key":"super+space"}')
+        self.addCleanup(voice.SETTINGS.unlink, missing_ok=True)
         for held in (b'\x18', b'\x1b'):
             self.thread.reset_mock()
             self.r = self.make()
@@ -7821,21 +7965,21 @@ sys.exit(keytest.main())
                 (base / '.config/whisptastic/settings.json').write_text(json.dumps({'ui_language': 'en', **settings}))
                 term = PtyTerminal(self, ['/usr/bin/python3', '-EsB', '-c', script],
                                    {'HOME': str(base), 'PATH': '/usr/bin', 'TERM': 'xterm-256color',
-                                    'KONSOLE_VERSION': '261200', **env})
+                                    'NO_COLOR': '1', 'KONSOLE_VERSION': '261200', **env})
                 self.assertTrue(term.read(b'\x1b[?u\x1b[c'))
                 term.type(protocol)
                 self.assertTrue(term.read(b'Space'))
-                term.type(b'\x1b[32;9u')  # the dictation key arrives: on to Right Ctrl
+                term.type(b'\x1b[32;5u')  # the dictation key arrives: on to Right Ctrl
                 if answer is not None:
                     self.assertTrue(term.read(b'\x1b[?u\x1b[c'))
                     term.type(answer)
                     if answer == protocol:
-                        self.assertTrue(term.read(b'\x1b[>11uNow tap Right Ctrl alone'))
+                        self.assertTrue(term.read(b'\x1b[>11uNow tap [Right Ctrl] alone'))
                     if keys:
                         term.type(keys)
                 term.read(seconds=3.0)
                 self.assertEqual(term.proc.wait(timeout=10), 0)  # the dictation key's result
-                self.assertIn(want, term.seen)
+                self.assertIn(want.replace(b'Right Ctrl', b'[Right Ctrl]'), term.seen)
                 self.assertEqual(term.seen.count(b'\x1b[<u'), term.seen.count(b'\x1b[>'))  # off again when on
 
 
@@ -8259,8 +8403,8 @@ class RightCtrlServiceEndToEndTests(unittest.TestCase):
                 script = stand_in.script('import keytest, hotkey\nhotkey.desktop_owner = lambda name: None\n'
                                          'keytest.KEY_WAIT = 1.5\nsys.exit(keytest.main())')
                 term = PtyTerminal(self, ['/usr/bin/python3', '-EsB', '-c', script],
-                                   {'HOME': str(base), 'PATH': '/usr/bin', 'TERM': 'xterm-256color'})
-                for reply, then in ((b'\x1b[?65;1;9c', b'Press Ctrl+Alt+V'), (b'\x1b\x16', b'\x1b[?u\x1b[c'),
+                                   {'HOME': str(base), 'PATH': '/usr/bin', 'TERM': 'xterm-256color', 'NO_COLOR': '1'})
+                for reply, then in ((b'\x1b[?65;1;9c', b'Press [Ctrl+Alt+V]'), (b'\x1b\x16', b'\x1b[?u\x1b[c'),
                                     (b'\x1b[?65;1;9c', b'\x1b[?1004$p')):
                     term.type(reply)
                     self.assertTrue(term.read(then))
@@ -8269,7 +8413,7 @@ class RightCtrlServiceEndToEndTests(unittest.TestCase):
                     stand_in.key((RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 0))
                 term.read(seconds=3.0)
                 term.proc.wait(timeout=10)
-                self.assertIn(want, term.seen)
+                self.assertIn(want.replace(b'Right Ctrl', b'[Right Ctrl]'), term.seen)
                 self.assertEqual(term.seen.count(b'\x1b[?1004h'), term.seen.count(b'\x1b[?1004l'))
 
     def test_the_installers_key_check_with_the_service(self):

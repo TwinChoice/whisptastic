@@ -102,11 +102,15 @@ def label(name):
                     + [t('key.space') if key == 'space' else key.upper()])
 
 
-def dictation_keys():
-    """The dictation keys as an error text names them: the extra key from the settings first, Ctrl+Alt+V always."""
+def dictation_keys(brackets=False):
+    """The extra key first and Ctrl+Alt+V always; notifications use brackets rather than styled widgets."""
+    def display(name):
+        text = label(name)
+        return f'[{text}]' if brackets else text
+
     extra = hotkey.configured()
-    fixed = label(hotkey.FIXED)
-    return t('window.keys', key=label(extra), fixed=fixed) if extra else fixed
+    fixed = display(hotkey.FIXED)
+    return t('window.keys', key=display(extra), fixed=fixed) if extra else fixed
 
 
 def relay_notice(env=None):
@@ -197,12 +201,16 @@ def advice(outcome, terminal, multiplexers, name, owner=None):
             lines.append(t('keytest.nothing_desktops'))
     else:
         lines.append(t(f'keytest.{outcome}', key=key_label))
+    if name == 'ctrl+space' and outcome == KeyTestOutcome.NOTHING:
+        lines.append(t('keytest.input_method'))
     for mux in multiplexers:
+        if name == 'ctrl+space' and mux == 'tmux':
+            continue
         lines.append(t(f'keytest.mux.{mux}' if meta or mux != 'tmux' else 'keytest.mux.tmux_other', key=key_label))
     if terminal is None and multiplexers:
         # a multiplexer hides the terminal around it: test there once without it
         lines.append(t('keytest.term.hidden', mux=t(f'keytest.name.{multiplexers[0]}')))
-    else:
+    elif name != 'ctrl+space':
         lines.append(t(f'keytest.term.{terminal or "unknown"}', key=key_label,
                        probably=t('keytest.probably') if multiplexers else ''))
     lines.append(t('keytest.fallback', fixed=label(hotkey.FIXED)))
@@ -338,8 +346,16 @@ def read_until(fd, pattern, seconds):
     return data
 
 
+KEY_NAMES = re.compile(r'(?<![\w+])(?:Right Ctrl|[Rr]echt(?:e|en|er) Strg|(?:Ctrl|Strg|Meta|Alt|Shift|Umschalt)(?:\+(?:Ctrl|Strg|Meta|Alt|Shift|Umschalt|Space|Leertaste|Buchstabe|letter|[A-Za-z0-9]))+|Backspace|Rücktaste|Esc|Enter|Space|Leertaste|Ctrl|Strg|Meta|Alt|Shift|q)(?![\w+])')
+
+
+def key_blocks(text):
+    colour = os.isatty(1) and 'NO_COLOR' not in os.environ and os.environ.get('TERM') != 'dumb'
+    return KEY_NAMES.sub(lambda match: f'\x1b[1;7m {match[0]} \x1b[0m' if colour else f'[{match[0]}]', text)
+
+
 def write(text):
-    os.write(1, text.replace('\n', '\r\n').encode())
+    os.write(1, key_blocks(text).replace('\n', '\r\n').encode())
 
 
 QUIT = (b'q', b'\x1b', b'\x03', b'\x1b[113u', b'\x1b[27u', b'\x1b[99;5u')
@@ -349,16 +365,18 @@ def run_test(name):
     """Measures the key in this terminal. Returns ('ok' | 'plain' | 'no_protocol' | 'nothing' | 'aborted', bytes)."""
     key = hotkey.Key((name,))
     import relay  # the relay's own filter decides, so the test sees what the relay would see
-    old = enter()
-    pushed = False
+    old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
+    old = None
+    pushed = [False]
     try:
+        old = enter()
+        signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
         os.write(1, QUERY + b'\x1b[c')
         reply = read_until(0, DA1, REPLY_WAIT)
         protocol = bool(ANSWER.search(reply))
         answered = bool(DA1.search(reply))
         if protocol:
-            os.write(1, PUSH)
-            pushed = True
+            push_protocol(PUSH, pushed)
         write(t('keytest.press', key=label(name), seconds=int(KEY_WAIT)) + '\n')
         seen = []
         while len(seen) < TRIES:
@@ -373,8 +391,7 @@ def run_test(name):
                     answered = any(r.endswith(b'c') for r in late) or answered
                     if not protocol and any(r.endswith(b'u') for r in late):
                         protocol = True
-                        os.write(1, PUSH)
-                        pushed = True
+                        push_protocol(PUSH, pushed)
                     data = REPLIES.sub(b'', data)
             if not data:
                 continue
@@ -389,21 +406,38 @@ def run_test(name):
             return (KeyTestOutcome.PLAIN if protocol else KeyTestOutcome.NO_PROTOCOL), seen[-1]
         return KeyTestOutcome.NOTHING, b''
     finally:
-        leave(old, pushed)
+        if old is not None:
+            leave(old, pushed[0])
+        signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
 
 
 SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+
+
+def push_protocol(sequence, pushed):
+    # Record the push before a pending termination signal can start terminal cleanup.
+    old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
+    try:
+        os.write(1, sequence)
+        pushed[0] = True
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
 
 
 def enter():
     """Raw terminal for a measurement, until leave(). Returns what leave() puts back."""
     def stop(_sig, _frame):
         raise SystemExit(1)  # closed window or kill: the finally around the measurement still restores the terminal
-    handlers = [signal.getsignal(sig) for sig in SIGNALS]
-    for sig in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, stop)
     attrs = termios.tcgetattr(0)
-    tty.setraw(0, termios.TCSANOW)
+    handlers = [signal.getsignal(sig) for sig in SIGNALS]
+    try:
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, stop)
+        tty.setraw(0, termios.TCSANOW)
+    except BaseException:
+        for sig, handler in zip(SIGNALS, handlers):
+            signal.signal(sig, handler)
+        raise
     return attrs, handlers
 
 
@@ -475,15 +509,17 @@ def run_right_ctrl_test():
 
 
 def run_terminal_test():
-    old = enter()
-    pushed = False
+    old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
+    old = None
+    pushed = [False]
     try:
+        old = enter()
+        signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
         os.write(1, QUERY + b'\x1b[c')
         reply = read_until(0, DA1, REPLY_WAIT)
         if not ANSWER.search(reply):
             return RightCtrlOutcome.NO_PROTOCOL
-        os.write(1, RIGHT_CTRL_PUSH)
-        pushed = True
+        push_protocol(RIGHT_CTRL_PUSH, pushed)
         write(t('keytest.rctrl.press', seconds=int(KEY_WAIT)) + '\n')
         pressed = None
         others = 0
@@ -508,7 +544,9 @@ def run_terminal_test():
                     write(t('keytest.got', what=shown(data)) + '\n')
         return RightCtrlOutcome.NO_RELEASE if pressed else RightCtrlOutcome.NOTHING
     finally:
-        leave(old, pushed)
+        if old is not None:
+            leave(old, pushed[0])
+        signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
 
 
 def run_service_test():
@@ -546,7 +584,13 @@ def run_service_test():
 
 
 def main():
+    if os.environ.get('TERM') == 'dumb' and os.isatty(0) and os.isatty(1):
+        name = hotkey.configured() or hotkey.FIXED
+        print(key_blocks(t('keytest.dumb', key=label(name))))
+        return 2
     if not (os.isatty(0) and os.isatty(1)):
+        name = hotkey.configured() or hotkey.FIXED
+        print(key_blocks(t('keytest.configured', key=label(name))))
         print(t('keytest.no_tty'), file=sys.stderr)
         return 2
     try:
@@ -559,11 +603,11 @@ def main():
         outcome, _ = run_test(name)
         print()
         for line in advice(outcome, terminal, multiplexers, name, owner):
-            print(line)
+            print(key_blocks(line))
         if outcome != KeyTestOutcome.ABORTED:
             print()
             for line in right_ctrl_advice(run_right_ctrl_test(), multiplexers):
-                print(line)
+                print(key_blocks(line))
     except KeyboardInterrupt:
         print()
         return 130

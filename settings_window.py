@@ -85,14 +85,15 @@ def group(box, title):
     return rows
 
 
-def row(rows, title, subtitle, *widgets):
+def row(rows, title, subtitle, *widgets, key_text=False):
     """System-settings row: title and short subtitle left, controls in the right column. The column has one width
     in every row: the first control fills what its buttons (play, i) leave. A switch or number field keeps its own
     size at the right end, and without an i button an empty slot takes its place, so all switches line up."""
     line = Gtk.Box(spacing=16, css_classes=['voice-row'])
     text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True, valign=Gtk.Align.CENTER)
-    text.append(voice.label(title, 'voice-row-title'))
-    sub = voice.label(subtitle, 'voice-row-sub', wrap=True)
+    heading = voice.KeyText(title, 'voice-row-title') if keytest.KEY_NAMES.search(title) else voice.label(title, 'voice-row-title')
+    text.append(heading)
+    sub = voice.KeyText(subtitle, 'voice-row-sub') if key_text or keytest.KEY_NAMES.search(subtitle) else voice.label(subtitle, 'voice-row-sub', wrap=True)
     sub.set_max_width_chars(34)
     text.append(sub)
     line.append(text)
@@ -171,27 +172,27 @@ def field_button(text):
     return button
 
 
-def fill_info(card, title, note, facts=(), foot=None):
+def fill_info(card, title, note, facts=(), foot=None, key_text=False):
     """Info card content: title, one-line advice, the facts as an aligned label/value grid, an optional foot."""
     while (child := card.get_first_child()) is not None:
         card.remove(child)
     for text, style in ((title, 'voice-info-title'), (note, 'voice-info-note')):
-        widget = voice.label(text, style, wrap=True)
+        widget = voice.KeyText(text, style) if keytest.KEY_NAMES.search(text) else voice.label(text, style, wrap=True)
         widget.set_max_width_chars(40)  # a wrapping label asks for its full length otherwise
         card.append(widget)
     if facts:
         grid = Gtk.Grid(column_spacing=16, row_spacing=8, css_classes=['voice-info-facts'])
         for index, (key, value) in enumerate(facts):
-            name = voice.label(key, 'voice-info-key')
+            name = voice.KeyText(key, 'voice-info-key') if keytest.KEY_NAMES.search(key) else voice.label(key, 'voice-info-key')
             name.set_valign(Gtk.Align.START)
             grid.attach(name, 0, index, 1, 1)
-            text = voice.label(value, 'voice-info-value', wrap=True)
+            text = voice.KeyText(value, 'voice-info-value') if key_text or keytest.KEY_NAMES.search(value) else voice.label(value, 'voice-info-value', wrap=True)
             text.set_max_width_chars(28)
             text.set_hexpand(True)
             grid.attach(text, 1, index, 1, 1)
         card.append(grid)
     if foot:
-        widget = voice.label(foot, 'voice-info-foot', wrap=True)
+        widget = voice.KeyText(foot, 'voice-info-foot') if keytest.KEY_NAMES.search(foot) else voice.label(foot, 'voice-info-foot', wrap=True)
         widget.set_max_width_chars(40)
         card.append(widget)
 
@@ -548,6 +549,10 @@ class SettingsWindow:
         rows = group(box, t('group.controls'))
         self.mode_keys = list(voice.MODES)
         self.mode = Gtk.DropDown.new_from_strings([t(key) for key in voice.MODES.values()])
+        for setter in (self.mode.set_factory, self.mode.set_list_factory):
+            factory = Gtk.SignalListItemFactory()
+            factory.connect('bind', lambda _factory, item: item.set_child(voice.key_words(item.get_item().get_string())))
+            setter(factory)
         self.mode.set_selected(self.mode_keys.index(main.space_mode))
         self.mode.connect('notify::selected', self.mode_changed)
         _line, self.mode_sub = row(rows, t('row.space'), t(SPACE_SUB[main.space_mode]), self.mode)
@@ -572,13 +577,16 @@ class SettingsWindow:
                                             self.placement)
 
         self.key_button = field_button(key_label(hotkey.configured(self.settings)))
+        self.key_button.get_child().add_css_class('voice-key')
+        self.key_button.get_child().set_halign(Gtk.Align.START)
         self.key_button.connect('clicked', lambda *_: self.record_key())
         self.key_button.set_tooltip_text(t('key.restart_pi'))
         self.recording_key = False
         self.key_info, card = info_button(t('info.key.tip'))
         fill_info(card, t('row.key'), t('info.key.note'),
-                  [(t(f'info.key.{k}'), t(f'info.key.{k}.text')) for k in ('change', 'refused', 'meta', 'agents')])
-        _line, self.key_sub = row(rows, t('row.key'), '', self.key_button, self.key_info)
+                  [(t(f'info.key.{k}'), t(f'info.key.{k}.text')) for k in ('change', 'refused', 'meta', 'agents')],
+                  key_text=True)
+        _line, self.key_sub = row(rows, t('row.key'), '', self.key_button, self.key_info, key_text=True)
         self.show_key_notes()
         self.dict_button = field_button(t('dict.edit'))
         self.dict_button.connect('clicked', lambda *_: DictionaryWindow(self).present())
@@ -899,6 +907,7 @@ class SettingsWindow:
     def record_key(self):
         self.recording_key = True
         self.key_button.set_label(t('key.press'))
+        self.key_button.get_child().remove_css_class('voice-key')
         self.key_sub.set_text(t('sub.key_recording'))
 
     def take_key(self, keys, key, code, mods):
@@ -924,6 +933,8 @@ class SettingsWindow:
         if name is not None:
             self.save(dictation_key=name)
         self.key_button.set_label(key_label(hotkey.configured(self.settings)))
+        self.key_button.get_child().add_css_class('voice-key')
+        self.key_button.get_child().set_halign(Gtk.Align.START)
         self.show_key_notes()
 
     def show_key_notes(self):

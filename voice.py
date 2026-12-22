@@ -233,6 +233,84 @@ def label(text='', style='', wrap=False):
     return widget
 
 
+class KeyText(Gtk.TextView):
+    """Wrapping text with actual key widgets, so inline keys use the same style as the window hints."""
+
+    def __init__(self, text='', style=''):
+        super().__init__(editable=False, cursor_visible=False, focusable=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        self.set_pixels_above_lines(4)
+        self.set_pixels_below_lines(4)
+        self.add_css_class('voice-key-text')
+        if style:
+            self.add_css_class(style)
+        self.value = ''
+        self.set_text(text)
+
+    def set_text(self, text):
+        self.value = text
+        buffer = self.get_buffer()
+        buffer.set_text('')
+        pos = 0
+        for match in keytest.KEY_NAMES.finditer(text):
+            end = buffer.get_end_iter()
+            buffer.insert(end, text[pos:match.start()])
+            anchor = buffer.create_child_anchor(buffer.get_end_iter())
+            # A text-view anchor sits above the surrounding baseline; shift the visible key without enlarging its line.
+            key = label(match.group(), 'voice-key')
+            key.set_valign(Gtk.Align.START)
+            key.set_margin_top(5)
+            spacer = label(match.group(), 'voice-key')
+            spacer.set_opacity(0)
+            spacer.set_accessible_role(Gtk.AccessibleRole.PRESENTATION)
+            overlay = Gtk.Overlay(child=spacer, overflow=Gtk.Overflow.VISIBLE)
+            overlay.add_overlay(key)
+            self.add_child_at_anchor(overlay, anchor)
+            pos = match.end()
+        buffer.insert(buffer.get_end_iter(), text[pos:])
+
+    def get_text(self):
+        return self.value
+
+    def set_max_width_chars(self, count):
+        self.set_size_request(count * 7, -1)
+
+    def set_xalign(self, value):
+        self.set_justification(Gtk.Justification.RIGHT if value >= 1 else Gtk.Justification.LEFT)
+
+    def set_justify(self, value):
+        self.set_justification(value)
+
+
+def key_words(text):
+    box = Gtk.Box(spacing=3, valign=Gtk.Align.CENTER)
+    pos = 0
+    for match in keytest.KEY_NAMES.finditer(text):
+        if text[pos:match.start()].strip():
+            box.append(label(text[pos:match.start()].strip()))
+        box.append(label(match.group(), 'voice-key'))
+        pos = match.end()
+    if text[pos:].strip():
+        box.append(label(text[pos:].strip()))
+    return box
+
+
+class KeyModeButton(Gtk.ToggleButton):
+    def __init__(self, text):
+        super().__init__(focusable=False)
+        self.value = ''
+        self.set_label(text)
+
+    def set_label(self, text):
+        self.value = text
+        box = key_words(text)
+        box.set_halign(Gtk.Align.CENTER)
+        self.set_child(box)
+        self.update_property([Gtk.AccessibleProperty.LABEL], [text])
+
+    def get_label(self):
+        return self.value
+
+
 def theme():
     """'dark' or 'light' as the desktop reports it (portal colour scheme, GTK 4.20+)."""
     settings = Gtk.Settings.get_default()
@@ -911,7 +989,7 @@ class VoiceWindow:
         modes.update_property([Gtk.AccessibleProperty.LABEL], [t('a11y.modes')])
         self.mode_buttons = {}
         for mode, text in MODES.items():
-            button = Gtk.ToggleButton(label=t(text), focusable=False)
+            button = KeyModeButton(t(text))
             if self.mode_buttons:
                 button.set_group(next(iter(self.mode_buttons.values())))
             self.mode_buttons[mode] = button
@@ -933,7 +1011,7 @@ class VoiceWindow:
         message = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True,
                           valign=Gtk.Align.CENTER, halign=Gtk.Align.END)
         self.status = label(style='voice-state')
-        self.detail = label(style='voice-detail', wrap=True)
+        self.detail = KeyText(style='voice-detail')
         for text in (self.status, self.detail):
             text.set_xalign(1)
             text.set_justify(Gtk.Justification.RIGHT)

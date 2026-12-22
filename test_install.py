@@ -1609,7 +1609,8 @@ if survivors:
         self.assertIn('  ...   CPU build started, log: ~/.local/share/whisptastic/engine/build.log', out)
         self.assertRegex(out, r'  ok    CPU build done \(\d+:\d\d\)')
         self.assertIn('  ok    47 installed', out)
-        self.assertIn('  ok    Claude Code  whisptastic-agent claude  Ctrl+Alt+V', out)
+        self.assertIn('  ok    Claude Code  whisptastic-agent claude  [Ctrl+Space], [Ctrl+Alt+V]', out)
+        self.assertNotIn('\x1b', out)
         self.assertIn('  info  not installed, skipped:', out)
         self.assertIn('sudo ~/.local/share/whisptastic/right-ctrl-service install\n', out)  # only offered, never run
         self.assertTrue(os.access(self.sb.home / '.local/share/whisptastic/right-ctrl-service', os.X_OK))
@@ -2058,7 +2059,7 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         first = self.sb.run_install(extra_env=self.env)
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
         self.assertIn('  ok    opened from the menu entry', first.stdout)
-        self.assertIn('  ok    opened through the right Ctrl path', first.stdout)
+        self.assertIn('  ok    opened through the [Right Ctrl] path', first.stdout)
 
     def _break(self, after, line):
         voice = self.sb.src / 'voice.py'
@@ -2088,11 +2089,66 @@ class InstallerOpeningCheckTests(unittest.TestCase):
                 self.assertEqual(res.stderr.splitlines()[-1], '1.99.0 was not installed.')
                 self.assertEqual(_home_state(self.sb.home), before)
 
+    def test_approved_update_announces_new_default_once_when_no_key_was_saved(self):
+        (self.sb.src / 'VERSION').write_text('1.99.0\n', encoding='utf-8')
+        first = self.sb.run_install(extra_env=self.env)
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        note = 'The new extra key is [Ctrl+Space]; Settings › Dictation key can restore [Meta+Space].'
+        self.assertEqual(first.stdout.count(note), 1)
+        again = self.sb.run_install(extra_env=self.env)
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertNotIn(note, again.stdout)
+
+    def test_approved_update_keeps_a_saved_key_without_a_default_notice(self):
+        settings = self.sb.home / '.config/whisptastic/settings.json'
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text('{"dictation_key": "super+space"}', encoding='utf-8')
+        (self.sb.src / 'VERSION').write_text('1.99.0\n', encoding='utf-8')
+        result = self.sb.run_install(extra_env=self.env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn('The new extra key is', result.stdout)
+        self.assertEqual(json.loads(settings.read_text(encoding='utf-8'))['dictation_key'], 'super+space')
+
+    def test_dumb_terminal_skips_the_key_check_without_escape_sequences(self):
+        """The no-colour clarification requires a plain explanation in TERM=dumb."""
+        env = {'HOME': str(self.sb.home), 'PATH': f'{self.sb.home}/.local/bin:{self.sb.fakebin}:/usr/bin:/bin',
+               'LANG': 'C.UTF-8', 'SHELL': '/usr/bin/bash', 'TERM': 'dumb',
+               'XDG_RUNTIME_DIR': str(self.sb.runtime), **self.env}
+        argv = ['/usr/bin/bash', str(self.sb.src / 'install.sh'), '--no-shell-integration']
+        code, shown = _drive(argv, env, [])
+        self.assertEqual(code, 0, shown)
+        self.assertIn('Key not checked: run ', shown)
+        self.assertIn('again in a normal terminal to check it.', shown)
+        self.assertNotIn('\x1b', shown)
+        self.assertNotIn('Press [Right Ctrl]', shown)
+
+    def test_approved_installer_reports_the_first_working_key(self):
+        """The approved key plan makes Right Ctrl and Ctrl+Space the first two installer choices."""
+        env = {'HOME': str(self.sb.home), 'PATH': f'{self.sb.home}/.local/bin:{self.sb.fakebin}:/usr/bin:/bin',
+               'LANG': 'C.UTF-8', 'SHELL': '/usr/bin/bash', 'TERM': 'xterm-256color', 'NO_COLOR': '1',
+               'XDG_RUNTIME_DIR': str(self.sb.runtime), **self.env}
+        argv = ['/usr/bin/bash', str(self.sb.src / 'install.sh'), '--no-shell-integration']
+        cases = (
+            ([(b'Press [Right Ctrl] now', b'\x1b[57448;5u\x1b[57448;5:3u')],
+             'has opened. [Right Ctrl] works here.'),
+            ([(b'Press [Right Ctrl] now', b'\r'), (b'Press [Ctrl+Space] now', b'\x1b[32;5u')],
+             'has opened. Use [Ctrl+Space] here.'),
+        )
+        for answers, ending in cases:
+            with self.subTest(ending=ending):
+                code, shown = _drive(argv, env, answers)
+                self.assertEqual(code, 0, shown)
+                self.assertIn('\x1b[?u', shown)
+                self.assertNotIn('\x1b[1;7m', shown)
+                last = re.sub(r'\x1b\[[0-9;?<>=]*[a-zA-Z]', '', shown).rstrip().splitlines()[-1]
+                self.assertTrue(last.endswith(ending), last)
+
     def test_a_key_that_does_not_arrive_keeps_the_version_and_names_ctrl_alt_v(self):
         """Only a missing key keeps the new version and names Ctrl+Alt+V, which does not pass for Right Ctrl. The
         shell question comes once, and a fish file of the user's is kept without failing the install."""
         env = {'HOME': str(self.sb.home), 'PATH': f'{self.sb.home}/.local/bin:{self.sb.fakebin}:/usr/bin:/bin',
-               'LANG': 'C.UTF-8', 'SHELL': '/usr/bin/bash', 'XDG_RUNTIME_DIR': str(self.sb.runtime), **self.env}
+               'LANG': 'C.UTF-8', 'SHELL': '/usr/bin/bash', 'TERM': 'xterm-256color', 'NO_COLOR': '1',
+               'XDG_RUNTIME_DIR': str(self.sb.runtime), **self.env}
         argv = ['/usr/bin/bash', str(self.sb.src / 'install.sh')]
         ctrl_alt_v = b'\x1b[118;7u'
 
@@ -2100,21 +2156,23 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         fish.parent.mkdir(parents=True)
         fish.write_text('# mine\n', encoding='utf-8')
 
-        code, shown = _drive(argv, env, [(b'Press right Ctrl now', ctrl_alt_v), (b'Press Ctrl+Alt+V now', ctrl_alt_v),
-                                         (b'[Y/n]', b'\r')])
+        code, shown = _drive(argv, env, [(b'Press [Right Ctrl] now', b'\r'),
+                                         (b'Press [Ctrl+Space] now', b'\r'),
+                                         (b'Press [Ctrl+Alt+V] now', ctrl_alt_v), (b'[Y/n]', b'\r')])
 
         self.assertEqual(code, 0, shown)
-        self.assertIn('your right Ctrl did not arrive here', shown)
         last = re.sub(r'\x1b\[[0-9;?<>=]*[a-zA-Z]', '', shown).rstrip().splitlines()[-1]
-        self.assertTrue(last.endswith('has opened. Right Ctrl does not work here, use Ctrl+Alt+V.'), last)
+        self.assertTrue(last.endswith('has opened. Use [Ctrl+Alt+V] here.'), last)
         self.assertIn('# >>> whisptastic >>>', (self.sb.home / '.bashrc').read_text(encoding='utf-8'))
         self.assertEqual(fish.read_text(encoding='utf-8'), '# mine\n')
 
-        code, shown = _drive(argv, env, [(b'Press right Ctrl now', b'\r')])
+        code, shown = _drive(argv, env, [(b'Press [Right Ctrl] now', b'\r'),
+                                         (b'Press [Ctrl+Space] now', b'\r'),
+                                         (b'Press [Ctrl+Alt+V] now', b'\r')])
 
         self.assertEqual(code, 0, shown)
         self.assertNotIn('[Y/n]', shown)
-        self.assertIn('Right Ctrl not tested.', shown)
+        self.assertIn('None of the tested keys arrived here.', shown)
 
 
 class InstallerShellIntegrationTests(unittest.TestCase):
@@ -2265,11 +2323,11 @@ class InstallerShellIntegrationTests(unittest.TestCase):
         self.install()
         check = self.sb.run_install('--check', '--shell-integration', extra_env={'SHELL': '/bin/bash'}).stdout
         self.assertIn(f'TODO  shell integration missing or outdated in {self.disp(self.bashrc)}', check)
-        self.assertIn('Claude Code  whisptastic-agent claude  Ctrl+Alt+V', check)
+        self.assertIn('Claude Code  whisptastic-agent claude  [Ctrl+Space], [Ctrl+Alt+V]', check)
         self.assertNotIn('claude (or whisptastic-agent claude)', check)
         self.install('--shell-integration')
         check = self.install('--check')
-        self.assertIn('Claude Code  claude (or whisptastic-agent claude)  Ctrl+Alt+V', check)
+        self.assertIn('Claude Code  claude (or whisptastic-agent claude)  [Ctrl+Space], [Ctrl+Alt+V]', check)
 
     def test_both_options_at_once_are_refused(self):
         res = self.sb.run_install('--shell-integration', '--no-shell-integration')

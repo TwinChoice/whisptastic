@@ -42,6 +42,14 @@ ENGINE_CURRENT="$ENGINE_ROOT/current"
 MODELS_DIR="$TARGET/models"
 LEGACY_WHISPER="$HOME/.local/src/whisper.cpp"  # read-only legacy location, never modified or deleted
 
+key_block() {
+  if [[ -t 1 && ! ${NO_COLOR+x} && ${TERM:-} != dumb ]]; then
+    printf '\033[1;7m %s \033[0m%s' "$1" "${2:-}"
+  else
+    printf '[%s]' "$1"
+  fi
+}
+
 CHECK=0
 SELF_TEST=0
 LIST_MODELS=0
@@ -52,7 +60,7 @@ for arg in "$@"; do
   if ((expect_model)); then WANTED+=("$arg"); expect_model=0; continue; fi
   case $arg in
     --check) CHECK=1 ;;
-    --herdr) printf 'Note: --herdr is no longer needed, Ctrl+Alt+V works in Herdr without a key binding.\n' ;;
+    --herdr) printf 'Note: --herdr is no longer needed, %s works in Herdr without a key binding.\n' "$(key_block 'Ctrl+Alt+V')" ;;
     --list-models) LIST_MODELS=1 ;;
     --self-test) SELF_TEST=1 ;;
     --model) expect_model=1 ;;
@@ -198,9 +206,9 @@ IS_TTY_OUT=0
 IS_TTY_ERR=0
 [[ -t 2 ]] && IS_TTY_ERR=1
 COLOR_OUT=0
-((IS_TTY_OUT)) && [[ -z ${NO_COLOR:-} && ${TERM:-} != dumb ]] && COLOR_OUT=1
+((IS_TTY_OUT)) && [[ ! ${NO_COLOR+x} && ${TERM:-} != dumb ]] && COLOR_OUT=1
 COLOR_ERR=0
-((IS_TTY_ERR)) && [[ -z ${NO_COLOR:-} && ${TERM:-} != dumb ]] && COLOR_ERR=1
+((IS_TTY_ERR)) && [[ ! ${NO_COLOR+x} && ${TERM:-} != dumb ]] && COLOR_ERR=1
 # Redrawing a live progress line emits CSI K (ESC), so NO_COLOR and TERM=dumb stay plain text too.
 LIVE_PROGRESS=$COLOR_OUT
 
@@ -1977,7 +1985,7 @@ if ((! CHECK)) && window_is_open; then
   if [[ -t 0 && -t 1 ]]; then
     printf '\n'
     while window_is_open; do
-      read -r -p 'Whisptastic is open. Close its window, then press Enter: ' _ || break
+      read -r -p "Whisptastic is open. Close its window, then press $(key_block Enter): " _ || break
     done
   fi
   window_is_open && fail "Whisptastic is open. Close its window and run $RERUN again. Nothing was switched over."
@@ -2489,7 +2497,10 @@ shell_integration() {
   fi
 }
 shell_integration
-[[ ! -x $TARGET/right-ctrl-service ]] || info "$("$TARGET/right-ctrl-service" status || true)"
+if [[ -x $TARGET/right-ctrl-service ]]; then
+  service_status=$("$TARGET/right-ctrl-service" status || true)
+  info "${service_status//Right Ctrl/$(key_block 'Right Ctrl' "$C_INFO")}"
+fi
 HERDR_CONFIG="$HOME/.config/herdr/config.toml"
 # Before 1.10.0 Whisptastic added a Herdr key binding for Ctrl+Alt+V. The relay in whisptastic-agent and codex-voice now
 # handles the key in every terminal, Herdr included, so the binding is removed (backup first, restored if Herdr
@@ -2544,7 +2555,7 @@ os.replace(tmp, path)  # atomic: Herdr never sees a half-written config
         && { [[ -z $HERDR_BIN ]] || "$HERDR_BIN" config check >/dev/null 2>&1; }; then
       # The running Herdr server is never touched: reloading it is the user's call.
       ok "old Whisptastic key binding removed from Herdr (backup: $backup)"
-      info "Herdr uses it after 'herdr server reload-config' or its next start, then Ctrl+Alt+V goes to the relay"
+      info "Herdr uses it after 'herdr server reload-config' or its next start, then $(key_block 'Ctrl+Alt+V' "$C_INFO") goes to the relay"
     else
       cp -p -- "$backup" "$HERDR_CONFIG"
       todo "could not remove the old Whisptastic key binding from $HERDR_CONFIG, previous state restored"
@@ -2552,9 +2563,12 @@ os.replace(tmp, path)  # atomic: Herdr never sees a half-written config
   fi
 fi
 # start <plain> <launcher>: how to start a harness with dictation, plain when the shell integration is on
+EXTRA_KEY=$(/usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import hotkey; print(hotkey.label(hotkey.configured()) if hotkey.configured() else "")' "$HERE")
 start() { if ((SHELL_ACTIVE)); then printf '%s (or %s)' "$1" "$2"; else printf '%s' "$2"; fi; }
 agent_row() {
-  local name=$1 cmd=$2 keys=${3:-} colw=25
+  local name=$1 cmd=$2 keys= colw=25
+  [[ -n $EXTRA_KEY ]] && keys="$(key_block "$EXTRA_KEY" "$C_OK"), "
+  keys+="$(key_block 'Ctrl+Alt+V' "$C_OK")"
   ((SHELL_ACTIVE)) && colw=37
   if [[ -n $keys ]]; then
     ok "$(printf '%-12s %-*s %s' "$name" "$colw" "$cmd" "$keys")"
@@ -2563,34 +2577,39 @@ agent_row() {
   fi
 }
 
+if [[ -n $EXTRA_KEY ]]; then
+  info "Extra dictation key: $(key_block "$EXTRA_KEY" "$C_INFO")"
+else
+  info "Extra dictation key: none"
+fi
 found_agents=0
 missing_agents=()
 if command -v claude >/dev/null 2>&1 || [[ -x $HOME/.local/bin/claude ]]; then
-  agent_row "Claude Code" "$(start claude 'whisptastic-agent claude')" "Ctrl+Alt+V"
+  agent_row "Claude Code" "$(start claude 'whisptastic-agent claude')"
   found_agents=$((found_agents + 1))
 else
   missing_agents+=("Claude Code")
 fi
 if command -v codex >/dev/null 2>&1; then
-  agent_row "Codex" "$(start codex codex-voice)" "Ctrl+Alt+V"
+  agent_row "Codex" "$(start codex codex-voice)"
   found_agents=$((found_agents + 1))
 else
   missing_agents+=("Codex")
 fi
 if command -v opencode >/dev/null 2>&1; then
-  agent_row "OpenCode" "$(start opencode opencode-voice)" "Ctrl+Alt+V"
+  agent_row "OpenCode" "$(start opencode opencode-voice)"
   found_agents=$((found_agents + 1))
 else
   missing_agents+=("OpenCode")
 fi
 if command -v aider >/dev/null 2>&1; then
-  agent_row "Aider" "$(start aider aider-voice)" "Ctrl+Alt+V"
+  agent_row "Aider" "$(start aider aider-voice)"
   found_agents=$((found_agents + 1))
 else
   missing_agents+=("Aider")
 fi
 if command -v agy >/dev/null 2>&1 || [[ -x $HOME/.local/bin/agy ]]; then
-  agent_row "Antigravity" "$(start agy agy-voice)" "Meta+Space, Ctrl+Alt+V"
+  agent_row "Antigravity" "$(start agy agy-voice)"
   found_agents=$((found_agents + 1))
 else
   missing_agents+=("Antigravity")
@@ -2604,7 +2623,7 @@ if ((pi_bin)) || [[ $pi_ext_state != absent ]]; then
   elif [[ $pi_ext_state != absent ]]; then _pi_cmd="extension"
   else _pi_cmd="pi-voice"
   fi
-  agent_row "Pi" "$_pi_cmd" "Meta+Space, Ctrl+Alt+V"
+  agent_row "Pi" "$_pi_cmd"
   found_agents=$((found_agents + 1))
 else
   missing_agents+=("Pi")
@@ -2664,7 +2683,7 @@ check_window() {
   ok "opened from the menu entry"
   reason=$(opencheck rightctrl "$OPEN_LOG") || rc=$?
   case $rc in
-    0) ok "opened through the right Ctrl path" ;;
+    0) ok "opened through the $(key_block 'Right Ctrl' "$C_OK") path" ;;
     3) KEY=off; info "$reason" ;;
     *) window_failed "$reason"; return ;;
   esac
@@ -2705,6 +2724,12 @@ if [[ $WINDOW == failed ]]; then
   fi
 else
   discard_previous
+  if ((!CHECK)) && [[ -n $INSTALLED_VERSION && $INSTALLED_VERSION != "$THIS_VERSION" && ! -e $STATE_DIR/ctrl-space-notice ]] &&
+     /usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import hotkey; sys.exit(0 if "dictation_key" not in hotkey.read_settings() else 1)' "$HERE"; then
+    info "The new extra key is $(key_block 'Ctrl+Space' "$C_INFO"); Settings › Dictation key can restore $(key_block 'Meta+Space' "$C_INFO")."
+    mkdir -p -- "$STATE_DIR"
+    : > "$STATE_DIR/ctrl-space-notice"
+  fi
 fi
 
 # Which program receives the keys here, with its version, for the message about a key that did not arrive.
@@ -2726,29 +2751,27 @@ print(keytest.detect()[0] or "")' "$TARGET" 2>/dev/null || true)
 # Only a press that was received counts.
 check_key() {
   local rc=0
-  opencheck key "$OPEN_LOG" "Press right Ctrl now (Enter skips)" rightctrl || rc=$?
-  case $rc in
-    0) KEY=works; ok "your right Ctrl opened it here" ;;
-    3) info "right Ctrl not tested" ;;
-    *)
-      KEY=none
-      todo "your right Ctrl did not arrive here"
-      if [[ ${HERDR_ENV:-} == 1 ]]; then
-        printf '        You are inside %s. Right Ctrl reaches it only when Herdr was started\n' "$(key_place)"
-        printf '        after this install (whisptastic-agent herdr, or plain herdr with the shell integration).\n'
-      else
-        printf '        You are in %s.\n' "$(key_place)"
-      fi
-      rc=0
-      opencheck key "$OPEN_LOG" "Press Ctrl+Alt+V now (Enter skips)" ctrlaltv || rc=$?
-      if ((rc == 0)); then KEY=fallback; ok "Ctrl+Alt+V works here"; else info "Ctrl+Alt+V did not open it either"; fi ;;
-  esac
+  if [[ $KEY != off ]]; then
+    opencheck key "$OPEN_LOG" "Press $(key_block 'Right Ctrl') now ($(key_block Enter) skips)" rightctrl || rc=$?
+    if ((rc == 0)); then KEY=works; ok "$(key_block 'Right Ctrl' "$C_OK") works here"; return; fi
+    info "$(key_block 'Right Ctrl' "$C_INFO") did not open it here"
+  fi
+  if [[ -n $EXTRA_KEY ]]; then
+    rc=0
+    opencheck key "$OPEN_LOG" "Press $(key_block "$EXTRA_KEY") now ($(key_block Enter) skips)" extra || rc=$?
+    if ((rc == 0)); then KEY=extra; ok "$(key_block "$EXTRA_KEY" "$C_OK") works here"; return; fi
+    info "$(key_block "$EXTRA_KEY" "$C_INFO") did not open it here"
+  fi
+  rc=0
+  opencheck key "$OPEN_LOG" "Press $(key_block 'Ctrl+Alt+V') now ($(key_block Enter) skips)" ctrlaltv || rc=$?
+  if ((rc == 0)); then KEY=fallback; ok "$(key_block 'Ctrl+Alt+V' "$C_OK") works here"
+  else KEY=none; info "$(key_block 'Ctrl+Alt+V' "$C_INFO") did not open it either"; fi
 }
 
 ANSWER_FILE="$STATE_DIR/shell-integration-answer"
 ask_shell_integration() {
   local answer=
-  read -r -p 'Right Ctrl for plain claude and codex too? [Y/n] ' answer || return 0
+  read -r -p "$(key_block 'Right Ctrl') for plain claude and codex too? [Y/n] " answer || return 0
   mkdir -p -- "$STATE_DIR"
   if [[ -n $answer && $answer != [Yy] && $answer != [Yy][Ee][Ss] ]]; then
     printf 'no\n' > "$ANSWER_FILE"
@@ -2767,12 +2790,12 @@ ask_shell_integration() {
 }
 
 if [[ $WINDOW == opened && -t 0 && -t 1 ]] && ((!CHECK)); then
-  if [[ $KEY != off ]]; then
-    if [[ -n ${WHISPTASTIC_RELAY:-} ]]; then
-      info "right Ctrl not tested: this shell runs inside an agent started by Whisptastic"
-    else
-      check_key
-    fi
+  if [[ ${TERM:-} == dumb ]]; then
+    info "Key not checked: run $RERUN again in a normal terminal to check it."
+  elif [[ -n ${WHISPTASTIC_RELAY:-} ]]; then
+    info "keys not tested: this shell runs inside an agent started by Whisptastic"
+  else
+    check_key
   fi
   if [[ -z $SHELL_INT && ! -e $ANSWER_FILE ]] && ((!SHELL_ACTIVE)); then ask_shell_integration; fi
 fi
@@ -2862,11 +2885,12 @@ _verb="is installed"
 case $WINDOW in
   opened)
     case $KEY in
-      works) _proof="and has opened. Right Ctrl works here." ;;
-      fallback) _proof="and has opened. Right Ctrl does not work here, use Ctrl+Alt+V." ;;
-      none) _proof="and has opened. Right Ctrl does not work here, and Ctrl+Alt+V did not arrive either." ;;
-      off) _proof="and has opened. Right Ctrl dictation is switched off." ;;
-      *) _proof="and has opened. Right Ctrl not tested." ;;
+      works) _proof="and has opened. $(key_block 'Right Ctrl' "$C_OK") works here." ;;
+      extra) _proof="and has opened. Use $(key_block "$EXTRA_KEY" "$C_OK") here." ;;
+      fallback) _proof="and has opened. Use $(key_block 'Ctrl+Alt+V' "$C_OK") here." ;;
+      none) _proof="and has opened. None of the tested keys arrived here." ;;
+      off) _proof="and has opened. $(key_block 'Right Ctrl' "$C_OK") dictation is switched off." ;;
+      *) _proof="and has opened. $(key_block 'Right Ctrl' "$C_OK") not tested." ;;
     esac ;;
   no-desktop) _proof="but was not opened: this shell has no desktop." ;;
   *) _proof="but was not opened." ;;
