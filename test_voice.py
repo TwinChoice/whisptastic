@@ -630,9 +630,8 @@ class HardwareTests(unittest.TestCase):
 class EngineIntegrationTests(unittest.TestCase):
     """The default path (Parakeet, GPU if available) through the real sandbox, prlimit and model."""
 
-    def speech(self):
-        source = subprocess.check_output(['/usr/bin/espeak-ng', '-v', 'de', '--stdout',
-                                          'Die blaue Lampe steht neben dem Fenster.'])
+    def speech(self, text='Die blaue Lampe steht neben dem Fenster.'):
+        source = subprocess.check_output(['/usr/bin/espeak-ng', '-v', 'de', '--stdout', text])
         pcm = subprocess.check_output(['/usr/bin/ffmpeg', '-v', 'error', '-i', '-', '-f', 's16le', '-ar', '16000',
                                        '-ac', '1', '-'], input=source)
         return backend.wave_header(len(pcm)) + pcm
@@ -646,6 +645,25 @@ class EngineIntegrationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr[-400:])
         self.assertIn('Lampe', backend.clean_text(result.stdout))
         return cmd
+
+    def test_whisper_spells_a_name_as_the_dictionary_does(self):
+        """No command line carries the dictionary words any more, so the real whisper-cli has to take them from its
+        options file. Without them the model writes "Maier"."""
+        options = {'model': 'ggml-small.bin', 'threads': 4, 'gpu': False}
+        if not (backend.MODELS / options['model']).is_file():
+            self.skipTest('Whisper small not installed')
+        heard = []
+        for hint in (None, dictionary.Dictionary('Herr Mayr\n').prompt()):
+            cmd = backend.limited(backend.transcriber_command('de', {**options, 'prompt': hint}),
+                                  backend.ENGINE_FILE_LIMIT)
+            with tempfile.TemporaryFile() as sound:
+                sound.write(self.speech('Herr Maier wohnt neben dem Fenster.'))
+                sound.seek(0)
+                proc = backend.spawn(cmd, stdin=sound, stdout=subprocess.PIPE)
+            self.addCleanup(backend.kill, proc)
+            heard.append(backend.clean_text(proc.communicate(timeout=120)[0]))
+        self.assertIn('Maier', heard[0])
+        self.assertIn('Mayr', heard[1])
 
     def test_parakeet_cpu(self):
         self.assertIn('-ng', self.run_engine(False))
@@ -2713,12 +2731,19 @@ class DictionaryTests(unittest.TestCase):
         self.assertEqual(backend.clean_text(' Codecs  ist  gut '.encode(), d), 'Codex ist gut')
         self.assertEqual(backend.clean_text(b'Codecs'), 'Codecs')
 
-    def test_whisper_gets_the_hint_as_one_argument(self):
-        with patch.object(backend, 'engine_base', side_effect=lambda *a: ([], Path('/b'))), \
-                patch.object(backend, 'readonly', return_value=[]), patch.object(backend, 'tool', return_value='/x'):
-            args = backend.whisper_command('de', 4, Path('/m'), None, '-x; rm, "Codex".')
-            self.assertEqual(args[-2:], ['--prompt', '-x; rm, "Codex".'])
-            self.assertNotIn('--prompt', backend.whisper_command('de', 4, Path('/m'), None, None))
+    def test_whisper_gets_the_hint_in_a_file_and_not_on_a_command_line(self):
+        """The leak: with a hard core limit of 0, systemd-coredump wrote the command line of a crashed whisper-cli,
+        with the dictionary words, into the journal. The program started here stands in for bubblewrap and shows what
+        it was given."""
+        show = ('import os, sys; print(open("/proc/self/cmdline", "rb").read()); '
+                'sys.stdout.flush(); os.write(1, os.read(int(sys.argv[sys.argv.index("--ro-bind-data") + 1]), 4096))')
+        args = backend.whisper_command('de', 4, Path('/m'), None, '-x; rm, "Codex".')
+        self.assertEqual(args[-2:], ['/whisper/whisper-cli', '@/whisper/options'])
+        proc = backend.spawn([sys.executable, '-c', show, *args], stdout=subprocess.PIPE)
+        command_line, *options = proc.communicate(timeout=30)[0].decode().split('\n')
+        self.assertIn('@/whisper/options', command_line)
+        self.assertNotIn('Codex', command_line)
+        self.assertEqual(options[-2:], ['--prompt', '-x; rm, "Codex".'])  # a line of its own, no shell
 
     def test_quiet_takes_get_no_hint(self):
         """docs/setup.md: a take with almost no sound gets no hint."""
@@ -6079,7 +6104,7 @@ class LongRecordingTests(unittest.TestCase):
     def _spawn(self, args, stdin=None, stdout=None, stderr=None):
         with os.fdopen(os.dup(stdin), 'rb') as given:
             self.given.append(given.read())
-        self.hinted.append('--prompt' in args)
+        self.hinted.append(any(b'--prompt' in arg for arg in args if isinstance(arg, backend.NamelessFile)))
         stdout.write(f' Sentence {len(self.given)}.\n'.encode())
         proc = Mock()
         proc.poll.return_value = 0

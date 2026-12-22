@@ -106,16 +106,17 @@ nur lesbar.
 - **Wörterbuch** (`~/.config/whisptastic/dictionary.txt`, `0600`, atomar geschrieben). Gelesen wird nur eine normale
   Datei bis 64 KiB, ohne symbolischen Links zu folgen, und Zeilen mit Steuer- oder unsichtbaren Formatzeichen werden
   ignoriert. Ersetzungen laufen vor der Prüfung, die ein führendes `/`, `!` oder `#` zu reinem Diktattext macht, ein
-  Eintrag kann den Agenten also nie einen Befehl ausführen lassen. Der Whisper-Hinweis geht als ein Programmargument in
-  die Erkennungs-Sandbox, ohne Shell. Während Whisper läuft, können andere Nutzer desselben Rechners dieses Argument in
-  der Prozessliste sehen (`/proc/<pid>/cmdline`), wie bei jedem Programmargument. Keine Geheimnisse ins Wörterbuch.
+  Eintrag kann den Agenten also nie einen Befehl ausführen lassen. Der Whisper-Hinweis geht in einer namenlosen Datei in
+  die Erkennungs-Sandbox, ohne Shell. Er steht in keiner Befehlszeile, andere Nutzer desselben Rechners sehen ihn also
+  nicht in der Prozessliste (`/proc/<pid>/cmdline`). Keine Geheimnisse ins Wörterbuch.
 - **Desktop-Prüfung** in den Einstellungen: Um vor einer belegten Taste zu warnen, fragt Whisptastic KDE (`gdbus`,
   kglobalaccel) oder GNOME (`gsettings`), welches Kürzel sie nutzt. Nur lesend, höchstens 2 s, nichts wird geändert.
 - Das Diktierfenster und das Relay markieren sich als „not dumpable“ und schalten Core-Dumps ab. Andere Programme
   können ihren Speicher und ihre Dateien nicht über `/proc` lesen, und ein Absturz schreibt keinen Prozessspeicher auf
   die Platte. Das Relay tut dies erst nach dem Start des Agenten, sodass der Agent selbst unberührt bleibt. Auch über
-  Aufnahme und Erkennung in ihrer Sandbox schreibt das System keinen Absturzbericht, der sonst ihre Befehlszeile samt
-  Wörterbuch-Hinweisen nennen würde.
+  Aufnahme und Erkennung in ihrer Sandbox schreibt das System keinen Absturzbericht. Bei einem harten Core-Dump-Limit
+  von 0 lässt sich das nicht einstellen: Das System-Journal nennt dann die Befehlszeile des abgestürzten Programms, in
+  der weder Wörter aus dem Wörterbuch noch gesprochener Text stehen.
 - Live-Pegel und Mikrotest lesen dieselbe Aufnahme. Es gibt keinen zweiten Mikrofonzugriff.
 - **Fensterzustand** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice): Das Relay meldet dem Fenster, wenn ein
   letztes Diktat bereitliegt (`{"state":"again"}`), reicht vor der Übergabe Terminal-Ereignisse für die rechte Strg und

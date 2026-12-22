@@ -642,20 +642,29 @@ def transcriber_command(language, options):
     return whisper_command(language, options['threads'], model, gpu, options.get('prompt'))
 
 
+class NamelessFile(bytes):
+    """Command argument whose content stays off the command line, which every program of the computer can read and
+    systemd-coredump copies into the journal: spawn() passes the number of an open nameless file instead."""
+
+
 def whisper_command(language, threads=4, model=None, gpu=None, prompt=None):
     args, build = engine_base(WHISPER_LIBS, gpu)
     args += readonly(build / 'whisper-cli', '/whisper/whisper-cli')
     args += readonly(model, '/whisper/model.bin')
     args += readonly(tool('bash'), '/bin/bash') + readonly(tool('cat'), '/bin/cat')
+    options = ['-m', '/whisper/model.bin', '-f', '-', '-l', language, *device_flags(gpu),
+               '-t', threads_for(threads), '-np', '-sns', '-pp', '-otxt', '-of', '/result/text']
+    if prompt:
+        # whisper-cli reads its options from a file, one per line, only if @file is its single argument.
+        # dictionary.py refuses control characters and line separators, so no entry can add an option of its own.
+        content = '\n'.join([*options, '--prompt', prompt]).encode()
+        args += ['--ro-bind-data', NamelessFile(content), '/whisper/options']
+        options = ['@/whisper/options']
     # whisper-cli 1.9.5 disables -pp for -of -. Keep the result in sandbox tmpfs,
     # discard its realtime stdout and copy out only the validated process result.
     args += ['--size', str(256 * 1024), '--tmpfs', '/result', *SEAL, '--',
              '/bin/bash', '-c', '"$@" >/dev/null && exec /bin/cat /result/text.txt', 'voice-whisper',
-             LOADER, '--library-path', library_path(), '/whisper/whisper-cli',
-             '-m', '/whisper/model.bin', '-f', '-', '-l', language, *device_flags(gpu),
-             '-t', threads_for(threads), '-np', '-sns', '-pp', '-otxt', '-of', '/result/text']
-    if prompt:
-        args += ['--prompt', prompt]  # one argv entry, no shell: whisper-cli takes the next argument as it is
+             LOADER, '--library-path', library_path(), '/whisper/whisper-cli', *options]
     return args
 
 
@@ -741,14 +750,27 @@ def limited(args, max_file_bytes):
     """Cap the size of any file the child writes (also our nameless audio/transcript fds): a broken
     or hostile engine cannot fill the RAM-backed runtime tmpfs. Exceeding it kills the child."""
     # A core limit of 1 is the kernel's mark for "report nothing": with 0, systemd-coredump still logs a crashed
-    # program's command line, and whisper-cli carries the dictionary words there.
+    # program's command line. A hard limit of 0 cannot be raised to 1, so no command line may hold private words.
     core = ['--core=1:1'] if resource.getrlimit(resource.RLIMIT_CORE)[1] != 0 else []
     return [PRLIMIT, f'--fsize={int(max_file_bytes)}', *core, '--', *args]
 
 
 def spawn(args, *, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
-    return subprocess.Popen(args, stdin=stdin, stdout=stdout, stderr=stderr,
-                            cwd='/', env={}, start_new_session=True)
+    files = []
+    try:
+        command = []
+        for arg in args:
+            if isinstance(arg, NamelessFile):
+                files.append(os.memfd_create('voice'))
+                os.write(files[-1], arg)
+                os.lseek(files[-1], 0, os.SEEK_SET)
+                arg = str(files[-1])
+            command.append(arg)
+        return subprocess.Popen(command, stdin=stdin, stdout=stdout, stderr=stderr,
+                                cwd='/', env={}, start_new_session=True, pass_fds=files)
+    finally:
+        for fd in files:
+            os.close(fd)
 
 
 def kill(proc):

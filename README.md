@@ -299,7 +299,7 @@ To reproduce the run locally or inspect the raw numbers, see [tools/bench/benchm
 
 - **No network during dictation:** Recording (`pw-record`) and recognition (`whisper.cpp`) run in Bubblewrap sandboxes with isolated network namespaces. Network access happens only during setup (`install.sh` fetching `whisper.cpp` from GitHub and verified models from Hugging Face).
 - **In-memory audio:** Audio lives in a nameless `0600` file (`O_TMPFILE`) in `$XDG_RUNTIME_DIR` (tmpfs) and is never intentionally written to disk. *Honest limit:* like any process memory or tmpfs, the OS can swap it to disk if swap is enabled.
-- **Target-tool and OS boundaries:** **Codex** writes its temporary external-editor file to `~/.codex/editor/` on disk. **Aider** keeps its own `.aider.input.history` and `.aider.chat.history.md` files. **Clipboard managers** may retain copied text in standalone mode despite the 45 s auto-clear and KDE password hint. **Whisper dictionary hints** are passed as a process argument and are visible in `/proc/<pid>/cmdline` while Whisper runs, so do not put secrets in your dictionary or bug reports.
+- **Target-tool and OS boundaries:** **Codex** writes its temporary external-editor file to `~/.codex/editor/` on disk. **Aider** keeps its own `.aider.input.history` and `.aider.chat.history.md` files. **Clipboard managers** may retain copied text in standalone mode despite the 45 s auto-clear and KDE password hint. **Your dictionary** is a plain text file, so do not put secrets in it or in bug reports.
 
 Full threat model, sandbox layout, and accepted residual risks: [docs/security.md](docs/security.md).
 

@@ -61,6 +61,9 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   and a full memory folder is named as the cause.
 - The waiting text of a killed terminal relay is removed by the next dictation key in a relay terminal or the next
   relay start, and a crash of the recognizer leaves no report behind.
+- **Dictionary words are no longer on a command line.** While Whisper ran, other users of the computer could read them
+  in the process list, and with a hard core dump limit of 0 a crash of the recognizer still wrote them to the system
+  journal. Such a report no longer contains them.
 - An update that is cut off partway still starts and can be installed over.
 - Pi and OMP keep a finished text they could not insert; the next use of dictation inserts it.
 - The installer names a full disk, a failed download leaves no folder behind, and one user's terminals cannot keep

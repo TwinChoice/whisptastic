@@ -98,15 +98,16 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
 - **Dictionary** (`~/.config/whisptastic/dictionary.txt`, `0600`, written atomically). Only a regular file of at most
   64 KiB is read, without following a symbolic link, and lines with control or invisible format characters are
   ignored. Replacements run before the check that turns a leading `/`, `!` or `#` into plain dictation text, so an
-  entry can never make the agent run a command. The Whisper hint is passed as one program argument into the
-  recognition sandbox, no shell. While Whisper runs, other users of the same computer can see that argument in the
-  process list (`/proc/<pid>/cmdline`), as with any program argument. Do not put secrets in the dictionary.
+  entry can never make the agent run a command. The Whisper hint goes into the recognition sandbox in a nameless file,
+  no shell. No command line holds it, so other users of the same computer do not see it in the process list
+  (`/proc/<pid>/cmdline`). Do not put secrets in the dictionary.
 - **Desktop check** in the settings: to warn about a taken key, Whisptastic asks KDE (`gdbus`, kglobalaccel) or GNOME
   (`gsettings`) which shortcut uses it. Read only, with a 2 s limit, nothing is changed.
 - The dictation window and the relay mark themselves not dumpable and disable core dumps, so other programs cannot read
   their memory or files through `/proc` and a crash does not write process memory to disk. The relay does this after
   starting the agent, so the agent itself is not affected. The sandboxed recorder and recognizer are marked so that the
-  system writes no crash report about them either, which would name their command line with the dictionary hints.
+  system writes no crash report about them either. With a hard core dump limit of 0 that mark cannot be set: the system
+  journal then names a crashed program's command line, which holds no dictionary words and no spoken text.
 - Live level and mic test read the same recording. There is no second mic access.
 - **Window state** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice): the relay tells the window when a last
   dictation is available (`{"state":"again"}`), forwards terminal Right Ctrl and Esc events before handover
