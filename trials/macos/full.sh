@@ -1,6 +1,7 @@
 #!/bin/bash
 # The whole trial on one hosted Mac. TRIAL_SCOPE=engine stops after build, recognition and protections;
-# TRIAL_SCOPE=window repeats only what concerns speed, the window and the keys.
+# TRIAL_SCOPE=window repeats only what concerns speed, the window and the keys; TRIAL_SCOPE=start compares the
+# window's start time between GTK's renderers.
 # Each step records its own failure and the next one still runs. Usage: full.sh OUTDIR
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd) out=${1:?}
@@ -40,7 +41,7 @@ recognize() {
 }
 step build "$here/build_engine.sh" "$out"
 step model model_download
-[[ ${TRIAL_SCOPE:-} == window ]] || step recognize recognize
+[[ -n ${TRIAL_SCOPE:-} && ${TRIAL_SCOPE:-} != engine ]] || step recognize recognize
 if [[ ${TRIAL_SCOPE:-} != engine ]]; then
   step tools brew install --quiet python pygobject3 py3cairo gtk4 tmux
   PATH="$(brew --prefix)/bin:$PATH"
@@ -51,10 +52,21 @@ step audio "$here/audio_setup.sh"
 step recorder swiftc -O "$here/recorder.swift" -o "$HOME/bin/recorder"
 step windows swiftc -O "$here/windows.swift" -o "$HOME/bin/windows"
 export TMPDIR=${TMPDIR:-/tmp}
-if [[ ${TRIAL_SCOPE:-} == window ]]; then step speed "$here/speed.sh" "$out"; else step protect python3 -B "$here/protect.py"; fi
+case ${TRIAL_SCOPE:-} in
+  window) step speed "$here/speed.sh" "$out" ;;
+  start) ;;
+  *) step protect python3 -B "$here/protect.py" ;;
+esac
 if [[ ${TRIAL_SCOPE:-} != engine ]]; then
-  step e2e python3 -B "$here/e2e.py" "$out"
-  step keys "$here/keys.sh" "$out"
+  if [[ ${TRIAL_SCOPE:-} == start ]]; then
+    mkdir -p "$out/default" "$out/cairo"
+    step e2e-default python3 -B "$here/e2e.py" "$out/default"
+    rm -f "${HOME:?}/window.log" "${HOME:?}/editor.log"
+    step e2e-cairo env TRIAL_RENDERER=cairo TRIAL_DICTATIONS=1 python3 -B "$here/e2e.py" "$out/cairo"
+  else
+    step e2e python3 -B "$here/e2e.py" "$out"
+    step keys "$here/keys.sh" "$out"
+  fi
 fi
 rm -f "${out:?}"/*.raw
 cat "$out/summary.txt"

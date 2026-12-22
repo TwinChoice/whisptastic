@@ -8,7 +8,10 @@ sentence was played, done. Markers in $HOME tell the driver what to do next.
 import os
 from pathlib import Path
 import sys
+import time
 import types
+
+started = time.monotonic()
 
 import mac
 
@@ -26,13 +29,19 @@ voice.harden_process = backend.harden_process = lambda: (os.umask(0o077), mac.di
 
 def log(text):
     with open(HOME / 'window.log', 'a', encoding='utf-8') as f:
-        f.write(text + '\n')
+        f.write(f'{time.monotonic() - started:6.1f} s  {text}\n')
 
 
 def drive(window):
     step = ['start']
+    seen = set()
 
     def tick():
+        for name, true in (('shown', window.shown_at is not None), ('audio ready', window.audio is not None),
+                           ('input ready', window.shown_at is not None and window.input_ready())):
+            if true and name not in seen:
+                seen.add(name)
+                log(name)
         if step[0] == 'start' and window.input_ready() and window.audio is not None:
             if window.state == voice.WindowState.PAUSE:
                 window.click_record()
@@ -43,8 +52,9 @@ def drive(window):
         elif step[0] == 'wait' and (HOME / 'played').exists():
             window.click_done()
             step[0] = 'done'
-        log(f'state {window.state} step {step[0]} title {window.title.get_text()!r} '
-            f'detail {window.detail.get_text()!r}' if hasattr(window, 'title') else f'state {window.state} {step[0]}')
+        if (window.state, step[0]) not in seen:
+            seen.add((window.state, step[0]))
+            log(f'state {window.state}, driver {step[0]}')
         return True
 
     voice.GLib.timeout_add(500, tick)
@@ -54,7 +64,7 @@ run = voice.VoiceWindow.run
 
 
 def traced(window):
-    log(f'window opened, display {window.window.get_display().__class__.__name__}, layered {window.layered}')
+    log(f'window built, renderer {os.environ.get("GSK_RENDERER", "default")}, display {window.window.get_display().__class__.__name__}, layered {window.layered}')
     if (HOME / 'trial-auto').exists():
         drive(window)
     return run(window)

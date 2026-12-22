@@ -51,3 +51,14 @@ jobs:
           TRIAL_SCOPE: window
       - if: always()
         run: trials/macos/publish.sh "$RUNNER_TEMP/results" window
+  start:
+    if: startsWith(github.ref_name, 'run/start')
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: trials/macos/full.sh "$RUNNER_TEMP/results"
+        env:
+          TRIAL_SCOPE: start
+      - if: always()
+        run: trials/macos/publish.sh "$RUNNER_TEMP/results" start
