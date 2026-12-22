@@ -10,6 +10,7 @@ import itertools
 import os
 import re
 from pathlib import Path
+import select
 import shutil
 import signal
 import stat
@@ -38,6 +39,8 @@ hotkey.desktop_owner = lambda name: None  # never ask the real desktop from test
 # let a test that gives a text back write into that real session's pending folder, and its next dictation key would
 # offer the test text.
 os.environ.pop('WHISPTASTIC_RELAY', None)
+# An installed Right Ctrl service hears the user's real keyboard. Tests that need one bring their own (ServiceStandIn).
+os.environ['SSH_CONNECTION'] = 'test'
 
 
 class BackendTests(unittest.TestCase):
@@ -4160,7 +4163,8 @@ class AgentVoiceLauncherTests(unittest.TestCase):
         here = Path(__file__).resolve().parent
         share = self.base / '.local/share/whisptastic'
         (share / 'bin').mkdir(parents=True)
-        for f in ('relay.py', 'bridge.py', 'backend.py', 'hotkey.py', 'keytest.py', 'i18n.py', 'dictionary.py'):
+        for f in ('relay.py', 'bridge.py', 'backend.py', 'hotkey.py', 'keyservice.py', 'keytest.py', 'i18n.py',
+                  'dictionary.py'):
             (share / f).symlink_to(here / f)
         (share / 'bin/agent-voice').symlink_to(here / 'bin/agent-voice')
         self.bin = self.base / 'bin'
@@ -4292,7 +4296,8 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
         here = Path(__file__).resolve().parent
         share = base / '.local/share/whisptastic'
         (share / 'bin').mkdir(parents=True)
-        for f in ('relay.py', 'bridge.py', 'backend.py', 'hotkey.py', 'keytest.py', 'i18n.py', 'dictionary.py'):
+        for f in ('relay.py', 'bridge.py', 'backend.py', 'hotkey.py', 'keyservice.py', 'keytest.py', 'i18n.py',
+                  'dictionary.py'):
             (share / f).symlink_to(here / f)
         (share / 'bin/whisptastic-agent').symlink_to(here / 'bin/whisptastic-agent')
         fakes = base / 'bin'
@@ -4378,8 +4383,8 @@ class ShellIntegrationTests(unittest.TestCase):
         here = Path(__file__).resolve().parent
         self.share = self.base / '.local/share/whisptastic'
         (self.share / 'bin').mkdir(parents=True)
-        for f in ('relay.py', 'bridge.py', 'backend.py', 'hotkey.py', 'keytest.py', 'i18n.py', 'dictionary.py',
-                  'agent-editor', 'codex-editor', 'draft-editor', 'shell-init.sh', 'shell-init.fish'):
+        for f in ('relay.py', 'bridge.py', 'backend.py', 'hotkey.py', 'keyservice.py', 'keytest.py', 'i18n.py',
+                  'dictionary.py', 'agent-editor', 'codex-editor', 'draft-editor', 'shell-init.sh', 'shell-init.fish'):
             (self.share / f).symlink_to(here / f)
         for f in ('whisptastic-agent', 'codex-voice', 'agent-voice'):
             (self.share / 'bin' / f).symlink_to(here / 'bin' / f)
@@ -4508,7 +4513,8 @@ class LauncherRecursionTests(unittest.TestCase):
         share = base / '.local/share/whisptastic'
         for d in ('bin', 'shims'):
             (share / d).mkdir(parents=True)
-        for f in ('relay.py', 'bridge.py', 'backend.py', 'hotkey.py', 'keytest.py', 'i18n.py', 'dictionary.py'):
+        for f in ('relay.py', 'bridge.py', 'backend.py', 'hotkey.py', 'keyservice.py', 'keytest.py', 'i18n.py',
+                  'dictionary.py'):
             (share / f).symlink_to(here / f)
         for f in ('whisptastic-agent', 'codex-voice', 'agent-voice'):
             (share / 'bin' / f).symlink_to(here / 'bin' / f)
@@ -6231,6 +6237,7 @@ RIGHT_CTRL_C = (
 RIGHT_CTRL_ALONE = {'konsole': (b'\x1b[57448;5u', b'\x1b[57448;1:3u'), 'wezterm': (b'\x1b[57448;1u', b'\x1b[57448;5:3u')}
 # What a Herdr 0.9.5 pane gets when the bridge around Herdr renamed Right Ctrl to F25 (read in a pane of Herdr).
 RIGHT_CTRL_FROM_HERDR = (b'\x1b[57388;5u', b'\x1b[57388;5:3u')
+HERDR_TAP = b''.join(RIGHT_CTRL_FROM_HERDR)  # what the bridge gives Herdr once Right Ctrl was let go
 # Claude Code 2.1.341 at start (read behind a pseudo terminal): colour and version questions, the protocol question
 # with DA1, then it replaces the top entry with its own flags 5.
 CLAUDE_START = (b'\x1b[?2004h\x1b[?1004h\x1b]11;?\x07\x1b[c\x1b[>0q\x1b[?u\x1b]7501;?\x07\x1b[c\x1b[<u\x1b[>5u'
@@ -6490,9 +6497,42 @@ class RelayRightCtrlTests(unittest.TestCase):
         self.r = self.make()
         self.thread.reset_mock()
         self.start()
-        self.key(press)
-        self.key(b'', ms=300)
+        self.key(press + b'\x1b[57388;5:2u')  # the bridge waited for the hold already
         self.assertEqual(self.opened(), ['hold'])
+        window = self.r.dictation
+        self.key(b'\x1b[57388;6u', ms=100)  # another key around Herdr
+        self.assertEqual(window.early, [('rctrl_pause', None)])
+
+    def test_a_hold_through_herdr_outlives_the_window_taking_the_focus(self):
+        """1.17.0 ended every hold in Herdr at once with "Too short": Herdr reports the keys still down as let go when
+        its terminal loses the focus. Recorded with Herdr 0.9.5, in one read and in two."""
+        press, release = RIGHT_CTRL_FROM_HERDR
+        for reads in ((release + b'\x1b[13;1:3u\x1b[O',), (release, b'\x1b[13;1:3u\x1b[O')):
+            self.r = self.make()
+            self.start()
+            self.key(press + b'\x1b[57388;5:2u')
+            window = self.r.dictation
+            for n, read in enumerate(reads):
+                self.key(read, ms=2 if n else 1300)
+            self.key(b'', ms=200)
+            self.assertEqual(window.early, [], reads)
+
+    def test_a_hold_through_herdr_ends_with_the_release_while_the_terminal_keeps_the_focus(self):
+        press, release = RIGHT_CTRL_FROM_HERDR
+        for after in (b'', b'a', press):  # nothing more, or the next key already
+            self.r = self.make()
+            self.start()
+            self.key(press + b'\x1b[57388;5:2u')
+            window = self.r.dictation
+            self.key(release, ms=1300)
+            self.assertEqual((window.early, self.r.rctrl_due()), ([], self.now + self.relay.BLUR_WAIT))
+            self.key(after, ms=10 if after else 50)
+            self.assertEqual(window.early, [('rctrl_release', None)], after)
+
+    def test_the_f25_herdr_gives_a_program_without_the_protocol_never_reaches_it(self):
+        self.agent(b'\x1b[?2004h')  # Aider asks for no protocol
+        self.key(b'a\x1b[46;5~b\x1b[46;6~c')
+        self.assertEqual(bytes(self.r.to_agent), b'abc')
 
     def test_widen_only_after_the_terminal_answered_the_agents_question(self):
         self.agent(CLAUDE_START)
@@ -6684,17 +6724,65 @@ raise SystemExit(7)
         term.type(b'\x1b', pause=0.2)  # a lone Esc is not kept waiting for a rest that never comes
         term.type(b'q')
         self.assertEqual(term.proc.wait(timeout=10), 7)
-        self.assertEqual(log.read_bytes(), b'\x1b[57388;1u\x1b[57388;5:3u' + others + b'\x1bq')
+        self.assertEqual(log.read_bytes(), HERDR_TAP + others + b'\x1bq')
         # A Herdr server started from here passes its environment to every pane: marked as a relay session, plain
         # claude in a pane would start without its own relay.
         self.assertEqual(marked.read_text(), 'unmarked')
 
-    def test_a_right_ctrl_cut_off_by_the_end_of_a_read_is_renamed(self):
-        press = RIGHT_CTRL_ALONE['wezterm'][0]
+    def setUp(self):
+        self.relay = load_relay()
+        self.now = 100.0
+
+    def bridge(self):
+        """HerdrKeys at a stopped clock."""
+        clock = patch.object(self.relay.time, 'monotonic', side_effect=lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        return self.relay.HerdrKeys()
+
+    def test_a_right_ctrl_cut_off_by_the_end_of_a_read_still_becomes_f25(self):
+        press, release = RIGHT_CTRL_ALONE['wezterm']
         for cut in range(1, len(press)):
-            keys = load_relay().HerdrKeys()
-            out = keys.feed(b'a' + press[:cut]) + keys.feed(press[cut:] + b'b')
-            self.assertEqual(out, b'a\x1b[57388;1ub', cut)
+            keys = self.relay.HerdrKeys()
+            out = keys.feed(b'a' + press[:cut]) + keys.feed(press[cut:] + release + b'b')
+            self.assertEqual(out, b'a' + HERDR_TAP + b'b', cut)
+
+    def test_a_hold_reaches_herdr_after_its_time_and_ends_with_the_release(self):
+        keys = self.bridge()
+        press, release = RIGHT_CTRL_ALONE['konsole']
+        self.assertEqual(keys.feed(press), b'')
+        self.now = keys.deadline() - 0.001
+        self.assertEqual(keys.flush(), b'')
+        self.now = keys.deadline()
+        self.assertEqual(self.now, 100.0 + hotkey.RIGHT_CTRL_HOLD_MS / 1000)
+        self.assertEqual(keys.flush(), b'\x1b[57388;5u\x1b[57388;5:2u')
+        self.assertIsNone(keys.deadline())
+        self.assertEqual(keys.feed(release), b'\x1b[57388;5:3u')
+
+    def test_right_ctrl_with_another_key_sends_herdr_only_the_other_key(self):
+        """1.17.0 sent F25 at every press. A pane without the kitty protocol, like a shell, got it before Ctrl+C."""
+        for terminal, agent_flags, data, _ in RIGHT_CTRL_C:
+            keys = self.bridge()
+            sent = keys.feed(data)
+            self.now += 1
+            self.assertEqual(sent + keys.flush(), re.sub(rb'\x1b\[57448[0-9:;]*u', b'', data), (terminal, agent_flags))
+        keys = self.bridge()
+        self.assertEqual(keys.feed(b'\x1b[57448;6u\x1b[57448;2:3u'), b'')  # with Shift
+
+    def test_another_key_during_a_hold_ends_it_without_a_dictation(self):
+        keys = self.bridge()
+        press, release = RIGHT_CTRL_ALONE['konsole']
+        keys.feed(press)
+        self.now += 1
+        keys.flush()
+        self.assertEqual(keys.feed(b'\x1b[99;5u'), b'\x1b[57388;6u\x1b[99;5u')
+        self.assertEqual(keys.feed(release), b'')
+
+    def test_mouse_answers_and_released_keys_leave_a_tap_a_tap(self):
+        keys = self.bridge()
+        press, release = RIGHT_CTRL_ALONE['konsole']
+        other = b'\x1b[97;1:3u\x1b[<0;10;5M\x1b[?62;1;4c'
+        self.assertEqual(keys.feed(press + other + release), other + HERDR_TAP)
 
 
 class PtyTerminal:
@@ -7101,12 +7189,16 @@ class RightCtrlKeyTestTests(unittest.TestCase):
                     lines = keytest.right_ctrl_advice(outcome, muxes)
                     self.assertTrue(lines and all(line.strip() for line in lines), (lang, outcome))
                     told = outcome in ('nothing', 'no_release')
-                    self.assertEqual(len(lines), 1 + len(muxes) if told else 1, (lang, outcome))
-                    if outcome in ('nothing', 'no_release', 'no_protocol'):
+                    want = 1 + len(muxes) if told else 2 if outcome == 'no_focus' else 1  # tmux has an option for it
+                    self.assertEqual(len(lines), want, (lang, outcome))
+                    if outcome in ('nothing', 'no_release', 'no_protocol', 'no_service', 'service_nothing', 'no_focus'):
                         self.assertIn(fixed, lines[0], (lang, outcome))
                 herdr, *others = keytest.right_ctrl_advice('nothing', muxes)[1:]
                 self.assertIn('Herdr', herdr)
                 self.assertIn('0.9.5', herdr)  # the version it was measured with
+                install = f'sudo {Path(keytest.__file__).resolve().parent}/right-ctrl-service install'
+                self.assertIn(install, herdr)
+                self.assertIn(install, keytest.right_ctrl_advice('no_service', [])[0])
                 for mux, line in zip(muxes[1:], others):
                     self.assertIn(keytest.t(f'keytest.name.{mux}'), line)
             finally:
@@ -7118,8 +7210,9 @@ class RightCtrlKeyTestTests(unittest.TestCase):
         here = Path(__file__).resolve().parent
         script = f"""import sys
 sys.path.insert(0, {str(here)!r})
-import keytest, hotkey
+import keyservice, keytest, hotkey
 hotkey.desktop_owner = lambda name: None
+keyservice.SOCKET = '/nonexistent'
 keytest.KEY_WAIT = 1.5
 keytest.RELEASE_WAIT = 0.5
 sys.exit(keytest.main())
@@ -7131,7 +7224,8 @@ sys.exit(keytest.main())
                 ('wezterm', {}, {}, protocol, wezterm[0] + wezterm[1], b'Right Ctrl and its release arrive here'),
                 ('press only', {}, {}, protocol, konsole[0], b'its release did not'),
                 ('nothing in herdr', {}, {'HERDR_ENV': '1'}, protocol, b'', b'(checked with Herdr 0.9.5)'),
-                ('no protocol', {}, {}, da1_only, b'', b'this terminal did not answer for it'),
+                ('no protocol', {}, {}, da1_only, b'', b'/right-ctrl-service install'),
+                ('no protocol over ssh', {}, {'SSH_CONNECTION': 'x'}, da1_only, b'', b'this terminal did not answer for it'),
                 ('switched off', {'right_ctrl_dictation': False}, {}, None, b'', b'Right Ctrl dictation is switched off'),
                 ('right ctrl+c', {}, {}, protocol, konsole[0] + b'\x1b[99;5u', b'Test ended, nothing measured')):
             with self.subTest(name):
@@ -7157,6 +7251,514 @@ sys.exit(keytest.main())
                 self.assertEqual(term.proc.wait(timeout=10), 0)  # the dictation key's result
                 self.assertIn(want, term.seen)
                 self.assertEqual(term.seen.count(b'\x1b[<u'), term.seen.count(b'\x1b[>'))  # off again when on
+
+
+RIGHT_CTRL_KEY, C_KEY, LEFT_CTRL_KEY = 97, 46, 29  # Linux key codes
+VTE_ANSWERS = b'\x1b[?65;1;9c\x1b[?65;1;9c'  # GNOME Terminal 3.60 to both DA1 questions, nothing to the protocol's
+
+
+class ServiceStandIn:
+    """The real Right Ctrl service on a socket of its own, with one keyboard that is a pipe: no test ever opens the
+    user's keyboard."""
+
+    def __init__(self, test):
+        import keyservice
+        self.module = keyservice
+        self.base = Path(tempfile.mkdtemp())
+        test.addCleanup(shutil.rmtree, self.base)
+        self.devices, descriptions = self.base / 'input', self.base / 'class'
+        self.devices.mkdir()
+        # the key bitmaps of a keyboard and a mouse, as the kernel writes them
+        for name, keys in (('event0', '402000000 3803078f800d001 feffffdfffefffff fffffffffffffffe'),
+                           ('event1', '1f0000 0 0 0 0')):
+            (descriptions / name / 'device/capabilities').mkdir(parents=True)
+            (descriptions / name / 'device/capabilities/key').write_text(keys + '\n')
+            os.mkfifo(self.devices / name)
+        self.keyboard = os.open(self.devices / 'event0', os.O_RDWR | os.O_NONBLOCK)
+        test.addCleanup(os.close, self.keyboard)
+        self.service = None
+        self.down = []
+        self.uid = os.getuid()
+        self.path = str(self.base / 'socket')
+        self.values = {'SOCKET': self.path, 'DEVICES': self.devices, 'DESCRIPTIONS': descriptions,
+                       'keys_down': lambda fd: self.down, 'active_uid': lambda: self.uid, 'remote': lambda: False}
+        for name, value in self.values.items():
+            p = patch.object(keyservice, name, value)
+            p.start()
+            test.addCleanup(p.stop)
+
+    def run(self, test):
+        """In this process: step() by hand."""
+        self.service = self.module.Service(self.path)
+        self.service.listen()
+        test.addCleanup(self.service.listener.close)
+        test.addCleanup(lambda: [self.service.drop(client) for client in list(self.service.clients)])
+        test.addCleanup(lambda: [self.service.close(name) for name in list(self.service.keyboards)])
+        return self.service
+
+    def script(self, then):
+        """Python source that makes the same replacements in another process, then does `then`."""
+        here = str(Path(__file__).resolve().parent)
+        return (f'import os, sys\nfrom pathlib import Path\nsys.path.insert(0, {here!r})\nimport keyservice\n'
+                f'keyservice.SOCKET = {self.path!r}\nkeyservice.DEVICES = Path({str(self.devices)!r})\n'
+                f'keyservice.DESCRIPTIONS = Path({str(self.base / "class")!r})\nkeyservice.keys_down = lambda fd: []\n'
+                f'keyservice.active_uid = os.getuid\nkeyservice.remote = lambda: False\n{then}\n')
+
+    def start(self, test):
+        """In a process of its own, for a relay on a pseudo terminal."""
+        proc = subprocess.Popen(['/usr/bin/python3', '-EsB', '-c',
+                                 self.script('keyservice.Service(keyservice.SOCKET).serve()')])
+        test.addCleanup(proc.wait)
+        test.addCleanup(proc.kill)
+        end = time.monotonic() + 10
+        while not os.path.exists(self.path) and time.monotonic() < end:
+            time.sleep(0.02)
+
+    def settle(self):
+        """step() in this process as long as there is something to do: without that it would wait for more."""
+        service = self.service
+        while select.select([service.listener, *service.clients, *service.keyboards.values()], [], [], 0)[0]:
+            service.step()
+
+    def key(self, *events):
+        """(code, value) on the keyboard: 1 pressed, 0 let go, 2 repeated."""
+        if self.service is not None and not self.service.keyboards:
+            return  # unlike a keyboard, a pipe would keep them for the next one who opens it
+        os.write(self.keyboard, b''.join(self.module.EVENT.pack(0, 0, 1, code, value) + self.module.EVENT.pack(0, 0, 0, 0, 0)
+                                         for code, value in events))
+
+
+class RightCtrlServiceTests(unittest.TestCase):
+    """The service itself: Right Ctrl alone and "another key" leave it, nothing else, and only to the user at the
+    screen."""
+
+    def setUp(self):
+        self.stand_in = ServiceStandIn(self)
+        self.module = self.stand_in.module
+        self.service = self.stand_in.run(self)
+
+    def connect(self):
+        client = self.module.Client()
+        self.addCleanup(client.close)
+        client.connect()
+        self.stand_in.settle()
+        return client
+
+    def said(self, client, *events):
+        self.stand_in.key(*events)
+        self.stand_in.settle()
+        return client.read()
+
+    def test_a_tap_and_a_combination(self):
+        client = self.connect()
+        self.assertEqual(self.said(client, (RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 0)), b'PR')
+        self.assertEqual(self.said(client, (RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 2), (C_KEY, 1), (C_KEY, 0), (C_KEY, 1),
+                                   (C_KEY, 0), (RIGHT_CTRL_KEY, 0)), b'PKR')
+
+    def test_other_keys_are_never_mentioned(self):
+        client = self.connect()
+        everything = [(code, value) for code in range(1, 249) if code != RIGHT_CTRL_KEY for value in (1, 2, 0)]
+        self.stand_in.key(*everything)
+        self.stand_in.settle()
+        self.assertEqual(client.read(), b'')
+        self.assertEqual(self.said(client, (RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 0)), b'PR')
+
+    def test_right_ctrl_pressed_after_another_key_is_no_press_alone(self):
+        client = self.connect()
+        self.assertEqual(self.said(client, (LEFT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 0),
+                                   (LEFT_CTRL_KEY, 0)), b'')
+
+    def test_keys_held_on_two_keyboards_count_together(self):
+        keys = self.module.RightCtrl()
+        self.assertEqual(keys.key('a', C_KEY, 1) + keys.key('b', RIGHT_CTRL_KEY, 1) + keys.key('b', RIGHT_CTRL_KEY, 0), b'')
+        keys.key('a', C_KEY, 0)
+        self.assertEqual(keys.key('b', RIGHT_CTRL_KEY, 1) + keys.key('a', RIGHT_CTRL_KEY, 1), b'P')
+        self.assertEqual(keys.key('b', RIGHT_CTRL_KEY, 0), b'')
+        self.assertEqual(keys.key('a', RIGHT_CTRL_KEY, 0), b'R')
+
+    def test_a_keyboard_unplugged_while_right_ctrl_is_held_starts_nothing(self):
+        client = self.connect()
+        self.assertEqual(self.said(client, (RIGHT_CTRL_KEY, 1)), b'P')
+        self.service.close('event0')
+        self.assertEqual(client.read(), b'KR')
+
+    def test_events_the_kernel_dropped_make_it_a_combination(self):
+        client = self.connect()
+        self.assertEqual(self.said(client, (RIGHT_CTRL_KEY, 1)), b'P')
+        os.write(self.stand_in.keyboard, self.module.EVENT.pack(0, 0, 0, 3, 0))  # SYN_DROPPED
+        self.stand_in.settle()
+        self.assertEqual(client.read(), b'KR')
+
+    def test_the_keyboard_is_open_only_while_somebody_listens_and_the_mouse_never(self):
+        self.assertEqual(self.service.keyboards, {})
+        client = self.connect()
+        self.assertEqual(list(self.service.keyboards), ['event0'])
+        client.close()
+        with patch.object(self.module, 'CLOSE_AFTER', 0.0):
+            self.service.step()
+        self.assertEqual(self.service.keyboards, {})
+
+    def test_only_the_user_at_the_screen_is_served(self):
+        for uid in (os.getuid() + 1, None):
+            self.stand_in.uid = uid
+            client = self.connect()
+            self.assertIsNone(client.read())
+            self.assertEqual(self.service.keyboards, {})  # nothing opened for somebody else
+
+    def test_switching_to_another_user_cuts_the_first_one_off(self):
+        client = self.connect()
+        self.assertEqual(client.read(), b'')
+        self.stand_in.uid += 1
+        self.assertIsNone(self.said(client, (RIGHT_CTRL_KEY, 1)))
+
+    def test_the_relay_waits_longer_after_every_refusal_until_its_terminal_gets_the_focus_again(self):
+        client = self.module.Client()
+        self.service.listener.close()
+        now = 100.0
+        with patch.object(self.module.time, 'monotonic', side_effect=lambda: now):
+            waits = []
+            for _ in range(7):
+                client.connect()
+                self.assertIsNone(client.sock)
+                waits.append(client.retry_at - now)
+                now = client.retry_at
+        self.assertEqual(waits, [2, 4, 8, 16, 32, 60, 60])
+        client.close()
+        self.assertEqual((client.retry_at, client.wait), (0.0, 2.0))
+
+    def test_a_service_of_another_version_is_refused(self):
+        with patch.object(self.module, 'HELLO', b'2'):
+            client = self.module.Client()
+            client.connect()
+            self.stand_in.settle()
+        self.assertIsNone(client.read())
+
+
+class RelayServiceTests(unittest.TestCase):
+    """The relay in a terminal that never reports Right Ctrl, like GNOME Terminal: the service says when it is pressed,
+    the terminal says whether it has the focus."""
+    agent, key, opened = RelayRightCtrlTests.agent, RelayRightCtrlTests.key, RelayRightCtrlTests.opened
+
+    def setUp(self):
+        self.stand_in = ServiceStandIn(self)
+        self.service = self.stand_in.run(self)
+        RelayRightCtrlTests.setUp(self)
+
+    def make(self):
+        r = RelayRightCtrlTests.make(self)
+        self.addCleanup(r.service.close)
+        return r
+
+    def loop(self):
+        """What Relay.loop does in one round."""
+        self.r.follow_service()
+        self.stand_in.settle()
+        if self.r.service.sock is not None:
+            self.r.from_service()
+        self.r.gestures()
+        self.r.check_hold()
+
+    def start(self, answers=VTE_ANSWERS, focus=b'\x1b[I'):
+        self.agent(CLAUDE_START)
+        self.r.user_input(answers)
+        self.loop()
+        if focus:
+            self.r.user_input(focus)
+        self.loop()
+        self.r.to_agent.clear()
+
+    def press(self, *events, ms=0):
+        self.now += ms / 1000
+        if events:
+            self.stand_in.key(*events)
+            self.stand_in.settle()
+        self.loop()
+
+    def test_a_tap_and_a_hold(self):
+        self.start()
+        self.press((RIGHT_CTRL_KEY, 1))
+        self.press((RIGHT_CTRL_KEY, 0), ms=100)
+        self.assertEqual(self.opened(), ['tap'])
+        self.r = self.make()
+        self.thread.reset_mock()
+        self.start()
+        self.press((RIGHT_CTRL_KEY, 1))
+        self.press(ms=249)
+        self.assertEqual(self.opened(), [])
+        self.press(ms=1)
+        self.assertEqual(self.opened(), ['hold'])
+        window = self.r.dictation
+        self.r.user_input(b'\x1b[O')  # the window takes the focus
+        self.loop()
+        self.press((RIGHT_CTRL_KEY, 0), ms=500)
+        self.assertEqual(window.early, [('rctrl_release', None)])
+        self.assertEqual(bytes(self.r.to_agent), b'\x1b[O')  # Claude Code asked for focus reports itself
+        self.loop()
+        self.assertIsNone(self.r.service.sock)  # let go and out of focus: nobody listens any more
+
+    def test_right_ctrl_with_another_key_starts_nothing(self):
+        self.start()
+        self.press((RIGHT_CTRL_KEY, 1), (C_KEY, 1), (C_KEY, 0))
+        self.r.user_input(b'\x03')
+        self.press(ms=400)
+        self.press((RIGHT_CTRL_KEY, 0))
+        self.assertEqual(self.opened(), [])
+        self.assertEqual(bytes(self.r.to_agent), b'\x03')
+
+    def test_a_terminal_without_the_focus_does_not_listen(self):
+        self.start()
+        self.assertIsNotNone(self.r.service.sock)
+        self.r.user_input(b'\x1b[O')
+        self.loop()
+        self.assertIsNone(self.r.service.sock)
+        self.press((RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 0))
+        self.assertEqual(self.opened(), [])
+        self.r.user_input(b'\x1b[I')
+        self.loop()
+        self.press((RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 0))
+        self.assertEqual(self.opened(), ['tap'])
+
+    def test_a_terminal_that_reports_right_ctrl_itself_never_uses_the_service(self):
+        self.start(answers=KONSOLE_ANSWERS)
+        self.r.user_input(b'\x1b[?31u')
+        self.now += 10
+        self.loop()
+        self.assertIsNone(self.r.service.sock)
+        self.assertNotIn(b'?1004$p', bytes(self.terminal))
+        press, release = RIGHT_CTRL_ALONE['konsole']
+        self.key(press + release)
+        self.press((RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 0))
+        self.assertEqual(self.opened(), ['tap'])  # once
+
+    def test_an_agent_that_never_asks_for_the_protocol(self):
+        """Aider: focus reports are only for the relay, the agent sees none of them, and they are off again after it."""
+        self.agent(b'\x1b[?2004h')
+        self.loop()
+        self.assertEqual(bytes(self.terminal), b'\x1b[?2004h')  # it may still ask
+        self.now += 3
+        self.loop()
+        self.assertEqual(bytes(self.terminal), b'\x1b[?2004h\x1b[?1004h\x1b[?1004$p')
+        self.r.user_input(b'\x1b[I\x1b[?1004;1$y')
+        self.loop()
+        self.press((RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 0))
+        self.assertEqual(self.opened(), ['tap'])
+        self.r.user_input(b'\x1b[O')
+        self.assertEqual(bytes(self.r.to_agent), b'')
+        self.r.leave_service()
+        self.assertTrue(self.terminal.endswith(b'\x1b[?1004l'))
+
+    def test_a_typed_key_shows_the_focus_where_the_terminal_reports_only_changes(self):
+        for state, known in ((b'1', True), (b'0', False)):  # 0: the terminal does not know focus reports
+            self.r = self.make()
+            self.start(focus=b'\x1b[?1004;%b$y' % state)
+            self.assertIsNone(self.r.service.sock)
+            self.r.user_input(b'h')
+            self.loop()
+            self.assertEqual(self.r.service.sock is not None, known, state)
+
+    def test_tmux_is_believed_only_with_its_focus_option_on(self):
+        for option, known in ((b'on\n', True), (b'off\n', False)):
+            self.relay.multiplexer_reports_focus.cache_clear()
+            self.addCleanup(self.relay.multiplexer_reports_focus.cache_clear)
+            self.r = self.make()
+            answer = SimpleNamespace(stdout=option)
+            with patch.dict(os.environ, {'TMUX': '/tmp/tmux,1,0'}), \
+                    patch.object(self.relay.subprocess, 'run', return_value=answer):
+                self.start(focus=b'\x1b[?1004;1$y')
+                self.r.user_input(b'h')
+                self.loop()
+            self.assertEqual(self.r.service.sock is not None, known, option)
+
+    def test_the_service_going_away_during_a_hold_pauses_the_recording(self):
+        self.start()
+        self.press((RIGHT_CTRL_KEY, 1))
+        self.press(ms=300)
+        window = self.r.dictation
+        for client in list(self.service.clients):
+            self.service.drop(client)
+        self.loop()
+        self.assertEqual(window.early, [('rctrl_pause', None)])
+
+    def test_without_the_service_or_with_the_setting_off_the_terminal_gets_nothing_new(self):
+        os.unlink(self.stand_in.path)
+        self.start()
+        self.now += 10
+        self.loop()
+        self.assertEqual(bytes(self.terminal), CLAUDE_START)
+        self.assertIsNone(self.r.service_due())
+
+    def test_the_setting_switched_off_ends_it_at_once(self):
+        self.start()
+        self.assertIsNotNone(self.r.service.sock)
+        self.r.watcher.right_ctrl = False
+        self.loop()
+        self.assertIsNone(self.r.service.sock)
+
+    def test_around_herdr_the_service_becomes_f25(self):
+        r = self.r = self.relay.KeyBridge(['/bin/true'])
+        self.addCleanup(r.service.close)
+        self.terminal = bytearray()
+        r.write_out = self.terminal.extend
+        r.keys.focus.agent_output(b'\x1b[?1004h')  # Herdr asks for all of this itself
+        r.protocol.agent_output(b'\x1b[?u\x1b[c')
+        r.user_input(b'\x1b[I')
+        self.now += 10
+        self.loop()
+        self.assertIsNone(r.service.sock)  # the terminal has not answered: it may report the key itself
+        r.user_input(b'\x1b[?65;1;9c')
+        self.loop()
+        r.to_agent.clear()
+        self.press((RIGHT_CTRL_KEY, 1), (C_KEY, 1), (C_KEY, 0), (RIGHT_CTRL_KEY, 0))
+        self.assertEqual(bytes(r.to_agent), b'')
+        self.press((RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 0))
+        self.assertEqual(bytes(r.to_agent), HERDR_TAP)
+
+
+class RightCtrlServiceEndToEndTests(unittest.TestCase):
+    """The real relay and the real service in processes of their own, on a pseudo terminal that answers like GNOME
+    Terminal: a tap on the keyboard ends as text in the agent."""
+
+    def test_a_tap_in_a_terminal_without_the_protocol(self):
+        stand_in = ServiceStandIn(self)
+        stand_in.start(self)
+        with patch.object(subprocess, 'Popen', side_effect=self.with_service(stand_in)):
+            session = RelayRightCtrlEndToEndTests.session(self)
+        self.assertTrue(session.read(b'\x1b[c\x1b[<u\x1b[>5u'))
+        session.type(VTE_ANSWERS)
+        self.assertTrue(session.read(b'\x1b[?1004$p'))  # Claude Code asked for the focus reports already
+        session.type(b'\x1b[?1004;1$y', b'\x1b[I', pause=0.3)
+        stand_in.key((RIGHT_CTRL_KEY, 1))
+        session.read(seconds=0.1)
+        stand_in.key((RIGHT_CTRL_KEY, 0))
+        session.read(seconds=2.0)
+        session.type(b'\x03')
+        session.read(seconds=1.5)
+        self.assertEqual(session.proc.wait(timeout=10), 0)
+        self.assertEqual((self.base / 'argv.log').read_text(), '--host Test --relay --start-right-ctrl=tap\n')
+        self.assertEqual((self.base / 'agent.log').read_bytes(), VTE_ANSWERS + b'\x1b[I\x07[Hallo Strg]\x03')
+
+    def with_service(self, stand_in, popen=subprocess.Popen):
+        def start(argv, **kwargs):
+            relay = argv.index(str(Path(__file__).resolve().parent / 'relay.py'))
+            script = stand_in.script('import relay\nsys.exit(relay.main(sys.argv))')
+            return popen([*argv[:relay], '-c', script, *argv[relay + 1:]], **kwargs)
+        return start
+
+    def test_the_key_test_with_the_service(self):
+        for name, answer, keys, want in (
+                ('ok', b'\x1b[?1004;1$y\x1b[I', True, b'arrive here through the Right Ctrl service'),
+                ('reports changes only', b'\x1b[?1004;1$y', True, b'arrive here through the Right Ctrl service'),
+                ('nothing', b'\x1b[?1004;1$y\x1b[I', False, b'reported no Right Ctrl pressed alone'),
+                ('no focus', b'\x1b[?1004;0$y', True, b'does not say whether it has the')):
+            with self.subTest(name):
+                stand_in = ServiceStandIn(self)
+                stand_in.start(self)
+                base = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, base)
+                (base / '.config/whisptastic').mkdir(parents=True)
+                (base / '.config/whisptastic/settings.json').write_text(json.dumps(
+                    {'ui_language': 'en', 'dictation_key': ''}))
+                script = stand_in.script('import keytest, hotkey\nhotkey.desktop_owner = lambda name: None\n'
+                                         'keytest.KEY_WAIT = 1.5\nsys.exit(keytest.main())')
+                term = PtyTerminal(self, ['/usr/bin/python3', '-EsB', '-c', script],
+                                   {'HOME': str(base), 'PATH': '/usr/bin', 'TERM': 'xterm-256color'})
+                for reply, then in ((b'\x1b[?65;1;9c', b'Press Ctrl+Alt+V'), (b'\x1b\x16', b'\x1b[?u\x1b[c'),
+                                    (b'\x1b[?65;1;9c', b'\x1b[?1004$p')):
+                    term.type(reply)
+                    self.assertTrue(term.read(then))
+                term.type(answer, pause=0.3)
+                if keys:
+                    stand_in.key((RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 0))
+                term.read(seconds=3.0)
+                term.proc.wait(timeout=10)
+                self.assertIn(want, term.seen)
+                self.assertEqual(term.seen.count(b'\x1b[?1004h'), term.seen.count(b'\x1b[?1004l'))
+
+    def test_the_installers_key_check_with_the_service(self):
+        """A press right after the question counts: the terminal said it has no protocol, so nothing waits for one."""
+        stand_in = ServiceStandIn(self)
+        stand_in.start(self)
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base)
+        (base / '.local/bin').mkdir(parents=True)
+        window = base / '.local/bin/whisptastic'
+        window.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" > {str(base / "argv.log")!r}\n'
+                          'echo "whisptastic-open-check: shown"\n')
+        window.chmod(0o755)
+        script = stand_in.script(f'import opencheck\nopencheck.KEY_SECONDS = 2\n'
+                                 f'sys.exit(opencheck.main(["", "key", {str(base / "open.log")!r}, "Press", "rightctrl"]))')
+        term = PtyTerminal(self, ['/usr/bin/python3', '-EsB', '-c', script], private_env(self, base))
+        self.assertTrue(term.read(b'\x1b[?u\x1b[c'))
+        term.type(VTE_ANSWERS)
+        self.assertTrue(term.read(b'\x1b[?1004$p', seconds=1.5))  # relay.SERVICE_AFTER is 3 s
+        term.type(b'\x1b[?1004;1$y', b'\x1b[I', pause=0.3)
+        stand_in.key((RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 0))
+        term.read(seconds=3.0)
+        self.assertEqual(term.proc.wait(timeout=10), 0)
+        self.assertIn('--start-right-ctrl=tap --open-check', (base / 'argv.log').read_text())
+
+
+class RightCtrlServiceScriptTests(unittest.TestCase):
+    """right-ctrl-service, with stand-ins for the system commands and a folder in place of /."""
+
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.base)
+        self.root, self.bin = self.base / 'root', self.base / 'bin'
+        (self.root / 'run/systemd/system').mkdir(parents=True)
+        self.bin.mkdir()
+        self.command('id', 'echo "${FAKE_UID:-0}"')
+        self.command('getent', 'exit 0')
+        self.command('restorecon', 'exit 0')
+        self.command('systemctl', f'''echo "$*" >> {str(self.base / 'systemctl.log')!r}
+[ "$1" != restart ] || python3 -c '
+import os, socket, sys
+os.makedirs(os.path.dirname(sys.argv[1]), exist_ok=True)
+socket.socket(socket.AF_UNIX).bind(sys.argv[1])' {str(self.root / 'run/whisptastic-keys/socket')!r}''')
+        self.source = Path(__file__).resolve().parent
+        self.program = self.root / 'usr/local/lib/whisptastic/keyservice.py'
+        self.unit = self.root / 'etc/systemd/system/whisptastic-keys.service'
+
+    def command(self, name, script):
+        (self.bin / name).write_text(f'#!/bin/sh\n{script}\n')
+        (self.bin / name).chmod(0o755)
+
+    def script(self, *args, **env):
+        return subprocess.run([str(self.source / 'right-ctrl-service'), *args], capture_output=True, text=True, timeout=30,
+                              env={'PATH': f'{self.bin}:/usr/bin', 'DESTDIR': str(self.root), **env})
+
+    def test_without_administrator_rights_it_only_names_the_command(self):
+        for what in ('install', 'remove'):
+            result = self.script(what, FAKE_UID='1000')
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(f'sudo {self.source}/right-ctrl-service {what}', result.stderr)
+        self.assertFalse((self.root / 'usr').exists() or (self.base / 'systemctl.log').exists())
+
+    def test_install_update_and_remove(self):
+        self.assertIn('not installed', self.script('status').stdout)
+        result = self.script('install')
+        self.assertEqual((result.returncode, result.stderr), (0, ''))
+        self.assertEqual(self.program.read_bytes(), (self.source / 'keyservice.py').read_bytes())
+        self.assertEqual(self.unit.read_bytes(), (self.source / 'whisptastic-keys.service').read_bytes())
+        self.assertEqual([stat.S_IMODE(p.stat().st_mode) for p in (self.program, self.unit)], [0o644, 0o644])
+        self.program.write_text('older')
+        self.assertIn('another version', self.script('status').stdout)
+        os.unlink(self.root / 'run/whisptastic-keys/socket')
+        self.assertEqual(self.script('install').returncode, 0)
+        self.assertEqual(self.program.read_bytes(), (self.source / 'keyservice.py').read_bytes())
+        self.assertEqual(self.script('remove').returncode, 0)
+        self.assertFalse(self.program.parent.exists() or self.unit.exists())
+        self.assertEqual((self.base / 'systemctl.log').read_text().splitlines(), [
+            *['daemon-reload', 'enable --quiet whisptastic-keys.service', 'restart whisptastic-keys.service',
+              'is-active --quiet whisptastic-keys.service'] * 2,
+            'disable --now --quiet whisptastic-keys.service', 'daemon-reload'])
+
+    def test_a_system_without_systemd_is_left_alone(self):
+        shutil.rmtree(self.root / 'run')
+        result = self.script('install')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('needs systemd', result.stderr)
+        self.assertFalse(self.program.exists())
 
 
 class WhisptasticAgentUsageTests(unittest.TestCase):

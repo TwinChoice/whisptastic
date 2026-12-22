@@ -8,11 +8,12 @@ the dictation keys: Ctrl+Alt+V and the extra key from the settings (Meta+Space u
 hotkey.py). They open Whisptastic while the conversation stays on screen, in classic and
 fullscreen mode alike, in any terminal or multiplexer. In a terminal with the kitty keyboard protocol, Right Ctrl
 alone opens it too (see WIDE): a tap records hands-free, a hold records until it is let go. For that the relay asks
-the terminal for more key reports than the agent did and turns every key back into the agent's own form. When the text is ready, the relay stores it as a
-private pending file and presses the agent's own external-editor key (bridge.AGENTS). The editor
-(agent-editor, codex-editor, draft-editor) appends the text to the draft. The relay never types text and never
-presses Enter. While the agent does not read keys one by one (its terminal is in line mode, Aider while it
-answers), the key would only be echoed and wait in the line: the text waits instead.
+the terminal for more key reports than the agent did and turns every key back into the agent's own form. In any other
+terminal the Right Ctrl service, when installed, says so while the terminal has the focus (keyservice.py, Focus).
+When the text is ready, the relay stores it as a private pending file and presses the agent's own external-editor key
+(bridge.AGENTS). The editor (agent-editor, codex-editor, draft-editor) appends the text to the draft. The relay never
+types text and never presses Enter. While the agent does not read keys one by one (its terminal is in line mode, Aider
+while it answers), the key would only be echoed and wait in the line: the text waits instead.
 
 Around Herdr the relay only passes Right Ctrl on to the panes (HerdrKeys).
 
@@ -23,6 +24,7 @@ Usage: relay.py --agent NAME -- PROGRAM [ARGS...]   (NAME from bridge.AGENTS, e.
 from collections import namedtuple
 import errno
 import fcntl
+import functools
 import os
 import queue
 import re
@@ -38,6 +40,7 @@ import tty
 
 from backend import VoiceError, disable_core_dumps
 import hotkey
+import keyservice
 import keytest
 from bridge import (AGENTS, ALERT_STATES, FAIL_SECONDS, KEEP_SECONDS, LATE_SECONDS, RELAY_ID, TAKE_SECONDS, TAKING,
                     Dictation, RelayState, TextEnum, WaitReason, editor_lock, pending_dir, pending_path, taking_path,
@@ -114,9 +117,14 @@ RIGHT_CTRL = 57448
 # it drops too). Around Herdr, Right Ctrl therefore travels as F25 (HerdrKeys) and the relay in the pane takes either.
 HERDR_RIGHT_CTRL = 57388
 RIGHT_CTRL_CODES = (RIGHT_CTRL, HERDR_RIGHT_CTRL)
-RIGHT_CTRL_START = re.compile(rb'\x1b\[%d(?=[;u])' % RIGHT_CTRL)
+RIGHT_CTRL_KEY = re.compile(rb'\x1b\[(%d(?:[:;][0-9:;]*)?)(u)' % RIGHT_CTRL)
 # The start of a Right Ctrl sequence cut off by the end of a read: held until the rest arrives.
-RIGHT_CTRL_CUT = re.compile(rb'\x1b(?:\[(?:5(?:7(?:4(?:4(?:8)?)?)?)?)?)?\Z')
+RIGHT_CTRL_CUT = re.compile(rb'\x1b(?:\[(?:5(?:7(?:4(?:4(?:8[0-9:;]{0,32})?)?)?)?)?)?\Z')
+# What Herdr gets for Right Ctrl. HERDR_OTHER, F25 with Shift, ends a hold without a dictation: another key was pressed.
+HERDR_PRESS, HERDR_REPEAT, HERDR_RELEASE, HERDR_OTHER = (
+    b'\x1b[%d;%su' % (HERDR_RIGHT_CTRL, form) for form in (b'5', b'5:2', b'5:3', b'6'))
+# F25 as Herdr passes it to a program without the kitty protocol (Aider): the relay keeps it, it would become text.
+HERDR_LEGACY = re.compile(rb'\x1b\[46;[56]~')
 SHIFT, ALT, CTRL, SUPER, HYPER, META, CAPS_LOCK, NUM_LOCK = 1, 2, 4, 8, 16, 32, 64, 128
 LOCKS = CAPS_LOCK | NUM_LOCK
 MODIFIER_KEYS = range(57441, 57455)  # left shift ... iso level 5 shift: reported only with flag 8
@@ -143,9 +151,18 @@ UNFINISHED = re.compile(rb'\x1b(?:\[[0-?]*[ -/]*|[\]P_^X][^\x07\x1b]*|[ -/]+)?\Z
 ALT_SCREENS = frozenset({b'1049', b'1047', b'47'})
 FLAGS_REPLY = re.compile(rb'\x1b\[\?([0-9]{1,4})u')
 KEY_FINALS = (b'u', b'~', b'A', b'B', b'C', b'D', b'E', b'F', b'H', b'P', b'Q', b'R', b'S')
-FOCUS_OUT = b'\x1b[O'  # the terminal lost the focus (focus reports, ?1004h)
-PRIVATE_CSI = re.compile(rb'\x1b\[[<=>?][0-9:;]*[\x40-\x7e]')  # answers (DA1 ...) and SGR mouse reports
+FOCUS_IN, FOCUS_OUT = b'\x1b[I', b'\x1b[O'  # the terminal got or lost the focus (focus reports, ?1004h)
+FOCUS_ON, FOCUS_OFF = b'\x1b[?1004h', b'\x1b[?1004l'
+FOCUS_QUERY = b'\x1b[?1004$p'  # does the terminal know focus reports? (DECRQM)
+FOCUS_ANSWER = re.compile(rb'\x1b\[\?1004;([0-9])\$y')
+PRIVATE_CSI = re.compile(rb'\x1b\[[<=>?][0-9:;]*[ -/]*[\x40-\x7e]')  # answers (DA1, DECRQM ...) and SGR mouse reports
+SERVICE_AFTER = 3.0  # s for the agent to ask its terminal for the kitty keyboard protocol (Aider never does)
 KEY, BLUR = 'key', 'blur'  # KeyFilter.gestures besides Right Ctrl's PRESS, REPEAT and RELEASE
+# A release that came through Herdr. When its terminal loses the focus, Herdr 0.9.5 reports every key still down as let
+# go, right before the focus report; the dictation window a hold opens takes the focus. Both may come in separate reads.
+HERDR_LET_GO = 'let go'
+BLUR_WAIT = 0.05  # s to wait for that focus report
+SERVICE_EVENTS = {keyservice.PRESS: PRESS, keyservice.OTHER: KEY, keyservice.RELEASE: RELEASE}
 
 
 def number(field, default):
@@ -297,6 +314,83 @@ class AgentFlags:
         return self.mark(True) if wide else match.group(0)
 
 
+class Focus:
+    """Does the user's terminal have the focus? Asked only while the relay listens to the Right Ctrl service, which
+    knows keys but no windows. The agent sees the reports only when it asked for them itself."""
+
+    def __init__(self):
+        self.wanted = False  # by the relay
+        self.agent = False  # by the agent
+        self.on = False  # what the terminal was told last
+        self.here = None  # None: not known
+        self.asked = 0  # FOCUS_QUERY without an answer so far
+        self.reports = False  # the terminal knows focus reports, so it would say that it lost the focus
+        self.tail = b''
+
+    def agent_output(self, data):
+        seen = self.tail + data
+        for match in KITTY_OUT.finditer(seen):
+            if match.end() <= len(self.tail):
+                continue
+            if match.group(0) == b'\x1bc':
+                self.agent = self.on = False
+            elif match.group(3) is not None and b'1004' in match.group(3).split(b';'):
+                self.agent = self.on = match.group(4) == b'h'
+        self.tail = keytest.tail(seen)
+
+    def request(self, wanted, now=False):
+        """Bytes for the terminal that switch focus reports on or off. Later when the agent's output stopped inside an
+        escape sequence, unless now (the agent is gone or stopped)."""
+        if UNFINISHED.match(self.tail) and not now:
+            return b''
+        out = b''
+        if self.on != (wanted or self.agent):
+            self.on = not self.on
+            out = FOCUS_ON if self.on else FOCUS_OFF
+            if not self.on:
+                self.here = None
+        if wanted and not self.wanted and self.here is None:
+            self.asked += 1
+            out += FOCUS_QUERY  # some terminals report the current state at once, others only the next change
+        self.wanted = wanted
+        return out
+
+    def report(self, sequence):
+        """FOCUS_IN or FOCUS_OUT from the terminal. Returns what the agent gets."""
+        self.here = sequence == FOCUS_IN
+        return b'' if self.on and not self.agent else sequence
+
+    def answer(self, state):
+        """An answer to FOCUS_QUERY. False when the agent asked."""
+        if not self.asked:
+            return False
+        self.asked -= 1
+        self.reports = state in b'123'
+        return True
+
+    def typed(self, data):
+        """One read from the terminal. A key typed there proves the focus as long as nothing was reported yet; longer
+        reads and escape sequences may be answers of the terminal."""
+        if (self.here is None and self.reports and len(data) <= 4 and b'\x1b' not in data
+                and multiplexer_reports_focus()):
+            self.here = True
+
+
+@functools.lru_cache(maxsize=None)
+def multiplexer_reports_focus():
+    """tmux claims to know focus reports even while its option focus-events, off by default, keeps them away: taken for
+    focused once, its pane would hear Right Ctrl pressed in every other window. Of zellij and screen nobody knows."""
+    multiplexers = set(keytest.detect()[1]) - {'herdr'}
+    if multiplexers != {'tmux'}:
+        return not multiplexers
+    try:
+        answer = subprocess.run(['tmux', 'show-options', '-gv', 'focus-events'], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return answer.stdout.strip() == b'on'
+
+
 KeyEvent = namedtuple('KeyEvent', 'code keys mods event text number final')
 
 
@@ -436,6 +530,7 @@ class KeyFilter:
         self.flags = None  # the relay's AgentFlags: while wide, keys go to the agent through narrow()
         self.gestures = []  # while wide, in order: Right Ctrl (PRESS, REPEAT, RELEASE), KEY (any other key), BLUR
         self.checked = []  # the terminal's answers to the relay's own CSI ? u (AgentFlags.widen)
+        self.focus = Focus()
 
     def deadline(self):
         """When held bytes have to go out, or None."""
@@ -487,13 +582,12 @@ class KeyFilter:
         final = match.group(2)
         event = key_event(match.group(1), final) if final in KEY_FINALS else None
         if event is None:
-            if match.group(0) == FOCUS_OUT:
-                self.gestures.append(BLUR)
             return False
         if event.code in RIGHT_CTRL_CODES and final == b'u':
+            release = HERDR_LET_GO if event.code == HERDR_RIGHT_CTRL else RELEASE
             event = event._replace(code=RIGHT_CTRL, keys=b'%d' % RIGHT_CTRL, number=RIGHT_CTRL)
             if event.event == RELEASE:
-                self.gestures.append(RELEASE)
+                self.gestures.append(release)
             elif (event.mods - 1) & ~(CTRL | LOCKS):
                 self.gestures.append(KEY)  # another modifier is held (Shift/Alt+Right Ctrl): not a solo press
             else:
@@ -582,12 +676,14 @@ class KeyFilter:
                 continue
             private = PRIVATE_CSI.match(rest)
             if private:
-                out += private.group(0)  # an answer of the terminal or a mouse report: no key
+                focus = FOCUS_ANSWER.fullmatch(private.group(0))
+                if not (focus and self.focus.answer(focus.group(1))):
+                    out += private.group(0)  # an answer of the terminal or a mouse report: no key
                 i = esc + private.end()
                 continue
             match = CSI.match(rest)
             if match is None:
-                if re.fullmatch(rb'\x1b\[[<=>?]?[0-9:;]*', rest) and len(rest) < 64:
+                if re.fullmatch(rb'\x1b\[(?:[0-9:;]*|[<=>?][0-9:;]*[ -/]*)', rest) and len(rest) < 64:
                     self.held = rest  # CSI not complete yet
                     break
                 self.note(KEY)
@@ -595,7 +691,13 @@ class KeyFilter:
                 i = esc + 2
                 continue
             kind = csi_key(match.group(1), match.group(2), self.key)
-            if kind is None:
+            if match.group(0) in (FOCUS_IN, FOCUS_OUT):
+                out += self.focus.report(match.group(0))
+                if match.group(0) == FOCUS_OUT:
+                    self.gestures.append(BLUR)
+            elif HERDR_LEGACY.fullmatch(match.group(0)):
+                pass
+            elif kind is None:
                 if self.wide() and self.narrowed(out, match):
                     pass
                 elif not (self.block_enter and ENTER.fullmatch(match.group(0))):
@@ -620,30 +722,90 @@ class KeyFilter:
 
 
 class HerdrKeys:
-    """What the terminal sends on its way to Herdr: Right Ctrl renamed to F25, every other byte as it is. Stands in
-    for KeyFilter in Relay.loop."""
+    """What the terminal sends on its way to Herdr: every byte as it is, but Right Ctrl alone as F25. Stands in for
+    KeyFilter in Relay.loop.
+
+    F25 goes out only once Right Ctrl is known to be a tap (let go) or a hold (RIGHT_CTRL_HOLD_MS alone): a program
+    without the kitty protocol in the pane, like a shell or vim, gets it as an escape sequence that turns into text, and
+    Right Ctrl with another key must never do that. A hold goes out with its repeat, so the relay in the pane, which
+    measures from the press it sees, starts at once."""
 
     def __init__(self):
         self.held = b''
         self.held_since = 0.0
+        self.pressed_at = None  # Right Ctrl is down alone, nothing passed on yet
+        self.holding = False  # passed on as a hold, its release is still to come
         self.gestures = []
         self.escapes = 0
         self.paste = False
         self.paste_allowed = False
+        self.focus = Focus()
+
+    def hold_due(self):
+        return self.pressed_at + hotkey.RIGHT_CTRL_HOLD_MS / 1000 if self.pressed_at is not None else None
 
     def deadline(self):
-        return self.held_since + ESCAPE_WAIT if self.held else None
+        cut = self.held_since + ESCAPE_WAIT if self.held else None
+        return min((due for due in (cut, self.hold_due()) if due), default=None)
 
     def feed(self, data):
-        data = RIGHT_CTRL_START.sub(b'\x1b[%d' % HERDR_RIGHT_CTRL, self.held + data)
+        data = self.held + data
         cut = RIGHT_CTRL_CUT.search(data)
         self.held = data[cut.start():] if cut else b''
         self.held_since = time.monotonic()
-        return data[:len(data) - len(self.held)]
+        data = data[:len(data) - len(self.held)]
+        out = bytearray()
+        done = 0
+        for match in RIGHT_CTRL_KEY.finditer(data):
+            out += self.others(data[done:match.start()])
+            event = key_event(match.group(1), match.group(2))
+            if event is not None and event.event != REPEAT:
+                alone = event.event == RELEASE or not (event.mods - 1) & ~(CTRL | LOCKS)
+                out += self.right_ctrl(event.event if alone else KEY)
+            done = match.end()
+        return bytes(out + self.others(data[done:]))
+
+    def others(self, data):
+        """Input without Right Ctrl. A key in it makes a Right Ctrl held down a combination; answers of the terminal,
+        the mouse and keys let go do not."""
+        def look(match):
+            if match.group(0) == FOCUS_OUT:
+                self.pressed_at = None
+            event = key_event(match.group(1), match.group(2)) if match.group(2) in KEY_FINALS else None
+            return b'' if event is None or event.event == RELEASE else b'.'
+        out = b''
+        if CSI.sub(look, PRIVATE_CSI.sub(b'', data)):
+            out = self.right_ctrl(KEY)
+        reports = [r for r in (FOCUS_IN, FOCUS_OUT) if r in data]
+        for report in sorted(reports, key=data.rfind):  # the last one counts
+            if not self.focus.report(report):
+                data = data.replace(report, b'')
+        for answer in FOCUS_ANSWER.finditer(data):
+            if self.focus.answer(answer.group(1)):
+                data = data.replace(answer.group(0), b'', 1)
+        return out + data
+
+    def right_ctrl(self, event):
+        """PRESS, RELEASE or KEY (another key while it is held). Returns what Herdr gets."""
+        if event == PRESS:
+            self.pressed_at, self.holding = time.monotonic(), False
+            return b''
+        tap, self.pressed_at = self.pressed_at is not None, None
+        hold, self.holding = self.holding, False
+        if event == RELEASE:
+            return HERDR_PRESS + HERDR_RELEASE if tap else HERDR_RELEASE if hold else b''
+        return HERDR_OTHER if hold else b''
 
     def flush(self):
-        held, self.held = self.held, b''
-        return held
+        """What is due: a cut-off sequence after ESCAPE_WAIT, a hold."""
+        now = time.monotonic()
+        out = b''
+        if self.held and now >= self.held_since + ESCAPE_WAIT:
+            out, self.held = self.others(self.held), b''
+        if self.pressed_at is not None and now >= self.hold_due():
+            self.pressed_at, self.holding = None, True
+            out += HERDR_PRESS + HERDR_REPEAT
+        return out
 
 
 def notify(text):
@@ -854,9 +1016,13 @@ class Relay:
         self.flags = AgentFlags()
         self.keys.flags = self.flags
         self.kitty = False  # the user's terminal answered the agent's protocol question
-        self.refused = False  # it did not take WIDE: no Right Ctrl in this session, keys stay as the agent asked
+        self.refused = False  # it did not take WIDE: it reports no Right Ctrl, keys stay as the agent asked
+        self.no_kitty = False  # it answered the agent without the protocol
+        self.service = keyservice.Client()
+        self.service_at = time.monotonic() + SERVICE_AFTER
         self.rctrl_at = None  # when a Right Ctrl press alone began (a tap or a hold), None without one
         self.rctrl_hold = False  # a hold opened the window and its release is still to come
+        self.let_go_at = None  # when a HERDR_LET_GO counts as that release
         self.keys.paste_allowed = False  # until the agent turns bracketed paste on
         self.modes_tail = b''
         self.to_agent = bytearray()
@@ -933,6 +1099,7 @@ class Relay:
                 self.loop(wake_r)
             finally:
                 self.write_out(self.flags.narrow_terminal())
+                self.leave_service()
                 self.restore()
                 self.drop_pending()
                 self.close_window()
@@ -949,12 +1116,15 @@ class Relay:
         alive = True
         user = [0]  # the user's terminal; dropped after EOF or an error, so select does not spin
         while self.status is None:
-            due = min((d for d in (self.keys.deadline(), self.flags.deadline(), self.rctrl_due()) if d), default=None)
+            self.follow_service()
+            due = min((d for d in (self.keys.deadline(), self.flags.deadline(), self.rctrl_due(), self.service_due())
+                       if d), default=None)
             busy = self.phase in POLL_PHASES or bool(self.closing)
             timeout = max(0.0, due - time.monotonic()) if due else (0.25 if busy else None)
             want_write = [self.master] if self.to_agent else []
+            service = [self.service.sock] if self.service.sock else []
             try:
-                readable, writable, _ = select.select(user + [self.master, wake_r], want_write, [], timeout)
+                readable, writable, _ = select.select(user + [self.master, wake_r] + service, want_write, [], timeout)
             except InterruptedError:
                 readable, writable = [], []
             if wake_r in readable:
@@ -979,6 +1149,8 @@ class Relay:
             due = self.flags.deadline()
             if due and time.monotonic() >= due:
                 self.write_out(self.flags.flush())
+            if service and service[0] in readable:
+                self.from_service()
             self.gestures()
             self.check_hold()
             self.check_escapes()
@@ -1026,6 +1198,7 @@ class Relay:
         if not data:
             return False
         self.protocol.agent_output(data)
+        self.keys.focus.agent_output(data)
         self.follow_paste_mode(data)
         if self.question:
             self.shown = (self.shown + data)[-SHOWN_TAIL:]
@@ -1058,12 +1231,15 @@ class Relay:
         self.modes_tail = keytest.tail(seen)
 
     def check_protocol(self, data):
-        """One notification per terminal that cannot send the extra key: it would type a space instead."""
         verdict = self.protocol.terminal_input(data)
         if verdict == 'supported':
             self.kitty = True
-        if verdict != 'unsupported':
-            return
+        elif verdict == 'unsupported':
+            self.no_kitty = True
+            self.tell_no_protocol()
+
+    def tell_no_protocol(self):
+        """One notification per terminal that cannot send the extra key: it would type a space instead."""
         extra = hotkey.configured()
         if extra and keytest.needs_protocol(extra) and not keytest.already_told(keytest.fingerprint()):
             notify(t('relay.no_protocol', key=keytest.label(extra), fixed=keytest.label(hotkey.FIXED)))
@@ -1126,8 +1302,9 @@ class Relay:
             self.dictation.close()
         while select.select([self.master], [], [], 0)[0] and self.from_agent():
             pass  # the agent's last output (leave alt screen, key modes) before the shell prompt
-        self.rctrl_at, self.rctrl_hold = None, False
+        self.rctrl_at, self.rctrl_hold, self.let_go_at = None, False, None
         self.write_out(self.flags.narrow_terminal())  # the shell gets the terminal as the agent left it
+        self.leave_service()
         self.restore()
         old = signal.signal(signal.SIGTSTP, signal.SIG_DFL)
         try:
@@ -1149,6 +1326,7 @@ class Relay:
     def user_input(self, data):
         """One read from the user's terminal."""
         self.check_protocol(data)
+        self.keys.focus.typed(data)
         self.keys.key = self.watcher.check()  # a key changed in the settings applies at once
         out, presses = self.keys.feed(data)
         self.to_agent += out
@@ -1172,7 +1350,7 @@ class Relay:
         if want and not self.flags.wide:
             self.write_out(self.flags.widen())
         elif not want and self.flags.wide:
-            self.rctrl_at, self.rctrl_hold = None, False
+            self.rctrl_at, self.rctrl_hold, self.let_go_at = None, False, None
             self.write_out(self.flags.narrow_terminal())
 
     def check_wide(self):
@@ -1184,15 +1362,76 @@ class Relay:
             self.refused = True
             self.follow_right_ctrl()
 
+    # Right Ctrl from the service (keyservice.py), where the terminal does not report it
+    def service_wanted(self):
+        """One source at a time: a terminal that reports Right Ctrl itself never needs the service."""
+        return (self.watcher.right_ctrl and self.status is None and (self.refused or not self.kitty and (
+            self.no_kitty or time.monotonic() >= self.service_at)) and keyservice.available())
+
+    def rctrl_down(self):
+        return self.rctrl_at is not None or self.rctrl_hold
+
+    def follow_service(self):
+        """Connected only while the terminal has the focus, and until a Right Ctrl pressed there is let go: a hold opens
+        the window, which takes the focus."""
+        wanted = self.service_wanted()
+        self.write_out(self.keys.focus.request(wanted))
+        if wanted and (self.keys.focus.here or self.rctrl_down()):
+            self.service.connect()
+            return
+        connected = self.service.sock is not None
+        self.service.close()
+        if connected:
+            self.lost_service()
+
+    def service_due(self):
+        """When follow_service has to look again without any input, or None."""
+        now = time.monotonic()
+        waiting = self.keys.focus.wanted and self.service.sock is None
+        return next((at for at in (self.service_at, self.service.retry_at if waiting else 0.0) if at > now), None)
+
+    def from_service(self):
+        data = self.service.read()
+        if data is None:
+            self.lost_service()
+            return
+        for n in range(len(data)):
+            event = SERVICE_EVENTS.get(data[n:n + 1])
+            if event is not None and (event != PRESS or self.keys.focus.here):
+                self.service_event(event)
+
+    def service_event(self, event):
+        self.keys.gestures.append(event)
+
+    def lost_service(self):
+        """Nobody will say that Right Ctrl was let go: a recording that waits for it pauses."""
+        if self.rctrl_down():
+            self.service_event(KEY)
+
+    def leave_service(self):
+        self.service.close()
+        self.write_out(self.keys.focus.request(False, now=True))
+
     def rctrl_due(self):
+        if self.let_go_at is not None:
+            return self.let_go_at
         return self.rctrl_at + hotkey.RIGHT_CTRL_HOLD_MS / 1000 if self.rctrl_at is not None else None
 
     def check_hold(self):
-        """Right Ctrl still down alone after RIGHT_CTRL_HOLD_MS: a hold."""
+        """Right Ctrl still down alone after RIGHT_CTRL_HOLD_MS: a hold. Let go in Herdr and the focus still here after
+        BLUR_WAIT: the end of one."""
         due = self.rctrl_due()
-        if due is not None and time.monotonic() >= due:
+        if due is None or time.monotonic() < due:
+            return
+        if self.let_go_at is not None:
+            self.let_go()
+        else:
             self.rctrl_at = None
             self.right_ctrl(hold=True)
+
+    def let_go(self):
+        self.rctrl_hold, self.let_go_at = False, None
+        self.tell_window(RelayState.RCTRL_RELEASE)
 
     def gestures(self):
         """Right Ctrl alone: a tap opens Whisptastic recording hands-free, a hold records until it is let go (see
@@ -1200,17 +1439,25 @@ class Relay:
         agent as such."""
         gestures, self.keys.gestures = self.keys.gestures, []
         for gesture in gestures:
+            if self.let_go_at is not None and gesture == BLUR:
+                self.let_go_at = None  # maybe still down: the window has the keyboard now and sees the real release
+            elif self.let_go_at is not None:
+                self.let_go()
             if gesture == PRESS:
                 self.rctrl_hold = False  # a fresh press means any earlier hold ended out of sight (e.g. in the window)
                 if self.rctrl_at is None:
                     self.rctrl_at = time.monotonic()
-            elif gesture == RELEASE:
+            elif gesture == REPEAT and self.rctrl_at is not None:
+                self.rctrl_at = None  # it is down long enough already (HerdrKeys)
+                self.right_ctrl(hold=True)
+            elif gesture in (RELEASE, HERDR_LET_GO):
                 if self.rctrl_at is not None:
                     self.rctrl_at = None
                     self.right_ctrl(hold=False)
+                elif self.rctrl_hold and gesture == HERDR_LET_GO:
+                    self.let_go_at = time.monotonic() + BLUR_WAIT
                 elif self.rctrl_hold:
-                    self.rctrl_hold = False
-                    self.tell_window(RelayState.RCTRL_RELEASE)
+                    self.let_go()
             elif gesture in (KEY, BLUR):
                 self.rctrl_at = None
                 if self.rctrl_hold and gesture == KEY:
@@ -1376,7 +1623,7 @@ class Relay:
         transcribing."""
         if self.alert:
             self.close_window()
-        if self.phase == RelayPhase.DICTATING and (self.flags.wide or self.rctrl_hold):
+        if self.phase == RelayPhase.DICTATING and (self.flags.wide or self.keys.focus.wanted or self.rctrl_hold):
             self.rctrl_hold = False
             self.tell_window(RelayState.RCTRL_PAUSE)
 
@@ -1481,7 +1728,20 @@ class KeyBridge(Relay):
         self.keys = HerdrKeys()
 
     def user_input(self, data):
+        self.no_kitty = self.no_kitty or self.protocol.terminal_input(data) == 'unsupported'
+        self.keys.focus.typed(data)
+        self.watcher.check()
         self.to_agent += self.keys.feed(data)
+
+    def service_wanted(self):
+        # without an answer to Herdr's question the terminal may report Right Ctrl itself: it would count twice
+        return self.no_kitty and super().service_wanted()
+
+    def service_event(self, event):
+        self.to_agent += self.keys.right_ctrl(event)
+
+    def rctrl_down(self):
+        return self.keys.pressed_at is not None or self.keys.holding
 
 
 def main(argv):

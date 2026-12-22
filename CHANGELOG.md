@@ -21,6 +21,13 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - **Missing system packages are installed after a yes**, with the exact command shown first.
 - **`whisptastic --version`** shows version and commit; the installer's first and last lines name both.
 - The installer asks once whether Right Ctrl should also work in plain `claude` and `codex`.
+- **Right Ctrl alone in every terminal that reports its focus, such as GNOME Terminal.** Terminals without the kitty
+  keyboard protocol never report a lone Right Ctrl. An optional system service reads it from the keyboard and passes on
+  only Right Ctrl and that another key was pressed: `sudo ~/.local/share/whisptastic/right-ctrl-service install` (also
+  `status` and `remove`). It has no network, no access to home folders and writes no files, and serves only the user at
+  the screen; only the terminal with the focus listens. With it Right Ctrl also works in tmux (`set -g focus-events
+  on`), in Herdr inside such a terminal, and for Aider. Without it nothing changes. `install.sh` never installs it and
+  says whether it is there; `whisptastic --key-test` checks it.
 
 ### Changed
 
@@ -34,6 +41,10 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - The docs no longer call Meta+Space free on KDE Plasma, where it can open the desktop search.
 - On a Fedora without the `gobject-introspection` package the installer stopped at PyGObject; the Fedora package list
   now names it.
+- **Holding Right Ctrl in Herdr records until you let go.** Herdr reports the keys still down as let go when its
+  terminal loses the focus, which the Whisptastic window takes: every hold ended at once with "Too short".
+- **Right Ctrl with another key no longer types `;5~` into a shell in Herdr.** Herdr now gets F25 only for a tap or a
+  hold of Right Ctrl alone.
 
 ## [1.17.0] - 2026-12-21
 

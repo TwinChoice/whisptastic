@@ -14,9 +14,9 @@ VOICE_INTEGRATION=1 /usr/bin/python3 -B -m unittest -v  # plus echte Erkennung m
 Die Tests werden nicht mit dem Programm installiert.
 
 GitHub lässt die Unit-Tests nur bei einem Push laufen ([tests.yml](../../.github/workflows/tests.yml)): Fedora 44,
-Debian 13, Ubuntu 24.04 und Arch Linux, jeweils im Container, GTK auf einem Wayland-Compositor ohne Bildschirm
-(weston), ohne Mikro, ohne Modelle, ohne Netzwerk aus den Tests, mit bash, zsh und fish für die Tests der
-Shell-Integration. Derselbe Job prüft `install.sh`, alle acht Starter in `bin/`, `shell-init.sh` mit bash und zsh,
+Debian 13, Ubuntu 24.04 und Arch Linux, jeweils im Container, GTK auf einem Wayland-Compositor ohne Bildschirm (weston),
+ohne Mikro, ohne Modelle, ohne Netzwerk aus den Tests, mit bash, zsh und fish für die Tests der Shell-Integration.
+Derselbe Job prüft `install.sh`, `right-ctrl-service`, alle acht Starter in `bin/`, `shell-init.sh` mit bash und zsh,
 `shell-init.fish` mit fish, das JavaScript-Harness und den Modellkatalog; ein Syntaxfehler in einer dieser Dateien lässt
 den Job fehlschlagen.
 
@@ -24,9 +24,10 @@ Abgedeckt: Space-Modi, Start beim Drücken, Verwerfen mit Rückfrage, Startschut
 Signalverlust, das 15-Minuten-Limit, Rückfall von Grafikkarte auf Prozessor, Dateigrößen-Limits, Pegelanzeige und
 Stumm-Erkennung, die Geräteliste (Systemnamen, USB, intern, Bluetooth-Zustände, Ersatzgerät, feindliche Gerätenamen),
 Wahl der Grafikkarte, Prüfung der Einstellungen, Platzierung und Ansichten, der Aufbau der Sandboxen, das Terminal-Relay
-(Tastenerkennung, Durchreichen, Enter-Schutz, wartender Text), die Entwurfsübergabe an die Terminal-Agenten und die
+(Tastenerkennung, Durchreichen, Enter-Schutz, wartender Text), die Entwurfsübergabe an die Terminal-Agenten, die
 Shell-Integration (welche Aufrufe hinter dem Relay starten, in bash, zsh und fish, und wie `install.sh` sie einträgt und
-entfernt).
+entfernt) und der Dienst für die rechte Strg (mit einer Pipe statt einer Tastatur, nie einer echten, und sein Skript in
+einem eigenen Ordner).
 
 ## Releases und Versionsnummern
 
@@ -46,7 +47,8 @@ Release `VERSION` auf die nächste Nummer mit `-dev` setzen.
 | `backend.py` | Aufnahme, Sandboxen, Geräteliste, Modellwahl, Grafikkarte |
 | `i18n.py` | alle sichtbaren Texte auf Englisch und Deutsch, Sprachwahl |
 | `bridge.py` | gemeinsamer Teil der Adapter für den externen Editor: Tabelle der Terminal-Agenten (`AGENTS`), Whisptastic starten, wartender Text, an den Entwurf anhängen |
-| `relay.py` | Terminal-Relay der `*-voice`-Starter: nimmt die Diktiertasten heraus, drückt nach dem Diktat die Editor-Taste des Agenten, wartet, solange er beschäftigt ist; folgt den Kitty-Tastatur-Flags des Agenten, erweitert sie für die rechte Strg allein und übersetzt andere Tasten zurück |
+| `relay.py` | Terminal-Relay der `*-voice`-Starter: nimmt die Diktiertasten heraus, drückt nach dem Diktat die Editor-Taste des Agenten, wartet, solange er beschäftigt ist; folgt den Kitty-Tastatur-Flags des Agenten, erweitert sie für die rechte Strg allein und übersetzt andere Tasten zurück, oder hört auf den Dienst für die rechte Strg, wo das Terminal die Taste nicht meldet; `--herdr` reicht nur die rechte Strg allein als F25 an Herdr weiter |
+| `keyservice.py`, `whisptastic-keys.service`, `right-ctrl-service` | optionaler Systemdienst, der die rechte Strg für Terminals, die sie nie melden, von den Tastaturen liest: der Dienst und die Seite des Relays an seinem Socket, seine systemd-Unit und das Skript, das ihn installiert, prüft und entfernt |
 | `hotkey.py` | Namen der Diktiertasten, ihre Terminal-Kodierungen, abgelehnte Tasten, Desktop-Prüfung |
 | `keytest.py` | `whisptastic --key-test`: misst, ob die Zusatztaste und die rechte Strg allein in diesem Terminal bei Programmen ankommen, und der einmalige Hinweis des Relays |
 | `dictionary.py` | persönliches Wörterbuch: Dateiformat, Whisper-Hinweis, Ersetzungen |

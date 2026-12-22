@@ -21,6 +21,7 @@ import os
 from pathlib import Path
 import re
 import select
+import shlex
 import signal
 import sys
 import termios
@@ -28,6 +29,7 @@ import time
 import tty
 
 import hotkey
+import keyservice
 from i18n import STRINGS, t
 
 QUERY = b'\x1b[?u'
@@ -151,6 +153,10 @@ class RightCtrlOutcome(_TextEnum):
     NO_RELEASE = 'no_release'
     NOTHING = 'nothing'
     NO_PROTOCOL = 'no_protocol'
+    NO_SERVICE = 'no_service'  # nor is the Right Ctrl service there, which works without the protocol
+    SERVICE_OK = 'service_ok'
+    SERVICE_NOTHING = 'service_nothing'
+    NO_FOCUS = 'no_focus'  # the service is there, but the terminal does not say that it has the focus
     OFF = 'off'
     ABORTED = 'aborted'
 
@@ -207,12 +213,16 @@ def right_ctrl_advice(outcome, multiplexers):
     """Lines to show after the Right Ctrl part of the test."""
     if outcome == RightCtrlOutcome.ABORTED:
         return [t('keytest.aborted')]
-    lines = [t(f'keytest.rctrl.{outcome}', fixed=label(hotkey.FIXED))]
+    script = Path(__file__).resolve().parent / 'right-ctrl-service'
+    words = {'fixed': label(hotkey.FIXED), 'install': shlex.join(['sudo', str(script), 'install']),
+             'status': shlex.join([str(script), 'status'])}
+    lines = [t(f'keytest.rctrl.{outcome}', **words)]
     if outcome in (RightCtrlOutcome.NOTHING, RightCtrlOutcome.NO_RELEASE):
         for mux in multiplexers:
             key = f'keytest.rctrl.mux.{mux}'
-            lines.append(t(key if key in STRINGS else 'keytest.rctrl.mux', mux=t(f'keytest.name.{mux}'),
-                           fixed=label(hotkey.FIXED)))
+            lines.append(t(key if key in STRINGS else 'keytest.rctrl.mux', mux=t(f'keytest.name.{mux}'), **words))
+    if outcome == RightCtrlOutcome.NO_FOCUS and 'tmux' in multiplexers:
+        lines.append(t('keytest.rctrl.no_focus.tmux'))
     return lines
 
 
@@ -454,10 +464,17 @@ def right_ctrl_events(data):
 
 
 def run_right_ctrl_test():
-    """Does a bare Right Ctrl, and its release, reach programs here? The relay needs both for dictation by tap or
-    hold. Returns a RightCtrlOutcome."""
+    """Does a bare Right Ctrl, and its release, reach programs here, from the terminal or from the Right Ctrl service?
+    The relay needs both for dictation by tap or hold. Returns a RightCtrlOutcome."""
     if not hotkey.right_ctrl_dictation(hotkey.read_settings()):
         return RightCtrlOutcome.OFF
+    outcome = run_terminal_test()
+    if outcome != RightCtrlOutcome.NO_PROTOCOL or keyservice.remote():
+        return outcome
+    return run_service_test() if keyservice.available() else RightCtrlOutcome.NO_SERVICE
+
+
+def run_terminal_test():
     old = enter()
     pushed = False
     try:
@@ -492,6 +509,40 @@ def run_right_ctrl_test():
         return RightCtrlOutcome.NO_RELEASE if pressed else RightCtrlOutcome.NOTHING
     finally:
         leave(old, pushed)
+
+
+def run_service_test():
+    """Right Ctrl from the service, with the relay's own steps: the terminal says that it has the focus, then the
+    service says that Right Ctrl was pressed alone and let go."""
+    import relay
+    keys = relay.KeyFilter()
+    client = keyservice.Client()
+    old = enter()
+    try:
+        os.write(1, keys.focus.request(True))
+        write(t('keytest.rctrl.press', seconds=int(KEY_WAIT)) + '\n')
+        pressed = False
+        end = time.monotonic() + KEY_WAIT
+        while time.monotonic() < end:
+            if keys.focus.here:
+                client.connect()
+            waiting = [0, client.sock] if client.sock else [0]
+            ready = select.select(waiting, [], [], min(end - time.monotonic(), 0.25))[0]
+            if 0 in ready:
+                data = os.read(0, 4096)
+                if not data or data in QUIT:
+                    return RightCtrlOutcome.ABORTED
+                keys.feed(data)
+                keys.focus.typed(b' ')  # the dictation key was typed here a moment ago
+            for n in (client.read() or b'') if client.sock in ready else b'':
+                if bytes([n]) == keyservice.RELEASE and pressed:
+                    return RightCtrlOutcome.SERVICE_OK
+                pressed = bytes([n]) == keyservice.PRESS
+        return RightCtrlOutcome.SERVICE_NOTHING if keys.focus.here else RightCtrlOutcome.NO_FOCUS
+    finally:
+        client.close()
+        os.write(1, keys.focus.request(False, now=True))
+        leave(old, False)
 
 
 def main():

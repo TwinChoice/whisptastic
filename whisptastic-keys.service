@@ -1,0 +1,52 @@
+# Copyright (C) 2026 LabHali
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Installed by right-ctrl-service. Reads the keyboards and tells the terminal in front about Right Ctrl, nothing else
+# (keyservice.py). It can see every key, so it gets nothing it could pass them on with: no network, no system bus, no home
+# folders, nowhere to write but the folder of its socket, no other devices, no privileges.
+[Unit]
+Description=Whisptastic Right Ctrl service
+
+[Service]
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/whisptastic/keyservice.py --serve
+Restart=on-failure
+RestartSec=2
+DynamicUser=yes
+SupplementaryGroups=input
+RuntimeDirectory=whisptastic-keys
+DevicePolicy=closed
+DeviceAllow=char-input r
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+PrivateTmp=yes
+ReadOnlyPaths=/tmp /var/tmp
+# ProtectSystem=strict leaves /dev writable, and every program can read /dev/shm.
+InaccessiblePaths=-/dev/shm -/dev/mqueue -/run/dbus
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+UMask=0077
+LimitCORE=0
+MemoryMax=64M
+TasksMax=4
+
+[Install]
+WantedBy=multi-user.target

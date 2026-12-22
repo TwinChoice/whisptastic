@@ -62,6 +62,21 @@ nur lesbar.
 - **Tastenbrücke um Herdr.** `whisptastic-agent herdr` (einfaches `herdr` mit Shell-Integration) startet Herdr auf
   einem privaten Pseudo-Terminal. Alles, was du in Herdr tippst, geht durch sie. Sie speichert und schreibt nichts davon,
   startet kein Diktat und ändert nur eines: Die rechte Strg wird auf dem Weg zu Herdr zu F25.
+- **Dienst für die rechte Strg** (optional, installierst nur du mit `sudo … right-ctrl-service install`). Er liest die
+  Tastaturen unter `/dev/input` und sieht damit jede Taste, auch Passwörter. Darum ist er ein eigenes Programm, das sonst
+  nichts kann, und darum muss niemand in die Gruppe `input`, was die Tastaturen allen deinen Programmen öffnen würde.
+  - Heraus kommt ein Byte je Ereignis: Die rechte Strg wurde allein gedrückt, eine andere Taste wurde gedrückt, während
+    sie gehalten war (nicht welche, einmal je Druck), die rechte Strg wurde losgelassen. Über andere Tasten sagt er
+    nichts.
+  - Er bewahrt nichts auf. Die Tastaturen sind nur offen, solange das Terminal eines Agenten den Fokus hat und den Dienst
+    benutzt, und 2 Sekunden länger.
+  - systemd startet ihn als eigenen Benutzer ohne Rechte, ohne Netzwerk und ohne den Systembus. Er sieht keinen
+    Home-Ordner und keinen anderen Prozess, liest keine Geräte außer Eingabegeräten, kann keine Tastendrücke erzeugen und
+    nur in den Ordner seines Sockets schreiben (`/run/whisptastic-keys`), der mit ihm verschwindet.
+  - Er antwortet nur dem Benutzer, dessen Sitzung auf dem Bildschirm ist, bei jedem Ereignis neu geprüft. Jedes Programm
+    dieses Benutzers kann ihn fragen und erfährt dieselben drei Dinge.
+  - Er läuft aus einer Kopie, die nur root ändern kann (`/usr/local/lib/whisptastic/keyservice.py`), nicht aus deinem
+    Home-Ordner.
 - **Relay.** Die `*-voice`-Starter starten den Agenten auf einem privaten Pseudo-Terminal. Das Relay sieht
   jede Taste, die du dort tippst, wie jedes Terminal und jeder Multiplexer. Es speichert nichts Getipptes, schreibt nichts davon
   auf die Platte und reagiert nur auf die Diktiertasten (Strg+Alt+V, die Zusatztaste aus den Einstellungen sowie – in

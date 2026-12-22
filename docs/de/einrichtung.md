@@ -296,8 +296,9 @@ Drei Tasten öffnen Whisptastic:
   SSH (`xterm` braucht `metaSendsEscape: true`).
 - **Meta+Leertaste** (die Windows-Taste) als Zusatztaste, eine Hand reicht. Ändern unter Einstellungen › Diktiertaste:
   klicken und neue Taste drücken, Rücktaste für keine. Agenten, die mit einem `*-voice`-Starter laufen, nutzen eine neue Taste sofort.
-- **Rechte Strg** allein, in Terminals mit Kitty-Tastaturprotokoll: Tippen nimmt freihändig auf, Halten nimmt bis zum
-  Loslassen auf. Siehe [Rechte Strg im Terminal](#rechte-strg-im-terminal).
+- **Rechte Strg** allein, in Terminals mit Kitty-Tastaturprotokoll und, mit dem [Dienst für die rechte
+  Strg](#dienst-für-die-rechte-strg), in den anderen: Tippen nimmt freihändig auf, Halten nimmt bis zum Loslassen auf.
+  Siehe [Rechte Strg im Terminal](#rechte-strg-im-terminal).
 
 Die Zusatztaste kommt nur beim Agenten an, wenn der Desktop sie nicht belegt und das Terminal sie meldet. Die
 Einstellungen warnen, wenn der Desktop eine Taste schon nutzt (GNOME wechselt mit Super+Leertaste die Eingabequelle,
@@ -330,7 +331,7 @@ mit ihnen (über SSH dieselben Bytes wie Esc und dann die Taste) und Strg+Alt+I,
 ### Rechte Strg im Terminal
 
 In einem Agenten, der mit einem Starter läuft (`whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `agy-voice`,
-`pi-voice`), startet die rechte Strg allein ein Diktat, wie im Whisptastic-Fenster:
+`pi-voice`, mit dem Dienst auch `aider-voice`), startet die rechte Strg allein ein Diktat, wie im Whisptastic-Fenster:
 
 - **Tippen** (kürzer als 250 ms): Whisptastic öffnet und nimmt sofort freihändig auf. Der nächste Tipp auf die rechte Strg
   beendet und erkennt, im Fenster oder, solange das Terminal noch die Tastatur hat, im Terminal.
@@ -352,20 +353,49 @@ die Flags des Agenten zurück.
 
 | Rechte Strg allein | Terminals und Agenten |
 | --- | --- |
-| getestet | Konsole 26.12, WezTerm mit `config.enable_kitty_keyboard = true` und Herdr 0.9.5 in WezTerm, wenn Whisptastic Herdr startet (unten) |
-| geht nicht | Terminals ohne Kitty-Tastaturprotokoll (VTE-Terminals, xterm, tmux, GNU screen), Herdr 0.9.5, wenn es für sich allein gestartet wird (es verwirft eine einzeln gedrückte Modifikatortaste, die rechte Strg erreicht seine Bereiche also nie), Agenten, die nie nach dem Protokoll fragen (Aider) |
+| getestet | Konsole 26.12 und WezTerm mit `config.enable_kitty_keyboard = true`, jeweils allein und mit Herdr 0.9.5, wenn Whisptastic Herdr startet (unten) |
+| getestet mit dem [Dienst für die rechte Strg](#dienst-für-die-rechte-strg) | GNOME Terminal 3.60, allein, mit Herdr 0.9.5 und mit tmux 3.8 |
+| braucht den Dienst | Terminals ohne Kitty-Tastaturprotokoll (GNOME Terminal und andere VTE-Terminals, xterm), tmux in jedem Terminal und Aider in jedem Terminal, weil es nie nach dem Protokoll fragt |
+| geht nicht | Herdr 0.9.5, wenn es für sich allein gestartet wird (es verwirft eine einzeln gedrückte Modifikatortaste, die rechte Strg erreicht seine Bereiche also nie); Terminals und Multiplexer, die ihren Fokus nicht melden (GNU screen); die Terminals der zweiten und dritten Zeile über SSH |
 
 **In Herdr** lässt du Whisptastic Herdr starten: `herdr` mit der [Shell-Integration](#shell-integration) oder
-`whisptastic-agent herdr` (Argumente werden durchgereicht). Ein kleines Relay um Herdr benennt die rechte Strg in F25 um,
-das Herdr weiterreicht, und das Diktat-Relay des Agenten im Bereich liest es als rechte Strg. Alle anderen Bytes gehen
-unverändert durch. Ein schon offenes Herdr-Fenster verwirft die Taste weiter: schließen und `herdr` neu starten, die
-Bereiche und ihre Programme laufen weiter. Agenten in den Bereichen brauchen wie überall ihr eigenes Relay, ohne
-gestartete also neu starten. Ein Programm in einem Bereich, das alle Tasten anfordert und kein Relay hat, sieht für die
-rechte Strg F25.
+`whisptastic-agent herdr` (Argumente werden durchgereicht). Ein kleines Relay um Herdr macht aus der rechten Strg F25,
+das Herdr weiterreicht, und das Diktat-Relay des Agenten im Bereich liest es als rechte Strg. F25 geht erst hinaus, wenn
+die rechte Strg getippt oder 250 ms gehalten wurde; mit einer anderen Taste zusammen kommt bei Herdr nur diese an. Alle
+anderen Bytes gehen unverändert durch. Ein schon offenes Herdr-Fenster verwirft die Taste weiter: schließen und `herdr`
+neu starten, die Bereiche und ihre Programme laufen weiter. Agenten in den Bereichen brauchen wie überall ihr eigenes
+Relay, ohne gestartete also neu starten. Ein Programm in einem Bereich ohne Relay bekommt für ein Tippen oder Halten der
+rechten Strg F25; eine Shell zeigt es als `;5~`.
 
-Wo es nicht geht, gehen Strg+Alt+V und die Zusatztaste wie bisher. `whisptastic --key-test` prüft erst die Diktiertaste
-und dann die rechte Strg allein samt Loslassen. Wird das Relay mit `kill -9` beendet, schickt das Terminal jede Taste als
-Escape-Code, bis `reset` oder ein neues Fenster.
+#### Dienst für die rechte Strg
+
+GNOME Terminal und viele andere melden eine einzeln gedrückte Modifikatortaste nie, und keine Einstellung ändert das. Für
+sie gibt es einen optionalen Systemdienst, der die Taste direkt von der Tastatur liest:
+
+```sh
+sudo ~/.local/share/whisptastic/right-ctrl-service install   # bringt ihn auch auf den neuen Stand
+~/.local/share/whisptastic/right-ctrl-service status
+sudo ~/.local/share/whisptastic/right-ctrl-service remove
+```
+
+Er braucht Administratorrechte, weil Linux die Tastaturen für normale Programme sperrt. `install.sh` installiert ihn nie
+und sagt nur, ob er da und auf dem neuen Stand ist. Danach gestartete Agenten benutzen ihn.
+
+- Er sagt dem Relay drei Dinge: Die rechte Strg wurde allein gedrückt, eine andere Taste folgte, während sie gehalten
+  wurde (nicht welche), und sie wurde losgelassen. Er hat kein Netzwerk, keinen Zugriff auf deinen Home-Ordner und
+  schreibt keine Dateien; siehe [sicherheit.md](sicherheit.md#was-wo-bleibt).
+- Nur das Terminal mit dem Fokus hört zu, und nur für den Benutzer am Bildschirm.
+- Ein Agent, der die rechte Strg von seinem Terminal hört (Konsole, WezTerm), tut das weiter und benutzt den Dienst nie.
+- tmux sagt nur mit dieser Zeile in `~/.tmux.conf`, welches Fenster den Fokus hat: `set -g focus-events on`. In tmux und
+  in einem Terminal, das nur Wechsel des Fokus meldet, geht die rechte Strg ab der ersten Taste, die du im Agenten
+  getippt hast.
+- Er sieht die gedrückte Taste, nicht das, was dein Desktop daraus macht: Eine rechte Strg, die du als Compose benutzt,
+  zählt weiter als rechte Strg, eine andere, auf die rechte Strg umgelegte Taste nicht.
+- Über SSH wird er nicht benutzt: Er würde die Tastatur des anderen Rechners lesen.
+
+Wo beides nicht geht, gehen Strg+Alt+V und die Zusatztaste wie bisher. `whisptastic --key-test` prüft erst die
+Diktiertaste und dann die rechte Strg allein samt Loslassen. Wird das Relay mit `kill -9` beendet, schickt das Terminal
+jede Taste als Escape-Code, bis `reset` oder ein neues Fenster.
 
 ## Wörterbuch
 
@@ -429,7 +459,9 @@ in `~/.local/share/whisptastic/.install-manifest.sha256`):
 
 1. Whisptastic schließen. Wenn du die [Shell-Integration](#shell-integration) eingeschaltet hast, zuerst
    `./install.sh --no-shell-integration` ausführen (oder in `~/.bashrc` und `~/.zshrc` die Zeilen von
-   `# >>> whisptastic >>>` bis `# <<< whisptastic <<<` löschen, dazu `~/.config/fish/conf.d/whisptastic.fish`).
+   `# >>> whisptastic >>>` bis `# <<< whisptastic <<<` löschen, dazu `~/.config/fish/conf.d/whisptastic.fish`). Wenn du
+   den [Dienst für die rechte Strg](#dienst-für-die-rechte-strg) installiert hast,
+   `sudo ~/.local/share/whisptastic/right-ctrl-service remove` ausführen.
 2. `~/.local/share/whisptastic/` (enthält das Programm, die eigene whisper.cpp-Engine unter `engine/` und die Modelle
    unter `models/`), `~/.config/whisptastic/` und `~/.local/state/whisptastic/` löschen.
 3. Die eigenen installierten Starter und Einträge löschen: `~/.local/bin/whisptastic`, `~/.local/bin/whisptastic-agent`,

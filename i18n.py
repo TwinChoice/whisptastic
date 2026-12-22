@@ -167,12 +167,14 @@ STRINGS = {
     'info.right_ctrl.terminal': {'en': 'Terminal', 'de': 'Terminal'},
     'info.right_ctrl.terminal.text': {'en': 'Needs a terminal with the kitty keyboard protocol (kitty, foot, Ghostty, '
                                             'Konsole 26.08, WezTerm with one setting) and an agent that asks for it, '
-                                            'like Claude Code. Elsewhere use Ctrl+Alt+V or Meta+Space. '
-                                            'whisptastic --key-test checks your terminal.',
+                                            'like Claude Code. Everywhere else, like GNOME Terminal, it needs the '
+                                            'optional Right Ctrl service. whisptastic --key-test checks your terminal '
+                                            'and shows how to install it.',
                                       'de': 'Braucht ein Terminal mit kitty-Tastaturprotokoll (kitty, foot, Ghostty, '
                                             'Konsole 26.08, WezTerm mit einer Einstellung) und einen Agenten, der danach '
-                                            'fragt, etwa Claude Code. Sonst Strg+Alt+V oder Meta+Leertaste. '
-                                            'whisptastic --key-test prüft dein Terminal.'},
+                                            'fragt, etwa Claude Code. Überall sonst, etwa im GNOME Terminal, braucht es '
+                                            'den zusätzlichen Dienst für die rechte Strg. whisptastic --key-test prüft '
+                                            'dein Terminal und zeigt, wie du ihn einrichtest.'},
     'info.right_ctrl.guard': {'en': 'Safety', 'de': 'Schutz'},
     'info.right_ctrl.guard.text': {'en': 'Shortcuts like Ctrl+C, left Ctrl, open menus and focus loss start nothing and '
                                          'never hand over automatically. In the terminal, Right Ctrl with another key '
@@ -317,6 +319,32 @@ STRINGS = {
                                   'de': 'Die rechte Strg allein braucht das kitty-Tastaturprotokoll, und dieses Terminal '
                                         'hat darauf nicht geantwortet. Hier {fixed} nutzen; im Whisptastic-Fenster geht '
                                         'die rechte Strg weiterhin.'},
+    'keytest.rctrl.no_service': {'en': 'This terminal does not report Right Ctrl alone. The optional Right Ctrl service '
+                                       'reads it from the keyboard instead and passes on nothing but this key. Install '
+                                       'it with: {install}\nWithout it use {fixed} here; Right Ctrl still works in the '
+                                       'Whisptastic window.',
+                                 'de': 'Dieses Terminal meldet die rechte Strg allein nicht. Der zusätzliche Dienst für '
+                                       'die rechte Strg liest sie stattdessen von der Tastatur und gibt nur diese Taste '
+                                       'weiter. Einrichten mit: {install}\nOhne ihn hier {fixed} nutzen; im '
+                                       'Whisptastic-Fenster geht die rechte Strg weiterhin.'},
+    'keytest.rctrl.service_ok': {'en': 'Right Ctrl and its release arrive here through the Right Ctrl service. Tapping or '
+                                       'holding Right Ctrl alone starts dictation in an agent started through the relay.',
+                                 'de': 'Die rechte Strg und ihr Loslassen kommen hier über den Dienst für die rechte Strg '
+                                       'an. Antippen oder Halten der rechten Strg allein startet das Diktat in einem '
+                                       'Agenten, der über das Relay läuft.'},
+    'keytest.rctrl.service_nothing': {'en': 'The Right Ctrl service is there, but reported no Right Ctrl pressed alone. '
+                                            'Check it with: {status}\nUntil then use {fixed} in this terminal.',
+                                      'de': 'Der Dienst für die rechte Strg ist da, meldete aber keine einzeln gedrückte '
+                                            'rechte Strg. Prüfen mit: {status}\nBis dahin in diesem Terminal {fixed} '
+                                            'nutzen.'},
+    'keytest.rctrl.no_focus': {'en': 'The Right Ctrl service is there, but this terminal does not say whether it has the '
+                                     'focus. Without that Right Ctrl would also start a dictation from other windows, so '
+                                     'nothing listens. Use {fixed} here.',
+                               'de': 'Der Dienst für die rechte Strg ist da, aber dieses Terminal meldet nicht, ob es den '
+                                     'Fokus hat. Ohne das würde die rechte Strg auch aus anderen Fenstern ein Diktat '
+                                     'starten, deshalb hört hier nichts zu. Hier {fixed} nutzen.'},
+    'keytest.rctrl.no_focus.tmux': {'en': 'tmux says it with one line in ~/.tmux.conf: set -g focus-events on',
+                                    'de': 'tmux meldet ihn mit einer Zeile in ~/.tmux.conf: set -g focus-events on'},
     'keytest.rctrl.off': {'en': 'Right Ctrl dictation is switched off (Settings › Right Ctrl dictation).',
                           'de': 'Diktieren mit rechter Strg ist ausgeschaltet (Einstellungen › Diktieren mit rechter '
                                 'Strg).'},
@@ -326,13 +354,15 @@ STRINGS = {
                                 'im selben Terminal ohne {mux} starten.'},
     'keytest.rctrl.mux.herdr': {'en': 'Herdr does not pass Right Ctrl alone on (checked with Herdr 0.9.5). Whisptastic '
                                       'passes it on when it starts Herdr: close this Herdr window and run herdr in a new '
-                                      'shell with the shell integration, or whisptastic-agent herdr. Until then use '
-                                      '{fixed} or the key under Settings › Dictation key.',
+                                      'shell with the shell integration, or whisptastic-agent herdr. A terminal that '
+                                      'never reports the key, like GNOME Terminal, also needs the Right Ctrl service: '
+                                      '{install}\nUntil then use {fixed} or the key under Settings › Dictation key.',
                                 'de': 'Herdr reicht die rechte Strg allein nicht weiter (geprüft mit Herdr 0.9.5). '
                                       'Whisptastic reicht sie weiter, wenn es Herdr startet: dieses Herdr-Fenster '
                                       'schließen und in einer neuen Shell mit Shell-Integration herdr starten, oder '
-                                      'whisptastic-agent herdr. Bis dahin {fixed} oder die Taste unter Einstellungen › '
-                                      'Diktiertaste nutzen.'},
+                                      'whisptastic-agent herdr. Ein Terminal, das die Taste nie meldet, etwa GNOME '
+                                      'Terminal, braucht außerdem den Dienst für die rechte Strg: {install}\nBis dahin '
+                                      '{fixed} oder die Taste unter Einstellungen › Diktiertaste nutzen.'},
     'keytest.name.konsole': {'en': 'Konsole', 'de': 'Konsole'},
     'keytest.name.kitty': {'en': 'kitty', 'de': 'kitty'},
     'keytest.name.wezterm': {'en': 'WezTerm', 'de': 'WezTerm'},

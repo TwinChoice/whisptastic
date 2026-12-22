@@ -165,10 +165,8 @@ def relay_side(log, work, mode, prompt='', expected='rightctrl'):
         def pressed(self, right_ctrl=None):
             return (right_ctrl is None) == (expected == 'ctrlaltv') and super().pressed(right_ctrl)
 
-        def check_protocol(self, data):
-            # as Relay, without its desktop notification about the extra key
-            if self.protocol.terminal_input(data) == 'supported':
-                self.kitty = True
+        def tell_no_protocol(self):
+            pass  # the check does not take the extra key
 
         def dictate(self, window, right_ctrl=None):
             offset = log_size(log)  # earlier checks' warnings are not this start's reason

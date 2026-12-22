@@ -285,8 +285,9 @@ Three keys open Whisptastic:
   (`xterm` needs `metaSendsEscape: true`).
 - **Meta+Space** (the Windows key) as the extra key, one hand is enough. Change it under Settings › Dictation key: click
   and press the new key, Backspace for none. Agents started with a `*-voice` launcher use a new key at once.
-- **Right Ctrl** alone, in terminals with the kitty keyboard protocol: a tap records hands-free, a hold records until you
-  let go. See [Right Ctrl in the terminal](#right-ctrl-in-the-terminal).
+- **Right Ctrl** alone, in terminals with the kitty keyboard protocol and, with the [Right Ctrl
+  service](#right-ctrl-service), in the others: a tap records hands-free, a hold records until you let go. See [Right
+  Ctrl in the terminal](#right-ctrl-in-the-terminal).
 
 The extra key only reaches the agent if the desktop does not take it and the terminal reports it. Settings warn when the
 desktop already uses a key (GNOME switches the input source with Super+Space by default, KDE starts KRunner with
@@ -319,7 +320,8 @@ the same bytes as Esc and then the key) and Ctrl+Alt+I, J, M, H (Alt+Tab, Alt+En
 ### Right Ctrl in the terminal
 
 In an agent started with a launcher (`whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `agy-voice`,
-`pi-voice`), Right Ctrl alone starts a dictation, as it does in the Whisptastic window:
+`pi-voice`, with the service also `aider-voice`), Right Ctrl alone starts a dictation, as it does in the Whisptastic
+window:
 
 - **Tap** (shorter than 250 ms): Whisptastic opens and records hands-free at once. The next Right Ctrl tap finishes and
   transcribes, in the window or, while the terminal still has the keyboard, in the terminal.
@@ -338,17 +340,45 @@ agent as before. On exit and on Ctrl+Z the terminal gets the agent's own flags b
 
 | Right Ctrl alone | Terminals and agents |
 | --- | --- |
-| tested | Konsole 26.12, WezTerm with `config.enable_kitty_keyboard = true`, and Herdr 0.9.5 in WezTerm when Whisptastic starts Herdr (below) |
-| does not work | terminals without the kitty keyboard protocol (VTE terminals, xterm, tmux, GNU screen), Herdr 0.9.5 started on its own (it drops a modifier key pressed alone, so Right Ctrl never reaches its panes), agents that never ask for the protocol (Aider) |
+| tested | Konsole 26.12 and WezTerm with `config.enable_kitty_keyboard = true`, each alone and with Herdr 0.9.5 when Whisptastic starts Herdr (below) |
+| tested with the [Right Ctrl service](#right-ctrl-service) | GNOME Terminal 3.60, alone, with Herdr 0.9.5 and with tmux 3.8 |
+| needs the service | terminals without the kitty keyboard protocol (GNOME Terminal and other VTE terminals, xterm), tmux in any terminal, and Aider in any terminal, because it never asks for the protocol |
+| does not work | Herdr 0.9.5 started on its own (it drops a modifier key pressed alone, so Right Ctrl never reaches its panes); terminals and multiplexers that do not report their focus (GNU screen); the terminals of the second and third row over SSH |
 
-**In Herdr**, let Whisptastic start it: `herdr` with the [shell integration](#shell-integration), or
-`whisptastic-agent herdr` (arguments pass through). A small relay around Herdr renames Right Ctrl to F25, which Herdr
-passes on, and the dictation relay of the agent in the pane reads it as Right Ctrl. Every other byte goes through
-unchanged. A Herdr window that is already open keeps dropping the key: close it and start `herdr` again, the panes and
-their programs keep running. Agents in the panes need their own relay as everywhere, so restart those that were started
-without it. A program in a pane that asks for all keys and has no relay sees F25 for Right Ctrl.
+**In Herdr**, let Whisptastic start it: `herdr` with the [shell integration](#shell-integration), or `whisptastic-agent
+herdr` (arguments pass through). A small relay around Herdr turns Right Ctrl into F25, which Herdr passes on, and the
+dictation relay of the agent in the pane reads it as Right Ctrl. It sends F25 once Right Ctrl was tapped or held for 250
+ms; Right Ctrl with another key reaches Herdr as that key only. Every other byte goes through unchanged. A Herdr window
+that is already open keeps dropping the key: close it and start `herdr` again, the panes and their programs keep
+running. Agents in the panes need their own relay as everywhere, so restart those that were started without it. A
+program in a pane without a relay gets F25 for a tap or a hold of Right Ctrl; a shell shows it as `;5~`.
 
-Where it does not work, Ctrl+Alt+V and the extra key work as before. `whisptastic --key-test` checks the dictation key
+#### Right Ctrl service
+
+GNOME Terminal and many others never report a modifier key pressed alone, and no setting changes that. For them there is
+an optional system service that reads the key from the keyboard itself:
+
+```sh
+sudo ~/.local/share/whisptastic/right-ctrl-service install   # also brings it up to date
+~/.local/share/whisptastic/right-ctrl-service status
+sudo ~/.local/share/whisptastic/right-ctrl-service remove
+```
+
+It needs administrator rights, because Linux closes the keyboards to normal programs. `install.sh` never installs it and
+only says whether it is there and up to date. Agents started afterwards use it.
+
+- It tells the relay three things: Right Ctrl was pressed alone, another key followed while it was held (not which), and
+  Right Ctrl was let go. It has no network, no access to your home folder and writes no files; see
+  [security.md](security.md#what-stays-where).
+- Only the terminal that has the focus listens, and only for the user at the screen.
+- An agent that hears Right Ctrl from its terminal (Konsole, WezTerm) goes on like that and never uses the service.
+- tmux says which window has the focus only with this line in `~/.tmux.conf`: `set -g focus-events on`. In tmux, and in
+  a terminal that reports only changes of the focus, Right Ctrl works from the first key you typed in the agent.
+- It sees the key you press, not what your desktop makes of it: a Right Ctrl you use as Compose still counts as Right
+  Ctrl, and another key remapped to Right Ctrl does not.
+- Over SSH it is not used: it would read the keyboard of the other computer.
+
+Where neither works, Ctrl+Alt+V and the extra key work as before. `whisptastic --key-test` checks the dictation key
 first and then Right Ctrl alone with its release. If the relay is killed with `kill -9`, the terminal keeps sending
 every key as an escape code until `reset` or a new window.
 
@@ -409,7 +439,9 @@ list installed on your machine):
 
 1. Close Whisptastic. If you turned on the [shell integration](#shell-integration), run
    `./install.sh --no-shell-integration` first (or delete the lines from `# >>> whisptastic >>>` to
-   `# <<< whisptastic <<<` in `~/.bashrc` and `~/.zshrc`, and `~/.config/fish/conf.d/whisptastic.fish`).
+   `# <<< whisptastic <<<` in `~/.bashrc` and `~/.zshrc`, and `~/.config/fish/conf.d/whisptastic.fish`). If you
+   installed the [Right Ctrl service](#right-ctrl-service), run
+   `sudo ~/.local/share/whisptastic/right-ctrl-service remove`.
 2. Delete `~/.local/share/whisptastic/` (this holds the program, its own whisper.cpp engine under `engine/`, and its
    models under `models/`), `~/.config/whisptastic/` and `~/.local/state/whisptastic/`.
 3. Delete the Whisptastic-owned launchers and entries you installed: `~/.local/bin/whisptastic`,

@@ -97,6 +97,7 @@ class InstallerSandbox:
             'backend.py', 'bridge.py', 'relay.py', 'hotkey.py', 'keytest.py',
             'dictionary.py', 'i18n.py', 'voice.py', 'settings_window.py', 'sound.py', 'opencheck.py',
             'voice.css', 'harness.mjs', 'agent-editor', 'codex-editor', 'draft-editor',
+            'keyservice.py', 'right-ctrl-service', 'whisptastic-keys.service',
             'shell-init.sh', 'shell-init.fish', 'whisptastic.svg', 'whisptastic-mark.svg',
             'icons/whisptastic-mini-symbolic.svg', 'icons/whisptastic-expand-symbolic.svg',
             'sounds/bell-window-system.oga', 'sounds/bell-window-system.oga.license',
@@ -1470,11 +1471,11 @@ if survivors:
         # Stage 5: 13 changed program files collapse into ONE TODO line with subfolder counts.
         s5 = out[out.find('== 5/8 '):out.find('== 6/8 ')]
         self.assertEqual(s5.count('  TODO  '), 1, s5)
-        self.assertIn('13 of 44 to update:', s5)
+        self.assertIn('13 of 47 to update:', s5)
         self.assertIn('bin/ (2 files)', s5)
         self.assertIn('icons/whisptastic-mini-symbolic.svg', s5)
         self.assertNotIn('bin/whisptastic ', s5)
-        self.assertIn('31 up to date', s5)
+        self.assertIn('34 up to date', s5)
 
         # Stage 6: 3 launchers + 2 claude-voice + 1 claude-editor = 3 TODO lines (6 open items).
         s6 = out[out.find('== 6/8 '):out.find('== 7/8 ')]
@@ -1505,9 +1506,11 @@ if survivors:
         self.assertIn('download parakeet-compact', header)
         self.assertIn('  ...   CPU build started, log: ~/.local/share/whisptastic/engine/build.log', out)
         self.assertRegex(out, r'  ok    CPU build done \(\d+:\d\d\)')
-        self.assertIn('  ok    44 installed', out)
+        self.assertIn('  ok    47 installed', out)
         self.assertIn('  ok    Claude Code  whisptastic-agent claude  Ctrl+Alt+V', out)
         self.assertIn('  info  not installed, skipped:', out)
+        self.assertIn('sudo ~/.local/share/whisptastic/right-ctrl-service install\n', out)  # only offered, never run
+        self.assertTrue(os.access(self.sb.home / '.local/share/whisptastic/right-ctrl-service', os.X_OK))
         self.assertIn('\nSummary\n', out)
         self.assertNotIn('fully set up', out)
         self.assertTrue(out.rstrip().endswith('is installed but was not opened: this shell has no desktop.'), out)

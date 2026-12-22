@@ -13,18 +13,20 @@ VOICE_INTEGRATION=1 /usr/bin/python3 -B -m unittest -v  # plus real recognition 
 
 The tests are not installed with the program.
 
-GitHub runs the unit tests only on pushes ([tests.yml](../.github/workflows/tests.yml)): Fedora 44, Debian 13,
-Ubuntu 24.04 and Arch Linux, each in a container, GTK on a headless Wayland compositor (weston), no mic, no models, no
-network from the tests, with bash, zsh and fish installed for the shell integration tests. The same job runs `bash -n`
-on `install.sh` and all eight launchers in `bin/`, parses `shell-init.sh` with bash and zsh and `shell-init.fish` with
-fish, checks the JavaScript harness, and validates the model catalog; a syntax error in any of them fails the job.
+GitHub runs the unit tests only on pushes ([tests.yml](../.github/workflows/tests.yml)): Fedora 44, Debian 13, Ubuntu
+24.04 and Arch Linux, each in a container, GTK on a headless Wayland compositor (weston), no mic, no models, no network
+from the tests, with bash, zsh and fish installed for the shell integration tests. The same job runs `bash -n` on
+`install.sh`, `right-ctrl-service` and all eight launchers in `bin/`, parses `shell-init.sh` with bash and zsh and
+`shell-init.fish` with fish, checks the JavaScript harness, and validates the model catalog; a syntax error in any of
+them fails the job.
 
 Covered: Space modes, start on key down, discard with confirmation, start-up guard, focus loss, failed segments, signal
 loss, the 15 minute limit, GPU to CPU fallback, file size limits, level meter and mute detection, the device list
 (system names, USB, internal, Bluetooth states, fallback, hostile device names), GPU choice, settings validation,
 placement and views, the sandbox layout, the terminal relay (key detection, pass-through, Enter guard, pending text),
-the draft hand-over of the terminal agents, and the shell integration (which calls start behind the relay, in bash, zsh
-and fish, and how `install.sh` adds and removes it).
+the draft hand-over of the terminal agents, the shell integration (which calls start behind the relay, in bash, zsh and
+fish, and how `install.sh` adds and removes it), and the Right Ctrl service (with a pipe in place of a keyboard, never a
+real one, and its script in a folder of its own).
 
 ## Releases and version numbers
 
@@ -44,7 +46,8 @@ number with `-dev`.
 | `backend.py` | recording, sandboxes, device list, model choice, GPU |
 | `i18n.py` | all visible texts in English and German, language choice |
 | `bridge.py` | shared part of the external-editor adapters: table of terminal agents (`AGENTS`), start Whisptastic, pending text, append to the draft |
-| `relay.py` | terminal relay of the `*-voice` launchers: takes the dictation keys out, presses the agent's editor key after a dictation, waits while the agent is busy; follows the agent's kitty keyboard flags, widens them for Right Ctrl alone and translates other keys back; `--herdr` only renames Right Ctrl to F25 on its way into Herdr |
+| `relay.py` | terminal relay of the `*-voice` launchers: takes the dictation keys out, presses the agent's editor key after a dictation, waits while the agent is busy; follows the agent's kitty keyboard flags, widens them for Right Ctrl alone and translates other keys back, or listens to the Right Ctrl service where the terminal does not report the key; `--herdr` only passes Right Ctrl alone on to Herdr as F25 |
+| `keyservice.py`, `whisptastic-keys.service`, `right-ctrl-service` | optional system service that reads Right Ctrl from the keyboards for terminals that never report it: the service and the relay's side of its socket, its systemd unit, and the script that installs, checks and removes it |
 | `hotkey.py` | dictation key names, their terminal encodings, which keys are refused, desktop check |
 | `keytest.py` | `whisptastic --key-test`: measures whether the extra key and Right Ctrl alone reach programs in this terminal, and the relay's one-time notice |
 | `dictionary.py` | personal dictionary: file format, Whisper hint, replacements |

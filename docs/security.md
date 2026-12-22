@@ -58,6 +58,19 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
 - **Key bridge around Herdr.** `whisptastic-agent herdr` (plain `herdr` with the shell integration) runs Herdr on a
   private pseudo terminal. Everything you type into Herdr passes through it. It keeps and writes none of it, starts no
   dictation and changes one thing only: Right Ctrl becomes F25 on its way into Herdr.
+- **Right Ctrl service** (optional, installed only by you with `sudo … right-ctrl-service install`). It reads the
+  keyboards under `/dev/input`, so it sees every key, passwords included. That is why it is a program of its own that can
+  do nothing else, and why nobody has to join the `input` group, which would open the keyboards to all your programs.
+  - What leaves it is one byte per event: Right Ctrl was pressed alone, another key was pressed while it was held (not
+    which one, once per press), Right Ctrl was let go. It says nothing about any other key.
+  - It keeps nothing. The keyboards are open only while the terminal of an agent has the focus and uses the service, and
+    2 seconds longer.
+  - systemd runs it as a user of its own without privileges, without network and without the system bus. It sees no home
+    folder and no other process, reads no device but input devices, cannot create or send key presses, and can write
+    only to the folder of its socket (`/run/whisptastic-keys`), which is gone when it stops.
+  - It answers only the user whose session is on the screen, asked again at every event. Any program of that user can ask
+    it and learns the same three things.
+  - It runs from a copy that only root can change (`/usr/local/lib/whisptastic/keyservice.py`), not from your home folder.
 - **Relay.** The `*-voice` launchers run the agent on a private pseudo terminal. The relay sees every key you
   type there, like any terminal or multiplexer does. It keeps nothing you type, writes none of it to disk and only acts on
   the dictation keys (Ctrl+Alt+V, the extra key from the settings and, in terminals that confirm the kitty keyboard

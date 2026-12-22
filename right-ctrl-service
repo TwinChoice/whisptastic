@@ -1,0 +1,81 @@
+#!/bin/bash
+# Copyright (C) 2026 LabHali
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The Right Ctrl service, optional: with it Right Ctrl alone also starts a dictation in terminals that never report the
+# key (GNOME Terminal, xterm). It reads the keyboards as a system service and passes on nothing but Right Ctrl, see
+# keyservice.py and docs/security.md. Installing and removing it needs administrator rights; this script never asks for
+# them itself.
+# Usage: right-ctrl-service status | install | remove
+set -euo pipefail
+
+HERE=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
+UNIT=whisptastic-keys.service
+# The copy the service runs: only root can change it, unlike the program files in the home folder.
+PROGRAM_DIR=${DESTDIR:-}/usr/local/lib/whisptastic
+UNIT_FILE=${DESTDIR:-}/etc/systemd/system/$UNIT
+SOCKET=${DESTDIR:-}/run/whisptastic-keys/socket
+
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+command_line() { printf 'sudo %q %s' "$HERE/right-ctrl-service" "$1"; }
+
+need_root() {
+  [[ $(id -u) == 0 ]] || fail "This needs administrator rights. Run: $(command_line "$1")"
+}
+
+installed() { [[ -f $UNIT_FILE || -e $PROGRAM_DIR/keyservice.py ]]; }
+current() {
+  cmp -s -- "$HERE/keyservice.py" "$PROGRAM_DIR/keyservice.py" && cmp -s -- "$HERE/$UNIT" "$UNIT_FILE"
+}
+
+status() {
+  if ! installed; then
+    echo "Right Ctrl service not installed (optional, for terminals that never report the key, like GNOME Terminal): $(command_line install)"
+    return 1
+  elif ! current; then
+    echo "Right Ctrl service installed in another version, update it: $(command_line install)"
+    return 1
+  elif ! /usr/bin/python3 -IB "$HERE/keyservice.py" --check; then
+    echo "Right Ctrl service installed, but it does not answer. It only serves the user at the screen. Its log: journalctl -u $UNIT"
+    return 1
+  fi
+  echo "Right Ctrl service installed and running"
+}
+
+install_service() {
+  need_root install
+  [[ -d ${DESTDIR:-}/run/systemd/system ]] || fail "The Right Ctrl service needs systemd, which does not run here."
+  getent group input > /dev/null || fail "The Right Ctrl service needs the group input, which this system does not have."
+  [[ -x /usr/bin/python3 ]] || fail "The Right Ctrl service needs /usr/bin/python3."
+  install -d -m 755 -- "$PROGRAM_DIR" "$(dirname -- "$UNIT_FILE")"
+  install -m 644 -- "$HERE/keyservice.py" "$PROGRAM_DIR/keyservice.py"
+  install -m 644 -- "$HERE/$UNIT" "$UNIT_FILE"
+  if command -v restorecon > /dev/null; then restorecon -R -- "$PROGRAM_DIR" "$UNIT_FILE" || true; fi
+  systemctl daemon-reload
+  systemctl enable --quiet "$UNIT"
+  systemctl restart "$UNIT"
+  for _ in {1..50}; do
+    if [[ -S $SOCKET ]] && systemctl is-active --quiet "$UNIT"; then
+      echo "Right Ctrl service installed. Agents started from now on use it. Check a terminal with: whisptastic --key-test"
+      return
+    fi
+    sleep 0.1
+  done
+  fail "The Right Ctrl service did not start. Its log: journalctl -u $UNIT. Take it off again: $(command_line remove)"
+}
+
+remove_service() {
+  need_root remove
+  if ! installed; then echo "Right Ctrl service not installed"; return; fi
+  systemctl disable --now --quiet "$UNIT" || true  # half installed or stopped by hand: the files still go
+  rm -f -- "$UNIT_FILE" "$PROGRAM_DIR/keyservice.py"
+  rmdir --ignore-fail-on-non-empty -- "$PROGRAM_DIR"
+  systemctl daemon-reload
+  echo "Right Ctrl service removed"
+}
+
+case ${1:-} in
+  status) status ;;
+  install) install_service ;;
+  remove) remove_service ;;
+  *) echo "Usage: right-ctrl-service status | install | remove" >&2; exit 2 ;;
+esac

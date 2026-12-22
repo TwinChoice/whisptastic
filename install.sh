@@ -779,6 +779,7 @@ FAILURES=0
 PROGRAM_FILES=(
   backend.py bridge.py relay.py hotkey.py keytest.py dictionary.py i18n.py voice.py
   settings_window.py sound.py voice.css harness.mjs agent-editor codex-editor draft-editor
+  keyservice.py right-ctrl-service whisptastic-keys.service
   shell-init.sh shell-init.fish whisptastic.svg whisptastic-mark.svg
   icons/whisptastic-mini-symbolic.svg icons/whisptastic-expand-symbolic.svg
   sounds/bell-window-system.oga sounds/bell-window-system.oga.license
@@ -1863,7 +1864,7 @@ step
 if [[ "$HERE" != "$TARGET" ]]; then
   put_group_begin "$TARGET"
   for f in "${PROGRAM_FILES[@]}"; do
-    mode=600; [[ $f == *-editor || $f == install.sh ]] && mode=700
+    mode=600; [[ $f == *-editor || $f == right-ctrl-service || $f == install.sh ]] && mode=700
     put target "$mode" "$TARGET/$f" < "$HERE/$f"
   done
   for f in "${PROGRAM_BINS[@]}"; do put target 700 "$TARGET/bin/$f" < "$HERE/bin/$f"; done
@@ -2363,6 +2364,7 @@ shell_integration() {
   fi
 }
 shell_integration
+[[ ! -x $TARGET/right-ctrl-service ]] || info "$("$TARGET/right-ctrl-service" status || true)"
 HERDR_CONFIG="$HOME/.config/herdr/config.toml"
 # Before 1.10.0 Whisptastic added a Herdr key binding for Ctrl+Alt+V. The relay in whisptastic-agent and codex-voice now
 # handles the key in every terminal, Herdr included, so the binding is removed (backup first, restored if Herdr
