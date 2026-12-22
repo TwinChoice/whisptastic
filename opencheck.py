@@ -6,7 +6,7 @@
 Every check opens the real window with `--open-check`, which reports its first painted frame and closes. No
 microphone is opened and no text is written.
 
-Usage: opencheck.py running                 exit 0 while a Whisptastic window is open
+Usage: opencheck.py running                 exit 0 while a Whisptastic window without a finished text is open
        opencheck.py menu DESKTOP_FILE LOG   start it the way the menu entry does
        opencheck.py rightctrl LOG           through the real relay, with a simulated Right Ctrl
        opencheck.py key LOG PROMPT KEY      through the real relay in this terminal, the user presses KEY
@@ -70,7 +70,7 @@ def session_env():
 
 
 def running():
-    """A window of this session holds the runtime lock."""
+    """A window of this session holds the runtime lock until its text is finished: an open preview does not count."""
     from backend import VoiceError, lock_runtime, runtime_dir
     try:
         path = runtime_dir()

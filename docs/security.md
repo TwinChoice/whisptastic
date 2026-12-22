@@ -163,11 +163,11 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
 - GPU access adds the amdgpu kernel driver to the attack surface. Keep kernel and Mesa up to date.
 - Standalone mode: selecting text in the preview sets the Wayland primary selection. Whether Klipper stores it is not
   verified. The copy button sets Klipper's password hint and clears the clipboard after 45 s.
-- Standalone mode: a finished text stays in the memory of the preview window until you close it, and is never written to
-  a file. When a copied part leaves the clipboard after 45 s, the window also drops its selection, so a middle click
-  pastes nothing either. After 5 minutes without a copy it covers the text and drops the selection too. The cover
-  protects against a glance at an unattended screen, not against someone using the unlocked computer: one click shows
-  the text again.
+- Standalone mode: a finished text stays in the memory of the preview window until you close it. Whisptastic never
+  writes it to disk, but like any memory it can end up in swap or in a hibernation image. When a copied part leaves the
+  clipboard after 45 s, the window also drops its selection, so a middle click pastes nothing either. After 5 minutes
+  without a copy it covers the text and drops the selection too. The cover protects against a glance at an unattended
+  screen, not against someone using the unlocked computer: one click shows the text again.
 - The app checks a model's size on every start. The SHA256 is only checked by `install.sh` (hashing 400 MB on every
   dictation would be slow). Someone who can write to `~/.local/share/whisptastic/models/` (or legacy
   `~/.local/src/whisper.cpp/models/`) could swap in a file of the same size. That folder belongs to your user only.

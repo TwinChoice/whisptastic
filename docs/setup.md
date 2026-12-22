@@ -103,7 +103,8 @@ What it does:
    Ctrl. It opens no microphone and writes no text. If it does not open, every file this run replaced is put back byte
    for byte, and the run exits 1 with the reason and the log `~/.local/state/whisptastic/open.log`; Ctrl+C from stage 5
    on does the same. A first install keeps its files and says it is not working. Over SSH or without a desktop it says
-   that it was not opened. A running Whisptastic window has to be closed first.
+   that it was not opened. An open Whisptastic window has to be closed first, except a preview with a finished text: it
+   stays open and keeps running the old version.
    On a terminal it then asks you to press Right Ctrl (Enter skips). If the key does not arrive, the new version stays
    and the last line names Ctrl+Alt+V. Once, it asks whether plain `claude` and `codex` should start with dictation
    ([Shell integration](#shell-integration)).
@@ -274,8 +275,9 @@ detects it itself.
 ### Without an agent
 
 App menu › **Whisptastic**, or `whisptastic` in a terminal. The text shows up in a preview. The copy button puts it on
-the clipboard for 45 s, then the window closes. Ctrl+C copies only the selection; the clipboard is cleared after 45 s
-too, but the window stays open with the whole text.
+the clipboard for 45 s, then the window closes. Ctrl+C copies the selection, or everything when nothing is selected.
+After a copied part the clipboard is cleared after 45 s too, but the window stays open with the whole text. After
+everything it closes, as with the button.
 
 After 5 minutes without a copy the window hides the text, in case nobody is at the screen. **Show text** brings it back.
 The text is kept in memory only and is gone when you close the window (Esc or ×) or log out. You can start another

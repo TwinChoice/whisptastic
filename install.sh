@@ -1970,7 +1970,8 @@ if ((${#opt_missing[@]})); then
   info "not installed: $(join_comma "${opt_missing[@]}") (--model <id>)"
 fi
 
-# The opening check needs the window closed, and a running window would keep the old program.
+# The opening check needs the window lock, and a window still dictating would go on with the old program. A window whose
+# text is finished has given the lock up: the update goes ahead, and that preview runs the old program until it closes.
 window_is_open() { /usr/bin/python3 -EsB "$HERE/opencheck.py" running 2>/dev/null; }
 if ((! CHECK)) && window_is_open; then
   if [[ -t 0 && -t 1 ]]; then

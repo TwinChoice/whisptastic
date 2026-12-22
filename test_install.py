@@ -2018,8 +2018,8 @@ class InstallerPackageOfferTests(unittest.TestCase):
 
 
 class InstallerRunningWindowTests(unittest.TestCase):
-    def test_an_open_window_stops_an_update_before_anything_is_switched(self):
-        """An open Whisptastic window stops an update before any file is replaced."""
+    def test_a_window_without_a_finished_text_stops_an_update_before_anything_is_switched(self):
+        """A Whisptastic window without a finished text stops an update before any file is replaced."""
         sb = InstallerSandbox()
         self.addCleanup(sb.cleanup)
         runtime = Path(tempfile.mkdtemp(prefix='whisptastic-insttest-', dir='/dev/shm'))  # a private tmpfs
@@ -2029,7 +2029,7 @@ class InstallerRunningWindowTests(unittest.TestCase):
         with open(sb.src / 'voice.py', 'a', encoding='utf-8') as source:
             source.write('# next version\n')
         before = _home_state(sb.home)
-        lock = backend.lock_runtime(runtime)  # what a running window holds
+        lock = backend.lock_runtime(runtime)  # what a window holds until its text is finished
         self.addCleanup(os.close, lock)
 
         res = sb.run_install()

@@ -109,7 +109,8 @@ Was es macht:
    Datei Byte für Byte zurück, und der Lauf endet mit Exit-Code 1, Grund und Protokoll
    `~/.local/state/whisptastic/open.log`; Strg+C ab Stufe 5 tut dasselbe. Eine Erstinstallation behält ihre Dateien und
    sagt, dass sie nicht funktioniert. Über SSH oder ohne Desktop sagt es, dass nicht geöffnet wurde. Ein offenes
-   Whisptastic-Fenster muss zuerst geschlossen werden.
+   Whisptastic-Fenster muss zuerst geschlossen werden, außer einer Vorschau mit fertigem Text: Sie bleibt offen und
+   läuft mit der alten Version weiter.
    Im Terminal bittet es danach, die rechte Strg zu drücken (Enter überspringt). Kommt die Taste nicht an, bleibt die
    neue Version, und die letzte Zeile nennt Strg+Alt+V. Einmal fragt es, ob auch einfaches `claude` und `codex` mit
    Diktat starten sollen ([Shell-Integration](#shell-integration)).
@@ -286,8 +287,9 @@ immer selbst.
 ### Ohne Agent
 
 Anwendungsmenü › **Whisptastic**, oder `whisptastic` im Terminal. Der Text erscheint in einer Vorschau. Der
-Kopieren-Knopf legt ihn für 45 s in die Zwischenablage, danach schließt sich das Fenster. Strg+C kopiert nur die
-Auswahl. Auch dann wird die Zwischenablage nach 45 s geleert, das Fenster bleibt aber mit dem ganzen Text offen.
+Kopieren-Knopf legt ihn für 45 s in die Zwischenablage, danach schließt sich das Fenster. Strg+C kopiert die Auswahl,
+ohne Auswahl den ganzen Text. Nach einem kopierten Teil wird die Zwischenablage ebenfalls nach 45 s geleert, das Fenster
+bleibt aber mit dem ganzen Text offen. Wurde alles kopiert, schließt es sich wie beim Knopf.
 
 Nach 5 Minuten ohne Kopieren verdeckt das Fenster den Text, falls niemand am Bildschirm ist. **Text zeigen** holt ihn
 zurück. Der Text liegt nur im Arbeitsspeicher und ist weg, wenn du das Fenster schließt (Esc oder ×) oder dich

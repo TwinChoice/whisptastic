@@ -1332,7 +1332,9 @@ class UiTests(unittest.TestCase):
 
     def test_an_open_preview_lets_the_next_dictation_start(self):
         # The preview may stay open for hours; before, its lock answered the next one with "already open".
-        folder = backend.runtime_dir()
+        # A folder of its own: a Whisptastic window open right now holds the lock of the session's folder.
+        folder = Path(tempfile.mkdtemp(prefix='whisptastic-locktest-', dir=backend.runtime_dir()))
+        self.addCleanup(shutil.rmtree, folder)
         self.w.lock = backend.lock_runtime(folder)
         self.open_preview('Hallo Welt')
         os.close(backend.lock_runtime(folder))
