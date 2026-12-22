@@ -56,6 +56,8 @@ Oben im Fenster, werden gespeichert.
   **Space halten** sowie bei **Rechter Strg** (Halten und Freihand) pausiert der Fensterwechsel ohne automatische Übergabe, damit das Mikrofon nicht unbemerkt offen bleibt.
 - Höchstens **15 Minuten** pro Diktat. 1 Minute vorher kommt ein Hinweis. Bei 15:00 pausiert Whisptastic, Enter erkennt den
   Text. Pausierte Aufnahmen laufen nicht ab.
+- Eine Aufnahme über etwa einer halben Minute wird Stück für Stück erkannt, an Sprechpausen geschnitten. So verliert ein
+  langes Diktat keine Sätze und braucht nicht mehr Speicher als ein kurzes.
 - Fällt das Mikrofon aus (Gerät abgezogen, PipeWire neu gestartet, Signal weg) oder schlägt die Erkennung fehl,
   pausiert das Fenster und behält das Aufgenommene. Enter verarbeitet es, nach einem Fehlschlag auch erneut; Esc oder
   ⌫ verwirft es.

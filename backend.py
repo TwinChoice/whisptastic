@@ -23,7 +23,11 @@ RATE = 16000
 HOLD_SECONDS = 15 * 60  # watchdog for both push-to-talk and hands-free recording
 MAX_AUDIO = RATE * 2 * HOLD_SECONDS
 MAX_TEXT = 96 * 1024
-TRANSCRIBE_SECONDS = 600
+TRANSCRIBE_SECONDS = 600  # per piece
+# A long recording goes to the recognizer in pieces: in one pass Parakeet compact leaves out whole sentences from
+# the middle from about 3 minutes on, and its memory grows faster than the length (5 minutes: 2.9 GB).
+PIECE_SECONDS = 30
+CUT_SECONDS = 10  # a piece ends at the quietest moment within its last 10 s
 STOP_SECONDS = 1.0  # recorder shutdown after EOF on its control pipe (prlimit, bwrap, bash, pw-record)
 STALL_SECONDS = 1.5  # no new audio for this long while recording = device lost
 FRAME_SAMPLES = RATE // 40  # 25 ms level frames
@@ -794,6 +798,33 @@ def clean_text(raw, words=None, speech=True):
     return text
 
 
+def split_at_pauses(fd, size):
+    """(start, end) sample byte offsets covering `size` bytes of the recording, each at most PIECE_SECONDS (the last
+    one up to 2 s more, so no scrap of a word remains) and cut in the quietest 300 ms near the end of a piece."""
+    second = RATE * 2
+    pieces, start = [], 0
+    while size - start > (PIECE_SECONDS + 2) * second:
+        first = start + (PIECE_SECONDS - CUT_SECONDS) * second
+        levels = [window_rms(os.pread(fd, WINDOW_BYTES, 44 + first + i))
+                  for i in range(0, CUT_SECONDS * second, WINDOW_BYTES)]
+        quietest = min(range(1, len(levels) - 1), key=lambda i: sum(levels[i - 1:i + 2]))
+        end = first + quietest * WINDOW_BYTES + WINDOW_BYTES // 2
+        pieces.append((start, end))
+        start = end
+    pieces.append((start, size))
+    return pieces
+
+
+def loud_enough(fd, start, end):
+    return any(window_rms(os.pread(fd, min(WINDOW_BYTES, end - at), 44 + at)) >= QUIET_RMS
+               for at in range(start, end, WINDOW_BYTES))
+
+
+def annotation_only(raw):
+    """A recognizer's note instead of words, such as [BLANK_AUDIO] or (Musik)."""
+    return not any(c.isalnum() for c in re.sub(r'\[[^\]]*\]|\([^)]*\)|<[^>]*>', '', raw.decode('utf-8', 'replace')))
+
+
 PROGRESS = re.compile(rb'whisper_print_progress_callback: progress = {1,3}([0-9]{1,3})%')
 
 
@@ -1001,16 +1032,19 @@ class Audio:
             options['prompt'] = words.prompt()
         self.words = words
         self.attempt = (language, options)
+        pieces = split_at_pauses(self.wav.fileno(), self.size)
+        if len(pieces) > 1 and loudest >= QUIET_RMS:
+            # A piece that is only room noise holds no words, and a recognizer alone with it may invent some.
+            pieces = [p for p in pieces if loud_enough(self.wav.fileno(), *p)]
+        self.pieces, self.piece, self.texts = pieces, 0, []
         self.run_engine()
 
     def run_engine(self):
         language, options = self.attempt
         self.out = anonymous_file(self.path)
         self.progress_reader = ProgressReader()
-        # A read-only view of the recording with its own offset: the engine can never change the audio a CPU retry
-        # transcribes again.
-        recording = os.open(f'/proc/self/fd/{self.wav.fileno()}', os.O_RDONLY | os.O_CLOEXEC)
         self.wav.seek(0, os.SEEK_END)  # a later take is appended at the end, never over the recording
+        recording = self.open_piece()
         try:
             self.proc = spawn(limited(transcriber_command(language, options), ENGINE_FILE_LIMIT), stdin=recording,
                               stdout=self.out, stderr=subprocess.PIPE)
@@ -1021,12 +1055,30 @@ class Audio:
         # The recording stays open until a validated transcript exists, so a failed GPU run can be
         # repeated on the CPU instead of losing the dictation.
 
+    def open_piece(self):
+        """A read-only view with its own offset on what the engine hears next: the whole recording, or one piece of it
+        in its own nameless file. The engine can never change the audio a CPU retry transcribes again."""
+        source = self.wav
+        if len(self.pieces) > 1:
+            start, end = self.pieces[self.piece]
+            source = anonymous_file(self.path)
+            source.write(wave_header(end - start))
+            source.write(os.pread(self.wav.fileno(), end - start, 44 + start))
+        try:
+            return os.open(f'/proc/self/fd/{source.fileno()}', os.O_RDONLY | os.O_CLOEXEC)
+        finally:
+            if source is not self.wav:
+                source.close()
+
     def progress(self):
         try:
             chunk = os.read(self.proc.stderr.fileno(), 8192)
         except BlockingIOError:
             chunk = b''
-        return self.progress_reader.feed(chunk)
+        value = self.progress_reader.feed(chunk)
+        if len(self.pieces) > 1:
+            return (100 * self.piece + (value or 0)) // len(self.pieces)
+        return value
 
     def transcript(self):
         code = self.proc.poll()
@@ -1046,7 +1098,19 @@ class Audio:
                 return None
             raise VoiceError(t('error.engine'))
         self.out.seek(0)
-        text = clean_text(self.out.read(MAX_TEXT + 1), getattr(self, 'words', None))
+        heard = self.out.read(MAX_TEXT + 1)
+        if len(self.pieces) > 1:
+            if not annotation_only(heard):
+                self.texts.append(heard.strip())
+            if self.piece + 1 < len(self.pieces):
+                self.piece += 1
+                self.close_process()
+                self.out.close()
+                self.out = None
+                self.run_engine()
+                return None
+            heard = b' '.join(self.texts)
+        text = clean_text(heard, getattr(self, 'words', None))
         self.close()
         return text
 

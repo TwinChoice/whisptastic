@@ -5916,6 +5916,74 @@ class KeptRecordingTests(MockWindowTestCase):
         self.assert_kept_and_transcribed()
 
 
+class LongRecordingTests(unittest.TestCase):
+    """The fault: in one pass the default model leaves whole sentences out of long recordings and needs gigabytes.
+    The ask: cut long recordings at pauses. A real Audio; the recognizer process is a stand-in that reports what it
+    was given."""
+
+    VOICE = array.array('h', (int(8000 * math.sin(n / 6)) for n in range(backend.RATE))).tobytes()  # 1 s, audible
+    PAUSE = bytes(backend.RATE)  # 0.5 s of silence
+
+    def setUp(self):
+        self.audio = backend.Audio(backend.runtime_dir())
+        self.addCleanup(self.audio.close)
+        self.given = []
+        for target, stand_in in (('backend.spawn', self._spawn), ('backend.kill', Mock()),
+                                 ('backend.model_ready', Mock(return_value=True)),
+                                 ('backend.gpu_device', Mock(return_value=None))):
+            patcher = patch(target, stand_in)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _spawn(self, args, stdin=None, stdout=None, stderr=None):
+        with os.fdopen(os.dup(stdin), 'rb') as given:
+            self.given.append(given.read())
+        stdout.write(f' Sentence {len(self.given)}.\n'.encode())
+        proc = Mock()
+        proc.poll.return_value = 0
+        proc.stderr.fileno.return_value = os.open('/dev/null', os.O_RDONLY)
+        self.addCleanup(os.close, proc.stderr.fileno.return_value)
+        return proc
+
+    def transcribe(self, samples):
+        self.audio.wav.write(samples)
+        self.audio.segments = 1
+        self.audio.transcribe('en')
+        for _ in range(100):
+            text = self.audio.transcript()
+            if text is not None:
+                return text
+        self.fail('no text')
+
+    def test_a_long_recording_is_recognized_in_pieces_cut_at_its_pauses(self):
+        samples = (self.VOICE * 7 + self.PAUSE) * 16  # 2 minutes, a pause every 7.5 s
+        text = self.transcribe(samples)
+        pieces = [data[44:] for data in self.given]
+        self.assertEqual(b''.join(pieces), samples)  # nothing lost, nothing twice
+        self.assertEqual(text, ' '.join(f'Sentence {n}.' for n in range(1, len(pieces) + 1)))
+        end = 0
+        for data, piece in zip(self.given, pieces):
+            self.assertEqual(data[:4], b'RIFF')
+            self.assertEqual(int.from_bytes(data[40:44], 'little'), len(piece))
+            self.assertLessEqual(len(piece), 32 * backend.RATE * 2)
+            end += len(piece)
+            if end < len(samples):
+                self.assertEqual(samples[end - 3200:end + 3200], bytes(6400))  # the cut lies inside a pause
+
+    def test_a_short_dictation_is_still_one_piece(self):
+        samples = self.VOICE * 31
+        self.assertEqual(self.transcribe(samples), 'Sentence 1.')
+        self.assertEqual([data[44:] for data in self.given], [samples])
+
+    def test_a_silent_stretch_is_not_given_to_the_recognizer(self):
+        samples = self.VOICE * 25 + bytes(70 * backend.RATE * 2) + self.VOICE * 25
+        self.transcribe(samples)
+        heard = b''.join(data[44:] for data in self.given)
+        self.assertLess(len(heard), len(samples) - 30 * backend.RATE * 2)
+        self.assertTrue(heard.startswith(self.VOICE * 25))  # every spoken second still arrives, in order
+        self.assertTrue(heard.endswith(self.VOICE * 25))
+
+
 class RightCtrlDictationTests(MockWindowTestCase):
     """Window-local Right Ctrl dictation logic (tap=toggle / >=250 ms hold)."""
 
