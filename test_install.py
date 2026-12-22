@@ -636,6 +636,47 @@ class InstallerPutDataSafetyTests(unittest.TestCase):
                 self.assertFalse((sb.home / '.local/share/whisptastic/voice.py').exists(),
                                  'must not copy program files when preflight finds a conflict')
 
+    def test_an_update_killed_between_two_files_still_starts_and_can_be_finished(self):
+        """The fault: a power cut during an update left a program that did not start, and that neither
+        this release nor the next could be installed over."""
+        target = self.sb.home / '.local/share/whisptastic'
+        # kill -9 of the installer right after one named file is in place
+        _write_exec(self.sb.fakebin / 'mv', """#!/usr/bin/bash
+/usr/bin/mv "$@" || exit
+[[ -z ${KILL_AFTER:-} || ${!#} != */.local/share/whisptastic/$KILL_AFTER ]] || kill -9 "$PPID"
+""")
+        def release(marker):
+            for path in self.sb.src.glob('*.py'):
+                path.write_text(path.read_text(encoding='utf-8') + f'# release {marker}\n', encoding='utf-8')
+
+        # An earlier release that did not have the Right Ctrl service module yet.
+        self.assertEqual(self.sb.run_install().returncode, 0)
+        (target / 'keyservice.py').unlink()
+        manifest = target / '.install-manifest.sha256'
+        manifest.write_text(''.join(line for line in manifest.read_text(encoding='utf-8').splitlines(True)
+                                    if not line.endswith('/keyservice.py\n')), encoding='utf-8')
+        for name, imports in (('relay.py', 'import backend, keytest\n'), ('keytest.py', 'import hotkey\n')):
+            old = target / name
+            old.write_text(imports, encoding='utf-8')
+            with open(manifest, 'a', encoding='utf-8') as listed:
+                listed.write(f'{hashlib.sha256(old.read_bytes()).hexdigest()}  {old}\n')
+        release('two')
+
+        for killed_after in ('keytest.py', 'relay.py'):
+            with self.subTest(killed_after=killed_after):
+                killed = self.sb.run_install(extra_env={'KILL_AFTER': killed_after})
+                self.assertEqual(killed.returncode, -signal.SIGKILL, killed.stdout + killed.stderr)
+                starts = subprocess.run(['/usr/bin/python3', '-B', '-c', 'import relay, keytest'], cwd=target,
+                                        capture_output=True, text=True, timeout=30)
+                self.assertEqual(starts.returncode, 0, starts.stderr)
+
+        release('three')
+        later = self.sb.run_install()
+
+        self.assertEqual(later.returncode, 0, later.stdout + later.stderr)
+        self.assertEqual((target / 'relay.py').read_text(encoding='utf-8'),
+                         (self.sb.src / 'relay.py').read_text(encoding='utf-8'))
+
     def test_foreign_desktop_entry_and_icon_abort_without_overwriting(self):
         desk = self.sb.home / '.local/share/applications/whisptastic.desktop'
         desk.parent.mkdir(parents=True, exist_ok=True)

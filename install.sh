@@ -776,16 +776,17 @@ TODOS=0
 CONFLICTS=0
 FAILURES=0
 
+# Each module comes after the ones it imports, so an update cut off between two files still starts.
 PROGRAM_FILES=(
-  backend.py bridge.py relay.py hotkey.py keytest.py dictionary.py i18n.py voice.py
-  settings_window.py sound.py voice.css harness.mjs agent-editor codex-editor draft-editor
-  keyservice.py right-ctrl-service whisptastic-keys.service
+  i18n.py keyservice.py backend.py hotkey.py dictionary.py sound.py keytest.py bridge.py
+  opencheck.py voice.py settings_window.py relay.py
+  voice.css harness.mjs agent-editor codex-editor draft-editor
+  right-ctrl-service whisptastic-keys.service
   shell-init.sh shell-init.fish whisptastic.svg whisptastic-mark.svg
   icons/whisptastic-mini-symbolic.svg icons/whisptastic-expand-symbolic.svg
   sounds/bell-window-system.oga sounds/bell-window-system.oga.license
   sounds/dialog-error.oga sounds/dialog-error.oga.license
   sounds/dialog-error-serious.oga sounds/dialog-error-serious.oga.license
-  opencheck.py
   LICENSE LICENSES/CC-BY-SA-4.0.txt THIRD_PARTY.md SECURITY.md
   install.sh models.json VERSION CHANGELOG.md
 )
@@ -815,7 +816,8 @@ MANIFEST_DIRTY=0
 if [[ -f $MANIFEST && ! -L $MANIFEST ]]; then
   while IFS= read -r line; do
     [[ $line =~ ^([0-9a-f]{64})[[:space:]][[:space:]](.+)$ ]] || continue
-    MANIFEST_MAP[${BASH_REMATCH[2]}]=${BASH_REMATCH[1]}
+    # An interrupted update leaves a path listed with its old and its new hash; either one is ours.
+    MANIFEST_MAP[${BASH_REMATCH[2]}]+="${MANIFEST_MAP[${BASH_REMATCH[2]}]:+ }${BASH_REMATCH[1]}"
   done < "$MANIFEST"
 fi
 
@@ -824,7 +826,7 @@ manifest_matches() {
   [[ -f $path && ! -L $path ]] || return 1
   [[ -n ${MANIFEST_MAP[$path]:-} ]] || return 1
   sha=$(file_sha256 "$path")
-  [[ $sha == "${MANIFEST_MAP[$path]}" ]]
+  [[ " ${MANIFEST_MAP[$path]} " == *" $sha "* ]]
 }
 
 record_manifest() {
@@ -833,6 +835,17 @@ record_manifest() {
     MANIFEST_MAP[$path]=$sha
     MANIFEST_DIRTY=1
   fi
+}
+
+# Lists a file on disk before it is put in place: save_manifest runs only at the end, and a power cut
+# must not leave new files that no later run can tell from someone else's.
+note_manifest() {
+  local path=$1 sha=$2
+  # A manifest would end the pre-manifest upgrade's claim on the files it has not replaced yet.
+  ((PRE_MANIFEST_TARGET)) && return 0
+  [[ -d $TARGET && ! -L $TARGET && ! -L $MANIFEST ]] || return 0
+  keep "$MANIFEST"
+  (umask 077; printf '%s  %s\n' "$sha" "$path" >> "$MANIFEST")
 }
 
 save_manifest() {
@@ -1285,9 +1298,10 @@ put() {  # put <role> <mode> <path>  (content on stdin)
   TMP_PATHS+=("$stage")
   cp -- "$tmp" "$stage"
   chmod "$mode" -- "$stage"
+  sha=$(file_sha256 "$stage")
+  note_manifest "$path" "$sha"
   mv -f -- "$stage" "$path"
   SWITCHED_ANY=1
-  sha=$(file_sha256 "$path")
   record_manifest "$path" "$sha"
   rm -f -- "$tmp"
   PUT_LAST_STATE=written
