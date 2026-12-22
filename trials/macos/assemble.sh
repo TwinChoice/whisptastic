@@ -6,7 +6,7 @@ set -euo pipefail
 trial=$(cd "$(dirname "$0")" && pwd) repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel) dest=$1
 git -C "$dest" rm -rqf --ignore-unmatch . >/dev/null
 git -C "$repo" archive origin/main | tar -x -C "$dest"
-rm -rf "$dest/.github/workflows"  # the Linux tests would spend the private repository's included minutes
+rm -rf "$dest/.github/workflows" "$dest/.github/dependabot.yml"  # both would run jobs in the private repository
 mkdir -p "$dest/.github/workflows" "$dest/trials/macos"
 cp "$trial"/*.{sh,py,swift,sb} "$dest/trials/macos/" 2>/dev/null || true
 cp "$trial/workflow.yml" "$dest/.github/workflows/trial.yml"

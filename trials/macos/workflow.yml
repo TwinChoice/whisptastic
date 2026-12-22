@@ -36,5 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: trials/macos/full.sh "$RUNNER_TEMP/results"
+        env:
+          TRIAL_SCOPE: engine
       - if: always()
         run: trials/macos/publish.sh "$RUNNER_TEMP/results" intel

@@ -20,5 +20,5 @@ sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" \
   "select service, client, auth_value from access where service in ('kTCCServiceMicrophone','kTCCServiceAccessibility','kTCCServiceScreenCapture')" > "$out/permissions-system.txt" 2>&1
 sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" \
   "select service, client, auth_value from access where service in ('kTCCServiceMicrophone','kTCCServiceAccessibility','kTCCServiceAppleEvents')" > "$out/permissions-user.txt" 2>&1
-rm -f "$out"/*.raw
+rm -f "${out:?}"/*.raw
 head -50 "$out"/*.log "$out"/*.txt

@@ -1,0 +1,8 @@
+; macOS trial: the recorder keeps the system services CoreAudio needs, but no network, no files to write and nothing
+; to read in the home folder except itself. Far weaker than the Linux sandbox, which starts from nothing.
+(version 1)
+(allow default)
+(deny network*)
+(deny file-write*)
+(deny file-read-data (subpath (param "HOME")))
+(allow file-read* (subpath (string-append (param "HOME") "/bin")))

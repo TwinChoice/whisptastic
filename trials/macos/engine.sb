@@ -1,0 +1,11 @@
+; macOS trial: the recognition engine may read itself and the model, and use the GPU. Everything it is not allowed
+; here is denied: network, the home folder, writing files, starting other programs.
+(version 1)
+(deny default)
+(import "system.sb")
+(allow process-exec (literal (param "PROGRAM")))
+(allow file-read* (literal (param "PROGRAM")) (subpath (param "ENGINE")) (literal (param "MODEL")))
+(allow file-read-metadata)
+(allow sysctl-read)
+(allow iokit-open)
+(allow mach-lookup (global-name "com.apple.MTLCompilerService"))
