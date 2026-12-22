@@ -1,5 +1,6 @@
 #!/bin/bash
-# The whole trial on one hosted Mac. TRIAL_SCOPE=engine stops after build, recognition and protections.
+# The whole trial on one hosted Mac. TRIAL_SCOPE=engine stops after build, recognition and protections;
+# TRIAL_SCOPE=window repeats only what concerns speed, the window and the keys.
 # Each step records its own failure and the next one still runs. Usage: full.sh OUTDIR
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd) out=${1:?}
@@ -39,7 +40,7 @@ recognize() {
 }
 step build "$here/build_engine.sh" "$out"
 step model model_download
-step recognize recognize
+[[ ${TRIAL_SCOPE:-} == window ]] || step recognize recognize
 if [[ ${TRIAL_SCOPE:-} != engine ]]; then
   step tools brew install --quiet python pygobject3 py3cairo gtk4 tmux
   PATH="$(brew --prefix)/bin:$PATH"
@@ -50,7 +51,7 @@ step audio "$here/audio_setup.sh"
 step recorder swiftc -O "$here/recorder.swift" -o "$HOME/bin/recorder"
 step windows swiftc -O "$here/windows.swift" -o "$HOME/bin/windows"
 export TMPDIR=${TMPDIR:-/tmp}
-step protect python3 -B "$here/protect.py"
+if [[ ${TRIAL_SCOPE:-} == window ]]; then step speed "$here/speed.sh" "$out"; else step protect python3 -B "$here/protect.py"; fi
 if [[ ${TRIAL_SCOPE:-} != engine ]]; then
   step e2e python3 -B "$here/e2e.py" "$out"
   step keys "$here/keys.sh" "$out"

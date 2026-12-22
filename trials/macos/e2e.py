@@ -61,6 +61,33 @@ def look(name):
     note(f'--- windows at {name}\n{run(str(HOME / "bin/windows")).strip()}')
 
 
+def dictate(attempt, sentence):
+    for marker in ('recording', 'played'):
+        (HOME / marker).unlink(missing_ok=True)
+    pressed = time.monotonic()
+    run('tmux', 'send-keys', '-t', 'trial', 'C-M-v')
+    note(f'pressed Ctrl+Alt+V, dictation {attempt}')
+    if not wait('recording', (HOME / 'recording').exists, 60):
+        look(f'no-recording-{attempt}')
+        return False
+    note(f'window records {time.monotonic() - pressed:.1f} s after the key')
+    time.sleep(1)
+    look(f'window-{attempt}')  # as macOS shows the new window on its own
+    run('open', '-a', 'Terminal')  # does it stay above the terminal once the terminal is used again?
+    time.sleep(2)
+    look(f'terminal-active-{attempt}')
+    run('afplay', str(sentence))
+    time.sleep(1)
+    (HOME / 'played').touch()
+    done = time.monotonic()
+    arrived = wait('sentence in the input line', lambda: pane().lower().count('login page') >= attempt, 120)
+    if arrived:
+        note(f'draft in the input line {time.monotonic() - done:.1f} s after the recording ended')
+    time.sleep(3)
+    look(f'after-{attempt}')
+    return arrived
+
+
 def main():
     python = sys.executable
     for name, script in (('.local/bin/whisptastic', 'window.py'), ('bin/editor', 'editor.py')):
@@ -94,24 +121,9 @@ def main():
     if not ready:
         look('not-ready')
         return
-    pressed = time.monotonic()
-    run('tmux', 'send-keys', '-t', 'trial', 'C-M-v')
-    note('pressed Ctrl+Alt+V')
-    if wait('recording', (HOME / 'recording').exists, 45):
-        note(f'window records {time.monotonic() - pressed:.1f} s after the key')
-        run('open', '-a', 'Terminal')  # does the window stay above the terminal once the terminal is active?
-        time.sleep(2)
-        look('recording')
-        run('afplay', str(sentence))
-        time.sleep(1)
-        (HOME / 'played').touch()
-        done = time.monotonic()
-        if wait('sentence in the input line', lambda: 'login page' in pane().lower(), 120):
-            note(f'draft in the input line {time.monotonic() - done:.1f} s after the recording ended')
-        time.sleep(3)
-        look('after')
-    else:
-        look('no-recording')
+    for attempt in (1, 2):  # the second one shows the times once macOS has its caches
+        if not dictate(attempt, sentence):
+            break
     note(f'--- terminal at the end\n{pane().rstrip()}')
     note(f'requests to the stand-in API: {requests or "none"}')
 

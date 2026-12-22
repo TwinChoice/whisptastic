@@ -40,3 +40,14 @@ jobs:
           TRIAL_SCOPE: engine
       - if: always()
         run: trials/macos/publish.sh "$RUNNER_TEMP/results" intel
+  window:
+    if: startsWith(github.ref_name, 'run/window')
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: trials/macos/full.sh "$RUNNER_TEMP/results"
+        env:
+          TRIAL_SCOPE: window
+      - if: always()
+        run: trials/macos/publish.sh "$RUNNER_TEMP/results" window
