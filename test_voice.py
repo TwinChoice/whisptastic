@@ -3239,7 +3239,8 @@ class RelayGuardTests(unittest.TestCase):
         self.assertIn('purple elephant', path.read_text())  # its relay lives: it may still deliver it
         proc.kill()
         proc.wait()
-        self.relay.remove_stale()
+        with patch.object(self.relay.threading, 'Thread'):
+            self.r.pressed()  # a dictation key in another relay terminal
         self.assertEqual(list(path.parent.iterdir()), [])
 
     def test_stale_cleanup_keeps_a_held_lock(self):
@@ -5446,6 +5447,8 @@ class CloseConfirmHardeningTests(unittest.TestCase):
             self.assertEqual(self.w.state, 'closed')
 
     def test_relay_disables_core_dumps_after_spawn(self):
+        """Core dumps go off only after the agent started, which keeps its own setting. docs/security.md: a relay
+        start deletes the waiting text of a killed relay."""
         import bridge
         import relay
         r = relay.Relay('OpenCode', ['/bin/true'], bridge.AGENTS['opencode'].key)
@@ -5459,7 +5462,7 @@ class CloseConfirmHardeningTests(unittest.TestCase):
             order.append('disable_core_dumps')
 
         with (patch('relay.termios.tcgetattr', return_value=[]),
-              patch('relay.remove_stale'),
+              patch('relay.remove_stale', side_effect=lambda: order.append('remove_stale')),
               patch('relay.os.pipe2', return_value=(10, 11)),
               patch('relay.signal.set_wakeup_fd'),
               patch('relay.signal.signal'),
@@ -5473,7 +5476,7 @@ class CloseConfirmHardeningTests(unittest.TestCase):
               patch.object(r, 'drop_pending'),
               patch.object(r, 'close_window')):
             r.run()
-        self.assertEqual(order, ['spawn', 'disable_core_dumps'])
+        self.assertEqual(order, ['remove_stale', 'spawn', 'disable_core_dumps'])
 
     def test_disable_core_dumps_sets_rlimit_and_prctl(self):
         import sys
