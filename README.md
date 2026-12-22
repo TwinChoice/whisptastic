@@ -29,8 +29,8 @@
 </div>
 
 <div align="center">
-  <img alt="Whisptastic silent demo: trigger shortcut in terminal, record locally with live waveform, transcribe offline, and insert an editable draft waiting before Enter" src="docs/assets/demo-en.gif" width="820">
-  <br><sub>Trigger the shortcut, speak while the conversation stays visible, and press Enter to transcribe locally. The editable draft lands in the input field and waits for your own Enter. (Real Whisptastic GTK 4 overlay shown over an illustrative terminal session with synthetic text.)</sub>
+  <img alt="Whisptastic silent demo: hold Right Ctrl in Konsole running Claude Code, record a test voice on a virtual microphone, transcribe locally, and leave the draft waiting before Enter" src="docs/assets/demo-en.gif" width="820">
+  <br><sub>Hold Right Ctrl (or press Ctrl+Alt+V) while Claude Code stays visible, speak, and release to transcribe locally. The editable draft lands in the input field and waits for your own Enter. (Real recording in Konsole with Claude Code and a synthetic test voice on a virtual microphone.)</sub>
 </div>
 
 ## Install
@@ -181,7 +181,7 @@ Every supported coding tool receives text through its own official draft path. W
 <table>
   <tr>
     <td width="50%" align="center">
-      <img alt="Claude Code integration: whisptastic-agent claude with Whisptastic handover overlay and synthetic draft in input field" src="docs/assets/integrations/claude-code.png" width="100%"><br>
+      <img alt="Claude Code integration: whisptastic-agent claude in Konsole with dictated draft waiting in the input field" src="docs/assets/integrations/claude-code.png" width="100%"><br>
       <b>Claude Code</b><br><sub><code>whisptastic-agent claude</code> · Ctrl+G external editor</sub>
     </td>
     <td width="50%" align="center">

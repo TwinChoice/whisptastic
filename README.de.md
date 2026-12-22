@@ -29,8 +29,8 @@
 </div>
 
 <div align="center">
-  <img alt="Stumme Whisptastic-Demo: Kürzel im Terminal auslösen, lokal mit Live-Welle aufnehmen, offline erkennen und bearbeitbaren Entwurf vor Enter einfügen" src="docs/assets/demo-de.gif" width="820">
-  <br><sub>Kürzel drücken, sprechen während der Chat sichtbar bleibt, Enter für lokale Erkennung. Der bearbeitbare Entwurf landet im Eingabefeld und wartet auf dein eigenes Enter. (Echtes Whisptastic-GTK-4-Overlay über einer illustrierten Terminalsitzung mit synthetischem Text.)</sub>
+  <img alt="Stumme Whisptastic-Demo: Rechte Strg in Konsole mit Claude Code halten, Teststimme über ein virtuelles Mikrofon aufnehmen, lokal erkennen und den Entwurf vor Enter im Eingabefeld belassen" src="docs/assets/demo-de.gif" width="820">
+  <br><sub>Rechte Strg halten (oder Strg+Alt+V drücken), während Claude Code sichtbar bleibt, sprechen und zum lokalen Erkennen loslassen. Der bearbeitbare Entwurf landet im Eingabefeld und wartet auf dein eigenes Enter. (Echte Aufnahme in Konsole mit Claude Code und einer synthetischen Teststimme über ein virtuelles Mikrofon.)</sub>
 </div>
 
 ## Installieren
@@ -181,7 +181,7 @@ Jedes unterstützte Coding-Tool erhält den Text über seinen eigenen offizielle
 <table>
   <tr>
     <td width="50%" align="center">
-      <img alt="Claude-Code-Integration: whisptastic-agent claude mit Whisptastic-Übergabe-Overlay und synthetischem Entwurf im Eingabefeld" src="docs/assets/integrations/claude-code-de.png" width="100%"><br>
+      <img alt="Claude-Code-Integration: whisptastic-agent claude in Konsole mit diktiertem Entwurf im Eingabefeld" src="docs/assets/integrations/claude-code-de.png" width="100%"><br>
       <b>Claude Code</b><br><sub><code>whisptastic-agent claude</code> · Strg+G externer Editor</sub>
     </td>
     <td width="50%" align="center">
