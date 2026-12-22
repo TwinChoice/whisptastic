@@ -1459,7 +1459,7 @@ if survivors:
         return text, json.loads(result_file.read_text(encoding='utf-8'))
 
     def test_piped_and_no_color_output_contains_no_escape_bytes(self):
-        """Piped, NO_COLOR and TERM=dumb output emit zero ESC bytes; TTY without NO_COLOR uses basic 8-color ANSI."""
+        """Plain output has no escapes; coloured output uses basic colours and the approved reversed key highlight."""
         res_pipe = self.sb.run_install()
         self.assertEqual(res_pipe.returncode, 0, res_pipe.stdout + res_pipe.stderr)
         self.assertNotIn('\x1b', res_pipe.stdout + res_pipe.stderr)
@@ -1504,6 +1504,8 @@ if survivors:
         sgr_codes = re.findall(r'\x1b\[([0-9;]*)m', tty_out)
         self.assertTrue(sgr_codes)
         for code in sgr_codes:
+            if code == '1;7':
+                continue
             for part in (code.split(';') if code else ['0']):
                 self.assertIn(part, {'0', '1', '2', '30', '31', '32', '33', '34', '35', '36', '37'},
                               f'only the 8 basic ANSI colours are allowed, saw SGR {code!r}')
