@@ -78,7 +78,7 @@ cd whisptastic
 
 What it does:
 
-1. Checks required system packages (on a terminal it shows the install command and runs it after your yes) and diagnoses Wayland, PipeWire, bubblewrap user namespaces (with the same sandbox flags Whisptastic uses; on Ubuntu, if AppArmor blocks them, it shows the command to load Ubuntu's `bwrap-userns-restrict` profile from `apparmor-profiles` and runs it only after your yes, without disabling AppArmor protection system-wide) and whether
+1. Checks required system packages (on a terminal it shows the install command and runs it after your yes) and diagnoses Wayland, PipeWire, bubblewrap user namespaces (with the same sandbox flags Whisptastic uses; on Ubuntu 24.04, if AppArmor blocks them and `/etc/apparmor.d/bwrap-userns-restrict` is not yet in place, it explains that loading Ubuntu's `bwrap-userns-restrict` profile applies to all `/usr/bin/bwrap` callers and can prevent Flatpak apps from saving files on 24.04 (LP #2072811), shows the install/load commands and the undo command `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict && sudo rm /etc/apparmor.d/bwrap-userns-restrict`, and runs it only after your yes, without disabling AppArmor protection system-wide; newer releases such as Ubuntu 26.04 ship the profile in `/etc/apparmor.d/`) and whether
    `~/.local/bin` is on `PATH` (showing the launcher path if not). Optional packages appear as `info`.
 2. Checks all target paths and file ownership conflicts before copying anything. Symlinks and foreign files whose content
    is not proven to be Whisptastic's own (via `~/.local/share/whisptastic/.install-manifest.sha256` or known shipped
@@ -451,6 +451,7 @@ list installed on your machine):
 4. If you previously installed an older version that used `~/.local/src/whisper.cpp/`: check first that no other tool
    or personal files/models live there before removing anything from it.
 5. If you added it for an older version: the `ctrl+alt+v` entry in `~/.claude/keybindings.json`.
-6. `/reload` in Pi, restart OMP and the agents you started with a `*-voice` launcher.
+6. If you loaded `bwrap-userns-restrict` on Ubuntu 24.04 via the installer: `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict && sudo rm /etc/apparmor.d/bwrap-userns-restrict`.
+7. `/reload` in Pi, restart OMP and the agents you started with a `*-voice` launcher.
 
 Messages you already sent stay in the agents' normal session history.

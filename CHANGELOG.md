@@ -31,6 +31,10 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ### Changed
 
+- The installer now probes `bwrap` with the exact sandbox flags from `backend.py`, counts a failure as open, and on
+  Ubuntu 24.04 offers to load Ubuntu's `bwrap-userns-restrict` AppArmor profile after a yes (with the Flatpak
+  side-effect notice and undo command) without disabling system-wide protection. When recording fails because `bwrap`
+  cannot set up user namespaces, the window names the sandbox and the fix in English and German.
 - The unit tests are no longer installed with the program. They run when a release is built, and as
   `./install.sh --self-test` from a source folder.
 - The last lines say what was proven, which commands were removed and what replaces them, and that running agents need

@@ -967,11 +967,12 @@ class KeyStateTests(unittest.TestCase):
                 audio.check_capture()
             for word in expected_words:
                 self.assertIn(word, str(ctx.exception))
-        audio.diagnostics = io.BytesIO(b'pw-record: stream error\n')
-        i18n.set_language('en')
-        with self.assertRaises(backend.VoiceError) as ctx:
-            audio.check_capture()
-        self.assertEqual(str(ctx.exception), i18n.t('error.recorder_ended'))
+        for other_err in (b'pw-record: stream error\n', b'bwrap: Can\'t bind mount /foo: Permission denied\n'):
+            audio.diagnostics = io.BytesIO(other_err)
+            i18n.set_language('en')
+            with self.assertRaises(backend.VoiceError) as ctx:
+                audio.check_capture()
+            self.assertEqual(str(ctx.exception), i18n.t('error.recorder_ended'))
 
     def test_backspace_asks_before_discarding_long_recordings(self):
         self.w.runtime = Path('/run/test')

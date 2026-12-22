@@ -231,7 +231,7 @@ def bwrap_userns_blocked(diagnostic):
             return False
     low = bytes(diagnostic).lower()
     return b'bwrap:' in low and any(
-        s in low for s in (b'uid map', b'new namespace', b'permission denied', b'operation not permitted')
+        s in low for s in (b'uid map', b'gid map', b'new namespace', b'loopback')
     )
 
 

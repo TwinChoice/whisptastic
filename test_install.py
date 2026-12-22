@@ -2190,9 +2190,111 @@ exit 0
         res = self.sb.run_install('--check', extra_env={'FAKE_BWRAP_FAIL': '1'})
         self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
         self.assertIn('TODO  bubblewrap user namespace sandbox failed', res.stdout)
-        logged = args_log.read_text(encoding='utf-8')
-        for flag in ('--unshare-all', '--unshare-user', '--disable-userns', '--dev /dev'):
-            self.assertIn(flag, logged)
+        logged = args_log.read_text(encoding='utf-8').splitlines()[0].split()
+        expected = backend.box()[1:] + ['--ro-bind', '/', '/'] + backend.SEAL + ['/usr/bin/true']
+        self.assertEqual(logged, expected)
+
+
+class InstallerBwrapAppArmorOfferTests(unittest.TestCase):
+    """Ubuntu AppArmor bwrap-userns-restrict prompt: cause check, no/yes, existing profile, missing source."""
+
+    def setUp(self):
+        self.sb = InstallerSandbox()
+        self.addCleanup(self.sb.cleanup)
+        self.os_release = self.sb.root / 'os-release'
+        self.os_release.write_text('ID=ubuntu\nID_LIKE=debian\n', encoding='utf-8')
+        self.aa_src = self.sb.root / 'extra-profiles-bwrap'
+        self.aa_dst = self.sb.root / 'etc-apparmor-bwrap'
+        self.aa_sysctl = self.sb.root / 'sysctl-userns'
+        self.aa_sysctl.write_text('1\n', encoding='utf-8')
+        self.aa_profiles = self.sb.root / 'aa-profiles'
+        self.aa_profiles.write_text('', encoding='utf-8')
+        self.asked = self.sb.root / 'sudo.log'
+        self.unblocked = self.sb.root / 'unblocked'
+        _write_exec(self.sb.fakebin / 'bwrap', f'''#!/usr/bin/bash
+if [[ ! -e "{self.unblocked}" ]]; then
+  echo "bwrap: setting up uid map: Permission denied" >&2
+  exit 1
+fi
+exit 0
+''')
+        _write_exec(self.sb.fakebin / 'sudo', f'''#!/usr/bin/bash
+echo "$*" >> "{self.asked}"
+if [[ $1 == apt && $2 == install && $3 == apparmor-profiles ]]; then
+  [[ ${{FAKE_APT_MISSING_SRC:-0}} == 1 ]] || echo "profile bwrap" > "{self.aa_src}"
+elif [[ $1 == ln && $2 == -s ]]; then
+  ln -s "$3" "$4"
+elif [[ $1 == apparmor_parser && $2 == -r ]]; then
+  touch "{self.unblocked}"
+fi
+exit 0
+''')
+
+    def _env(self, extra=None):
+        env = {
+            'HOME': str(self.sb.home),
+            'PATH': f'{self.sb.fakebin}:/usr/bin:/bin',
+            'LANG': 'C.UTF-8',
+            'XDG_RUNTIME_DIR': str(self.sb.runtime),
+            'WHISPTASTIC_OS_RELEASE': str(self.os_release),
+            'WHISPTASTIC_BWRAP_AA_SRC': str(self.aa_src),
+            'WHISPTASTIC_BWRAP_AA_DST': str(self.aa_dst),
+            'WHISPTASTIC_BWRAP_AA_SYSCTL': str(self.aa_sysctl),
+            'WHISPTASTIC_BWRAP_AA_PROFILES': str(self.aa_profiles),
+        }
+        if extra:
+            env.update(extra)
+        return env
+
+    def test_no_leaves_system_untouched_and_yes_loads_profile(self):
+        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
+                             self._env(), [(b'Run it now? [y/N]', b'n\r')])
+        self.assertEqual(code, 0, shown)
+        self.assertIn('LP #2072811', shown)
+        self.assertIn(f'sudo apparmor_parser -R {self.aa_dst} && sudo rm {self.aa_dst}', shown)
+        self.assertFalse(self.asked.exists())
+        self.assertFalse(self.aa_dst.exists())
+        self.assertIn('TODO  bubblewrap user namespace sandbox failed', shown)
+
+        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
+                             self._env(), [(b'Run it now? [y/N]', b'y\r')])
+        self.assertEqual(code, 0, shown)
+        sudo_calls = self.asked.read_text(encoding='utf-8').splitlines()
+        self.assertEqual(sudo_calls, [
+            'apt install apparmor-profiles',
+            f'ln -s {self.aa_src} {self.aa_dst}',
+            f'apparmor_parser -r {self.aa_dst}',
+        ])
+        self.assertTrue(self.aa_dst.is_symlink())
+        self.assertIn('  ok    bubblewrap user namespace sandbox works', shown)
+
+    def test_existing_profile_is_reloaded_without_overwriting_and_missing_src_creates_no_dead_link(self):
+        self.aa_dst.write_text('existing profile\n', encoding='utf-8')
+        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
+                             self._env(), [(b'Run it now? [y/N]', b'y\r')])
+        self.assertEqual(code, 0, shown)
+        self.assertFalse(self.aa_dst.is_symlink())
+        self.assertEqual(self.aa_dst.read_text(encoding='utf-8'), 'existing profile\n')
+        self.assertEqual(self.asked.read_text(encoding='utf-8').splitlines(),
+                         [f'apparmor_parser -r {self.aa_dst}'])
+
+        self.aa_dst.unlink()
+        self.unblocked.unlink()
+        self.asked.unlink()
+        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
+                             self._env({'FAKE_APT_MISSING_SRC': '1'}), [(b'Run it now? [y/N]', b'y\r')])
+        self.assertEqual(code, 0, shown)
+        self.assertFalse(self.aa_dst.exists() or self.aa_dst.is_symlink())
+        self.assertIn('Profile not found', shown)
+
+    def test_non_apparmor_failure_does_not_offer_root_commands(self):
+        self.aa_sysctl.write_text('0\n', encoding='utf-8')
+        res = subprocess.run(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
+                             env=self._env(), capture_output=True, text=True, timeout=30)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertFalse(self.asked.exists())
+        self.assertNotIn('Run it now?', res.stdout)
+        self.assertIn('bwrap: setting up uid map: Permission denied', res.stdout)
 
 if __name__ == '__main__':
     unittest.main()
