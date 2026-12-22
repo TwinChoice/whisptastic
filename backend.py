@@ -3,7 +3,6 @@
 """Local audio I/O. Audio is nameless; Whisper output paths exist only in private sandbox tmpfs."""
 import array
 import errno
-import functools
 import json
 import math
 import fcntl
@@ -676,19 +675,27 @@ wait "$rec"
 '''
 
 
-@functools.lru_cache(maxsize=1)
+_pw_record_flags = None
+
+
 def pw_record_flags():
-    """Optional pw-record flags supported by the installed PipeWire (Ubuntu 24.04's 1.0.5 lacks --raw and --sample-count)."""
+    """Optional pw-record flags supported by the installed PipeWire (1.0.5 on Ubuntu 24.04 lacks both;
+    1.4.2 on Debian 13 lacks --sample-count). On a failed probe, keep both flags without caching."""
+    global _pw_record_flags
+    if _pw_record_flags is not None:
+        return _pw_record_flags
+    fallback = ('--raw', f'--sample-count={RATE * (HOLD_SECONDS + 2)}')
     try:
         help_text = subprocess.check_output(['/usr/bin/pw-record', '--help'], stderr=subprocess.STDOUT, text=True, timeout=2)
     except (OSError, subprocess.SubprocessError):
-        return ()
+        return fallback
     flags = []
     if '--raw' in help_text:
         flags.append('--raw')
     if '--sample-count' in help_text:
         flags.append(f'--sample-count={RATE * (HOLD_SECONDS + 2)}')
-    return tuple(flags)
+    _pw_record_flags = tuple(flags)
+    return _pw_record_flags
 
 
 def recorder_command(path, target):

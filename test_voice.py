@@ -975,13 +975,24 @@ class KeyStateTests(unittest.TestCase):
             self.assertEqual(str(ctx.exception), i18n.t('error.recorder_ended'))
 
     def test_pw_record_flags_omit_unsupported_pipewire_10_options(self):
-        backend.pw_record_flags.cache_clear()
-        self.addCleanup(backend.pw_record_flags.cache_clear)
-        with patch('backend.subprocess.check_output', return_value='  --latency  --rate  --channels  --format\n'):
-            self.assertEqual(backend.pw_record_flags(), ())
-        backend.pw_record_flags.cache_clear()
-        with patch('backend.subprocess.check_output', return_value='  -a, --raw\n  -n, --sample-count COUNT\n'):
-            self.assertEqual(backend.pw_record_flags(), ('--raw', f'--sample-count={backend.RATE * (backend.HOLD_SECONDS + 2)}'))
+        from pathlib import Path
+        self.addCleanup(setattr, backend, '_pw_record_flags', None)
+        backend._pw_record_flags = None
+        with patch('backend.subprocess.check_output', side_effect=OSError('no pw-record')):
+            cmd = backend.recorder_command(Path('/run/user/1000'), 'mic')
+            self.assertIn('--raw', cmd)
+            self.assertIn('--sample-count=14432000', cmd)
+        self.assertIsNone(backend._pw_record_flags)
+        for help_text, want_raw, want_count in (
+            ('  --latency  --rate  --channels  --format\n', False, False),
+            ('  -a, --raw\n  --latency\n', True, False),
+            ('  -a, --raw\n  -n, --sample-count COUNT\n', True, True),
+        ):
+            backend._pw_record_flags = None
+            with patch('backend.subprocess.check_output', return_value=help_text):
+                cmd = backend.recorder_command(Path('/run/user/1000'), 'mic')
+            self.assertEqual('--raw' in cmd, want_raw)
+            self.assertEqual('--sample-count=14432000' in cmd, want_count)
 
     def test_backspace_asks_before_discarding_long_recordings(self):
         self.w.runtime = Path('/run/test')

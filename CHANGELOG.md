@@ -37,6 +37,12 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   cannot set up user namespaces, the window names the sandbox and the fix in English and German.
 - The unit tests are no longer installed with the program. They run when a release is built, and as
   `./install.sh --self-test` from a source folder.
+
+### Fixed
+
+- Recording failed on PipeWire versions older than `--sample-count` (such as Ubuntu 24.04 with PipeWire 1.0.5 and
+  Debian 13 with PipeWire 1.4.2): `pw-record` now receives `--raw` and `--sample-count` only when `pw-record --help`
+  supports them.
 - The last lines say what was proven, which commands were removed and what replaces them, and that running agents need
   a new terminal.
 
