@@ -55,11 +55,12 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   hold of Right Ctrl alone.
 - **A microphone or recognizer failure keeps the recording.** The window stays paused and Enter processes what was
   recorded.
-- **Long recordings lose no sentences and need less memory.** They are recognized in pieces cut at pauses.
+- **Long recordings keep far more of what was said and need less memory.** They are recognized in pieces cut at
+  pauses. The recognizer can still skip a sentence now and then: 1 of 194 in a 15 minute test with a computer voice.
 - A held key waits instead of ending the dictation, invisible characters are removed instead of discarding the text,
   and a full memory folder is named as the cause.
-- The waiting text of a killed terminal relay is removed by the next dictation key, and a crash of the recognizer
-  leaves no report behind.
+- The waiting text of a killed terminal relay is removed by the next dictation key in a relay terminal or the next
+  relay start, and a crash of the recognizer leaves no report behind.
 - An update that is cut off partway still starts and can be installed over.
 - Pi and OMP keep a finished text they could not insert; the next use of dictation inserts it.
 - The installer names a full disk, a failed download leaves no folder behind, and one user's terminals cannot keep

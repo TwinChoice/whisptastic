@@ -3222,8 +3222,8 @@ class RelayGuardTests(unittest.TestCase):
         os.kill(int(daemon.read_text()), signal.SIGTERM)  # only the daemon this test started
 
     def test_the_text_of_a_killed_relay_goes_with_the_next_cleanup(self):
-        """docs/security.md: a waiting text is deleted when the next dictation starts or a relay starts, also after
-        the relay that stored it was killed."""
+        """docs/security.md: the waiting text of a killed relay is deleted at the next dictation key in a relay
+        terminal or at the next relay start."""
         code = ('from pathlib import Path; import sys, time, bridge, relay; '
                 'bridge.runtime_dir = lambda: Path(sys.argv[1]); '
                 'r = relay.Relay("Test", ["/bin/true"]); r.deliver = lambda path: None; '

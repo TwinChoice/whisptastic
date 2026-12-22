@@ -53,8 +53,8 @@ nur lesbar.
   geschrieben). Der Editor nimmt ihn nur an, solange das Relay ihn übergibt, höchstens 8 s nach der eigenen Editor-Taste
   des Relays (Strg+G, in OpenCode Strg+Alt+G, in Aider Strg+X Strg+E). Danach öffnet deine eigene Editor-Taste deinen
   normalen Editor, und nur die nächste Diktiertaste bietet den Text erneut an, bis zu 10 Minuten lang. Gelöscht
-  wird er bei der Übergabe und wenn das Relay endet. Den Text eines hart beendeten Relays entfernt der nächste
-  Diktatstart oder der Start eines Relays.
+  wird er bei der Übergabe und wenn das Relay endet. Den Text eines hart beendeten Relays entfernt die nächste
+  Diktiertaste in einem Relay-Terminal oder der nächste Start eines Relays.
 - **Letztes Diktat erneut.** Neben dieser Datei hält das Relay den zuletzt fertigen Text im eigenen Prozessspeicher, damit
   das Fenster ihn noch einmal anbieten kann (Taste R). Whisptastic schreibt ihn nie (keine Datei, kein Log, keine
   Benachrichtigung, auch nicht in einer Zustandszeile ans Fenster), reicht ihn nur wie ein neues Diktat an den Agenten

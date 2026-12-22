@@ -55,8 +55,10 @@ Shown at the top of the window, saved for next time.
   and during **Right Ctrl** dictation (hold and hands-free tap), switching windows pauses without auto-transcribing so the microphone never stays open unseen.
 - Max **15 minutes** per dictation. A hint shows 1 minute before. At 15:00 Whisptastic pauses and Enter transcribes.
   Paused recordings do not expire.
-- A recording longer than about half a minute is recognized piece by piece, cut at pauses, so a long dictation loses no
-  sentences and needs no more memory than a short one.
+- A recording longer than about half a minute is recognized piece by piece, cut at pauses. In one pass the default model
+  would leave out whole sentences of a long recording, and need far more memory. The recognizer can still skip a
+  sentence now and then: in a 15 minute test with a computer voice, 1 of 194 sentences was missing. Read a long
+  dictation through before you send it.
 - If the microphone is lost (device unplugged, PipeWire restarted, signal gone) or speech recognition fails, the window
   pauses and keeps what was recorded. Enter transcribes it, again after a failure; Esc or Backspace discards it.
 - After 2 s of almost no signal (below −72 dBFS) Whisptastic says so: mic muted or gain at zero?

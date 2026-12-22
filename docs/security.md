@@ -49,8 +49,8 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   agent's editor call, the finished text waits as a `0600` file in `$XDG_RUNTIME_DIR/whisptastic-pending/` (folder 0700,
   written atomically). The editor takes it only while the relay delivers it, at most 8 s after the relay's own editor
   key (Ctrl+G, in OpenCode Ctrl+Alt+G, in Aider Ctrl+X Ctrl+E). After that your own editor key opens your normal editor, and only the next dictation key offers the text again, for up to 10 minutes. It is deleted when it is
-  delivered and when the relay ends. The text of a relay that was killed goes when the next dictation starts or a relay
-  starts.
+  delivered and when the relay ends. The text of a relay that was killed goes at the next dictation key in a relay
+  terminal or at the next relay start.
 - **Last dictation again.** Besides that file, the relay keeps the last finished text in its own process memory so the
   window can offer it once more (key R). It is never written by Whisptastic (no file, no log, no notification, not in
   any state line to the window), only handed to the agent like a new dictation, and dropped when the relay ends. Like
