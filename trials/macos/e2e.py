@@ -67,9 +67,6 @@ def dictate(attempt, sentence):
     pressed = time.monotonic()
     run('tmux', 'send-keys', '-t', 'trial', 'C-M-v')
     note(f'pressed Ctrl+Alt+V, dictation {attempt}')
-    time.sleep(8)
-    for pid in run('pgrep', '-f', 'window.py').split()[:1]:  # where a slow start spends its time
-        run('sample', pid, '3', '-file', str(OUT / f'sample-{attempt}.txt'))
     if not wait('recording', (HOME / 'recording').exists, 60):
         look(f'no-recording-{attempt}')
         return False
@@ -96,9 +93,7 @@ def main():
     for name, script in (('.local/bin/whisptastic', 'window.py'), ('bin/editor', 'editor.py')):
         target = HOME / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        renderer = os.environ.get('TRIAL_RENDERER')
-        extra = f'export GSK_RENDERER={shlex.quote(renderer)}\n' if renderer and script == 'window.py' else ''
-        target.write_text(f'#!/bin/bash\n{extra}exec {shlex.quote(python)} -B {shlex.quote(str(HERE / script))} "$@"\n')
+        target.write_text(f'#!/bin/bash\nexec {shlex.quote(python)} -B {shlex.quote(str(HERE / script))} "$@"\n')
         target.chmod(0o755)
     project = HOME / 'project'
     project.mkdir(exist_ok=True)
@@ -126,7 +121,7 @@ def main():
     if not ready:
         look('not-ready')
         return
-    for attempt in range(1, int(os.environ.get('TRIAL_DICTATIONS', '2')) + 1):  # later ones find macOS's caches filled
+    for attempt in (1, 2):  # the second one finds macOS's caches filled
         if not dictate(attempt, sentence):
             break
     note(f'--- terminal at the end\n{pane().rstrip()}')

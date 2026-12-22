@@ -1,5 +1,6 @@
-; macOS trial: the recognition engine may read itself and the model, and use the GPU. Everything it is not allowed
-; here is denied: network, the home folder, writing files, starting other programs.
+; macOS trial: the recognition engine may read itself and the model. Everything not allowed here is denied: network,
+; reading file contents in the home folder, writing files, starting other programs. The last two rules serve only a
+; build with Metal (GPU).
 (version 1)
 (deny default)
 (import "system.sb")

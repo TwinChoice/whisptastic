@@ -12,6 +12,8 @@ import time
 import types
 
 started = time.monotonic()
+# GTK's GPU renderer showed the window only after about 24 s on the hosted Mac, cairo after 0.8 s.
+os.environ['GSK_RENDERER'] = 'cairo'
 
 import mac
 
@@ -64,7 +66,7 @@ run = voice.VoiceWindow.run
 
 
 def traced(window):
-    log(f'window built, renderer {os.environ.get("GSK_RENDERER", "default")}, display {window.window.get_display().__class__.__name__}, layered {window.layered}')
+    log(f'window built, display {window.window.get_display().__class__.__name__}, layered {window.layered}')
     if (HOME / 'trial-auto').exists():
         drive(window)
     return run(window)
