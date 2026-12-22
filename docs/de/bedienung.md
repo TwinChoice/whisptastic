@@ -59,7 +59,8 @@ Oben im Fenster, werden gespeichert.
 - Eine Aufnahme über etwa einer halben Minute wird Stück für Stück erkannt, an Sprechpausen geschnitten. Am Stück würde
   das Standardmodell bei langen Aufnahmen ganze Sätze auslassen und viel mehr Speicher brauchen. Auch so kann die
   Erkennung vereinzelt einen Satz überspringen: In einem Test über 15 Minuten mit Computerstimme fehlte 1 von 194
-  Sätzen. Lies ein langes Diktat deshalb durch, bevor du es abschickst.
+  Sätzen. Mit einem Whisper-Modell kann eine längere Pause mit ungleichmäßigem Geräusch wie Tippen außerdem Wörter
+  einfügen, die niemand gesagt hat, etwa „Thank you.“ Lies ein langes Diktat deshalb durch, bevor du es abschickst.
 - Fällt das Mikrofon aus (Gerät abgezogen, PipeWire neu gestartet, Signal weg) oder schlägt die Erkennung fehl,
   pausiert das Fenster und behält das Aufgenommene. Enter verarbeitet es, nach einem Fehlschlag auch erneut; Esc oder
   ⌫ verwirft es.
