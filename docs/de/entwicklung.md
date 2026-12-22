@@ -20,7 +20,7 @@ Derselbe Job prüft `install.sh`, `right-ctrl-service`, alle acht Starter in `bi
 `shell-init.fish` mit fish, das JavaScript-Harness und den Modellkatalog; ein Syntaxfehler in einer dieser Dateien lässt
 den Job fehlschlagen.
 
-Abgedeckt: Space-Modi, Start beim Drücken, Verwerfen mit Rückfrage, Startschutz, Fokusverlust, ausgefallene Abschnitte,
+Abgedeckt: Space-Modi, Start beim Drücken, Verwerfen mit Rückfrage, Startschutz, Fokusverlust, behaltene Aufnahmen nach Ausfällen,
 Signalverlust, das 15-Minuten-Limit, Rückfall von Grafikkarte auf Prozessor, Dateigrößen-Limits, Pegelanzeige und
 Stumm-Erkennung, die Geräteliste (Systemnamen, USB, intern, Bluetooth-Zustände, Ersatzgerät, feindliche Gerätenamen),
 Wahl der Grafikkarte, Prüfung der Einstellungen, Platzierung und Ansichten, der Aufbau der Sandboxen, das Terminal-Relay
