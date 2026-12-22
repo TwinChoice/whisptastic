@@ -2219,9 +2219,18 @@ exit 0
         _write_exec(self.sb.fakebin / 'sudo', f'''#!/usr/bin/bash
 echo "$*" >> "{self.asked}"
 if [[ $1 == apt && $2 == install && $3 == apparmor-profiles ]]; then
-  [[ ${{FAKE_APT_MISSING_SRC:-0}} == 1 ]] || echo "profile bwrap" > "{self.aa_src}"
-elif [[ $1 == ln && $2 == -s ]]; then
-  ln -s "$3" "$4"
+  if [[ ${{FAKE_APT_MISSING_SRC:-0}} != 1 ]]; then
+    cat > "{self.aa_src}" <<'EOF'
+profile bwrap /usr/bin/bwrap flags=(attach_disconnected) {{
+  allow userns,
+}}
+profile unpriv_bwrap flags=(attach_disconnected) {{
+  allow userns,
+}}
+EOF
+  fi
+elif [[ $1 == tee ]]; then
+  cat > "$2"
 elif [[ $1 == apparmor_parser && $2 == -r ]]; then
   touch "{self.unblocked}"
 fi
@@ -2243,10 +2252,11 @@ exit 0
             env.update(extra)
         return env
 
-    def test_no_leaves_system_untouched_and_yes_loads_profile(self):
+    def test_no_leaves_system_untouched_and_yes_installs_corrected_profile(self):
         code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
                              self._env(), [(b'Run it now? [y/N]', b'n\r')])
         self.assertEqual(code, 0, shown)
+        self.assertIn('mediate_deleted', shown)
         self.assertIn('LP #2072811', shown)
         self.assertIn(f'sudo apparmor_parser -R {self.aa_dst} && sudo rm {self.aa_dst}', shown)
         self.assertFalse(self.asked.exists())
@@ -2259,10 +2269,12 @@ exit 0
         sudo_calls = self.asked.read_text(encoding='utf-8').splitlines()
         self.assertEqual(sudo_calls, [
             'apt install apparmor-profiles',
-            f'ln -s {self.aa_src} {self.aa_dst}',
+            f'tee {self.aa_dst}',
             f'apparmor_parser -r {self.aa_dst}',
         ])
-        self.assertTrue(self.aa_dst.is_symlink())
+        self.assertTrue(self.aa_dst.is_file() and not self.aa_dst.is_symlink())
+        profile_text = self.aa_dst.read_text(encoding='utf-8')
+        self.assertEqual(profile_text.count('flags=(attach_disconnected,mediate_deleted)'), 2)
         self.assertIn('  ok    bubblewrap user namespace sandbox works', shown)
 
     def test_existing_profile_is_reloaded_without_overwriting_and_missing_src_creates_no_dead_link(self):

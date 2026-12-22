@@ -1608,14 +1608,16 @@ offer_bwrap_apparmor() {
     return 1
   fi
   printf '\nbubblewrap user namespaces are blocked by Ubuntu AppArmor.\n'
-  printf 'Note: loading bwrap-userns-restrict applies to all /usr/bin/bwrap callers and can\n'
-  printf 'prevent Flatpak apps from saving files on Ubuntu 24.04 (LP #2072811).\n'
-  printf 'This loads Ubuntu\x27s bwrap-userns-restrict profile, with your password:\n'
+  printf 'Note: loading bwrap-userns-restrict applies to all /usr/bin/bwrap callers.\n'
   if [[ -e $BWRAP_AA_DST ]]; then
+    printf 'This reloads the existing bwrap-userns-restrict profile, with your password:\n'
     printf '  sudo apparmor_parser -r %s\n' "$BWRAP_AA_DST"
   else
+    printf 'This installs a copy with mediate_deleted added (LP #2072811 so Flatpak apps\n'
+    printf 'can still save files; this copy will not receive Ubuntu\x27s updates automatically),\n'
+    printf 'with your password:\n'
     [[ -f $BWRAP_AA_SRC ]] || printf '  sudo apt install apparmor-profiles\n'
-    printf '  sudo ln -s %s %s\n' "$BWRAP_AA_SRC" "$BWRAP_AA_DST"
+    printf '  sed \x27s/flags=(attach_disconnected)/flags=(attach_disconnected,mediate_deleted)/g\x27 %s | sudo tee %s >/dev/null\n' "$BWRAP_AA_SRC" "$BWRAP_AA_DST"
     printf '  sudo apparmor_parser -r %s\n' "$BWRAP_AA_DST"
     printf 'Undo later: sudo apparmor_parser -R %s && sudo rm %s\n' "$BWRAP_AA_DST" "$BWRAP_AA_DST"
   fi
@@ -1629,10 +1631,10 @@ offer_bwrap_apparmor() {
     sudo apt install apparmor-profiles || return 1
   fi
   if [[ ! -f $BWRAP_AA_SRC ]]; then
-    printf 'Profile not found at %s; nothing linked.\n' "$BWRAP_AA_SRC" >&2
+    printf 'Profile not found at %s; nothing written.\n' "$BWRAP_AA_SRC" >&2
     return 1
   fi
-  sudo ln -s "$BWRAP_AA_SRC" "$BWRAP_AA_DST" || return 1
+  sed 's/flags=(attach_disconnected)/flags=(attach_disconnected,mediate_deleted)/g' "$BWRAP_AA_SRC" | sudo tee "$BWRAP_AA_DST" >/dev/null || return 1
   sudo apparmor_parser -r "$BWRAP_AA_DST" || return 1
 }
 
@@ -1655,7 +1657,7 @@ else
       if [[ -e $BWRAP_AA_DST ]]; then
         info "On Ubuntu, reload the profile: sudo apparmor_parser -r $BWRAP_AA_DST"
       else
-        info "On Ubuntu 24.04, load bwrap-userns-restrict: sudo apt install apparmor-profiles && sudo ln -s $BWRAP_AA_SRC $BWRAP_AA_DST && sudo apparmor_parser -r $BWRAP_AA_DST"
+        info "On Ubuntu 24.04, copy bwrap-userns-restrict with mediate_deleted (LP #2072811): sudo apt install apparmor-profiles && sed 's/flags=(attach_disconnected)/flags=(attach_disconnected,mediate_deleted)/g' $BWRAP_AA_SRC | sudo tee $BWRAP_AA_DST >/dev/null && sudo apparmor_parser -r $BWRAP_AA_DST"
       fi
     fi
   fi
