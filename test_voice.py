@@ -2721,6 +2721,7 @@ class DictionaryTests(unittest.TestCase):
             self.assertNotIn('--prompt', backend.whisper_command('de', 4, Path('/m'), None, None))
 
     def test_quiet_takes_get_no_hint(self):
+        """docs/setup.md: a take with almost no sound gets no hint."""
         d = dictionary.Dictionary('Codex\n')
         for amplitude, hinted in ((0, None), (40, False), (3000, True)):
             audio = backend.Audio.__new__(backend.Audio)
@@ -2737,7 +2738,7 @@ class DictionaryTests(unittest.TestCase):
                     continue
                 audio.transcribe('de', {'model': 'm', 'threads': 1, 'gpu': False, 'prompt': 'stale'}, d)
                 run.assert_called_once()
-            self.assertEqual(audio.attempt[1].get('prompt'), 'Codex.' if hinted else None, amplitude)
+            self.assertEqual(audio.piece_options().get('prompt'), 'Codex.' if hinted else None, amplitude)
 
 
 class HotkeyTests(unittest.TestCase):
@@ -6067,7 +6068,7 @@ class LongRecordingTests(unittest.TestCase):
     def setUp(self):
         self.audio = backend.Audio(backend.runtime_dir())
         self.addCleanup(self.audio.close)
-        self.given = []
+        self.given, self.hinted = [], []
         for target, stand_in in (('backend.spawn', self._spawn), ('backend.kill', Mock()),
                                  ('backend.model_ready', Mock(return_value=True)),
                                  ('backend.gpu_device', Mock(return_value=None))):
@@ -6078,6 +6079,7 @@ class LongRecordingTests(unittest.TestCase):
     def _spawn(self, args, stdin=None, stdout=None, stderr=None):
         with os.fdopen(os.dup(stdin), 'rb') as given:
             self.given.append(given.read())
+        self.hinted.append('--prompt' in args)
         stdout.write(f' Sentence {len(self.given)}.\n'.encode())
         proc = Mock()
         proc.poll.return_value = 0
@@ -6085,10 +6087,10 @@ class LongRecordingTests(unittest.TestCase):
         self.addCleanup(os.close, proc.stderr.fileno.return_value)
         return proc
 
-    def transcribe(self, samples, model=None):
+    def transcribe(self, samples, model=None, words=None):
         self.audio.wav.write(samples)
         self.audio.segments = 1
-        self.audio.transcribe('en', model and dict(backend.DEFAULT_ENGINE, model=model))
+        self.audio.transcribe('en', model and dict(backend.DEFAULT_ENGINE, model=model), words)
         for _ in range(100):
             text = self.audio.transcript()
             if text is not None:
@@ -6139,6 +6141,22 @@ class LongRecordingTests(unittest.TestCase):
         samples = self.VOICE + self.at_levels(self.QUIET_SPEECH * 30)
         self.transcribe(samples, self.WHISPER)
         self.assertEqual(b''.join(data[44:] for data in self.given), samples)
+
+    def test_whisper_gets_no_dictionary_hint_with_a_quiet_piece(self):
+        """docs/setup.md: audio with almost no sound gets no hint, so Whisper cannot write the word list out."""
+        quiet = self.at_levels(self.QUIET_SPEECH * 14)  # 42 s
+        self.transcribe(self.VOICE * 40 + quiet, self.WHISPER, dictionary.Dictionary('Codex\n'))
+        self.assertIn(self.given[-1][44:], quiet)  # the last piece holds the quiet speech alone
+        self.assertEqual((self.hinted[0], self.hinted[-1]), (True, False))
+
+    def test_whisper_is_not_given_the_silence_after_quiet_speech(self):
+        """No word that was not spoken, also when no moment of the recording is loud."""
+        speech = self.at_levels(self.QUIET_SPEECH * 10)  # 30 s
+        samples = speech + self.at_levels([-65] * 900)
+        self.transcribe(samples, self.WHISPER)
+        heard = b''.join(data[44:] for data in self.given)
+        self.assertTrue(heard.startswith(speech))
+        self.assertLess(len(heard), len(samples) - 30 * backend.RATE * 2)
 
     def test_the_default_model_is_given_every_piece(self):
         """Parakeet writes nothing for noise, so no level decides over a word for it."""

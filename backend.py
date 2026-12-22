@@ -765,8 +765,9 @@ def wave_header(size):
                        16, 1, 1, RATE, RATE * 2, 2, 16, b'data', size)
 
 
-# Loudness check before recognition: RMS of 100 ms windows (16 bit mono at RATE). Below QUIET_RMS (-50 dBFS,
-# about the noise of a quiet room through a laptop microphone) the take holds no speech Whisper could use.
+# Levels before recognition: RMS of 100 ms windows (16 bit mono at RATE). QUIET_RMS (-50 dBFS, about the noise of a
+# quiet room through a laptop microphone) does not mean there is no speech below it. It decides two things: without a
+# window reaching it, Whisper gets no dictionary hint; a piece with such a window is never judged noise.
 WINDOW_BYTES = RATE // 10 * 2
 QUIET_RMS = 32768 * 10 ** (-50 / 20)
 
@@ -838,6 +839,11 @@ def split_at_pauses(fd, size):
 NOISE_BLOCK = RATE // 400
 STEADY_RATIO = 10 ** (4 / 20)
 SILENT_RMS = 32768 * 10 ** (-85 / 20)  # next to digital silence, whatever its shape; speech at -78 dBFS is understood
+
+
+def reaches_quiet_rms(fd, start, end):
+    return any(window_rms(os.pread(fd, min(WINDOW_BYTES, end - at), 44 + at)) >= QUIET_RMS
+               for at in range(start, end, WINDOW_BYTES))
 
 
 def only_noise(fd, start, end):
@@ -1061,32 +1067,35 @@ class Audio:
         if self.size > MAX_AUDIO or not self.size or not self.segments:
             raise VoiceError(t('error.invalid_audio'))
         self.wav.seek(44)
-        loudest = 0
-        for block in iter(lambda: self.wav.read(WINDOW_BYTES), b''):
-            loudest = max(loudest, window_rms(block))
-            if loudest >= QUIET_RMS:
-                break  # loud enough: the rest does not change anything
+        heard = any(window_rms(block) for block in iter(lambda: self.wav.read(WINDOW_BYTES), b''))
         self.wav.seek(0, os.SEEK_END)  # a later take is appended at the end, never over the recording
-        if not loudest:
+        if not heard:
             raise SilentRecording(t('error.silent'))
         os.pwrite(self.wav.fileno(), wave_header(self.size), 0)
         options = dict(options or DEFAULT_ENGINE)
         options.pop('prompt', None)
-        # Whisper tends to write a prompt out as the transcript when it hears almost nothing: no hint then.
-        if words is not None and loudest >= QUIET_RMS:
+        if words is not None:
             options['prompt'] = words.prompt()
         self.words = words
         self.attempt = (language, options)
         pieces = split_at_pauses(self.wav.fileno(), self.size)
-        if len(pieces) > 1 and loudest >= QUIET_RMS and ENGINES.get(options['model']) == 'whisper':
+        if len(pieces) > 1 and ENGINES.get(options['model']) == 'whisper':
             # Whisper alone with noise invents words ("Thank you."). Parakeet writes nothing for it, so it hears
             # every piece and no judgement of ours can cost a word.
             pieces = [p for p in pieces if not only_noise(self.wav.fileno(), *p)] or pieces
         self.pieces, self.piece, self.texts = pieces, 0, []
         self.run_engine()
 
+    def piece_options(self):
+        options = self.attempt[1]
+        # Whisper tends to write a prompt out as the transcript when it hears almost nothing: no hint then. Each piece
+        # is judged by itself, and self.attempt keeps the hint for the others.
+        if options.get('prompt') and not reaches_quiet_rms(self.wav.fileno(), *self.pieces[self.piece]):
+            return {**options, 'prompt': None}
+        return options
+
     def run_engine(self):
-        language, options = self.attempt
+        language, options = self.attempt[0], self.piece_options()
         self.out = anonymous_file(self.path)
         self.progress_reader = ProgressReader()
         recording = self.open_piece()
