@@ -846,22 +846,24 @@ note_manifest() {
   [[ -d $TARGET && ! -L $TARGET && ! -L $MANIFEST ]] || return 0
   keep "$MANIFEST"
   (umask 077; printf '%s  %s\n' "$sha" "$path" >> "$MANIFEST")
+  sync -- "$MANIFEST" "$TARGET"
 }
 
 save_manifest() {
   ((CHECK)) && return 0
   ((MANIFEST_DIRTY)) || [[ ! -f $MANIFEST ]] || return 0
   [[ -d $TARGET && ! -L $TARGET ]] || return 0
-  local tmp k
+  local tmp k sha
   keep "$MANIFEST"
   tmp=$(mktemp "$TARGET/.install-manifest.tmp.XXXXXX")
   TMP_PATHS+=("$tmp")
   {
     for k in "${!MANIFEST_MAP[@]}"; do
-      printf '%s  %s\n' "${MANIFEST_MAP[$k]}" "$k"
+      for sha in ${MANIFEST_MAP[$k]}; do printf '%s  %s\n' "$sha" "$k"; done
     done | LC_ALL=C sort -k2
   } > "$tmp"
   chmod 600 -- "$tmp"
+  sync -- "$tmp"
   mv -f -- "$tmp" "$MANIFEST"
   MANIFEST_DIRTY=0
 }
@@ -1299,6 +1301,7 @@ put() {  # put <role> <mode> <path>  (content on stdin)
   cp -- "$tmp" "$stage"
   chmod "$mode" -- "$stage"
   sha=$(file_sha256 "$stage")
+  sync -- "$stage"  # or a power cut can leave an empty file under the listed name
   note_manifest "$path" "$sha"
   mv -f -- "$stage" "$path"
   SWITCHED_ANY=1

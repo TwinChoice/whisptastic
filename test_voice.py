@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """No microphone, terminal injection, clipboard, or model network calls in these tests."""
 import array
+import errno
 import fcntl
 import io
 import math
@@ -5974,6 +5975,16 @@ class KeptRecordingTests(MockWindowTestCase):
         self.assertIsNone(self.w.payload)
         self.assert_kept_and_transcribed()
 
+    def test_a_recognizer_that_will_not_end_keeps_the_recording(self):
+        self.key(voice.Gdk.KEY_space)
+        self.now += 1
+        self.engine_codes = [None]  # hangs, as with a stuck graphics driver
+        self.key(voice.Gdk.KEY_Return)
+        self.now += backend.TRANSCRIBE_SECONDS
+        with patch('backend.kill', Mock(side_effect=backend.VoiceError(backend.t('error.stuck')))):
+            self.w.tick()
+        self.assert_kept_and_transcribed()
+
 
 class FinishedTextTests(KeptRecordingTests):
     """A held key or a full memory folder never costs the dictation."""
@@ -5982,6 +5993,7 @@ class FinishedTextTests(KeptRecordingTests):
     test_finishing_just_after_the_microphone_was_lost_keeps_the_take = None
     test_a_recorder_stall_keeps_the_recording_with_its_gap = None
     test_two_recognizer_failures_keep_the_recording_for_another_try = None
+    test_a_recognizer_that_will_not_end_keeps_the_recording = None
 
     def full_folder(self, full):
         real = os.fstatvfs
@@ -6097,6 +6109,43 @@ class LongRecordingTests(unittest.TestCase):
         self.assertLess(len(heard), len(samples) - 30 * backend.RATE * 2)
         self.assertTrue(heard.startswith(self.VOICE * 25))  # every spoken second still arrives, in order
         self.assertTrue(heard.endswith(self.VOICE * 25))
+
+    def test_speech_before_a_microphone_left_open_is_handed_over_as_a_piece(self):
+        samples = self.VOICE * 20 + bytes(100 * backend.RATE * 2)
+        self.assertEqual(self.transcribe(samples), 'Sentence 1.')
+        [heard] = [data[44:] for data in self.given]
+        self.assertLessEqual(len(heard), 32 * backend.RATE * 2)
+        self.assertTrue(heard.startswith(self.VOICE * 20))
+
+    def assert_no_room_keeps_the_recording_whole(self, stand_in):
+        samples = self.VOICE * 70
+        self.audio.wav.write(samples)
+        self.audio.segments = 1
+        with patch('backend.anonymous_file', stand_in), self.assertRaises((backend.VoiceError, OSError)) as raised:
+            self.audio.transcribe('en')
+        self.assertEqual(self.given, [])  # no cut-off piece reaches the recognizer
+        self.assertEqual(self.audio.wav.tell(), 44 + len(samples))  # the next take goes behind the recording
+        return raised.exception
+
+    def test_a_piece_that_does_not_fit_the_memory_folder_is_not_handed_over_in_part(self):
+        real = backend.anonymous_file
+        made = []
+
+        def nearly_full(path):
+            file = real(path)
+            made.append(file)
+            if len(made) == 1:  # the transcript's file; the next one holds the piece
+                return file
+            return SimpleNamespace(write=lambda data: file.write(data[:4096]), fileno=file.fileno, close=file.close)
+
+        raised = self.assert_no_room_keeps_the_recording_whole(nearly_full)
+        self.assertEqual(str(raised), backend.t('error.no_space'))
+
+    def test_a_memory_folder_without_room_for_a_new_file_leaves_the_recording_whole(self):
+        def full(path):
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+        self.assertEqual(self.assert_no_room_keeps_the_recording_whole(full).errno, errno.ENOSPC)
 
 
 class RightCtrlDictationTests(MockWindowTestCase):

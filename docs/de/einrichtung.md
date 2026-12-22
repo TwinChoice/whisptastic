@@ -272,7 +272,8 @@ Beispiel für Update-Prüfungen.
 - OMP: `/voice-local` in einem freien Chat, oder eine der Diktiertasten.
 
 Nach dem Diktat schließt das Whisptastic-Fenster sofort; die Erweiterung prüft dann, ob Sitzung und Eingabefeld
-unverändert sind (andernfalls bricht sie ab), fügt den Entwurf ohne Abschicken ein und zeigt eine Bestätigung im Chat.
+unverändert sind (andernfalls behält sie den Text, und die nächste Diktat-Nutzung fügt ihn ein), fügt den Entwurf ohne
+Abschicken ein und zeigt eine Bestätigung im Chat.
 
 Pi und OMP lesen die Tasten beim Start: Nach einer Tastenänderung in den Einstellungen Pi mit `/reload` neu laden und OMP
 neu starten. Meta+Leertaste sehen sie nur in Terminals mit Kitty-Tastaturprotokoll (Konsole hat es, getestet mit Pi

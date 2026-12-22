@@ -677,6 +677,53 @@ class InstallerPutDataSafetyTests(unittest.TestCase):
         self.assertEqual((target / 'relay.py').read_text(encoding='utf-8'),
                          (self.sb.src / 'relay.py').read_text(encoding='utf-8'))
 
+    def test_a_file_listed_with_two_hashes_stays_listed_after_a_later_update(self):
+        """The fault: after an interrupted update the next one wrote both hashes of a file it did not replace on one
+        line, which no later run could read."""
+        target = self.sb.home / '.local/share/whisptastic'
+        manifest = target / '.install-manifest.sha256'
+        commit = self.sb.src / 'COMMIT'  # only a packed release has one
+        commit.write_text('a1b2c3d of 2026-12-01\n', encoding='utf-8')
+        self.assertEqual(self.sb.run_install().returncode, 0)
+        with open(manifest, 'a', encoding='utf-8') as listed:  # the line of the release that was cut off
+            listed.write(f'{hashlib.sha256(b"e4f5a6b of 2026-12-02").hexdigest()}  {target}/COMMIT\n')
+        commit.unlink()
+        changed = self.sb.src / 'relay.py'
+        changed.write_text(changed.read_text(encoding='utf-8') + '# next release\n', encoding='utf-8')
+
+        self.assertEqual(self.sb.run_install().returncode, 0)
+
+        lines = manifest.read_text(encoding='utf-8').splitlines()
+        self.assertEqual([line for line in lines if not re.fullmatch(r'[0-9a-f]{64}  /.+', line)], [])
+        commit.write_text('0c1d2e3 of 2026-12-09\n', encoding='utf-8')
+        later = self.sb.run_install()
+        self.assertEqual(later.returncode, 0, later.stdout + later.stderr)
+
+    def test_a_file_is_listed_on_disk_before_it_replaces_anything(self):
+        """The fault: a power cut could keep a replaced file and lose the line that says it is Whisptastic's."""
+        # sync notes what it was asked to bring to disk and how the manifest reads then; mv checks both
+        _write_exec(self.sb.fakebin / 'sync', """#!/usr/bin/bash
+for f; do [[ $f != -- ]] || continue
+  printf '%s\\n' "$f" >> "$HOME/synced"
+  [[ $f != */.install-manifest.sha256 ]] || /usr/bin/cp -- "$f" "$HOME/durable"
+done
+""")
+        _write_exec(self.sb.fakebin / 'mv', """#!/usr/bin/bash
+src=${@: -2:1} dest=${!#}
+if [[ ${src##*/} == .whisptastic-put.* && $dest == */share/whisptastic/* ]]; then
+  read -r sha _ < <(/usr/bin/sha256sum -- "$src")
+  /usr/bin/grep -qxF -- "$src" "$HOME/synced" && /usr/bin/grep -qxF -- "$sha  $dest" "$HOME/durable" \\
+    && echo "$dest" >> "$HOME/safe" || echo "$dest" >> "$HOME/unsafe"
+fi
+exec /usr/bin/mv "$@"
+""")
+
+        res = self.sb.run_install()
+
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertFalse((self.sb.home / 'unsafe').exists(), (self.sb.home / 'synced').read_text())
+        self.assertIn('/relay.py\n', (self.sb.home / 'safe').read_text(encoding='utf-8'))
+
     def test_a_full_disk_is_named_instead_of_blaming_the_engine_folder(self):
         """The fault: with no space left the installer told the user to move a sound engine folder aside."""
         # df -Pk of a home file system with 200 KiB left

@@ -31,7 +31,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
 **Limits**
 
 - File size limit per helper (`prlimit`): recorder 15 min of audio plus 4 MB, recognition 16 MB.
-- Watchdog: recorder 15:02, recognition 600 s.
+- Watchdog: recorder 15:02, recognition 600 s per piece of a long recording.
 - If Whisptastic dies, the helpers die with it (`--die-with-parent`).
 - `/dev` and every tmpfs inside a sandbox are read-only or size-limited, so a helper cannot fill shared memory through
   them. Its own working memory (anonymous in-memory files included) belongs to its process and ends with it, at the

@@ -260,8 +260,8 @@ model sends your text out. The agents themselves may still go online, for exampl
 - OMP: `/voice-local` in an idle chat, or one of the dictation keys.
 
 After you finish dictating, the Whisptastic window closes immediately; the extension then checks that the session and
-editor have not changed (aborting if they did), inserts the draft without sending it, and shows a confirmation in the
-chat.
+editor have not changed (if they did, it keeps the text and the next use of dictation inserts it), inserts the draft
+without sending it, and shows a confirmation in the chat.
 
 Pi and OMP read the keys when they start: after changing the key in the settings, `/reload` Pi and restart OMP. They see
 Meta+Space only in terminals with the kitty keyboard protocol (Konsole has it, tested with Pi 1.6.0. WezTerm needs

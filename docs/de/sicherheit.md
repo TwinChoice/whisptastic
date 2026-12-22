@@ -34,7 +34,7 @@ nur lesbar.
 **Grenzen**
 
 - Dateigrößen-Limit je Helfer (`prlimit`): Aufnahme 15 min Audio plus 4 MB, Erkennung 16 MB.
-- Watchdog: Aufnahme 15:02, Erkennung 600 s.
+- Watchdog: Aufnahme 15:02, Erkennung 600 s je Stück einer langen Aufnahme.
 - Stirbt Whisptastic, sterben die Helfer mit (`--die-with-parent`).
 - `/dev` und jedes tmpfs in einer Sandbox sind schreibgeschützt oder größenbegrenzt, ein Helfer kann darüber nicht den
   gemeinsamen Speicher füllen. Sein eigener Arbeitsspeicher (auch namenlose Dateien im Speicher) zählt zu seinem

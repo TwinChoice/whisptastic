@@ -1010,7 +1010,13 @@ class Audio:
     def keep(self):
         """After a fault: end a running recorder or recognizer and keep every recorded sample, also those of the take
         that failed. True if there is audio to transcribe."""
-        self.close_process()
+        try:
+            self.close_process()
+        except VoiceError:
+            # A recognizer that will not end only reads: the recording is complete without it. A recorder may still
+            # write into it.
+            if self.open_segment:
+                raise
         if self.out is not None:
             self.out.close()
             self.out = None
@@ -1035,6 +1041,7 @@ class Audio:
             loudest = max(loudest, window_rms(block))
             if loudest >= QUIET_RMS:
                 break  # loud enough: the rest does not change anything
+        self.wav.seek(0, os.SEEK_END)  # a later take is appended at the end, never over the recording
         if not loudest:
             raise SilentRecording(t('error.silent'))
         os.pwrite(self.wav.fileno(), wave_header(self.size), 0)
@@ -1048,7 +1055,7 @@ class Audio:
         pieces = split_at_pauses(self.wav.fileno(), self.size)
         if len(pieces) > 1 and loudest >= QUIET_RMS:
             # A piece that is only room noise holds no words, and a recognizer alone with it may invent some.
-            pieces = [p for p in pieces if loud_enough(self.wav.fileno(), *p)]
+            pieces = [p for p in pieces if loud_enough(self.wav.fileno(), *p)] or pieces
         self.pieces, self.piece, self.texts = pieces, 0, []
         self.run_engine()
 
@@ -1056,7 +1063,6 @@ class Audio:
         language, options = self.attempt
         self.out = anonymous_file(self.path)
         self.progress_reader = ProgressReader()
-        self.wav.seek(0, os.SEEK_END)  # a later take is appended at the end, never over the recording
         recording = self.open_piece()
         try:
             self.proc = spawn(limited(transcriber_command(language, options), ENGINE_FILE_LIMIT), stdin=recording,
@@ -1072,12 +1078,14 @@ class Audio:
         """A read-only view with its own offset on what the engine hears next: the whole recording, or one piece of it
         in its own nameless file. The engine can never change the audio a CPU retry transcribes again."""
         source = self.wav
-        if len(self.pieces) > 1:
-            start, end = self.pieces[self.piece]
+        start, end = self.pieces[self.piece]
+        if (start, end) != (0, self.size):
             source = anonymous_file(self.path)
-            source.write(wave_header(end - start))
-            source.write(os.pread(self.wav.fileno(), end - start, 44 + start))
         try:
+            if source is not self.wav:
+                data = wave_header(end - start) + os.pread(self.wav.fileno(), end - start, 44 + start)
+                if source.write(data) != len(data):  # unbuffered: a nearly full folder takes only a part
+                    raise VoiceError(t('error.no_space'))
             return os.open(f'/proc/self/fd/{source.fileno()}', os.O_RDONLY | os.O_CLOEXEC)
         finally:
             if source is not self.wav:
