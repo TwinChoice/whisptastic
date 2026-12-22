@@ -952,6 +952,7 @@ class KeyStateTests(unittest.TestCase):
     def test_bwrap_userns_failure_names_sandbox_and_fix_in_en_and_de(self):
         import io
         import tempfile
+        self.addCleanup(i18n.set_language, i18n.language())
         audio = backend.Audio(tempfile.gettempdir())
         self.addCleanup(audio.close)
         audio.proc = Mock()
