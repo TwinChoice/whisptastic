@@ -2207,8 +2207,6 @@ class InstallerBwrapAppArmorOfferTests(unittest.TestCase):
         self.aa_dst = self.sb.root / 'etc-apparmor-bwrap'
         self.aa_sysctl = self.sb.root / 'sysctl-userns'
         self.aa_sysctl.write_text('1\n', encoding='utf-8')
-        self.aa_profiles = self.sb.root / 'aa-profiles'
-        self.aa_profiles.write_text('', encoding='utf-8')
         self.asked = self.sb.root / 'sudo.log'
         self.unblocked = self.sb.root / 'unblocked'
         _write_exec(self.sb.fakebin / 'bwrap', f'''#!/usr/bin/bash
@@ -2240,7 +2238,6 @@ exit 0
             'WHISPTASTIC_BWRAP_AA_SRC': str(self.aa_src),
             'WHISPTASTIC_BWRAP_AA_DST': str(self.aa_dst),
             'WHISPTASTIC_BWRAP_AA_SYSCTL': str(self.aa_sysctl),
-            'WHISPTASTIC_BWRAP_AA_PROFILES': str(self.aa_profiles),
         }
         if extra:
             env.update(extra)
@@ -2273,6 +2270,7 @@ exit 0
         code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
                              self._env(), [(b'Run it now? [y/N]', b'y\r')])
         self.assertEqual(code, 0, shown)
+        self.assertNotIn('rm ', shown)
         self.assertFalse(self.aa_dst.is_symlink())
         self.assertEqual(self.aa_dst.read_text(encoding='utf-8'), 'existing profile\n')
         self.assertEqual(self.asked.read_text(encoding='utf-8').splitlines(),
@@ -2289,12 +2287,12 @@ exit 0
 
     def test_non_apparmor_failure_does_not_offer_root_commands(self):
         self.aa_sysctl.write_text('0\n', encoding='utf-8')
-        res = subprocess.run(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
-                             env=self._env(), capture_output=True, text=True, timeout=30)
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')], self._env(), [])
+        self.assertEqual(code, 0, shown)
         self.assertFalse(self.asked.exists())
-        self.assertNotIn('Run it now?', res.stdout)
-        self.assertIn('bwrap: setting up uid map: Permission denied', res.stdout)
+        self.assertNotIn('Run it now?', shown)
+        self.assertNotIn('apparmor_parser', shown)
+        self.assertIn('bwrap: setting up uid map: Permission denied', shown)
 
 if __name__ == '__main__':
     unittest.main()

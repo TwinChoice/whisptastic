@@ -1581,23 +1581,22 @@ bwrap_probe() {
 BWRAP_AA_SRC=${WHISPTASTIC_BWRAP_AA_SRC:-/usr/share/apparmor/extra-profiles/bwrap-userns-restrict}
 BWRAP_AA_DST=${WHISPTASTIC_BWRAP_AA_DST:-/etc/apparmor.d/bwrap-userns-restrict}
 BWRAP_AA_SYSCTL=${WHISPTASTIC_BWRAP_AA_SYSCTL:-/proc/sys/kernel/apparmor_restrict_unprivileged_userns}
-BWRAP_AA_PROFILES=${WHISPTASTIC_BWRAP_AA_PROFILES:-/sys/kernel/security/apparmor/profiles}
 
 is_ubuntu() {
   [[ ${ID:-} == ubuntu || " ${ID_LIKE:-} " == *" ubuntu "* ]]
 }
 
+bwrap_userns_err() {
+  case ${BWRAP_ERR,,} in
+    *"bwrap:"*"uid map"*|*"bwrap:"*"gid map"*|*"bwrap:"*"new namespace"*|*"bwrap:"*"loopback"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 apparmor_blocks_bwrap() {
   is_ubuntu || return 1
   [[ -r $BWRAP_AA_SYSCTL && $(< "$BWRAP_AA_SYSCTL") == 1 ]] || return 1
-  case ${BWRAP_ERR,,} in
-    *"bwrap:"*"uid map"*|*"bwrap:"*"gid map"*|*"bwrap:"*"new namespace"*|*"bwrap:"*"loopback"*) ;;
-    *) return 1 ;;
-  esac
-  if [[ -r $BWRAP_AA_PROFILES ]] && grep -qE '^bwrap-userns-restrict\b' "$BWRAP_AA_PROFILES" 2>/dev/null; then
-    return 1
-  fi
-  return 0
+  bwrap_userns_err
 }
 
 offer_bwrap_apparmor() {
@@ -1611,11 +1610,11 @@ offer_bwrap_apparmor() {
   printf '\nbubblewrap user namespaces are blocked by Ubuntu AppArmor.\n'
   printf 'Note: loading bwrap-userns-restrict applies to all /usr/bin/bwrap callers and can\n'
   printf 'prevent Flatpak apps from saving files on Ubuntu 24.04 (LP #2072811).\n'
-  printf 'Undo later: sudo apparmor_parser -R %s && sudo rm %s\n' "$BWRAP_AA_DST" "$BWRAP_AA_DST"
   printf 'This loads Ubuntu\x27s bwrap-userns-restrict profile, with your password:\n'
   if [[ -e $BWRAP_AA_DST ]]; then
     printf '  sudo apparmor_parser -r %s\n' "$BWRAP_AA_DST"
   else
+    printf 'Undo later: sudo apparmor_parser -R %s && sudo rm %s\n' "$BWRAP_AA_DST" "$BWRAP_AA_DST"
     [[ -f $BWRAP_AA_SRC ]] || printf '  sudo apt install apparmor-profiles\n'
     printf '  sudo ln -s %s %s\n' "$BWRAP_AA_SRC" "$BWRAP_AA_DST"
     printf '  sudo apparmor_parser -r %s\n' "$BWRAP_AA_DST"
@@ -1644,7 +1643,11 @@ else
   if bwrap_probe; then
     ok "bubblewrap user namespace sandbox works"
   else
-    todo "bubblewrap user namespace sandbox failed (user namespaces blocked)"
+    if bwrap_userns_err; then
+      todo "bubblewrap user namespace sandbox failed (user namespaces blocked)"
+    else
+      todo "bubblewrap sandbox probe failed"
+    fi
     if [[ -n $BWRAP_ERR ]]; then
       info "bwrap: ${BWRAP_ERR%%$'\n'*}"
     fi
