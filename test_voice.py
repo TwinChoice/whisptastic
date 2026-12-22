@@ -5895,7 +5895,7 @@ class MockWindowTestCase(unittest.TestCase):
 
 
 class KeptRecordingTests(MockWindowTestCase):
-    """The ask: recorded audio is never discarded; after a fault the window offers to transcribe what is there.
+    """Recorded audio is never discarded: after a fault the window offers to transcribe what is there.
     A real Audio with its real nameless file; only the recorder and recognizer processes are stand-ins."""
 
     SPEECH = array.array('h', (int(8000 * math.sin(n / 6)) for n in range(backend.RATE))).tobytes()  # 1 s, audible
@@ -5976,7 +5976,7 @@ class KeptRecordingTests(MockWindowTestCase):
 
 
 class FinishedTextTests(KeptRecordingTests):
-    """The ask: a held key or a full memory folder never costs the dictation."""
+    """A held key or a full memory folder never costs the dictation."""
 
     test_losing_the_microphone_in_the_first_take_keeps_it = None
     test_finishing_just_after_the_microphone_was_lost_keeps_the_take = None
@@ -6033,7 +6033,7 @@ class FinishedTextTests(KeptRecordingTests):
 
 class LongRecordingTests(unittest.TestCase):
     """The fault: in one pass the default model leaves whole sentences out of long recordings and needs gigabytes.
-    The ask: cut long recordings at pauses. A real Audio; the recognizer process is a stand-in that reports what it
+    Long recordings are cut at pauses. A real Audio; the recognizer process is a stand-in that reports what it
     was given."""
 
     VOICE = array.array('h', (int(8000 * math.sin(n / 6)) for n in range(backend.RATE))).tobytes()  # 1 s, audible
