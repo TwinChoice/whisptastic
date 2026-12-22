@@ -35,7 +35,8 @@ dictionary.PATH = voice.SETTINGS.parent / 'dictionary.txt'
 hotkey.SETTINGS = voice.SETTINGS
 hotkey.desktop_owner = lambda name: None  # never ask the real desktop from tests
 # Tests may run inside whisptastic-agent claude (also install.sh --self-test runs them). The inherited relay id would
-# let a test that gives a text back write into that real session's pending folder, and its next dictation key would offer the test text.
+# let a test that gives a text back write into that real session's pending folder, and its next dictation key would
+# offer the test text.
 os.environ.pop('WHISPTASTIC_RELAY', None)
 
 
