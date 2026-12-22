@@ -3,6 +3,7 @@
 """Local audio I/O. Audio is nameless; Whisper output paths exist only in private sandbox tmpfs."""
 import array
 import errno
+import functools
 import json
 import math
 import fcntl
@@ -675,6 +676,21 @@ wait "$rec"
 '''
 
 
+@functools.lru_cache(maxsize=1)
+def pw_record_flags():
+    """Optional pw-record flags supported by the installed PipeWire (Ubuntu 24.04's 1.0.5 lacks --raw and --sample-count)."""
+    try:
+        help_text = subprocess.check_output(['/usr/bin/pw-record', '--help'], stderr=subprocess.STDOUT, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return ()
+    flags = []
+    if '--raw' in help_text:
+        flags.append('--raw')
+    if '--sample-count' in help_text:
+        flags.append(f'--sample-count={RATE * (HOLD_SECONDS + 2)}')
+    return tuple(flags)
+
+
 def recorder_command(path, target):
     # A broader read-only system library mount here keeps PipeWire plugin loading stable.
     # No home, DBus, display, system /etc, physical devices or other Runtime sockets.
@@ -691,7 +707,7 @@ def recorder_command(path, target):
                     '--remote=pipewire-0',
                     '--media-category=Capture', '--rate=16000', '--channels=1', '--format=s16',
                     '-P', '{ node.dont-reconnect = true node.dont-fallback = true }',
-                    '--latency=20ms', '--raw', f'--sample-count={RATE * (HOLD_SECONDS + 2)}',
+                    '--latency=20ms', *pw_record_flags(),
                     f'--target={target}', '-']
 
 

@@ -974,6 +974,15 @@ class KeyStateTests(unittest.TestCase):
                 audio.check_capture()
             self.assertEqual(str(ctx.exception), i18n.t('error.recorder_ended'))
 
+    def test_pw_record_flags_omit_unsupported_pipewire_10_options(self):
+        backend.pw_record_flags.cache_clear()
+        self.addCleanup(backend.pw_record_flags.cache_clear)
+        with patch('backend.subprocess.check_output', return_value='  --latency  --rate  --channels  --format\n'):
+            self.assertEqual(backend.pw_record_flags(), ())
+        backend.pw_record_flags.cache_clear()
+        with patch('backend.subprocess.check_output', return_value='  -a, --raw\n  -n, --sample-count COUNT\n'):
+            self.assertEqual(backend.pw_record_flags(), ('--raw', f'--sample-count={backend.RATE * (backend.HOLD_SECONDS + 2)}'))
+
     def test_backspace_asks_before_discarding_long_recordings(self):
         self.w.runtime = Path('/run/test')
         self.w.audio.size = 32000 * 45  # 45 s
