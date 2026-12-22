@@ -3154,7 +3154,7 @@ class KeyTestTests(unittest.TestCase):
         self.assertNotIn(b'\x1b', pipe.stdout + pipe.stderr)
 
     def test_keyboard_mode_and_terminal_are_restored_after_interruption(self):
-        """The no-colour clarification requires cleanup when either interactive checker is interrupted."""
+        """The interactive plain-terminal requirement includes cleanup after interruption."""
         import sys
         import termios
         base = Path(tempfile.mkdtemp())
@@ -3169,7 +3169,8 @@ class KeyTestTests(unittest.TestCase):
                 with self.subTest(program=program, signal=sig):
                     master, slave = os.openpty()
                     before = termios.tcgetattr(slave)
-                    proc = subprocess.Popen([sys.executable, '-B', '-c', script], env=env, stdin=slave,
+                    child = 'import signal; signal.signal(signal.SIGINT, signal.default_int_handler); ' + script
+                    proc = subprocess.Popen([sys.executable, '-B', '-c', child], env=env, stdin=slave,
                                             stdout=slave, stderr=slave, start_new_session=True)
                     try:
                         seen = b''
