@@ -8,6 +8,7 @@ Erster Schritt bei fast allem: `./install.sh --check`. Zeigt, was fehlt, und än
 | --- | --- |
 | „Kaum Signal“, rotes Licht im Mikrotest | Mikro stummgeschaltet (Taste oder LED am Mikro) oder Verstärkung auf null |
 | „Kein Mikrofon gefunden“ | eins anschließen. `wpctl status` zeigt, was PipeWire sieht |
+| „Bubblewrap-Sandbox blockiert (AppArmor-Benutzer-Namespaces)…“ | unter Ubuntu ab 24.04 sperrt AppArmor unprivilegierte Benutzer-Namespaces für `bwrap` standardmäßig. `./install.sh` ausführen und das Laden von `bwrap-userns-restrict` bestätigen oder `sudo apt install apparmor-profiles && sudo ln -sf /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict && sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict` ausführen |
 | Headset fehlt in der Liste | nur das Musikprofil läuft, Profil Headset wählen. „Mikrofon im System deaktiviert“ heißt, eine WirePlumber-Regel sperrt es, siehe [bedienung.md](bedienung.md#mikrofone-und-bluetooth) |
 | „Kein Erkennungsmodell installiert“ | `./install.sh` ausführen, lädt und prüft Parakeet |
 | `whisper.cpp`-Build schlägt in `./install.sh` fehl | der Installer zeigt bei Fehlern die letzten 20 Zeilen an; das vollständige Build-Log liegt in `~/.local/share/whisptastic/engine/build.log` |

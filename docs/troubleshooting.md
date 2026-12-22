@@ -8,6 +8,7 @@ First step for almost everything: `./install.sh --check`. It lists what is missi
 | --- | --- |
 | "Hardly any signal", red light in the mic test | mic muted (button or LED on the mic) or gain at zero |
 | "No microphone found" | plug one in. `wpctl status` shows what PipeWire sees |
+| "Bubblewrap sandbox blocked (AppArmor user namespaces)..." | on Ubuntu 24.04 and newer, AppArmor restricts unprivileged user namespaces for `bwrap` by default. Run `./install.sh` and confirm loading `bwrap-userns-restrict`, or run `sudo apt install apparmor-profiles && sudo ln -sf /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict && sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict` |
 | Headset missing in the list | only the music profile is running, pick the Headset profile. "Microphone disabled in the system" means a WirePlumber rule blocks it, see [usage.md](usage.md#microphones-and-bluetooth) |
 | "No recognition model installed" | run `./install.sh`, it downloads and verifies Parakeet |
 | `whisper.cpp` build fails in `./install.sh` | the installer prints the last 20 lines on failure; the full build log is in `~/.local/share/whisptastic/engine/build.log` |

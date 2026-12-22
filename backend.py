@@ -219,6 +219,22 @@ def anonymous_file(path):
     return os.fdopen(os.open(path, os.O_TMPFILE | os.O_RDWR | os.O_CLOEXEC, 0o600), 'w+b', buffering=0)
 
 
+def bwrap_userns_blocked(diagnostic):
+    """True when bwrap failed because AppArmor or the kernel blocked unprivileged user namespaces."""
+    if diagnostic is None:
+        return False
+    if not isinstance(diagnostic, (bytes, bytearray)):
+        try:
+            diagnostic.seek(0)
+            diagnostic = diagnostic.read(16384)
+        except OSError:
+            return False
+    low = bytes(diagnostic).lower()
+    return b'bwrap:' in low and any(
+        s in low for s in (b'uid map', b'new namespace', b'permission denied', b'operation not permitted')
+    )
+
+
 def box():
     return [BWRAP, '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent',
             '--new-session', '--clearenv', '--dev', '/dev', '--chdir', '/', '--setenv', 'LC_ALL', 'C']
@@ -868,6 +884,8 @@ class Audio:
         elif size > self.offset and now - self.grew_at > STALL_SECONDS:
             raise VoiceError(t('error.stalled'))
         if self.proc.poll() is not None:
+            if bwrap_userns_blocked(self.diagnostics):
+                raise VoiceError(t('error.sandbox_userns'))
             raise VoiceError(t('error.recorder_ended'))
         if time.monotonic() - self.started >= HOLD_SECONDS:
             raise VoiceError(t('error.safety_stop', minutes=HOLD_SECONDS // 60))
@@ -897,6 +915,8 @@ class Audio:
             added = self.wav.tell() - self.offset
             self.diagnostics.seek(0)
             diagnostic = self.diagnostics.read(16384).lower()
+            if bwrap_userns_blocked(diagnostic):
+                raise VoiceError(t('error.sandbox_userns'))
             failed = any(s in diagnostic for s in (b'[e]', b'error', b'failed'))
             if not failed and added == 0 and elapsed < 0.25 and code in (1, 143):
                 return False

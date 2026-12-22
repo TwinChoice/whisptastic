@@ -81,7 +81,7 @@ cd whisptastic
 
 Was es macht:
 
-1. Prüft die Pflichtpakete (im Terminal zeigt es den Installationsbefehl und führt ihn nach deinem Ja aus) und diagnostiziert Wayland, PipeWire, Bubblewrap-Benutzer-Namespaces sowie ob `~/.local/bin`
+1. Prüft die Pflichtpakete (im Terminal zeigt es den Installationsbefehl und führt ihn nach deinem Ja aus) und diagnostiziert Wayland, PipeWire, Bubblewrap-Benutzer-Namespaces (mit denselben Sandbox-Optionen wie Whisptastic; unter Ubuntu zeigt es bei einer AppArmor-Sperre den Befehl zum Laden von Ubuntus Profil `bwrap-userns-restrict` aus `apparmor-profiles` und führt ihn erst nach deinem Ja aus, ohne den Schutz systemweit abzuschalten) sowie ob `~/.local/bin`
    im `PATH` liegt (zeigt sonst den Starter-Pfad). Optionale Pakete erscheinen als `info`.
 2. Prüft vor dem Kopieren alle Zielpfade und Dateikonflikte. Symlinks und fremde Dateien, deren Herkunft nicht als
    Whisptastic-eigen belegt ist (über `~/.local/share/whisptastic/.install-manifest.sha256` oder bekannte ausgelieferte

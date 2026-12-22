@@ -949,6 +949,29 @@ class KeyStateTests(unittest.TestCase):
         self.w.audio.close.assert_not_called()
         self.assertIsNone(self.w.deadline)  # paused work is never dropped by a timeout
 
+    def test_bwrap_userns_failure_names_sandbox_and_fix_in_en_and_de(self):
+        import io
+        import tempfile
+        audio = backend.Audio(tempfile.gettempdir())
+        self.addCleanup(audio.close)
+        audio.proc = Mock()
+        audio.proc.poll.return_value = 1
+        audio.started = voice.time.monotonic()
+        audio.grew_at = audio.started
+        audio.diagnostics = io.BytesIO(b'bwrap: setting up uid map: Permission denied\n')
+        for lang, expected_words in (('en', ('Bubblewrap', 'sandbox', 'bwrap-userns-restrict')),
+                                     ('de', ('Bubblewrap-Sandbox', 'bwrap-userns-restrict'))):
+            i18n.set_language(lang)
+            with self.assertRaises(backend.VoiceError) as ctx:
+                audio.check_capture()
+            for word in expected_words:
+                self.assertIn(word, str(ctx.exception))
+        audio.diagnostics = io.BytesIO(b'pw-record: stream error\n')
+        i18n.set_language('en')
+        with self.assertRaises(backend.VoiceError) as ctx:
+            audio.check_capture()
+        self.assertEqual(str(ctx.exception), i18n.t('error.recorder_ended'))
+
     def test_backspace_asks_before_discarding_long_recordings(self):
         self.w.runtime = Path('/run/test')
         self.w.audio.size = 32000 * 45  # 45 s

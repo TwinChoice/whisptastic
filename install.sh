@@ -1564,10 +1564,53 @@ if [[ -n ${WAYLAND_DISPLAY:-} ]]; then ok "Wayland session ($WAYLAND_DISPLAY)"
 else info "No Wayland display in this shell (WAYLAND_DISPLAY is unset); Whisptastic needs a Wayland session"; fi
 if [[ -n ${XDG_RUNTIME_DIR:-} && -S ${XDG_RUNTIME_DIR}/pipewire-0 ]]; then ok "PipeWire socket available"
 else info "PipeWire socket not detected in XDG_RUNTIME_DIR; recording needs a running PipeWire session"; fi
-if bwrap --unshare-user --ro-bind / / /usr/bin/true >/dev/null 2>&1; then
+bwrap_probe() {
+  bwrap --unshare-all --unshare-user --disable-userns --die-with-parent \
+    --new-session --clearenv --dev /dev --chdir / --setenv LC_ALL C \
+    --ro-bind / / --remount-ro /dev --remount-ro / /usr/bin/true >/dev/null 2>&1
+}
+
+BWRAP_AA_SRC="/usr/share/apparmor/extra-profiles/bwrap-userns-restrict"
+BWRAP_AA_DST="/etc/apparmor.d/bwrap-userns-restrict"
+
+is_ubuntu() {
+  [[ ${ID:-} == ubuntu || " ${ID_LIKE:-} " == *" ubuntu "* ]]
+}
+
+offer_bwrap_apparmor() {
+  local answer=
+  local -a cmds=()
+  is_ubuntu || return 1
+  if ((CHECK)) || [[ $PKG != sudo\ * || ! -t 0 || ! -t 1 ]]; then return 1; fi
+  printf '\nbubblewrap user namespaces are blocked (Ubuntu AppArmor).\n'
+  printf 'This loads Ubuntu\x27s bwrap-userns-restrict profile, with your password:\n'
+  if [[ ! -f $BWRAP_AA_SRC ]]; then
+    printf '  sudo apt install apparmor-profiles\n'
+    cmds+=("sudo apt install apparmor-profiles")
+  fi
+  printf '  sudo ln -sf %s %s\n' "$BWRAP_AA_SRC" "$BWRAP_AA_DST"
+  printf '  sudo apparmor_parser -r %s\n' "$BWRAP_AA_DST"
+  read -r -p 'Run it now? [y/N] ' answer || return 1
+  [[ $answer == [Yy] || $answer == [Yy][Ee][Ss] ]] || return 1
+  if [[ ! -f $BWRAP_AA_SRC ]]; then
+    sudo apt install apparmor-profiles || return 1
+  fi
+  sudo ln -sf "$BWRAP_AA_SRC" "$BWRAP_AA_DST" || return 1
+  sudo apparmor_parser -r "$BWRAP_AA_DST" || return 1
+}
+
+if bwrap_probe; then
   ok "bubblewrap user namespace sandbox works"
 else
-  info "bubblewrap unprivileged user namespaces failed here (check AppArmor/kernel.unprivileged_userns_clone before running Whisptastic)"
+  offer_bwrap_apparmor || true
+  if bwrap_probe; then
+    ok "bubblewrap user namespace sandbox works"
+  else
+    todo "bubblewrap user namespace sandbox failed (AppArmor or kernel.unprivileged_userns_clone blocks user namespaces)"
+    if is_ubuntu; then
+      info "On Ubuntu, load bwrap-userns-restrict: sudo apt install apparmor-profiles && sudo ln -sf $BWRAP_AA_SRC $BWRAP_AA_DST && sudo apparmor_parser -r $BWRAP_AA_DST"
+    fi
+  fi
 fi
 ON_PATH=0
 case ":${PATH:-}:" in

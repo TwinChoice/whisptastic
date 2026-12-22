@@ -113,6 +113,8 @@ STRINGS = {
     'error.stalled': {'en': 'The microphone stopped delivering data (disconnected?).', 'de': 'Mikrofon liefert keine Daten mehr (getrennt?).'},
     'error.recorder_ended': {'en': 'Recording ended unexpectedly. Check the microphone, permissions or PipeWire.',
                              'de': 'Aufnahme unerwartet beendet. Mikrofon, Berechtigungen oder PipeWire prüfen.'},
+    'error.sandbox_userns': {'en': 'Bubblewrap sandbox blocked (AppArmor user namespaces). Run ./install.sh or load Ubuntu’s bwrap-userns-restrict profile.',
+                             'de': 'Bubblewrap-Sandbox blockiert (AppArmor-Benutzer-Namespaces). ./install.sh ausführen oder Ubuntus Profil bwrap-userns-restrict laden.'},
     'error.safety_stop': {'en': 'Safety stop after {minutes} minutes. Nothing inserted.', 'de': 'Sicherheitsstopp nach {minutes} Minuten. Nichts eingefügt.'},
     'error.over_limit': {'en': '{minutes} minutes of recording exceeded. Nothing sent.', 'de': '{minutes} Minuten Aufnahme überschritten. Nichts gesendet.'},
     'error.incomplete': {'en': 'No complete audio segment. Check the microphone and permissions.',

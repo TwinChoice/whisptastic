@@ -2175,5 +2175,24 @@ class InstallerShellIntegrationTests(unittest.TestCase):
         self.assertFalse((self.sb.home / '.local/share/whisptastic').exists())
         self.assertEqual(self.bashrc.read_text(encoding='utf-8'), self.BASHRC)
 
+    def test_bwrap_probe_uses_box_flags_and_counts_failure_as_open(self):
+        args_log = self.sb.root / 'bwrap-args.log'
+        (self.sb.fakebin / 'bwrap').write_text(f'''#!/usr/bin/bash
+printf '%s\\n' "$*" > "{args_log}"
+if [[ ${{FAKE_BWRAP_FAIL:-0}} == 1 ]]; then
+  echo "bwrap: setting up uid map: Permission denied" >&2
+  exit 1
+fi
+exit 0
+''', encoding='utf-8')
+        os.chmod(self.sb.fakebin / 'bwrap', 0o755)
+        self.install()
+        res = self.sb.run_install('--check', extra_env={'FAKE_BWRAP_FAIL': '1'})
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn('TODO  bubblewrap user namespace sandbox failed', res.stdout)
+        logged = args_log.read_text(encoding='utf-8')
+        for flag in ('--unshare-all', '--unshare-user', '--disable-userns', '--dev /dev'):
+            self.assertIn(flag, logged)
+
 if __name__ == '__main__':
     unittest.main()
