@@ -949,6 +949,51 @@ class KeyStateTests(unittest.TestCase):
         self.w.audio.close.assert_not_called()
         self.assertIsNone(self.w.deadline)  # paused work is never dropped by a timeout
 
+    def test_bwrap_userns_failure_names_sandbox_and_fix_in_en_and_de(self):
+        import io
+        import tempfile
+        self.addCleanup(i18n.set_language, i18n.language())
+        audio = backend.Audio(tempfile.gettempdir())
+        self.addCleanup(audio.close)
+        audio.proc = Mock()
+        audio.proc.poll.return_value = 1
+        audio.started = voice.time.monotonic()
+        audio.grew_at = audio.started
+        audio.diagnostics = io.BytesIO(b'bwrap: setting up uid map: Permission denied\n')
+        for lang, expected_words in (('en', ('Bubblewrap', 'sandbox', 'bwrap-userns-restrict')),
+                                     ('de', ('Bubblewrap-Sandbox', 'bwrap-userns-restrict'))):
+            i18n.set_language(lang)
+            with self.assertRaises(backend.VoiceError) as ctx:
+                audio.check_capture()
+            for word in expected_words:
+                self.assertIn(word, str(ctx.exception))
+        for other_err in (b'pw-record: stream error\n', b'bwrap: Can\'t bind mount /foo: Permission denied\n'):
+            audio.diagnostics = io.BytesIO(other_err)
+            i18n.set_language('en')
+            with self.assertRaises(backend.VoiceError) as ctx:
+                audio.check_capture()
+            self.assertEqual(str(ctx.exception), i18n.t('error.recorder_ended'))
+
+    def test_pw_record_flags_omit_unsupported_pipewire_10_options(self):
+        from pathlib import Path
+        self.addCleanup(setattr, backend, '_pw_record_flags', None)
+        backend._pw_record_flags = None
+        with patch('backend.subprocess.check_output', side_effect=OSError('no pw-record')):
+            cmd = backend.recorder_command(Path('/run/user/1000'), 'mic')
+            self.assertIn('--raw', cmd)
+            self.assertIn('--sample-count=14432000', cmd)
+        self.assertIsNone(backend._pw_record_flags)
+        for help_text, want_raw, want_count in (
+            ('  --latency  --rate  --channels  --format\n', False, False),
+            ('  -a, --raw\n  --latency\n', True, False),
+            ('  -a, --raw\n  -n, --sample-count COUNT\n', True, True),
+        ):
+            backend._pw_record_flags = None
+            with patch('backend.subprocess.check_output', return_value=help_text):
+                cmd = backend.recorder_command(Path('/run/user/1000'), 'mic')
+            self.assertEqual('--raw' in cmd, want_raw)
+            self.assertEqual('--sample-count=14432000' in cmd, want_count)
+
     def test_backspace_asks_before_discarding_long_recordings(self):
         self.w.runtime = Path('/run/test')
         self.w.audio.size = 32000 * 45  # 45 s

@@ -111,7 +111,7 @@ if ((SELF_TEST)); then
 fi
 
 # Package names differ per distribution, the checks do not: they look for commands and files.
-. /etc/os-release 2>/dev/null || true
+. "${WHISPTASTIC_OS_RELEASE:-/etc/os-release}" 2>/dev/null || true
 case " ${ID:-} ${ID_LIKE:-} " in
   *" fedora "*|*" rhel "*)
     PKG="sudo dnf install"
@@ -1559,15 +1559,115 @@ fi
 if ((VULKAN_DEPS)); then ok "Vulkan build dependencies"; else
   info "Optional, for AMD GPUs: $PKG $GPU_PKGS"
 fi
-# Runtime environment diagnostics before building (informational so headless/container installs still work).
+# Runtime environment diagnostics before building (Wayland/PipeWire are informational; a blocked sandbox counts as open).
 if [[ -n ${WAYLAND_DISPLAY:-} ]]; then ok "Wayland session ($WAYLAND_DISPLAY)"
 else info "No Wayland display in this shell (WAYLAND_DISPLAY is unset); Whisptastic needs a Wayland session"; fi
 if [[ -n ${XDG_RUNTIME_DIR:-} && -S ${XDG_RUNTIME_DIR}/pipewire-0 ]]; then ok "PipeWire socket available"
 else info "PipeWire socket not detected in XDG_RUNTIME_DIR; recording needs a running PipeWire session"; fi
-if bwrap --unshare-user --ro-bind / / /usr/bin/true >/dev/null 2>&1; then
+
+mapfile -d '' -t BWRAP_PROBE_ARGS < <(/usr/bin/python3 -I -B -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import backend
+for arg in backend.box()[1:] + ["--ro-bind", "/", "/"] + backend.SEAL + ["/usr/bin/true"]:
+    sys.stdout.buffer.write(arg.encode() + b"\0")
+' "$HERE")
+
+BWRAP_ERR=
+bwrap_probe() {
+  BWRAP_ERR=$(bwrap "${BWRAP_PROBE_ARGS[@]}" 2>&1 >/dev/null)
+}
+
+BWRAP_AA_SRC=${WHISPTASTIC_BWRAP_AA_SRC:-/usr/share/apparmor/extra-profiles/bwrap-userns-restrict}
+BWRAP_AA_DST=${WHISPTASTIC_BWRAP_AA_DST:-/etc/apparmor.d/bwrap-userns-restrict}
+BWRAP_AA_SYSCTL=${WHISPTASTIC_BWRAP_AA_SYSCTL:-/proc/sys/kernel/apparmor_restrict_unprivileged_userns}
+
+is_ubuntu() {
+  [[ ${ID:-} == ubuntu || " ${ID_LIKE:-} " == *" ubuntu "* ]]
+}
+
+bwrap_userns_err() {
+  case ${BWRAP_ERR,,} in
+    *"bwrap:"*"uid map"*|*"bwrap:"*"gid map"*|*"bwrap:"*"new namespace"*|*"bwrap:"*"loopback"*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+apparmor_blocks_bwrap() {
+  is_ubuntu || return 1
+  [[ -r $BWRAP_AA_SYSCTL && $(< "$BWRAP_AA_SYSCTL") == 1 ]] || return 1
+  bwrap_userns_err
+}
+
+offer_bwrap_apparmor() {
+  local answer=
+  apparmor_blocks_bwrap || return 1
+  if ((CHECK)) || [[ $PKG != sudo\ * || ! -t 0 || ! -t 1 ]]; then return 1; fi
+  if [[ -L $BWRAP_AA_DST && ! -e $BWRAP_AA_DST ]]; then
+    info "$BWRAP_AA_DST is a broken symlink; leaving it untouched."
+    return 1
+  fi
+  printf '\nbubblewrap user namespaces are blocked by Ubuntu AppArmor.\n'
+  printf 'Note: loading bwrap-userns-restrict applies to all /usr/bin/bwrap callers.\n'
+  if [[ -e $BWRAP_AA_DST ]]; then
+    if ! grep -q 'mediate_deleted' "$BWRAP_AA_DST" 2>/dev/null; then
+      printf 'Note: %s lacks mediate_deleted and can prevent Flatpak apps from saving files (LP #2072811).\n' "$BWRAP_AA_DST"
+    fi
+    printf 'This reloads the existing bwrap-userns-restrict profile, with your password:\n'
+    printf '  sudo apparmor_parser -r %s\n' "$BWRAP_AA_DST"
+  else
+    printf 'This installs a copy with mediate_deleted added (LP #2072811 so Flatpak apps\n'
+    printf 'can still save files; this copy will not receive Ubuntu\x27s updates automatically),\n'
+    printf 'with your password:\n'
+    [[ -f $BWRAP_AA_SRC ]] || printf '  sudo apt install apparmor-profiles\n'
+    printf '  sed \x27s/flags=(attach_disconnected)/flags=(attach_disconnected,mediate_deleted)/g\x27 %s | sudo tee %s >/dev/null\n' "$BWRAP_AA_SRC" "$BWRAP_AA_DST"
+    printf '  sudo apparmor_parser -r %s\n' "$BWRAP_AA_DST"
+    printf 'Undo later: sudo apparmor_parser -R %s && sudo rm %s\n' "$BWRAP_AA_DST" "$BWRAP_AA_DST"
+  fi
+  read -r -p 'Run it now? [y/N] ' answer || return 1
+  [[ $answer == [Yy] || $answer == [Yy][Ee][Ss] ]] || return 1
+  if [[ -e $BWRAP_AA_DST ]]; then
+    sudo apparmor_parser -r "$BWRAP_AA_DST" || return 1
+    return 0
+  fi
+  if [[ ! -f $BWRAP_AA_SRC ]]; then
+    sudo apt install apparmor-profiles || return 1
+  fi
+  if [[ ! -f $BWRAP_AA_SRC ]]; then
+    printf 'Profile not found at %s; nothing written.\n' "$BWRAP_AA_SRC" >&2
+    return 1
+  fi
+  if [[ -e $BWRAP_AA_DST || -L $BWRAP_AA_DST ]]; then
+    printf '%s already exists; leaving it untouched.\n' "$BWRAP_AA_DST" >&2
+    return 1
+  fi
+  sed 's/flags=(attach_disconnected)/flags=(attach_disconnected,mediate_deleted)/g' "$BWRAP_AA_SRC" | sudo tee "$BWRAP_AA_DST" >/dev/null || return 1
+  sudo apparmor_parser -r "$BWRAP_AA_DST" || return 1
+}
+
+if bwrap_probe; then
   ok "bubblewrap user namespace sandbox works"
 else
-  info "bubblewrap unprivileged user namespaces failed here (check AppArmor/kernel.unprivileged_userns_clone before running Whisptastic)"
+  offer_bwrap_apparmor || true
+  if bwrap_probe; then
+    ok "bubblewrap user namespace sandbox works"
+  else
+    if bwrap_userns_err; then
+      todo "bubblewrap user namespace sandbox failed (user namespaces blocked)"
+    else
+      todo "bubblewrap sandbox probe failed"
+    fi
+    if [[ -n $BWRAP_ERR ]]; then
+      info "bwrap: ${BWRAP_ERR%%$'\n'*}"
+    fi
+    if apparmor_blocks_bwrap; then
+      if [[ -e $BWRAP_AA_DST ]]; then
+        info "On Ubuntu, reload the profile: sudo apparmor_parser -r $BWRAP_AA_DST"
+      elif [[ ! -L $BWRAP_AA_DST ]]; then
+        info "On Ubuntu 24.04, copy bwrap-userns-restrict with mediate_deleted (LP #2072811): sudo apt install apparmor-profiles && sed 's/flags=(attach_disconnected)/flags=(attach_disconnected,mediate_deleted)/g' $BWRAP_AA_SRC | sudo tee $BWRAP_AA_DST >/dev/null && sudo apparmor_parser -r $BWRAP_AA_DST"
+      fi
+    fi
+  fi
 fi
 ON_PATH=0
 case ":${PATH:-}:" in

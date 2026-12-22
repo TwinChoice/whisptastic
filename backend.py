@@ -219,6 +219,22 @@ def anonymous_file(path):
     return os.fdopen(os.open(path, os.O_TMPFILE | os.O_RDWR | os.O_CLOEXEC, 0o600), 'w+b', buffering=0)
 
 
+def bwrap_userns_blocked(diagnostic):
+    """True when bwrap failed because AppArmor or the kernel blocked unprivileged user namespaces."""
+    if diagnostic is None:
+        return False
+    if not isinstance(diagnostic, (bytes, bytearray)):
+        try:
+            diagnostic.seek(0)
+            diagnostic = diagnostic.read(16384)
+        except OSError:
+            return False
+    low = bytes(diagnostic).lower()
+    return b'bwrap:' in low and any(
+        s in low for s in (b'uid map', b'gid map', b'new namespace', b'loopback')
+    )
+
+
 def box():
     return [BWRAP, '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent',
             '--new-session', '--clearenv', '--dev', '/dev', '--chdir', '/', '--setenv', 'LC_ALL', 'C']
@@ -659,6 +675,29 @@ wait "$rec"
 '''
 
 
+_pw_record_flags = None
+
+
+def pw_record_flags():
+    """Optional pw-record flags supported by the installed PipeWire (1.0.5 on Ubuntu 24.04 lacks both;
+    1.4.2 on Debian 13 lacks --sample-count). On a failed probe, keep both flags without caching."""
+    global _pw_record_flags
+    if _pw_record_flags is not None:
+        return _pw_record_flags
+    fallback = ('--raw', f'--sample-count={RATE * (HOLD_SECONDS + 2)}')
+    try:
+        help_text = subprocess.check_output(['/usr/bin/pw-record', '--help'], stderr=subprocess.STDOUT, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return fallback
+    flags = []
+    if '--raw' in help_text:
+        flags.append('--raw')
+    if '--sample-count' in help_text:
+        flags.append(f'--sample-count={RATE * (HOLD_SECONDS + 2)}')
+    _pw_record_flags = tuple(flags)
+    return _pw_record_flags
+
+
 def recorder_command(path, target):
     # A broader read-only system library mount here keeps PipeWire plugin loading stable.
     # No home, DBus, display, system /etc, physical devices or other Runtime sockets.
@@ -675,7 +714,7 @@ def recorder_command(path, target):
                     '--remote=pipewire-0',
                     '--media-category=Capture', '--rate=16000', '--channels=1', '--format=s16',
                     '-P', '{ node.dont-reconnect = true node.dont-fallback = true }',
-                    '--latency=20ms', '--raw', f'--sample-count={RATE * (HOLD_SECONDS + 2)}',
+                    '--latency=20ms', *pw_record_flags(),
                     f'--target={target}', '-']
 
 
@@ -868,6 +907,8 @@ class Audio:
         elif size > self.offset and now - self.grew_at > STALL_SECONDS:
             raise VoiceError(t('error.stalled'))
         if self.proc.poll() is not None:
+            if bwrap_userns_blocked(self.diagnostics):
+                raise VoiceError(t('error.sandbox_userns'))
             raise VoiceError(t('error.recorder_ended'))
         if time.monotonic() - self.started >= HOLD_SECONDS:
             raise VoiceError(t('error.safety_stop', minutes=HOLD_SECONDS // 60))
@@ -897,6 +938,8 @@ class Audio:
             added = self.wav.tell() - self.offset
             self.diagnostics.seek(0)
             diagnostic = self.diagnostics.read(16384).lower()
+            if bwrap_userns_blocked(diagnostic):
+                raise VoiceError(t('error.sandbox_userns'))
             failed = any(s in diagnostic for s in (b'[e]', b'error', b'failed'))
             if not failed and added == 0 and elapsed < 0.25 and code in (1, 143):
                 return False

@@ -81,7 +81,7 @@ cd whisptastic
 
 Was es macht:
 
-1. Prüft die Pflichtpakete (im Terminal zeigt es den Installationsbefehl und führt ihn nach deinem Ja aus) und diagnostiziert Wayland, PipeWire, Bubblewrap-Benutzer-Namespaces sowie ob `~/.local/bin`
+1. Prüft die Pflichtpakete (im Terminal zeigt es den Installationsbefehl und führt ihn nach deinem Ja aus) und diagnostiziert Wayland, PipeWire, Bubblewrap-Benutzer-Namespaces (mit denselben Sandbox-Optionen wie Whisptastic; unter Ubuntu 24.04 weist es bei einer AppArmor-Sperre, solange `/etc/apparmor.d/bwrap-userns-restrict` fehlt, darauf hin, dass das Profil für alle `/usr/bin/bwrap`-Aufrufe gilt, bietet an, eine lokale Kopie mit ergänztem `mediate_deleted` zu installieren, damit Flatpak-Apps weiter Dateien und Einstellungen speichern können (LP #2072811; die Kopie erhält Ubuntus Updates nicht automatisch), zeigt die Installations- und Ladebefehle samt Rücknahmebefehl `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict && sudo rm /etc/apparmor.d/bwrap-userns-restrict` und führt sie erst nach deinem Ja aus, ohne den Schutz systemweit abzuschalten; existiert die Datei bereits, lässt es sie unverändert, bietet nur das erneute Laden an und warnt, falls `mediate_deleted` fehlt; neuere Versionen wie Ubuntu 26.04 liefern das Profil bereits in `/etc/apparmor.d/` mit) sowie ob `~/.local/bin`
    im `PATH` liegt (zeigt sonst den Starter-Pfad). Optionale Pakete erscheinen als `info`.
 2. Prüft vor dem Kopieren alle Zielpfade und Dateikonflikte. Symlinks und fremde Dateien, deren Herkunft nicht als
    Whisptastic-eigen belegt ist (über `~/.local/share/whisptastic/.install-manifest.sha256` oder bekannte ausgelieferte
@@ -471,6 +471,7 @@ in `~/.local/share/whisptastic/.install-manifest.sha256`):
 4. Falls früher eine ältere Version mit `~/.local/src/whisper.cpp/` genutzt wurde: vor dem Löschen prüfen, dass kein
    anderes Programm und keine eigenen Dateien oder Modelle darin liegen.
 5. Falls für eine ältere Version eingetragen: den `ctrl+alt+v`-Eintrag in `~/.claude/keybindings.json` entfernen.
-6. In Pi `/reload`, OMP und die mit einem `*-voice`-Starter gestarteten Agenten neu starten.
+6. Falls du `bwrap-userns-restrict` unter Ubuntu 24.04 über den Installer geladen hast: `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict && sudo rm /etc/apparmor.d/bwrap-userns-restrict`.
+7. In Pi `/reload`, OMP und die mit einem `*-voice`-Starter gestarteten Agenten neu starten.
 
 Schon gesendete Nachrichten bleiben im normalen Verlauf der Agenten.
