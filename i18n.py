@@ -565,7 +565,6 @@ STRINGS = {
     'window.failed': {'en': 'Dictation failed', 'de': 'Diktat fehlgeschlagen'},
     'window.failed.detail': {'en': 'Nothing inserted.', 'de': 'Nichts eingefügt.'},
     'window.closes': {'en': 'Esc or × closes', 'de': 'Esc oder × schließt'},
-    'window.keys': {'en': '{key} or {fixed}', 'de': '{key} oder {fixed}'},
     'editor.failed': {'en': 'Local dictation failed. Draft not changed.',
                       'de': 'Lokales Diktat fehlgeschlagen. Entwurf nicht verändert.'},
     'editor.no_terminal': {'en': 'No terminal to open an editor in. Draft not changed.',

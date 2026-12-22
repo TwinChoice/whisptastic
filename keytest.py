@@ -103,14 +103,12 @@ def label(name):
 
 
 def dictation_keys(brackets=False):
-    """The extra key first and Ctrl+Alt+V always; notifications use brackets rather than styled widgets."""
+    """Notifications use brackets rather than styled widgets."""
     def display(name):
         text = label(name)
         return f'[{text}]' if brackets else text
 
-    extra = hotkey.configured()
-    fixed = display(hotkey.FIXED)
-    return t('window.keys', key=display(extra), fixed=fixed) if extra else fixed
+    return display(hotkey.configured() or hotkey.FIXED)
 
 
 def relay_notice(env=None):
@@ -350,7 +348,7 @@ KEY_NAMES = re.compile(r'(?<![\w+])(?:Right Ctrl|[Rr]echt(?:e|en|er) Strg|(?:Ctr
 
 
 def key_blocks(text):
-    colour = os.isatty(1) and 'NO_COLOR' not in os.environ and os.environ.get('TERM') != 'dumb'
+    colour = os.isatty(1) and not os.environ.get('NO_COLOR') and os.environ.get('TERM') != 'dumb'
     return KEY_NAMES.sub(lambda match: f'\x1b[1;7m {match[0]} \x1b[0m' if colour else f'[{match[0]}]', text)
 
 

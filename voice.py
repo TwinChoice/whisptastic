@@ -248,6 +248,7 @@ class KeyText(Gtk.TextView):
 
     def set_text(self, text):
         self.value = text
+        self.update_property([Gtk.AccessibleProperty.LABEL], [text])
         buffer = self.get_buffer()
         buffer.set_text('')
         pos = 0

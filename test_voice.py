@@ -1759,6 +1759,7 @@ class SettingsWindowTests(unittest.TestCase):
         s, G = self.s, voice.Gdk
         self.assertEqual(s.key_button.get_label(), 'Strg+Leertaste')
         self.assertIn('Zusätzlich zu Strg+Alt+V', s.key_sub.get_text())
+        self.assertNotIn('Shells und Agenten nutzen diese Taste oft', s.key_sub.get_text())
         self.assertTrue(s.key_button.get_child().has_css_class('voice-key'))
         self.assertTrue(any(w.has_css_class('voice-key') and w.get_text() == 'Strg+Alt+V'
                             for w in self.widgets(s.key_sub)))
@@ -1778,6 +1779,7 @@ class SettingsWindowTests(unittest.TestCase):
                 s.key(keys, G.KEY_space, 65, G.ModifierType.CONTROL_MASK)
             save.assert_called_with(dictation_key='ctrl+space')
             self.assertEqual(s.key_button.get_label(), 'Strg+Leertaste')
+            self.assertIn('Shells und Agenten nutzen diese Taste oft', s.key_sub.get_text())
             s.record_key()
             s.key(keys, G.KEY_BackSpace, 22, 0)
             save.assert_called_with(dictation_key='')
@@ -3204,7 +3206,8 @@ class KeyTestTests(unittest.TestCase):
         pipe = subprocess.run([sys.executable, '-B', '-c', script], env=env, capture_output=True, check=True)
         self.assertEqual(pipe.stdout, b'Press [Ctrl+Space]\n')
         for overrides, expected in (({}, b'Press \x1b[1;7m Ctrl+Space \x1b[0m\r\n'),
-                                    ({'NO_COLOR': ''}, b'Press [Ctrl+Space]\r\n'),
+                                    ({'NO_COLOR': '1'}, b'Press [Ctrl+Space]\r\n'),
+                                    ({'NO_COLOR': ''}, b'Press \x1b[1;7m Ctrl+Space \x1b[0m\r\n'),
                                     ({'TERM': 'dumb'}, b'Press [Ctrl+Space]\r\n')):
             with self.subTest(overrides=overrides):
                 master, slave = pty.openpty()
@@ -3350,6 +3353,10 @@ class KeyTestTests(unittest.TestCase):
                 i18n.set_language('de')
 
     def test_approved_inline_keys_are_styled_widgets_in_both_languages(self):
+        import ctypes
+        accessible_label = ctypes.CDLL('libgtk-4.so.1').gtk_test_accessible_check_property
+        accessible_label.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        accessible_label.restype = ctypes.c_char_p
         self.addCleanup(i18n.set_language, 'de')
         for lang, expected in (('en', 'Ctrl+Alt+V'), ('de', 'Strg+Alt+V')):
             with self.subTest(lang=lang):
@@ -3365,6 +3372,11 @@ class KeyTestTests(unittest.TestCase):
                         child = child.get_next_sibling()
                 self.assertEqual(list(visible_keys(widget)), [expected])
                 self.assertEqual(widget.get_text(), text)
+                self.assertIsNone(accessible_label(hash(widget), int(voice.Gtk.AccessibleProperty.LABEL),
+                                                   ctypes.c_char_p(text.encode())))
+                widget.set_text('Press Ctrl+Space')
+                self.assertIsNone(accessible_label(hash(widget), int(voice.Gtk.AccessibleProperty.LABEL),
+                                                   ctypes.c_char_p(b'Press Ctrl+Space')))
                 for message, german in (('row.right_ctrl', 'rechter Strg'), ('key.right_ctrl', 'Rechte Strg')):
                     heading = voice.KeyText(i18n.t(message))
                     self.assertEqual(list(visible_keys(heading)), ['Right Ctrl' if lang == 'en' else german])
@@ -4366,7 +4378,7 @@ class RelayHandoverTests(unittest.TestCase):
         self.window.close.assert_called_once()
         self.assertIsNone(self.r.window)
         self.assertEqual(self.r.closing, [self.window])
-        self.notify.assert_called_once_with(i18n.t('relay.not_taken', keys=load_relay().keytest.dictation_keys(brackets=True)))
+        self.notify.assert_called_once_with('Der Agent hat den Text nicht übernommen. Offenen Dialog im Agenten schließen, dann fügt [Strg+Leertaste] ihn ein.')
         self.r.report('late')
         self.r.report('done')
         self.r.report('waiting', 'editor')
@@ -5016,10 +5028,10 @@ class RelayProtocolTests(unittest.TestCase):
         self.assertIn('trotzdem', busy.detail)
         self.assertIn('Editor', editor.detail)
         self.assertEqual((refused.style, refused.sound, refused.title), ('alert', True, 'Nicht übernommen'))
-        self.assertIn('In OpenCode ist ein Dialog offen. Schließen, dann fügt Strg+Leertaste oder Strg+Alt+V den Text ein',
+        self.assertIn('In OpenCode ist ein Dialog offen. Schließen, dann fügt Strg+Leertaste den Text ein',
                       refused.detail)
         self.assertTrue(refused.detail.endswith('Esc oder\xa0×\xa0schließt'))  # one Esc: the agent's dialog and the window
-        self.assertIn('Sobald es bereit ist: Strg+Leertaste oder Strg+Alt+V.', aider.detail)
+        self.assertIn('Sobald es bereit ist: Strg+Leertaste.', aider.detail)
         with patch.object(hotkey, 'configured', return_value=None):  # no extra key: only the fixed one is named
             self.assertIn('dann fügt Strg+Alt+V den Text ein', voice.relay_view('not_taken', None, 'Codex').detail)
         self.assertNotEqual(aider.detail, refused.detail.replace('OpenCode', 'Aider'))  # Aider has no dialogs

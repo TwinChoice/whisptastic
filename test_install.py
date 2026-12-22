@@ -1611,7 +1611,8 @@ if survivors:
         self.assertIn('  ...   CPU build started, log: ~/.local/share/whisptastic/engine/build.log', out)
         self.assertRegex(out, r'  ok    CPU build done \(\d+:\d\d\)')
         self.assertIn('  ok    47 installed', out)
-        self.assertIn('  ok    Claude Code  whisptastic-agent claude  [Ctrl+Space], [Ctrl+Alt+V]', out)
+        self.assertIn('  ok    Claude Code  whisptastic-agent claude  [Ctrl+Space]', out)
+        self.assertNotIn('[Ctrl+Space], [Ctrl+Alt+V]', out)
         self.assertNotIn('\x1b', out)
         self.assertIn('  info  not installed, skipped:', out)
         self.assertIn('sudo ~/.local/share/whisptastic/right-ctrl-service install\n', out)  # only offered, never run
@@ -1625,7 +1626,7 @@ if survivors:
         output, status = self._run_in_pty(['--herdr', '--list-models'])
         self.assertEqual(os.waitstatus_to_exitcode(status), 0, output)
         self.assertIn('\x1b[1;7m Ctrl+Alt+V \x1b[0m', output)
-        for overrides in ({'NO_COLOR': ''}, {'TERM': 'dumb'}):
+        for overrides in ({'NO_COLOR': '1'}, {'TERM': 'dumb'}):
             with self.subTest(overrides=overrides):
                 output, status = self._run_in_pty(['--herdr', '--list-models'], extra_env=overrides)
                 self.assertEqual(os.waitstatus_to_exitcode(status), 0, output)
@@ -1635,9 +1636,13 @@ if survivors:
         self.assertEqual(pipe.returncode, 0, pipe.stdout + pipe.stderr)
         self.assertIn('[Ctrl+Alt+V]', pipe.stdout)
         self.assertNotIn('\x1b', pipe.stdout + pipe.stderr)
+        _write_exec(self.sb.fakebin / 'claude', '#!/usr/bin/bash\nexit 0\n')
         output, status = self._run_in_pty(['--no-shell-integration'])
         self.assertEqual(os.waitstatus_to_exitcode(status), 0, output)
-        self.assertIn('\x1b[1;7m Ctrl+Space \x1b[0m', output)
+        self.assertIn('\x1b[1;7m Ctrl+Space \x1b[0m\r\n', output)
+        empty, status = self._run_in_pty(['--herdr', '--list-models'], extra_env={'NO_COLOR': ''})
+        self.assertEqual(os.waitstatus_to_exitcode(status), 0, empty)
+        self.assertIn('\x1b[1;7m Ctrl+Alt+V \x1b[0m', empty)
 
     def test_ctrl_c_in_pty_prints_stop_line_ends_by_sigint_and_cleans_up(self):
         """Ctrl+C in a pty under a persistent session leader prints stop, ends by SIGINT, removes staging dir, and leaves no printer or build process in the installer group."""
@@ -2111,6 +2116,7 @@ class InstallerOpeningCheckTests(unittest.TestCase):
                 self.assertEqual(_home_state(self.sb.home), before)
 
     def test_approved_update_announces_new_default_once_when_no_key_was_saved(self):
+        (self.sb.home / '.local/state/whisptastic/ctrl-space-notice').unlink()
         (self.sb.src / 'VERSION').write_text('1.99.0\n', encoding='utf-8')
         first = self.sb.run_install(extra_env=self.env)
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
@@ -2119,6 +2125,12 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         again = self.sb.run_install(extra_env=self.env)
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
         self.assertNotIn(note, again.stdout)
+
+    def test_fresh_install_does_not_announce_a_key_change_on_update(self):
+        (self.sb.src / 'VERSION').write_text('1.99.0\n', encoding='utf-8')
+        result = self.sb.run_install(extra_env=self.env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn('The new extra key is', result.stdout)
 
     def test_approved_update_keeps_a_saved_key_without_a_default_notice(self):
         settings = self.sb.home / '.config/whisptastic/settings.json'
@@ -2177,13 +2189,15 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         fish.parent.mkdir(parents=True)
         fish.write_text('# mine\n', encoding='utf-8')
 
-        code, shown = _drive(argv, env, [(b'Press [Right Ctrl] now', b'\r'),
+        code, shown = _drive(argv, env, [(b'Press [Right Ctrl] now', ctrl_alt_v),
                                          (b'Press [Ctrl+Space] now', b'\r'),
                                          (b'Press [Ctrl+Alt+V] now', ctrl_alt_v), (b'[Y/n]', b'\r')])
 
         self.assertEqual(code, 0, shown)
+        self.assertIn('[Right Ctrl] did not open it here', shown)
+        self.assertIn('You are in this terminal.', shown)
         last = re.sub(r'\x1b\[[0-9;?<>=]*[a-zA-Z]', '', shown).rstrip().splitlines()[-1]
-        self.assertTrue(last.endswith('has opened. Use [Ctrl+Alt+V] here.'), last)
+        self.assertTrue(last.endswith('has opened. [Right Ctrl] does not work here, use [Ctrl+Alt+V].'), last)
         self.assertIn('# >>> whisptastic >>>', (self.sb.home / '.bashrc').read_text(encoding='utf-8'))
         self.assertEqual(fish.read_text(encoding='utf-8'), '# mine\n')
 
@@ -2193,7 +2207,8 @@ class InstallerOpeningCheckTests(unittest.TestCase):
 
         self.assertEqual(code, 0, shown)
         self.assertNotIn('[Y/n]', shown)
-        self.assertIn('None of the tested keys arrived here.', shown)
+        self.assertIn('[Right Ctrl] not tested.', shown)
+        self.assertNotIn('did not open it', shown)
 
 
 class InstallerShellIntegrationTests(unittest.TestCase):
@@ -2344,11 +2359,11 @@ class InstallerShellIntegrationTests(unittest.TestCase):
         self.install()
         check = self.sb.run_install('--check', '--shell-integration', extra_env={'SHELL': '/bin/bash'}).stdout
         self.assertIn(f'TODO  shell integration missing or outdated in {self.disp(self.bashrc)}', check)
-        self.assertIn('Claude Code  whisptastic-agent claude  [Ctrl+Space], [Ctrl+Alt+V]', check)
+        self.assertIn('Claude Code  whisptastic-agent claude  [Ctrl+Space]', check)
         self.assertNotIn('claude (or whisptastic-agent claude)', check)
         self.install('--shell-integration')
         check = self.install('--check')
-        self.assertIn('Claude Code  claude (or whisptastic-agent claude)  [Ctrl+Space], [Ctrl+Alt+V]', check)
+        self.assertIn('Claude Code  claude (or whisptastic-agent claude)  [Ctrl+Space]', check)
 
     def test_both_options_at_once_are_refused(self):
         res = self.sb.run_install('--shell-integration', '--no-shell-integration')

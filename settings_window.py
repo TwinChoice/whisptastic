@@ -945,7 +945,7 @@ class SettingsWindow:
             mods, letter = hotkey.parse(name)
             if hotkey.legacy(mods, letter) is None:
                 notes.append(t('key.warn_kitty'))
-            if len(mods) == 1 and mods & {'ctrl', 'alt'}:
+            if (name != hotkey.DEFAULT or 'dictation_key' in self.settings) and len(mods) == 1 and mods & {'ctrl', 'alt'}:
                 notes.append(t('key.warn_common'))
         self.key_sub.set_text(' · '.join(notes))
         if name:

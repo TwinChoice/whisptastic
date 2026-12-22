@@ -43,7 +43,7 @@ MODELS_DIR="$TARGET/models"
 LEGACY_WHISPER="$HOME/.local/src/whisper.cpp"  # read-only legacy location, never modified or deleted
 
 KEY_COLOR=0
-[[ -t 1 && ! ${NO_COLOR+x} && ${TERM:-} != dumb ]] && KEY_COLOR=1
+[[ -t 1 && -z ${NO_COLOR:-} && ${TERM:-} != dumb ]] && KEY_COLOR=1
 
 key_block() {
   if ((KEY_COLOR)); then
@@ -210,7 +210,7 @@ IS_TTY_ERR=0
 [[ -t 2 ]] && IS_TTY_ERR=1
 COLOR_OUT=$KEY_COLOR
 COLOR_ERR=0
-((IS_TTY_ERR)) && [[ ! ${NO_COLOR+x} && ${TERM:-} != dumb ]] && COLOR_ERR=1
+((IS_TTY_ERR)) && [[ -z ${NO_COLOR:-} && ${TERM:-} != dumb ]] && COLOR_ERR=1
 # Redrawing a live progress line emits CSI K (ESC), so NO_COLOR and TERM=dumb stay plain text too.
 LIVE_PROGRESS=$COLOR_OUT
 
@@ -2501,7 +2501,7 @@ shell_integration() {
 shell_integration
 if [[ -x $TARGET/right-ctrl-service ]]; then
   service_status=$("$TARGET/right-ctrl-service" status || true)
-  info "${service_status//Right Ctrl/$(key_block 'Right Ctrl' "$C_INFO")}"
+  info "${service_status//Right Ctrl/$(key_block 'Right Ctrl')}"
 fi
 HERDR_CONFIG="$HOME/.config/herdr/config.toml"
 # Before 1.10.0 Whisptastic added a Herdr key binding for Ctrl+Alt+V. The relay in whisptastic-agent and codex-voice now
@@ -2557,7 +2557,7 @@ os.replace(tmp, path)  # atomic: Herdr never sees a half-written config
         && { [[ -z $HERDR_BIN ]] || "$HERDR_BIN" config check >/dev/null 2>&1; }; then
       # The running Herdr server is never touched: reloading it is the user's call.
       ok "old Whisptastic key binding removed from Herdr (backup: $backup)"
-      info "Herdr uses it after 'herdr server reload-config' or its next start, then $(key_block 'Ctrl+Alt+V' "$C_INFO") goes to the relay"
+      info "Herdr uses it after 'herdr server reload-config' or its next start, then $(key_block 'Ctrl+Alt+V') goes to the relay"
     else
       cp -p -- "$backup" "$HERDR_CONFIG"
       todo "could not remove the old Whisptastic key binding from $HERDR_CONFIG, previous state restored"
@@ -2568,22 +2568,11 @@ fi
 EXTRA_KEY=$(/usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import hotkey; print(hotkey.label(hotkey.configured()) if hotkey.configured() else "")' "$HERE")
 start() { if ((SHELL_ACTIVE)); then printf '%s (or %s)' "$1" "$2"; else printf '%s' "$2"; fi; }
 agent_row() {
-  local name=$1 cmd=$2 keys= colw=25
-  [[ -n $EXTRA_KEY ]] && keys="$(key_block "$EXTRA_KEY" "$C_OK"), "
-  keys+="$(key_block 'Ctrl+Alt+V' "$C_OK")"
+  local name=$1 cmd=$2 keys colw=25
+  keys=$(key_block "${EXTRA_KEY:-Ctrl+Alt+V}")
   ((SHELL_ACTIVE)) && colw=37
-  if [[ -n $keys ]]; then
-    ok "$(printf '%-12s %-*s %s' "$name" "$colw" "$cmd" "$keys")"
-  else
-    ok "$(printf '%-12s %s' "$name" "$cmd")"
-  fi
+  ok "$(printf '%-12s %-*s %s' "$name" "$colw" "$cmd" "$keys")"
 }
-
-if [[ -n $EXTRA_KEY ]]; then
-  info "Extra dictation key: $(key_block "$EXTRA_KEY" "$C_INFO")"
-else
-  info "Extra dictation key: none"
-fi
 found_agents=0
 missing_agents=()
 if command -v claude >/dev/null 2>&1 || [[ -x $HOME/.local/bin/claude ]]; then
@@ -2661,7 +2650,8 @@ step
 DESKTOP_FILE="$HOME/.local/share/applications/whisptastic.desktop"
 OPEN_LOG="$STATE_DIR/open.log"
 WINDOW=      # opened, failed, no-desktop, or empty: not tried
-KEY=         # works, fallback (only Ctrl+Alt+V), none, off, or empty: not tested
+KEY=         # works, extra, fallback, none, off, or empty: not tested
+RIGHT_CTRL_MISS=0
 
 has_desktop() {
   local socket=${WAYLAND_DISPLAY:-}
@@ -2685,7 +2675,7 @@ check_window() {
   ok "opened from the menu entry"
   reason=$(opencheck rightctrl "$OPEN_LOG") || rc=$?
   case $rc in
-    0) ok "opened through the $(key_block 'Right Ctrl' "$C_OK") path" ;;
+    0) ok "opened through the $(key_block 'Right Ctrl') path" ;;
     3) KEY=off; info "$reason" ;;
     *) window_failed "$reason"; return ;;
   esac
@@ -2726,9 +2716,11 @@ if [[ $WINDOW == failed ]]; then
   fi
 else
   discard_previous
-  if ((!CHECK)) && [[ -n $INSTALLED_VERSION && $INSTALLED_VERSION != "$THIS_VERSION" && ! -e $STATE_DIR/ctrl-space-notice ]] &&
-     /usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import hotkey; sys.exit(0 if "dictation_key" not in hotkey.read_settings() else 1)' "$HERE"; then
-    info "The new extra key is $(key_block 'Ctrl+Space' "$C_INFO"); Settings › Dictation key can restore $(key_block 'Meta+Space' "$C_INFO")."
+  if ((!CHECK)) && [[ ! -e $STATE_DIR/ctrl-space-notice && ( -z $INSTALLED_VERSION || $INSTALLED_VERSION != "$THIS_VERSION" ) ]]; then
+    if [[ -n $INSTALLED_VERSION && $INSTALLED_VERSION != "$THIS_VERSION" ]] &&
+       /usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import hotkey; sys.exit(0 if "dictation_key" not in hotkey.read_settings() else 1)' "$HERE"; then
+      info "The new extra key is $(key_block 'Ctrl+Space'); Settings › Dictation key can restore $(key_block 'Meta+Space')."
+    fi
     mkdir -p -- "$STATE_DIR"
     : > "$STATE_DIR/ctrl-space-notice"
   fi
@@ -2752,22 +2744,37 @@ print(keytest.detect()[0] or "")' "$TARGET" 2>/dev/null || true)
 
 # Only a press that was received counts.
 check_key() {
-  local rc=0
+  local rc=0 tested=0
   if [[ $KEY != off ]]; then
     opencheck key "$OPEN_LOG" "Press $(key_block 'Right Ctrl') now ($(key_block Enter) skips)" rightctrl || rc=$?
-    if ((rc == 0)); then KEY=works; ok "$(key_block 'Right Ctrl' "$C_OK") works here"; return; fi
-    info "$(key_block 'Right Ctrl' "$C_INFO") did not open it here"
+    if ((rc == 0)); then KEY=works; ok "$(key_block 'Right Ctrl') works here"; return; fi
+    if ((rc == 3)); then
+      info "$(key_block 'Right Ctrl') not tested"
+    else
+      tested=1; RIGHT_CTRL_MISS=1
+      info "$(key_block 'Right Ctrl') did not open it here"
+      if [[ ${HERDR_ENV:-} == 1 ]]; then
+        printf '        You are inside %s. %s reaches it only when Herdr was started\n' "$(key_place)" "$(key_block 'Right Ctrl')"
+        printf '        after this install (whisptastic-agent herdr, or plain herdr with the shell integration).\n'
+      else
+        printf '        You are in %s.\n' "$(key_place)"
+      fi
+    fi
   fi
   if [[ -n $EXTRA_KEY ]]; then
     rc=0
     opencheck key "$OPEN_LOG" "Press $(key_block "$EXTRA_KEY") now ($(key_block Enter) skips)" extra || rc=$?
-    if ((rc == 0)); then KEY=extra; ok "$(key_block "$EXTRA_KEY" "$C_OK") works here"; return; fi
-    info "$(key_block "$EXTRA_KEY" "$C_INFO") did not open it here"
+    if ((rc == 0)); then KEY=extra; ok "$(key_block "$EXTRA_KEY") works here"; return; fi
+    if ((rc == 3)); then info "$(key_block "$EXTRA_KEY") not tested"
+    else tested=1; info "$(key_block "$EXTRA_KEY") did not open it here"; fi
   fi
   rc=0
   opencheck key "$OPEN_LOG" "Press $(key_block 'Ctrl+Alt+V') now ($(key_block Enter) skips)" ctrlaltv || rc=$?
-  if ((rc == 0)); then KEY=fallback; ok "$(key_block 'Ctrl+Alt+V' "$C_OK") works here"
-  else KEY=none; info "$(key_block 'Ctrl+Alt+V' "$C_INFO") did not open it either"; fi
+  if ((rc == 0)); then KEY=fallback; ok "$(key_block 'Ctrl+Alt+V') works here"
+  elif ((rc == 3)); then
+    info "$(key_block 'Ctrl+Alt+V') not tested"
+    if ((tested)); then KEY=none; elif [[ $KEY != off ]]; then KEY=; fi
+  else KEY=none; info "$(key_block 'Ctrl+Alt+V') did not open it either"; fi
 }
 
 ANSWER_FILE="$STATE_DIR/shell-integration-answer"
@@ -2888,8 +2895,10 @@ case $WINDOW in
   opened)
     case $KEY in
       works) _proof="and has opened. $(key_block 'Right Ctrl' "$C_OK") works here." ;;
-      extra) _proof="and has opened. Use $(key_block "$EXTRA_KEY" "$C_OK") here." ;;
-      fallback) _proof="and has opened. Use $(key_block 'Ctrl+Alt+V' "$C_OK") here." ;;
+      extra | fallback)
+        _key=$EXTRA_KEY; [[ $KEY == fallback ]] && _key='Ctrl+Alt+V'
+        if ((RIGHT_CTRL_MISS)); then _proof="and has opened. $(key_block 'Right Ctrl' "$C_OK") does not work here, use $(key_block "$_key" "$C_OK")."
+        else _proof="and has opened. Use $(key_block "$_key" "$C_OK") here."; fi ;;
       none) _proof="and has opened. None of the tested keys arrived here." ;;
       off) _proof="and has opened. $(key_block 'Right Ctrl' "$C_OK") dictation is switched off." ;;
       *) _proof="and has opened. $(key_block 'Right Ctrl' "$C_OK") not tested." ;;

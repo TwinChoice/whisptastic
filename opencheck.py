@@ -167,7 +167,7 @@ def relay_side(log, work, mode, prompt='', expected='rightctrl'):
             return (right_ctrl is None) == (expected != 'rightctrl') and super().pressed(right_ctrl)
 
         def tell_no_protocol(self):
-            pass  # the check does not take the extra key
+            pass  # the installer reports the result itself
 
         def dictate(self, window, right_ctrl=None):
             offset = log_size(log)  # earlier checks' warnings are not this start's reason

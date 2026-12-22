@@ -4,7 +4,7 @@
 """Terminal relay for whisptastic-agent claude, codex-voice and agent-voice: the dictation key works in every terminal.
 
 The agent runs on a private pseudo terminal. Every byte passes through unchanged in both directions, except
-the dictation keys: Ctrl+Alt+V and the extra key from the settings (Meta+Space unless changed, see
+the dictation keys: Ctrl+Alt+V and the extra key from the settings (Ctrl+Space unless changed, see
 hotkey.py). They open Whisptastic while the conversation stays on screen, in classic and
 fullscreen mode alike, in any terminal or multiplexer. In a terminal with the kitty keyboard protocol, Right Ctrl
 alone opens it too (see WIDE): a tap records hands-free, a hold records until it is let go. For that the relay asks
