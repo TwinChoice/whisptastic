@@ -2143,7 +2143,7 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         self.assertEqual(json.loads(settings.read_text(encoding='utf-8'))['dictation_key'], 'super+space')
 
     def test_dumb_terminal_skips_the_key_check_without_escape_sequences(self):
-        """The no-colour clarification requires a plain explanation in TERM=dumb."""
+        """A dumb terminal gets a plain explanation without an interactive key check."""
         env = {'HOME': str(self.sb.home), 'PATH': f'{self.sb.home}/.local/bin:{self.sb.fakebin}:/usr/bin:/bin',
                'LANG': 'C.UTF-8', 'SHELL': '/usr/bin/bash', 'TERM': 'dumb',
                'XDG_RUNTIME_DIR': str(self.sb.runtime), **self.env}
