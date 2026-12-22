@@ -2219,6 +2219,9 @@ exit 0
         _write_exec(self.sb.fakebin / 'sudo', f'''#!/usr/bin/bash
 echo "$*" >> "{self.asked}"
 if [[ $1 == apt && $2 == install && $3 == apparmor-profiles ]]; then
+  if [[ ${{FAKE_APT_CREATE_DST:-0}} == 1 ]]; then
+    echo "from apt" > "{self.aa_dst}"
+  fi
   if [[ ${{FAKE_APT_MISSING_SRC:-0}} != 1 ]]; then
     cat > "{self.aa_src}" <<'EOF'
 profile bwrap /usr/bin/bwrap flags=(attach_disconnected) {{
@@ -2253,9 +2256,14 @@ exit 0
         return env
 
     def test_no_leaves_system_untouched_and_yes_installs_corrected_profile(self):
+        expected_cmd = (
+            f"  sed 's/flags=(attach_disconnected)/flags=(attach_disconnected,mediate_deleted)/g' "
+            f"{self.aa_src} | sudo tee {self.aa_dst} >/dev/null"
+        )
         code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
                              self._env(), [(b'Run it now? [y/N]', b'n\r')])
         self.assertEqual(code, 0, shown)
+        self.assertIn(expected_cmd, shown)
         self.assertIn('mediate_deleted', shown)
         self.assertIn('LP #2072811', shown)
         self.assertIn(f'sudo apparmor_parser -R {self.aa_dst} && sudo rm {self.aa_dst}', shown)
@@ -2282,9 +2290,22 @@ exit 0
         code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
                              self._env(), [(b'Run it now? [y/N]', b'y\r')])
         self.assertEqual(code, 0, shown)
+        self.assertIn('LP #2072811', shown)
         self.assertNotIn('sudo rm', shown)
         self.assertFalse(self.aa_dst.is_symlink())
         self.assertEqual(self.aa_dst.read_text(encoding='utf-8'), 'existing profile\n')
+        self.assertEqual(self.asked.read_text(encoding='utf-8').splitlines(),
+                         [f'apparmor_parser -r {self.aa_dst}'])
+
+        self.unblocked.unlink()
+        self.asked.unlink()
+        self.aa_dst.write_text('flags=(attach_disconnected,mediate_deleted)\n', encoding='utf-8')
+        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
+                             self._env(), [(b'Run it now? [y/N]', b'y\r')])
+        self.assertEqual(code, 0, shown)
+        self.assertNotIn('LP #2072811', shown)
+        self.assertNotIn('sudo rm', shown)
+        self.assertEqual(self.aa_dst.read_text(encoding='utf-8'), 'flags=(attach_disconnected,mediate_deleted)\n')
         self.assertEqual(self.asked.read_text(encoding='utf-8').splitlines(),
                          [f'apparmor_parser -r {self.aa_dst}'])
 
@@ -2296,6 +2317,25 @@ exit 0
         self.assertEqual(code, 0, shown)
         self.assertFalse(self.aa_dst.exists() or self.aa_dst.is_symlink())
         self.assertIn('Profile not found', shown)
+
+    def test_dead_link_and_target_created_during_apt_are_not_overwritten(self):
+        os.symlink(self.aa_src, self.aa_dst)
+        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')], self._env(), [])
+        self.assertEqual(code, 0, shown)
+        self.assertIn('broken symlink', shown)
+        self.assertNotIn('Run it now?', shown)
+        self.assertNotIn('sudo tee', shown)
+        self.assertFalse(self.asked.exists())
+        self.assertTrue(self.aa_dst.is_symlink())
+
+        self.aa_dst.unlink()
+        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
+                             self._env({'FAKE_APT_CREATE_DST': '1'}), [(b'Run it now? [y/N]', b'y\r')])
+        self.assertEqual(code, 0, shown)
+        self.assertIn('already exists; leaving it untouched', shown)
+        self.assertEqual(self.asked.read_text(encoding='utf-8').splitlines(),
+                         ['apt install apparmor-profiles'])
+        self.assertEqual(self.aa_dst.read_text(encoding='utf-8'), 'from apt\n')
 
     def test_non_apparmor_failure_does_not_offer_root_commands(self):
         self.aa_sysctl.write_text('0\n', encoding='utf-8')

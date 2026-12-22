@@ -1610,6 +1610,9 @@ offer_bwrap_apparmor() {
   printf '\nbubblewrap user namespaces are blocked by Ubuntu AppArmor.\n'
   printf 'Note: loading bwrap-userns-restrict applies to all /usr/bin/bwrap callers.\n'
   if [[ -e $BWRAP_AA_DST ]]; then
+    if ! grep -q 'mediate_deleted' "$BWRAP_AA_DST" 2>/dev/null; then
+      printf 'Note: %s lacks mediate_deleted and can prevent Flatpak apps from saving files (LP #2072811).\n' "$BWRAP_AA_DST"
+    fi
     printf 'This reloads the existing bwrap-userns-restrict profile, with your password:\n'
     printf '  sudo apparmor_parser -r %s\n' "$BWRAP_AA_DST"
   else
@@ -1634,6 +1637,10 @@ offer_bwrap_apparmor() {
     printf 'Profile not found at %s; nothing written.\n' "$BWRAP_AA_SRC" >&2
     return 1
   fi
+  if [[ -e $BWRAP_AA_DST || -L $BWRAP_AA_DST ]]; then
+    printf '%s already exists; leaving it untouched.\n' "$BWRAP_AA_DST" >&2
+    return 1
+  fi
   sed 's/flags=(attach_disconnected)/flags=(attach_disconnected,mediate_deleted)/g' "$BWRAP_AA_SRC" | sudo tee "$BWRAP_AA_DST" >/dev/null || return 1
   sudo apparmor_parser -r "$BWRAP_AA_DST" || return 1
 }
@@ -1656,7 +1663,7 @@ else
     if apparmor_blocks_bwrap; then
       if [[ -e $BWRAP_AA_DST ]]; then
         info "On Ubuntu, reload the profile: sudo apparmor_parser -r $BWRAP_AA_DST"
-      else
+      elif [[ ! -L $BWRAP_AA_DST ]]; then
         info "On Ubuntu 24.04, copy bwrap-userns-restrict with mediate_deleted (LP #2072811): sudo apt install apparmor-profiles && sed 's/flags=(attach_disconnected)/flags=(attach_disconnected,mediate_deleted)/g' $BWRAP_AA_SRC | sudo tee $BWRAP_AA_DST >/dev/null && sudo apparmor_parser -r $BWRAP_AA_DST"
       fi
     fi
