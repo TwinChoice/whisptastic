@@ -13,7 +13,7 @@ driver, so do not run it on a Mac you use.
 ## What the trial found (hosted macOS 26.7)
 
 - Feasible. One spoken sentence reached Claude Code 2.1.341's input line unsent, through the relay, in a terminal.
-- whisper.cpp v1.9.5 at the pinned commit builds on Apple chips (32 s) and Intel (101 s).
+- whisper.cpp v1.9.5 at the pinned commit builds on Apple chips (about 30 s) and Intel (about 75 s, without Metal).
 - A virtual microphone records from the job's shell. Inside Terminal.app macOS first asks for permission.
 - Build the engine without Metal: with it, recognition inside the sandbox took 12 to 18 s on an Apple chip
   and about 46 s on Intel; without it, 0.4 s and 1.2 s.
