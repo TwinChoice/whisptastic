@@ -488,6 +488,11 @@ def editor_lock(relay_id):
     return pending_path(relay_id, create=True).with_suffix('.editor')
 
 
+def live_lock(relay_id):
+    """Path of the lock a relay holds while it lives, once it has stored a text."""
+    return pending_path(relay_id, create=True).with_suffix('.live')
+
+
 def take_editor_lock():
     """Exclusive lock on this relay's editor lock file, or None (no relay, or it cannot be had). Close-on-exec: only
     this process holds it, never a daemon the editor starts (emacs --daemon, a VS Code server)."""

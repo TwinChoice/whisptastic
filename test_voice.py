@@ -15,6 +15,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 from types import SimpleNamespace
@@ -47,9 +48,15 @@ class BackendTests(unittest.TestCase):
     def test_text(self):
         self.assertEqual(backend.clean_text(b' A\n\t B\r\n'), 'A B')
         self.assertEqual(backend.clean_text(b'/voice'), 'Diktat: /voice')
-        for bad in (b'', b'[BLANK_AUDIO]', b'(Musik)', b'abc\x1b[201~', b'\xff', 'abc\u202e'.encode(), b'A' * (backend.MAX_TEXT + 1)):
+        for bad in (b'', b'[BLANK_AUDIO]', b'(Musik)', b'abc\x1b[201~', b'\xff', b'A' * (backend.MAX_TEXT + 1)):
             with self.subTest(bad=bad[:10]), self.assertRaises(backend.VoiceError):
                 backend.clean_text(bad)
+
+    def test_invisible_characters_are_removed_instead_of_discarding_the_text(self):
+        # soft hyphen, zero-width space and joiners, byte order mark, direction marks and an override
+        hidden = '\ufeffDas ist ein Donau\u00addampf\u200bschiff\u200c, \u200ewirklich\u200f \u202etoll\u200d.'
+        self.assertEqual(backend.clean_text(hidden.encode()), 'Das ist ein Donaudampfschiff, wirklich toll.')
+        self.assertEqual(backend.clean_text('\u200b/clear'.encode()), 'Diktat: /clear')  # none hides a command
 
     def test_progress_reader(self):
         progress = backend.ProgressReader()
@@ -305,6 +312,13 @@ class BackendTests(unittest.TestCase):
         finally:
             audio.proc = None
             audio.close()
+
+    def test_a_crash_in_the_sandbox_is_not_reported_to_the_system(self):
+        """The leak: systemd-coredump wrote a crashed whisper-cli's command line, with the dictionary words, into
+        the journal. A core limit of 1 is the kernel's mark for reporting nothing; 0 still reported it."""
+        shown = subprocess.check_output(backend.limited([sys.executable, '-c',
+            'import resource; print(resource.getrlimit(resource.RLIMIT_CORE))'], 1024), text=True)
+        self.assertEqual(shown.strip(), '(1, 1)')
 
     def test_recorder_runs_with_file_size_limit(self):
         audio = backend.Audio(backend.runtime_dir())
@@ -919,7 +933,7 @@ class KeyStateTests(unittest.TestCase):
 
     def test_child_processes_get_a_file_size_limit(self):
         cmd = backend.limited(['/usr/bin/bwrap', 'x'], backend.ENGINE_FILE_LIMIT)
-        self.assertEqual(cmd[:3], ['/usr/bin/prlimit', f'--fsize={backend.ENGINE_FILE_LIMIT}', '--'])
+        self.assertEqual(cmd[:2], ['/usr/bin/prlimit', f'--fsize={backend.ENGINE_FILE_LIMIT}'])
 
     def test_device_names_cannot_spoof_with_control_or_bidi_characters(self):
         self.assertEqual(backend.display_text('Evil\u202eBSU · tsaCdauQ\x07'), 'EvilBSU · tsaCdauQ')
@@ -3181,6 +3195,27 @@ class RelayGuardTests(unittest.TestCase):
         self.assertFalse(self.r.editor_open())  # the left-behind sleep has no copy of the lock
         os.kill(int(daemon.read_text()), signal.SIGTERM)  # only the daemon this test started
 
+    def test_the_text_of_a_killed_relay_goes_with_the_next_cleanup(self):
+        """docs/security.md: a waiting text is deleted when the next dictation starts or a relay starts, also after
+        the relay that stored it was killed."""
+        code = ('from pathlib import Path; import sys, time, bridge, relay; '
+                'bridge.runtime_dir = lambda: Path(sys.argv[1]); '
+                'r = relay.Relay("Test", ["/bin/true"]); r.deliver = lambda path: None; '
+                'r.results.put((b"The purple elephant.", None, type("W", (), {"child": None})())); '
+                'r.handle_results(); print(r.relay_id, flush=True); time.sleep(60)')
+        proc = subprocess.Popen([sys.executable, '-B', '-c', code, str(self.runtime)], stdout=subprocess.PIPE,
+                                text=True, cwd=Path(__file__).resolve().parent)
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        path = self.runtime / 'whisptastic-pending' / proc.stdout.readline().strip()
+        self.relay.remove_stale()
+        self.assertIn('purple elephant', path.read_text())  # its relay lives: it may still deliver it
+        proc.kill()
+        proc.wait()
+        self.relay.remove_stale()
+        self.assertEqual(list(path.parent.iterdir()), [])
+
     def test_stale_cleanup_keeps_a_held_lock(self):
         import bridge
         import fcntl
@@ -5156,7 +5191,7 @@ class LastDictationTests(unittest.TestCase):
         self.result(b'Geheimer Satz', window)
         path = self.bridge.pending_path(self.r.relay_id)
         path.unlink()  # the agent took it: the pending file is gone, only the memory copy is left
-        self.assertEqual(list(self.runtime.rglob('*')), [path.parent])
+        self.assertEqual([p for p in self.runtime.rglob('*') if p.is_file() and p.stat().st_size], [])
         self.notify.assert_not_called()
         for call in window.send.call_args_list:
             self.assertNotIn('Geheimer', str(call))
@@ -5424,7 +5459,7 @@ class CloseConfirmHardeningTests(unittest.TestCase):
         )
         out = subprocess.run([sys.executable, '-B', '-c', code], cwd=Path(__file__).parent,
                              capture_output=True, text=True, check=True)
-        self.assertEqual(out.stdout.strip(), '(0, 0) 0')
+        self.assertEqual(out.stdout.strip(), '(1, 1) 0')  # 1: the kernel reports no crash at all
 
 
 class RelayProtocolStateBaselineTests(unittest.TestCase):
@@ -5770,7 +5805,6 @@ class MockWindowTestCase(unittest.TestCase):
         self.w.mode_selector = Mock()
         self.w.record_key = None
         self.w.payload = None
-        self.w.ready_at = None
         self.w.deadline = None
         self.w.state = voice.WindowState.PAUSE
         self.w.active_once = True
@@ -5914,6 +5948,62 @@ class KeptRecordingTests(MockWindowTestCase):
         self.w.tick()
         self.assertIsNone(self.w.payload)
         self.assert_kept_and_transcribed()
+
+
+class FinishedTextTests(KeptRecordingTests):
+    """The ask: a held key or a full memory folder never costs the dictation."""
+
+    test_losing_the_microphone_in_the_first_take_keeps_it = None
+    test_finishing_just_after_the_microphone_was_lost_keeps_the_take = None
+    test_a_recorder_stall_keeps_the_recording_with_its_gap = None
+    test_two_recognizer_failures_keep_the_recording_for_another_try = None
+
+    def full_folder(self, full):
+        real = os.fstatvfs
+        return patch('backend.os.fstatvfs', lambda fd: SimpleNamespace(f_blocks=100, f_bavail=0, f_frsize=4096)
+                     if full() else real(fd))
+
+    def test_a_key_held_long_after_recognition_keeps_the_text_waiting(self):
+        self.w.host = 'Pi'
+        self.key(voice.Gdk.KEY_space)
+        self.now += 1
+        self.key(voice.Gdk.KEY_Return)
+        self.w.press(None, voice.Gdk.KEY_a, 38, 0)
+        for _ in range(3):
+            self.now += 13
+            self.assertTrue(self.w.tick())
+        self.assertEqual((self.w.state, self.w.payload), ('transcribe', 'Hello there.'))
+        self.w.release(None, voice.Gdk.KEY_a, 38, 0)
+        self.assertFalse(self.w.tick())
+        self.assertEqual((self.w.state, self.w.exit_code), ('closed', 0))
+
+    def test_a_full_memory_folder_while_recording_is_named_and_keeps_the_recording(self):
+        full = [False]
+        with self.full_folder(lambda: full[0]):
+            self.key(voice.Gdk.KEY_space)
+            full[0] = True
+            self.w.tick()
+            self.assertIn('XDG_RUNTIME_DIR', self.w.present_state.call_args.args[2])
+            full[0] = False
+            self.assert_kept_and_transcribed()
+
+    def test_a_full_memory_folder_during_recognition_is_not_called_silence(self):
+        full = [False]
+        self.key(voice.Gdk.KEY_space)
+        self.now += 1
+        with self.full_folder(lambda: full[0]):
+            quiet = self._spawn
+            def no_room(args, stdin=None, stdout=None, stderr=None):
+                proc = quiet(args, stdin=stdin, stdout=stdout, stderr=stderr)
+                stdout.truncate(0)  # the engine could not write its result
+                full[0] = True
+                return proc
+            with patch('backend.spawn', no_room):
+                self.key(voice.Gdk.KEY_Return)
+                self.w.tick()
+            self.assertIn('XDG_RUNTIME_DIR', self.w.present_state.call_args.args[2])
+            full[0] = False
+            self.assert_kept_and_transcribed()
 
 
 class LongRecordingTests(unittest.TestCase):

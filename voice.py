@@ -3,6 +3,7 @@
 """Whisptastic: Wayland dictation. A bound harness receives a draft via a private pipe."""
 import argparse
 import cairo
+import errno
 import math
 from collections import deque, namedtuple
 import json
@@ -374,6 +375,12 @@ def placed_margin(placement, position, lift, area, size):
     bottom = LAYER_BOTTOM if lift is None else lift * height
     return layer_margin(position, width, size[0]), clamp_margin(bottom, height, size[1])
 
+def failure_reason(exc, fallback):
+    if isinstance(exc, VoiceError):
+        return str(exc)
+    return t('error.no_space' if getattr(exc, 'errno', None) == errno.ENOSPC else fallback)
+
+
 def clock(seconds):
     seconds = int(max(0, seconds))
     return f'{seconds // 60:02d}:{seconds % 60:02d}'
@@ -716,7 +723,6 @@ class VoiceWindow:
         self.lock = None
         self.clip = None
         self.payload = None
-        self.ready_at = None
         self.last_progress = None
         self.last_pulse = 0.0
         self.exit_code = 1
@@ -1534,7 +1540,7 @@ class VoiceWindow:
             return
         self.deadline = time.monotonic() + 30
         self.play_error()
-        detail = str(exc) if isinstance(exc, VoiceError) else t('error.generic')
+        detail = failure_reason(exc, 'error.generic')
         self.present_state(t('state.error'), t('status.nothing_inserted'), f"{detail}\n{t('detail.restart')}", 'failed',
                            seconds=self.total_seconds())
 
@@ -1565,7 +1571,7 @@ class VoiceWindow:
         self.right_ctrl.reset_all()
         self._transition(WindowState.PAUSE)
         self.play_error()
-        reason = str(exc) if isinstance(exc, VoiceError) else t('error.recording')
+        reason = failure_reason(exc, 'error.recording')
         self.present_state(t('state.paused'), t('status.recording_kept'), t('detail.kept', reason=reason),
                            'failed', seconds=self.total_seconds())
 
@@ -2039,8 +2045,6 @@ class VoiceWindow:
                 if self.payload is None:
                     self.update_progress()
                     self.payload = self.audio.transcript()
-                    if self.payload is not None:
-                        self.ready_at = time.monotonic()
                 if self.payload is not None:
                     if not self.parent_alive():
                         self.finish()
@@ -2049,8 +2053,6 @@ class VoiceWindow:
                         self.progress.set_fraction(1)
                         if not self.close_pending():
                             self.detail.set_text(t('detail.release'))
-                        if time.monotonic() - self.ready_at > 10:
-                            raise VoiceError(t('error.no_release'))
                     elif self.args.host and getattr(self.args, 'relay', False) and self.layered:
                         self.hand_over()
                     elif self.args.host:

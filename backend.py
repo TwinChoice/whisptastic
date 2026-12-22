@@ -222,6 +222,12 @@ def lock_runtime(path):
     return fd
 
 
+def folder_full(fd):
+    """No space left where the nameless audio and transcript files live ($XDG_RUNTIME_DIR)."""
+    info = os.fstatvfs(fd)
+    return info.f_blocks > 0 and info.f_bavail * info.f_frsize < 64 * 1024  # 2 s of audio
+
+
 def anonymous_file(path):
     # No named-file fallback: SIGKILL must not leave a recording behind.
     return os.fdopen(os.open(path, os.O_TMPFILE | os.O_RDWR | os.O_CLOEXEC, 0o600), 'w+b', buffering=0)
@@ -734,7 +740,10 @@ ENGINE_FILE_LIMIT = 16 * 1024 * 1024  # transcript, sandbox tmpfs files, Mesa sh
 def limited(args, max_file_bytes):
     """Cap the size of any file the child writes (also our nameless audio/transcript fds): a broken
     or hostile engine cannot fill the RAM-backed runtime tmpfs. Exceeding it kills the child."""
-    return [PRLIMIT, f'--fsize={int(max_file_bytes)}', '--', *args]
+    # A core limit of 1 is the kernel's mark for "report nothing": with 0, systemd-coredump still logs a crashed
+    # program's command line, and whisper-cli carries the dictionary words there.
+    core = ['--core=1:1'] if resource.getrlimit(resource.RLIMIT_CORE)[1] != 0 else []
+    return [PRLIMIT, f'--fsize={int(max_file_bytes)}', *core, '--', *args]
 
 
 def spawn(args, *, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
@@ -780,8 +789,10 @@ def clean_text(raw, words=None, speech=True):
         text = raw.decode('utf-8', errors='strict')
     except UnicodeError:
         raise VoiceError(t('error.utf8')) from None
-    text = text.replace('\r\n', '\n')
-    if any(unicodedata.category(c) in ('Cc', 'Cf', 'Cs') and c not in '\n\t' for c in text):
+    # Invisible format characters (soft hyphen, zero-width space and joiners, byte order mark, direction marks) are
+    # dropped before anything looks at the text, so none can hide a /command or reorder what the user reads.
+    text = ''.join(c for c in text.replace('\r\n', '\n') if unicodedata.category(c) != 'Cf')
+    if any(unicodedata.category(c) in ('Cc', 'Cs') and c not in '\n\t' for c in text):
         raise VoiceError(t('error.control'))
     text = ' '.join(text.split())
     # Whisper may produce just textual non-speech annotations even without spoken words.
@@ -935,6 +946,8 @@ class Audio:
         return result
 
     def check_capture(self):
+        if folder_full(self.wav.fileno()):
+            raise VoiceError(t('error.no_space'))  # the recorder cannot write: the reason is not the microphone
         size = os.fstat(self.wav.fileno()).st_size
         now = time.monotonic()
         if size > self.seen_size:
@@ -1086,6 +1099,8 @@ class Audio:
             if time.monotonic() - self.started >= TRANSCRIBE_SECONDS:
                 raise VoiceError(t('error.timeout'))
             return None
+        if (code or not os.fstat(self.out.fileno()).st_size) and folder_full(self.wav.fileno()):
+            raise VoiceError(t('error.no_space'))
         if code:
             language, options = self.attempt or (None, {})
             if options.get('gpu'):
@@ -1143,7 +1158,10 @@ class Audio:
 
 
 def disable_core_dumps():
-    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    # 1 byte, not 0: no core is written, and the sandboxed programs can still be marked "report nothing" (limited()).
+    hard = resource.getrlimit(resource.RLIMIT_CORE)[1]
+    limit = 0 if hard == 0 else 1
+    resource.setrlimit(resource.RLIMIT_CORE, (limit, limit))
     # Not dumpable: with ptrace_scope=0, other programs of the same user could otherwise read
     # Whisptastic's memory and its nameless audio files via /proc/PID/fd.
     import ctypes

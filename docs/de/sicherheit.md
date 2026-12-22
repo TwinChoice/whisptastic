@@ -53,7 +53,8 @@ nur lesbar.
   geschrieben). Der Editor nimmt ihn nur an, solange das Relay ihn übergibt, höchstens 8 s nach der eigenen Editor-Taste
   des Relays (Strg+G, in OpenCode Strg+Alt+G, in Aider Strg+X Strg+E). Danach öffnet deine eigene Editor-Taste deinen
   normalen Editor, und nur die nächste Diktiertaste bietet den Text erneut an, bis zu 10 Minuten lang. Gelöscht
-  wird er bei der Übergabe und wenn das Relay endet, ein älterer beim nächsten Diktatstart oder beim Start eines Relays.
+  wird er bei der Übergabe und wenn das Relay endet. Den Text eines hart beendeten Relays entfernt der nächste
+  Diktatstart oder der Start eines Relays.
 - **Letztes Diktat erneut.** Neben dieser Datei hält das Relay den zuletzt fertigen Text im eigenen Prozessspeicher, damit
   das Fenster ihn noch einmal anbieten kann (Taste R). Whisptastic schreibt ihn nie (keine Datei, kein Log, keine
   Benachrichtigung, auch nicht in einer Zustandszeile ans Fenster), reicht ihn nur wie ein neues Diktat an den Agenten
@@ -112,7 +113,9 @@ nur lesbar.
   kglobalaccel) oder GNOME (`gsettings`), welches Kürzel sie nutzt. Nur lesend, höchstens 2 s, nichts wird geändert.
 - Das Diktierfenster und das Relay markieren sich als „not dumpable“ und schalten Core-Dumps ab. Andere Programme
   können ihren Speicher und ihre Dateien nicht über `/proc` lesen, und ein Absturz schreibt keinen Prozessspeicher auf
-  die Platte. Das Relay tut dies erst nach dem Start des Agenten, sodass der Agent selbst unberührt bleibt.
+  die Platte. Das Relay tut dies erst nach dem Start des Agenten, sodass der Agent selbst unberührt bleibt. Auch über
+  Aufnahme und Erkennung in ihrer Sandbox schreibt das System keinen Absturzbericht, der sonst ihre Befehlszeile samt
+  Wörterbuch-Hinweisen nennen würde.
 - Live-Pegel und Mikrotest lesen dieselbe Aufnahme. Es gibt keinen zweiten Mikrofonzugriff.
 - **Fensterzustand** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice): Das Relay meldet dem Fenster, wenn ein
   letztes Diktat bereitliegt (`{"state":"again"}`), reicht vor der Übergabe Terminal-Ereignisse für die rechte Strg und

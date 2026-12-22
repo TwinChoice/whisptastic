@@ -49,7 +49,8 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   agent's editor call, the finished text waits as a `0600` file in `$XDG_RUNTIME_DIR/whisptastic-pending/` (folder 0700,
   written atomically). The editor takes it only while the relay delivers it, at most 8 s after the relay's own editor
   key (Ctrl+G, in OpenCode Ctrl+Alt+G, in Aider Ctrl+X Ctrl+E). After that your own editor key opens your normal editor, and only the next dictation key offers the text again, for up to 10 minutes. It is deleted when it is
-  delivered and when the relay ends, an older one when the next dictation starts or a relay starts.
+  delivered and when the relay ends. The text of a relay that was killed goes when the next dictation starts or a relay
+  starts.
 - **Last dictation again.** Besides that file, the relay keeps the last finished text in its own process memory so the
   window can offer it once more (key R). It is never written by Whisptastic (no file, no log, no notification, not in
   any state line to the window), only handed to the agent like a new dictation, and dropped when the relay ends. Like
@@ -104,7 +105,8 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   (`gsettings`) which shortcut uses it. Read only, with a 2 s limit, nothing is changed.
 - The dictation window and the relay mark themselves not dumpable and disable core dumps, so other programs cannot read
   their memory or files through `/proc` and a crash does not write process memory to disk. The relay does this after
-  starting the agent, so the agent itself is not affected.
+  starting the agent, so the agent itself is not affected. The sandboxed recorder and recognizer are marked so that the
+  system writes no crash report about them either, which would name their command line with the dictionary hints.
 - Live level and mic test read the same recording. There is no second mic access.
 - **Window state** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice): the relay tells the window when a last
   dictation is available (`{"state":"again"}`), forwards terminal Right Ctrl and Esc events before handover

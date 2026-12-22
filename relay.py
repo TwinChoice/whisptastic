@@ -43,7 +43,7 @@ import hotkey
 import keyservice
 import keytest
 from bridge import (AGENTS, ALERT_STATES, FAIL_SECONDS, KEEP_SECONDS, LATE_SECONDS, RELAY_ID, TAKE_SECONDS, TAKING,
-                    Dictation, RelayState, TextEnum, WaitReason, editor_lock, pending_dir, pending_path, taking_path,
+                    Dictation, RelayState, TextEnum, WaitReason, editor_lock, live_lock, pending_dir, pending_path, taking_path,
                     write_pending)
 from i18n import t
 
@@ -842,18 +842,27 @@ def locked(path):
 
 
 def remove_stale():
-    """Pending texts of relays that were killed (SIGKILL) and are older than KEEP_SECONDS."""
+    """Pending texts of relays that were killed (SIGKILL): at once where the relay's live lock is free, else (no lock
+    file: stored by a relay of an earlier version) once older than KEEP_SECONDS."""
     try:
-        for entry in os.scandir(pending_dir()):
+        entries = list(os.scandir(pending_dir()))
+        dead = {entry.name[:-len('.live')]: entry.path for entry in entries
+                if entry.name.endswith('.live') and RELAY_ID.fullmatch(entry.name[:-len('.live')])
+                and not locked(entry.path)}
+        for entry in entries:
             name = entry.name
             temp = name.startswith('.') and RELAY_ID.fullmatch(name[1:].split('.', 1)[0])  # crash in write_pending
             lock = name.endswith('.editor') and RELAY_ID.fullmatch(name[:-len('.editor')])
             claim = name.endswith(TAKING) and RELAY_ID.fullmatch(name[:-len(TAKING)])  # editor died while writing
             age = time.time() - entry.stat(follow_symlinks=False).st_mtime
-            if (RELAY_ID.fullmatch(name) or temp or lock or claim) and not 0 <= age <= KEEP_SECONDS:
-                if lock and locked(entry.path):
-                    continue  # an editor is open right now
+            owner = temp or lock or claim
+            relay_id = owner.group() if owner else name
+            if (RELAY_ID.fullmatch(name) or owner) and (relay_id in dead or not 0 <= age <= KEEP_SECONDS):
+                if (lock or claim) and locked(entry.path):
+                    continue  # an editor is open or writing right now
                 os.unlink(entry.path)
+        for path in dead.values():
+            os.unlink(path)
     except (OSError, VoiceError):
         pass
 
@@ -1034,6 +1043,7 @@ class Relay:
         self.window = None  # the dictation window (bridge.Dictation) that shows the handover, owned by the main loop
         self.dictation = None  # the window the dictation thread works with until its result arrives
         self.last_text = None  # the last dictation, kept for "again" in memory only: never written, logged or sent
+        self.live = None  # fd of this relay's live lock (bridge.live_lock), taken before it stores a text
         self.closing = []  # closed windows, reaped without waiting
         self.waiting = None  # pending path held back while the user's own editor is open or the agent is busy
         self.waiting_until = 0.0
@@ -1482,6 +1492,7 @@ class Relay:
         Right Ctrl alone opened it."""
         if self.phase in BUSY_PHASES:
             return False  # one dictation at a time; Whisptastic itself allows only one window as well
+        remove_stale()
         try:
             path = pending_path(self.relay_id, create=True)
             fresh = False
@@ -1552,6 +1563,7 @@ class Relay:
             self.last_text = text
             try:
                 path = pending_path(self.relay_id, create=True)
+                self.hold_live_lock()
                 write_pending(path, text)
             except (OSError, VoiceError):
                 self.report(RelayState.FAILED)
@@ -1705,14 +1717,24 @@ class Relay:
             self.reported = RelayState.LATE
             self.report(RelayState.LATE)
 
+    def hold_live_lock(self):
+        """The kernel frees it when this process dies however it does, which is how remove_stale() knows."""
+        if self.live is None:
+            fd = os.open(live_lock(self.relay_id), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX)  # waits out a cleanup that is just looking at it
+            self.live = fd
+
     def drop_pending(self):
         self.last_text = None  # the relay ends or the session is over: the last dictation goes with it
         for path in (lambda: pending_path(self.relay_id), lambda: taking_path(pending_path(self.relay_id)),
-                     lambda: editor_lock(self.relay_id)):
+                     lambda: editor_lock(self.relay_id), lambda: live_lock(self.relay_id)):
             try:
                 os.unlink(path())
             except (OSError, VoiceError):
                 pass
+        if self.live is not None:
+            os.close(self.live)
+            self.live = None
 
 
 class KeyBridge(Relay):

@@ -94,7 +94,6 @@ STRINGS = {
     'error.generic': {'en': 'The recording could not be processed.', 'de': 'Die Aufnahme konnte nicht verarbeitet werden.'},
     'error.recording': {'en': 'Recording error.', 'de': 'Aufnahmefehler.'},
     'error.no_signal': {'en': 'No audio signal. Check the microphone and PipeWire.', 'de': 'Kein Audiosignal. Mikrofon und PipeWire prüfen.'},
-    'error.no_release': {'en': 'No key release detected; nothing inserted.', 'de': 'Kein Loslassen erkannt; nichts eingefügt.'},
     'error.no_display': {'en': 'No local Wayland display available.', 'de': 'Kein lokales Wayland-Display verfügbar.'},
     # backend
     'error.runtime_check': {'en': 'The private runtime folder could not be checked.', 'de': 'Privates Runtime-Verzeichnis konnte nicht geprüft werden.'},
@@ -107,6 +106,8 @@ STRINGS = {
     'error.utf8': {'en': 'Speech recognition returned invalid UTF-8.', 'de': 'Spracherkennung lieferte ungültiges UTF-8.'},
     'error.control': {'en': 'Transcript contains control characters; nothing sent.', 'de': 'Transkript enthält Steuerzeichen; nichts gesendet.'},
     'error.no_speech': {'en': 'No speech recognised; nothing sent.', 'de': 'Keine Sprache erkannt; nichts gesendet.'},
+    'error.no_space': {'en': 'No space left in the memory folder ($XDG_RUNTIME_DIR). Free some, then try again.',
+                       'de': 'Kein Platz mehr im Speicherordner ($XDG_RUNTIME_DIR). Platz schaffen und erneut versuchen.'},
     'error.bad_microphone': {'en': 'Invalid microphone name.', 'de': 'Ungültiger Mikrofonname.'},
     'error.max_reached': {'en': '{minutes} minutes recorded; please dictate a shorter prompt.',
                           'de': '{minutes} Minuten Aufnahme erreicht; bitte einen kürzeren Prompt diktieren.'},
