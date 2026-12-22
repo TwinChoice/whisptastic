@@ -9,7 +9,8 @@ microphone is opened and no text is written.
 Usage: opencheck.py running                 exit 0 while a Whisptastic window is open
        opencheck.py menu DESKTOP_FILE LOG   start it the way the menu entry does
        opencheck.py rightctrl LOG           through the real relay, with a simulated Right Ctrl
-       opencheck.py key LOG PROMPT          through the real relay in this terminal, the user presses the key
+       opencheck.py key LOG PROMPT KEY      through the real relay in this terminal, the user presses KEY
+                                            (rightctrl or ctrlaltv; no other dictation key counts)
        opencheck.py standin MODE DIR ...    (internal) the program behind the relay
 
 Exit 0: opened. 1: it did not open, the reason is on stdout. 3: not tried (Right Ctrl is switched off, or Enter
@@ -27,6 +28,7 @@ import sys
 import tempfile
 import termios
 import time
+import traceback
 import tty
 from pathlib import Path
 
@@ -112,10 +114,11 @@ def menu(desktop, log):
     return FAILED
 
 
-def relay_side(log, work, mode, prompt=''):
-    """Run the installed relay on this process' terminal with a stand-in agent. Its Right Ctrl and Ctrl+Alt+V open
-    the real window through the real launcher, only with --open-check added."""
+def relay_side(log, work, mode, prompt='', expected='rightctrl'):
+    """Run the installed relay on this process' terminal with a stand-in agent. The expected key, 'rightctrl' or
+    'ctrlaltv', opens the real window through the real launcher, only with --open-check added."""
     import bridge
+    import hotkey
     import relay
 
     class CheckDictation(bridge.Dictation):
@@ -126,7 +129,11 @@ def relay_side(log, work, mode, prompt=''):
             (work / 'arrived').write_text(right_ctrl or 'key', encoding='utf-8')
             self.offset = log_size(log)
             with open(log, 'ab') as self.stderr:
-                super().start(host, relay=relay, right_ctrl=right_ctrl)
+                try:
+                    super().start(host, relay=relay, right_ctrl=right_ctrl)
+                except Exception:  # the relay swallows it, and the log is where the reason is read from
+                    self.stderr.write(traceback.format_exc().encode('utf-8', 'replace'))
+                    raise
 
         def read_text(self, parent):
             seen, out = bytearray(), self.child.stdout
@@ -150,15 +157,24 @@ def relay_side(log, work, mode, prompt=''):
             return None
 
     class CheckRelay(relay.Relay):
+        def __init__(self, *args):
+            super().__init__(*args)
+            # without the extra key, which would pass for Ctrl+Alt+V: both arrive as "not Right Ctrl"
+            self.watcher.key = self.keys.key = hotkey.Key((hotkey.FIXED,))
+
+        def pressed(self, right_ctrl=None):
+            return (right_ctrl is None) == (expected == 'ctrlaltv') and super().pressed(right_ctrl)
+
         def check_protocol(self, data):
             # as Relay, without its desktop notification about the extra key
             if self.protocol.terminal_input(data) == 'supported':
                 self.kitty = True
 
         def dictate(self, window, right_ctrl=None):
+            offset = log_size(log)  # earlier checks' warnings are not this start's reason
             super().dictate(window, right_ctrl)
             if not (work / 'window').exists():  # the launcher could not even be started
-                report(work, 'window', reason_from(log_since(log, 0), 'the window could not be started'))
+                report(work, 'window', reason_from(log_since(log, offset), 'the window could not be started'))
 
     relay.Dictation = CheckDictation
     program = [sys.executable, '-EsB', str(Path(__file__).resolve()), 'standin', mode, str(work), prompt]
@@ -279,7 +295,7 @@ def answer_terminal(pid, master):
         os.waitpid(pid, 0)
 
 
-def key(log, prompt):
+def key(log, prompt, expected):
     work = Path(tempfile.mkdtemp(prefix='whisptastic-check-'))
     attrs = termios.tcgetattr(0)
     errors = os.dup(2)
@@ -287,7 +303,7 @@ def key(log, prompt):
         termios.tcflush(0, termios.TCIFLUSH)  # an Enter typed ahead is not an answer to this question
         with open(log, 'ab') as handle:
             os.dup2(handle.fileno(), 2)
-        relay_side(log, work, 'key', prompt)
+        relay_side(log, work, 'key', prompt, expected)
         code, line = result_of(work)
         if line and code == FAILED:
             print(line)
@@ -307,7 +323,7 @@ def main(argv):
         return menu(*args)
     if command == 'rightctrl' and len(args) == 1:
         return rightctrl(*args)
-    if command == 'key' and len(args) == 2:
+    if command == 'key' and len(args) == 3 and args[2] in ('rightctrl', 'ctrlaltv'):
         return key(*args)
     if command == 'standin' and len(args) == 3:
         return standin(args[0], Path(args[1]), args[2])

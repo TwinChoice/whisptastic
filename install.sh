@@ -189,7 +189,7 @@ if ((LIST_MODELS)); then
     [[ $id == "$REQUIRED_MODEL" ]] && state="$state, default"
     printf '  %-18s %5d MB  %s\n' "$id" $((MODEL_BYTES[$id] / 1000000)) "$state"
   done
-  printf '\nInstall: ./install.sh --model <id>\n'
+  printf '\nInstall: %s --model <id>\n' "$RERUN"
   exit 0
 fi
 
@@ -1560,7 +1560,7 @@ if ((VULKAN_DEPS)); then ok "Vulkan build dependencies"; else
 fi
 # Runtime environment diagnostics before building (informational so headless/container installs still work).
 if [[ -n ${WAYLAND_DISPLAY:-} ]]; then ok "Wayland session ($WAYLAND_DISPLAY)"
-else info "No Wayland display in this shell (WAYLAND_DISPLAY is unset); Whisptastic and GTK self-tests need a Wayland session"; fi
+else info "No Wayland display in this shell (WAYLAND_DISPLAY is unset); Whisptastic needs a Wayland session"; fi
 if [[ -n ${XDG_RUNTIME_DIR:-} && -S ${XDG_RUNTIME_DIR}/pipewire-0 ]]; then ok "PipeWire socket available"
 else info "PipeWire socket not detected in XDG_RUNTIME_DIR; recording needs a running PipeWire session"; fi
 if bwrap --unshare-user --ro-bind / / /usr/bin/true >/dev/null 2>&1; then
@@ -2599,7 +2599,7 @@ print(keytest.detect()[0] or "")' "$TARGET" 2>/dev/null || true)
 # Only a press that was received counts.
 check_key() {
   local rc=0
-  opencheck key "$OPEN_LOG" "Press right Ctrl now (Enter skips)" || rc=$?
+  opencheck key "$OPEN_LOG" "Press right Ctrl now (Enter skips)" rightctrl || rc=$?
   case $rc in
     0) KEY=works; ok "your right Ctrl opened it here" ;;
     3) info "right Ctrl not tested" ;;
@@ -2613,7 +2613,7 @@ check_key() {
         printf '        You are in %s.\n' "$(key_place)"
       fi
       rc=0
-      opencheck key "$OPEN_LOG" "Press Ctrl+Alt+V now (Enter skips)" || rc=$?
+      opencheck key "$OPEN_LOG" "Press Ctrl+Alt+V now (Enter skips)" ctrlaltv || rc=$?
       if ((rc == 0)); then KEY=fallback; ok "Ctrl+Alt+V works here"; else info "Ctrl+Alt+V did not open it either"; fi ;;
   esac
 }
@@ -2631,7 +2631,9 @@ ask_shell_integration() {
   printf 'yes\n' > "$ANSWER_FILE"
   SHELL_INT=on
   if [[ -d $FISH_DIR || $LOGIN_SHELL == fish ]] || command -v fish >/dev/null 2>&1; then
-    check_put_target fish_conf "$FISH_CONF" < <(emit_fish_conf) && WANT_FISH=1
+    # not check_put_target: a fish file of the user's must not count as a conflict of the verified install
+    if [[ ! -e $FISH_CONF && ! -L $FISH_CONF ]] || ((FISH_OURS)); then WANT_FISH=1
+    else todo "$FISH_CONF is not Whisptastic's and was kept: move it away and run $RERUN --shell-integration for fish"; fi
   fi
   shell_integration
   save_manifest

@@ -19,7 +19,8 @@ The repository is set up so that:
 - the default `GITHUB_TOKEN` has read-only permission, and workflows cannot approve pull requests;
 - pull requests are switched off, so no workflow runs for an outside pull request.
 
-The workflow uses only `actions/checkout`, pinned to a full commit SHA.
+The workflows use only `actions/checkout`, `actions/upload-artifact` and `actions/download-artifact`, each pinned to a
+full commit SHA.
 
 Once the repository is public, secret scanning with push protection and rulesets for `main` and for `v*` tags are
 switched on. The rulesets block deleting, force-pushing and moving `main` and published version tags.
@@ -47,7 +48,8 @@ Das Repository ist so eingerichtet, dass:
 - das Standardtoken `GITHUB_TOKEN` nur Leserechte hat und Workflows keine Pull Requests genehmigen können;
 - Pull Requests ausgeschaltet sind, sodass für fremde Pull Requests kein Workflow läuft.
 
-Der Workflow verwendet nur `actions/checkout`, angeheftet an eine vollständige Commit-SHA.
+Die Workflows verwenden nur `actions/checkout`, `actions/upload-artifact` und `actions/download-artifact`, jeweils an
+eine vollständige Commit-SHA angeheftet.
 
 Sobald das Repository öffentlich ist, sind Secret Scanning mit Push-Schutz sowie Regeln (Rulesets) für `main` und für
 `v*`-Tags eingeschaltet. Die Regeln verhindern, dass `main` und veröffentlichte Versionstags gelöscht, per Force-Push

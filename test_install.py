@@ -490,7 +490,7 @@ class InstallerLegacyDataSafetyTests(unittest.TestCase):
             self.assertFalse((old / name).exists())
 
     def test_update_removes_only_the_test_files_the_manifest_proves_ours(self):
-        """Approved plan of the one-command install: unit tests leave the installed program."""
+        """The unit tests are not part of the installed program, and an update removes the ones it had installed."""
         self.assertEqual(self.sb.run_install().returncode, 0)
         target = self.sb.home / '.local/share/whisptastic'
         self.assertFalse((target / 'test_voice.py').exists())
@@ -933,7 +933,7 @@ class InstallerStatusAndUxTests(unittest.TestCase):
     """Self-test failures exit non-zero, optional hints stay info, prereqs & --check UX are clear."""
 
     def test_self_test_reports_the_source_folders_tests_and_installs_nothing(self):
-        """Approved plan of the one-command install: the tests run as --self-test from a source folder."""
+        """--self-test runs a source folder's unit tests and installs nothing."""
         for passes, code, verdict in ((True, 0, 'OK'), (False, 1, 'FAILED')):
             with self.subTest(passes=passes):
                 sb = InstallerSandbox(test_passes=passes)
@@ -1796,7 +1796,7 @@ class InstallerReleaseTests(unittest.TestCase):
         self.assertFalse((self.home / '.local/share/whisptastic/test_voice.py').exists())
 
     def test_changed_archive_changes_nothing(self):
-        """Approved plan of the one-command install: size and SHA-256 are checked before anything runs."""
+        """The archive's size and SHA-256 are checked before anything from it runs."""
         name = f'whisptastic-{self.version}.tar.gz'
         data = (self.dist / name).read_bytes()
         for label, changed, reason in (('longer', data + b'x', 'wrong size'),
@@ -1811,7 +1811,7 @@ class InstallerReleaseTests(unittest.TestCase):
                 self.assertEqual(_home_state(self.home), {})
 
     def test_cut_off_script_runs_nothing(self):
-        """Approved plan of the one-command install: a download that stops halfway runs nothing."""
+        """A script download that stops halfway runs nothing."""
         ends = [len(self.script) * part // 7 for part in range(1, 7)]
         last = self.script.rindex(b'{ main "$@"; }')
         ends += [last + len(b'{ main'), last + len(b'{ main "$@";'), len(self.script) - 2]
@@ -1822,7 +1822,7 @@ class InstallerReleaseTests(unittest.TestCase):
                 self.assertEqual(list(self.home.iterdir()), [])
 
     def test_older_release_than_the_installed_version_changes_nothing(self):
-        """Approved plan of the one-command install: a newer installed version stops the run."""
+        """A release older than the installed version changes nothing."""
         target = self.home / '.local/share/whisptastic'
         target.mkdir(parents=True)
         (target / 'VERSION').write_text('1.99.0-dev\n', encoding='utf-8')
@@ -1898,7 +1898,7 @@ class InstallerPackageOfferTests(unittest.TestCase):
         return _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')], env, [(b'Run it now? [y/N]', answer)])
 
     def test_packages_are_installed_only_after_a_yes(self):
-        """Approved plan of the one-command install: the exact command is shown and runs only after a yes."""
+        """The exact package command is shown and runs only after a yes."""
         code, shown = self._install(b'n\r')
         self.assertEqual(code, 1, shown)
         self.assertRegex(shown, r'sudo (dnf|apt|pacman) .*cmake')
@@ -1913,7 +1913,7 @@ class InstallerPackageOfferTests(unittest.TestCase):
 
 class InstallerRunningWindowTests(unittest.TestCase):
     def test_an_open_window_stops_an_update_before_anything_is_switched(self):
-        """Approved plan of the one-command install: Whisptastic already open is closed first."""
+        """An open Whisptastic window stops an update before any file is replaced."""
         sb = InstallerSandbox()
         self.addCleanup(sb.cleanup)
         runtime = Path(tempfile.mkdtemp(prefix='whisptastic-insttest-', dir='/dev/shm'))  # a private tmpfs
@@ -1983,20 +1983,26 @@ class InstallerOpeningCheckTests(unittest.TestCase):
                 self.assertEqual(_home_state(self.sb.home), before)
 
     def test_a_key_that_does_not_arrive_keeps_the_version_and_names_ctrl_alt_v(self):
-        """Approved plan: only the key missing keeps the new version and names Ctrl+Alt+V; the shell question
-        comes once, its answer kept."""
+        """Only a missing key keeps the new version and names Ctrl+Alt+V, which does not pass for Right Ctrl. The
+        shell question comes once, and a fish file of the user's is kept without failing the install."""
         env = {'HOME': str(self.sb.home), 'PATH': f'{self.sb.home}/.local/bin:{self.sb.fakebin}:/usr/bin:/bin',
                'LANG': 'C.UTF-8', 'SHELL': '/usr/bin/bash', 'XDG_RUNTIME_DIR': str(self.sb.runtime), **self.env}
         argv = ['/usr/bin/bash', str(self.sb.src / 'install.sh')]
         ctrl_alt_v = b'\x1b[118;7u'
 
-        code, shown = _drive(argv, env, [(b'Press Ctrl+Alt+V now', ctrl_alt_v), (b'[Y/n]', b'\r')])
+        fish = self.sb.home / '.config/fish/conf.d/whisptastic.fish'
+        fish.parent.mkdir(parents=True)
+        fish.write_text('# mine\n', encoding='utf-8')
+
+        code, shown = _drive(argv, env, [(b'Press right Ctrl now', ctrl_alt_v), (b'Press Ctrl+Alt+V now', ctrl_alt_v),
+                                         (b'[Y/n]', b'\r')])
 
         self.assertEqual(code, 0, shown)
         self.assertIn('your right Ctrl did not arrive here', shown)
         last = re.sub(r'\x1b\[[0-9;?<>=]*[a-zA-Z]', '', shown).rstrip().splitlines()[-1]
         self.assertTrue(last.endswith('has opened. Right Ctrl does not work here, use Ctrl+Alt+V.'), last)
         self.assertIn('# >>> whisptastic >>>', (self.sb.home / '.bashrc').read_text(encoding='utf-8'))
+        self.assertEqual(fish.read_text(encoding='utf-8'), '# mine\n')
 
         code, shown = _drive(argv, env, [(b'Press right Ctrl now', b'\r')])
 
@@ -2006,7 +2012,7 @@ class InstallerOpeningCheckTests(unittest.TestCase):
 
 
 class InstallerShellIntegrationTests(unittest.TestCase):
-    """The approved plan for dictation without typing a -voice command: ./install.sh --shell-integration hooks
+    """Dictation without typing a -voice command: ./install.sh --shell-integration hooks
     shell-init.sh into ~/.bashrc and ~/.zshrc and shell-init.fish into fish, --no-shell-integration takes it out,
     --check reports it, startup files are backed up, and a harness program in ~/.local/bin is never touched."""
 
