@@ -114,7 +114,7 @@ Whisptastic nimmt lokal auf und sendet den Entwurf nicht ab. Nutze es eigenstän
 
 - **Mikrofon nur auf Ansage:** Die Aufnahme startet erst nach Space, Enter, Klick auf Aufnahme oder manuellem Pegeltest in den Einstellungen, nie von selbst.
 - **Drei Space-Modi:** *Space pausiert* (Standard: Pause/Weiter per Space, Erkennen per Enter), *Space beendet* (zweites Space erkennt direkt) oder *Space halten* (Push-to-Talk).
-- **Schutz vor versehentlichem Verlust:** Warnt nach 2 s ohne Signal (Mikro stumm oder Pegel auf Null), rettet frühere Segmente bei Abbruch und fragt ab 30 s Audio vor dem Verwerfen nach einem zweiten Tastendruck.
+- **Schutz vor versehentlichem Verlust:** Warnt nach 2 s ohne Signal (Mikro stumm oder Pegel auf Null), behält die Aufnahme, wenn Mikrofon oder Erkennung ausfallen und fragt ab 30 s Audio vor dem Verwerfen nach einem zweiten Tastendruck.
 - **Deutsch und Englisch:** Beide Sprachen funktionieren gemischt im selben Satz, und die Oberfläche spricht ebenfalls beides.
 
 ### Kompakte Mini-Ansicht

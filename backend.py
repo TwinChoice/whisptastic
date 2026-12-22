@@ -179,6 +179,10 @@ class VoiceError(Exception):
     pass
 
 
+class SilentRecording(VoiceError):
+    """Every sample is zero: there is nothing to keep or to try again."""
+
+
 TMPFS_SEEN = set()  # (path, st_dev) findmnt already confirmed as tmpfs; the relay asks several times a second
 
 
@@ -821,6 +825,7 @@ class Audio:
         self.diagnostics = None
         self.progress_reader = ProgressReader()
         self.segments = 0
+        self.open_segment = False  # a take was started and is neither counted nor dropped yet
         self.offset = 44
         self.level_end = 0
         self.hp_state = (None, 0.0)  # high-pass filter memory (last input, last output)
@@ -842,6 +847,7 @@ class Audio:
         self.grew_at = self.started
         self.seen_size = self.offset
         self.first_data_at = None
+        self.open_segment = True
         try:
             self.diagnostics = anonymous_file(self.path)
             self.proc = spawn(limited(recorder_command(self.path, target), RECORDER_FILE_LIMIT), stdin=subprocess.PIPE,
@@ -924,6 +930,7 @@ class Audio:
                 self.close_process()  # do not start recording after an early key release
                 self.wav.truncate(self.offset)
                 self.wav.seek(self.offset)
+                self.open_segment = False
                 return False
             captured_for = time.monotonic() - (self.first_data_at or self.started)
             self.control.close()
@@ -942,23 +949,36 @@ class Audio:
                 raise VoiceError(t('error.sandbox_userns'))
             failed = any(s in diagnostic for s in (b'[e]', b'error', b'failed'))
             if not failed and added == 0 and elapsed < 0.25 and code in (1, 143):
+                self.open_segment = False
                 return False
             # pw-cat 1.6.11 sets exit status 1 on intentional termination unless drained.
             if (failed or code not in (0, 1) or added <= 0 or added % 2
                     or added / (RATE * 2) + 0.45 < captured_for):
                 raise VoiceError(t('error.incomplete'))
             self.segments += 1
+            self.open_segment = False
             return True
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise VoiceError(t('error.stop_failed')) from exc
         finally:
             self.close_process()
 
-    def abort_segment(self):
-        """Drop only the segment being recorded (device lost, recorder error); keep earlier ones."""
+    def keep(self):
+        """After a fault: end a running recorder or recognizer and keep every recorded sample, also those of the take
+        that failed. True if there is audio to transcribe."""
         self.close_process()
-        self.wav.truncate(self.offset)
-        self.wav.seek(self.offset)
+        if self.out is not None:
+            self.out.close()
+            self.out = None
+        if self.open_segment:
+            self.open_segment = False
+            end = min(os.fstat(self.wav.fileno()).st_size, 44 + MAX_AUDIO)
+            added = max(0, end - self.offset) // 2 * 2
+            self.wav.truncate(self.offset + added)
+            self.wav.seek(self.offset + added)
+            if added:
+                self.segments += 1
+        return self.segments > 0
 
     def transcribe(self, language, options=None, words=None):
         """words: dictionary.Dictionary, its hint goes to Whisper and its replacements onto the transcript."""
@@ -972,7 +992,7 @@ class Audio:
             if loudest >= QUIET_RMS:
                 break  # loud enough: the rest does not change anything
         if not loudest:
-            raise VoiceError(t('error.silent'))
+            raise SilentRecording(t('error.silent'))
         os.pwrite(self.wav.fileno(), wave_header(self.size), 0)
         options = dict(options or DEFAULT_ENGINE)
         options.pop('prompt', None)

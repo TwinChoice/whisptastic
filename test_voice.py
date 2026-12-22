@@ -258,15 +258,17 @@ class BackendTests(unittest.TestCase):
             audio.proc = None
             audio.close()
 
-    def test_aborted_segment_keeps_earlier_segments(self):
+    def test_a_fault_keeps_the_failed_take_as_a_segment(self):
         audio = backend.Audio(backend.runtime_dir())
         try:
             audio.wav.write(b'\x01\x00' * 1600)
             audio.segments = 1
-            audio.offset = audio.wav.tell()
-            audio.wav.write(b'\x02\x00' * 999)  # broken second segment
-            audio.abort_segment()
-            self.assertEqual((audio.size, audio.segments), (3200, 1))
+            audio.offset, audio.open_segment = audio.wav.tell(), True
+            audio.wav.write(b'\x02\x00' * 999 + b'\x02')  # second take, cut inside a sample
+            self.assertTrue(audio.keep())
+            self.assertEqual((audio.size, audio.segments), (3200 + 1998, 2))
+            self.assertTrue(audio.keep())  # no open take any more: nothing is counted twice
+            self.assertEqual((audio.size, audio.segments), (3200 + 1998, 2))
         finally:
             audio.close()
 
@@ -932,7 +934,7 @@ class KeyStateTests(unittest.TestCase):
         self.w.audio.started = voice.time.monotonic()
         self.w.audio.check_capture.side_effect = backend.VoiceError('Mikrofon liefert keine Daten mehr (getrennt?).')
         self.assertTrue(self.w.tick())
-        self.w.audio.abort_segment.assert_called_once()
+        self.w.audio.keep.assert_called_once()
         self.assertEqual(self.w.state, 'pause')  # not 'error': 20 s of earlier dictation survive
         self.w.audio.check_capture.side_effect = None
         self.down(voice.Gdk.KEY_Return)
@@ -5831,6 +5833,87 @@ class MockWindowTestCase(unittest.TestCase):
             if item is not None:
                 _delay, cb, args = item
                 cb(*args)
+
+
+class KeptRecordingTests(MockWindowTestCase):
+    """The ask: recorded audio is never discarded; after a fault the window offers to transcribe what is there.
+    A real Audio with its real nameless file; only the recorder and recognizer processes are stand-ins."""
+
+    SPEECH = array.array('h', (int(8000 * math.sin(n / 6)) for n in range(backend.RATE))).tobytes()  # 1 s, audible
+
+    def setUp(self):
+        super().setUp()
+        self.w.audio = backend.Audio(backend.runtime_dir())
+        self.addCleanup(self.w.audio.close)
+        self.recorder, self.engine_codes, self.heard = None, [], []
+        for target, stand_in in (('backend.spawn', self._spawn), ('backend.kill', Mock()),
+                                 ('backend.model_ready', Mock(return_value=True)),
+                                 ('backend.gpu_device', Mock(return_value=None)),
+                                 ('voice.dictation_words', Mock(return_value=None)),
+                                 ('backend.time.monotonic', Mock(side_effect=lambda: self.now))):
+            patcher = patch(target, stand_in)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _spawn(self, args, stdin=None, stdout=None, stderr=None):
+        proc = Mock()
+        if 'voice-capture' in args:
+            os.write(stdout.fileno(), self.SPEECH)
+            proc.poll.return_value = None
+            proc.wait.return_value = 0
+            self.recorder = proc
+        else:
+            proc.poll.return_value = self.engine_codes.pop(0) if self.engine_codes else 0
+            self.heard.append(len(os.read(stdin, 10 * len(self.SPEECH))) - 44)
+            stdout.write(b'Hello there.')
+            proc.stderr.fileno.return_value = os.open('/dev/null', os.O_RDONLY)
+            self.addCleanup(os.close, proc.stderr.fileno.return_value)
+        return proc
+
+    def key(self, keyval):
+        self.w.press(None, keyval, keyval, 0)
+        self.w.release(None, keyval, keyval, 0)
+
+    def assert_kept_and_transcribed(self, seconds=1):
+        self.assertEqual(self.w.state, 'pause')
+        self.assertEqual(self.w.total_seconds(), seconds)
+        self.now += 60
+        self.assertTrue(self.w.tick())  # no time limit drops it
+        self.key(voice.Gdk.KEY_Return)
+        self.w.tick()
+        self.assertEqual(self.heard[-1], len(self.SPEECH) * seconds)
+        self.assertEqual(self.w.payload, 'Hello there.')
+
+    def test_losing_the_microphone_in_the_first_take_keeps_it(self):
+        self.key(voice.Gdk.KEY_space)
+        self.recorder.poll.return_value = 1  # unplugged, PipeWire restarted
+        self.w.tick()
+        self.assert_kept_and_transcribed()
+
+    def test_finishing_just_after_the_microphone_was_lost_keeps_the_take(self):
+        self.key(voice.Gdk.KEY_space)
+        self.now += 0.3
+        self.recorder.poll.return_value = 1
+        self.key(voice.Gdk.KEY_Return)
+        self.assert_kept_and_transcribed()
+
+    def test_a_recorder_stall_keeps_the_recording_with_its_gap(self):
+        self.key(voice.Gdk.KEY_space)
+        self.w.tick()
+        self.now += 2.2  # 1.2 s of samples are missing at the end
+        self.w.audio.grew_at = self.now
+        self.key(voice.Gdk.KEY_Return)
+        self.assert_kept_and_transcribed()
+
+    def test_two_recognizer_failures_keep_the_recording_for_another_try(self):
+        self.key(voice.Gdk.KEY_space)
+        self.now += 1
+        self.engine_codes = [-9, -9]  # the graphics try and the processor try
+        self.key(voice.Gdk.KEY_Return)
+        self.w.tick()
+        self.w.tick()
+        self.assertIsNone(self.w.payload)
+        self.assert_kept_and_transcribed()
 
 
 class RightCtrlDictationTests(MockWindowTestCase):

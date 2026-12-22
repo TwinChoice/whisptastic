@@ -20,7 +20,7 @@ from the tests, with bash, zsh and fish installed for the shell integration test
 `shell-init.fish` with fish, checks the JavaScript harness, and validates the model catalog; a syntax error in any of
 them fails the job.
 
-Covered: Space modes, start on key down, discard with confirmation, start-up guard, focus loss, failed segments, signal
+Covered: Space modes, start on key down, discard with confirmation, start-up guard, focus loss, kept recordings after faults, signal
 loss, the 15 minute limit, GPU to CPU fallback, file size limits, level meter and mute detection, the device list
 (system names, USB, internal, Bluetooth states, fallback, hostile device names), GPU choice, settings validation,
 placement and views, the sandbox layout, the terminal relay (key detection, pass-through, Enter guard, pending text),

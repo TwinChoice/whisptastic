@@ -22,7 +22,7 @@ from hotkey import RIGHT_CTRL_HOLD_MS, right_ctrl_dictation
 import i18n
 import keytest
 import sound
-from backend import (Audio, HOLD_SECONDS, RATE, VoiceError, audio_inventory, engine_options, harden_process,
+from backend import (Audio, HOLD_SECONDS, RATE, SilentRecording, VoiceError, audio_inventory, engine_options, harden_process,
                      lock_runtime, microphone_choices, resolve_microphone, runtime_dir)
 
 os.environ['GDK_BACKEND'] = 'wayland'
@@ -1514,7 +1514,7 @@ class VoiceWindow:
             if self.state == 'record' and (self.record_key is not None or self.space_mode == 'hold' or was_rctrl_tap):
                 self.pause()
         except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
-            self.fail(exc)
+            self.recover(exc)
         # Transcription keeps running in the background. Forget held keys and half-finished key
         # actions instead of waiting for releases that will never arrive here.
         self.held.clear()
@@ -1545,22 +1545,28 @@ class VoiceWindow:
         return self.audio.size / (RATE * 2) if self.audio is not None else 0.0
 
     def recover(self, exc):
-        """A failing segment costs only that segment: earlier segments stay and can be transcribed."""
-        if (self.audio is None or not self.audio.segments or self.state not in RECORD_OR_PAUSE
-                or not isinstance(exc, (VoiceError, OSError))):
+        """A failure never costs recorded audio: it stays in the paused window and Enter transcribes it, again if the
+        recognizer failed. Only without any audio, and after the text exists, the error view follows."""
+        if (self.audio is None or self.payload is not None or self.state not in CLOSE_CONFIRM_STATES
+                or not isinstance(exc, (VoiceError, OSError)) or isinstance(exc, SilentRecording)):
             self.fail(exc)
             return
         try:
-            self.audio.abort_segment()
+            kept = self.audio.keep()
         except Exception as again:  # noqa: BLE001
             self.fail(again)
             return
+        if not kept:
+            self.fail(exc)
+            return
         self.record_key = None
         self.pending_action = None
+        self.deadline = None
         self.right_ctrl.reset_all()
         self._transition(WindowState.PAUSE)
+        self.play_error()
         reason = str(exc) if isinstance(exc, VoiceError) else t('error.recording')
-        self.present_state(t('state.paused'), t('status.segment_lost'), t('detail.kept', reason=reason),
+        self.present_state(t('state.paused'), t('status.recording_kept'), t('detail.kept', reason=reason),
                            'failed', seconds=self.total_seconds())
 
     def request_reset(self):
@@ -2059,10 +2065,7 @@ class VoiceWindow:
             elif self.deadline is not None and time.monotonic() >= self.deadline:
                 self.finish()
         except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
-            if self.state == 'record':
-                self.recover(exc)
-            else:
-                self.fail(exc)
+            self.recover(exc)
         return self.state != 'closed'
 
     def show_preview(self, text):

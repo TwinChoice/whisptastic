@@ -114,7 +114,7 @@ Here, "terminal coding tools" means the input fields of **OpenCode**, **Aider**,
 
 - **Mic only when you ask:** Recording starts only on Space, Enter, the record button, or the manual level test in Settings, never automatically.
 - **Three Space modes:** *Space pauses* (default: pause/resume with Space, transcribe with Enter), *Space finishes* (second Space transcribes), or *Hold Space* (push-to-talk).
-- **Guardrails against accidental loss:** Warns after 2 s of near-silence (muted mic or zero gain), keeps earlier segments if one fails, and asks for a double-press before discarding recordings of 30 s or more.
+- **Guardrails against accidental loss:** Warns after 2 s of near-silence (muted mic or zero gain), keeps what was recorded if the microphone or the recognizer fails, and asks for a double-press before discarding recordings of 30 s or more.
 - **German and English:** Both languages work in one sentence, and the UI speaks both (following your system or Settings).
 
 ### Compact mini view
