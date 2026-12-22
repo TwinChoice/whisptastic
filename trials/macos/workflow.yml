@@ -1,0 +1,40 @@
+# Lives at .github/workflows/trial.yml in the private trial repository only. Each branch name starts one job, so no
+# push costs more hosted minutes than the question it asks. Results come back on a results branch.
+name: macOS trial
+on:
+  push:
+    branches: ['run/**']
+permissions:
+  contents: write
+jobs:
+  mic:
+    if: startsWith(github.ref_name, 'run/mic')
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: trials/macos/mic_check.sh "$RUNNER_TEMP/results"
+      - if: always()
+        run: trials/macos/publish.sh "$RUNNER_TEMP/results" mic
+  full:
+    if: startsWith(github.ref_name, 'run/full')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: trials/macos/full.sh "$RUNNER_TEMP/results"
+      - if: always()
+        run: trials/macos/publish.sh "$RUNNER_TEMP/results" full-${{ matrix.os }}
+  intel:
+    if: startsWith(github.ref_name, 'run/intel')
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: trials/macos/full.sh "$RUNNER_TEMP/results"
+      - if: always()
+        run: trials/macos/publish.sh "$RUNNER_TEMP/results" intel
