@@ -115,7 +115,7 @@ fi
 case " ${ID:-} ${ID_LIKE:-} " in
   *" fedora "*|*" rhel "*)
     PKG="sudo dnf install"
-    BASE_PKGS="python3-gobject gtk4 bubblewrap pipewire-utils util-linux curl git cmake make gcc-c++"
+    BASE_PKGS="python3-gobject gobject-introspection gtk4 bubblewrap pipewire-utils util-linux curl git cmake make gcc-c++"
     LAYER_PKGS="gtk4-layer-shell"
     GPU_PKGS="vulkan-headers vulkan-loader-devel glslc spirv-headers-devel mesa-vulkan-drivers" ;;
   *" debian "*|*" ubuntu "*)

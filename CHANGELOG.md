@@ -32,6 +32,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 ### Fixed
 
 - The docs no longer call Meta+Space free on KDE Plasma, where it can open the desktop search.
+- On a Fedora without the `gobject-introspection` package the installer stopped at PyGObject; the Fedora package list
+  now names it.
 
 ## [1.17.0] - 2026-12-21
 
