@@ -171,9 +171,16 @@ class Service:
             return
         client.setblocking(False)
         uid = struct.unpack('3i', client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
-        if uid != active_uid() or len(self.clients) >= MAX_CLIENTS:
+        if uid != active_uid():
             client.close()
             return
+        if len(self.clients) >= MAX_CLIENTS:
+            # A user who is no longer at the screen must not keep the one who is out.
+            absent = next((c for c, owner in self.clients.items() if owner != uid), None)
+            if absent is None:
+                client.close()
+                return
+            self.drop(absent)
         self.clients[client] = uid
         self.close_at = None
         self.scan()  # before HELLO: from then on a press is seen

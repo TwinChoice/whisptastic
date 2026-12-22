@@ -49,7 +49,8 @@ main() {
 
   mkdir -p -- "$HOME/.cache/whisptastic"
   work=$(mktemp -d "$HOME/.cache/whisptastic/get.XXXXXX")
-  trap 'rm -rf -- "$work"' EXIT
+  # rmdir only goes through while the folder is empty
+  trap 'rm -rf -- "$work"; rmdir -- "$HOME/.cache/whisptastic" 2>/dev/null || true' EXIT
   cd -- "$work"
   printf 'Fetching Whisptastic %s\n' "$version"
   curl -q -fsSL --proto '=https' --proto-redir '=https' --max-filesize "$size" \

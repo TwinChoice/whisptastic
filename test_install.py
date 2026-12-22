@@ -677,6 +677,20 @@ class InstallerPutDataSafetyTests(unittest.TestCase):
         self.assertEqual((target / 'relay.py').read_text(encoding='utf-8'),
                          (self.sb.src / 'relay.py').read_text(encoding='utf-8'))
 
+    def test_a_full_disk_is_named_instead_of_blaming_the_engine_folder(self):
+        """The fault: with no space left the installer told the user to move a sound engine folder aside."""
+        # df -Pk of a home file system with 200 KiB left
+        _write_exec(self.sb.fakebin / 'df', """#!/usr/bin/bash
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/nvme0n1p3 498426880 498426680 200 100%% /home\n'
+""")
+
+        res = self.sb.run_install()
+
+        out = res.stdout + res.stderr
+        self.assertNotEqual(res.returncode, 0, out)
+        self.assertIn('less than 2 MB free in your home folder', out)
+        self.assertFalse((self.sb.home / '.local/share/whisptastic').exists())
+
     def test_foreign_desktop_entry_and_icon_abort_without_overwriting(self):
         desk = self.sb.home / '.local/share/applications/whisptastic.desktop'
         desk.parent.mkdir(parents=True, exist_ok=True)
@@ -1836,7 +1850,7 @@ class InstallerReleaseTests(unittest.TestCase):
                                   text=True, timeout=30, env={'HOME': str(self.home), 'PATH': '/usr/bin'})
         self.assertEqual(launcher.stdout, f'Whisptastic {self.version} (commit {self.commit})\n')
         self.assertIn(f'Whisptastic {self.version} (commit {self.commit}) is installed', out.splitlines()[-1])
-        self.assertEqual(list((self.home / '.cache/whisptastic').iterdir()), [])
+        self.assertFalse((self.home / '.cache/whisptastic').exists())
         self.assertFalse((self.home / '.local/share/whisptastic/test_voice.py').exists())
 
     def test_changed_archive_changes_nothing(self):
@@ -1853,6 +1867,7 @@ class InstallerReleaseTests(unittest.TestCase):
                 self.assertNotEqual(res.returncode, 0)
                 self.assertIn(reason, res.stderr.decode())
                 self.assertEqual(_home_state(self.home), {})
+                self.assertFalse((self.home / '.cache/whisptastic').exists(), '"Nothing was changed" holds')
 
     def test_cut_off_script_runs_nothing(self):
         """A script download that stops halfway runs nothing."""

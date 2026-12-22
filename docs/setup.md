@@ -447,7 +447,9 @@ list installed on your machine):
 3. Delete the Whisptastic-owned launchers and entries you installed: `~/.local/bin/whisptastic`,
    `~/.local/bin/whisptastic-agent`, `~/.local/bin/codex-voice`, `~/.local/bin/opencode-voice`, `~/.local/bin/aider-voice`, `~/.local/bin/agy-voice`, `~/.local/bin/pi-voice`,
    `~/.local/share/applications/whisptastic.desktop`, `~/.local/share/icons/hicolor/scalable/apps/whisptastic.svg`,
-   `~/.pi/agent/extensions/whisptastic.ts`, `~/.omp/agent/extensions/whisptastic.ts`.
+   `~/.pi/agent/extensions/whisptastic.ts`, `~/.omp/agent/extensions/whisptastic.ts`. The copies made before the shell
+   integration first changed a file stay as `~/.bashrc.before-whisptastic.*` and `~/.zshrc.before-whisptastic.*`;
+   delete them once you no longer need them.
 4. If you previously installed an older version that used `~/.local/src/whisper.cpp/`: check first that no other tool
    or personal files/models live there before removing anything from it.
 5. If you added it for an older version: the `ctrl+alt+v` entry in `~/.claude/keybindings.json`.

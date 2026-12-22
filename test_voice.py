@@ -7660,6 +7660,18 @@ class RightCtrlServiceTests(unittest.TestCase):
         self.stand_in.settle()
         return client.read()
 
+    def test_a_user_who_left_the_screen_cannot_keep_every_place(self):
+        """The fault: after a user switch the earlier user's relays held all places, and the user at the screen got no
+        Right Ctrl."""
+        with patch.object(self.module, 'MAX_CLIENTS', 2):
+            self.connect()
+            self.connect()
+            for client in list(self.service.clients):
+                self.service.clients[client] = os.getuid() + 1  # as if another user had opened it
+            mine = self.connect()
+            self.assertEqual(mine.read(), b'')
+            self.assertEqual(self.said(mine, (RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 0)), b'PR')
+
     def test_a_tap_and_a_combination(self):
         client = self.connect()
         self.assertEqual(self.said(client, (RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 0)), b'PR')

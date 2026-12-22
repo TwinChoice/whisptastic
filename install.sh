@@ -1700,6 +1700,13 @@ fi
 if [[ -L $MODELS_DIR || ( -e $MODELS_DIR && ! -d $MODELS_DIR ) ]]; then
   conflict "$MODELS_DIR is a symlink or not a directory; refusing to store models there"
 fi
+# On a full disk the engine check below cannot write and would call the engine modified.
+if ((! CHECK)); then
+  free_kb=$(df -Pk -- "$HOME" 2>/dev/null | { read -r _; read -r _ _ _ free _; printf '%s' "${free:-}"; }) || free_kb=
+  if [[ $free_kb =~ ^[0-9]+$ ]] && ((free_kb < 2048)); then
+    fail "less than 2 MB free in your home folder; free some space and run $RERUN again. Nothing was modified."
+  fi
+fi
 if [[ -e $WHISPER_DIR || -L $WHISPER_DIR ]]; then
   if ! verify_engine_dir "$WHISPER_DIR"; then
     conflict "$WHISPER_DIR exists with unexpected or modified contents and was left untouched. Inspect or move it aside before rerunning $RERUN"
