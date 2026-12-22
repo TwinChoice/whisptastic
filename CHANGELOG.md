@@ -68,8 +68,10 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - Pi and OMP keep a finished text they could not insert; the next use of dictation inserts it.
 - **The standalone window no longer throws away a text nobody copied.** It closed after 5 minutes without a notice. Now
   it hides the text and keeps it until you close the window; **Show text** brings it back. Copying only a part no longer
-  closes the window after 45 s, the clipboard is still cleared then. An open preview blocks neither the next dictation
-  nor an update.
+  closes the window after 45 s. An open preview blocks neither the next dictation nor an update.
+- **A copied text no longer disappears from the clipboard.** It was cleared after 45 s, together with the window. The
+  window still closes 45 s after you copied everything, but the copy now stays until you copy something else or log out.
+  Until then other programs can read it, and Whisptastic keeps running without a window for it.
 - The installer names a full disk, a failed download leaves no folder behind, and one user's terminals cannot keep
   another user from the Right Ctrl service.
 

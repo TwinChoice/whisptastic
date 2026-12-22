@@ -59,7 +59,7 @@ Gtk.Window.set_default_icon_name(APP_ID)
 MARK = Path(__file__).with_name('whisptastic-mark.svg')
 MARK_SIZE = (40, 22)  # the mark's viewBox is 232.3 x 129.5
 
-CLIPBOARD_SECONDS = 45
+COPIED_SECONDS = 45  # s the standalone preview stays open after the whole text was copied; the copy outlives the window
 PREVIEW_SECONDS = 300  # s without a copy until the standalone preview covers its text, for an unattended screen
 ENTER = (Gdk.KEY_Return, Gdk.KEY_KP_Enter)
 MODIFIERS = (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK |
@@ -1473,6 +1473,7 @@ class VoiceWindow:
 
     def terminate(self, *_):
         """SIGHUP, SIGINT, SIGTERM: the session ends, nobody is there to answer a question."""
+        self.clear_clipboard()  # ends keep_copy(), too
         self.finish()
         return True
 
@@ -2114,8 +2115,8 @@ class VoiceWindow:
         self.preview.add_named(scroll, 'text')
         self.preview.add_named(cover, 'cover')
         self.box.append(self.preview)
-        button = Gtk.Button(label=t('button.copy', seconds=CLIPBOARD_SECONDS), css_classes=['voice-primary'], margin_top=8)
-        button.set_tooltip_text(t('tip.copy', seconds=CLIPBOARD_SECONDS))
+        button = Gtk.Button(label=t('button.copy'), css_classes=['voice-primary'], margin_top=8)
+        button.set_tooltip_text(t('tip.copy', seconds=COPIED_SECONDS))
         button.connect('clicked', lambda *_: self.copy(text))
         self.box.append(button)
         point_at_controls(self.box)
@@ -2123,16 +2124,11 @@ class VoiceWindow:
         self.release_recorder()  # the preview can stay open for hours; it must not block the next dictation
 
     def preview_due(self):
-        """The preview has one timer: the clipboard time after a copy, otherwise how long the text stays readable."""
-        if self.clip is None:
-            self.hide_text()
-        elif self.copied_all:
+        """The preview has one timer: when to close after the whole text was copied, otherwise when to cover the text."""
+        if self.copied_all:
             self.finish()
         else:
-            self.clear_clipboard()
-            self.drop_selection()
-            self.detail.set_text(t('detail.copy_removed'))
-            self.deadline = time.monotonic() + PREVIEW_SECONDS
+            self.hide_text()
 
     def drop_selection(self):
         """Without a selection GTK also gives up the primary selection, which a middle click pastes in any program."""
@@ -2149,7 +2145,7 @@ class VoiceWindow:
 
     def show_text(self):
         self.preview.set_visible_child_name('text')
-        if self.clip is None:  # a running clipboard time keeps its own end
+        if self.deadline is None:  # after copying the whole text the window still closes on time
             self.detail.set_text(t('detail.copy_hint'))
             self.deadline = time.monotonic() + PREVIEW_SECONDS
         self.preview_text.grab_focus()
@@ -2169,8 +2165,8 @@ class VoiceWindow:
         if clipboard.set_content(provider):
             self.clip = provider
             self.copied_all = text == self.payload
-            self.deadline = time.monotonic() + CLIPBOARD_SECONDS
-            self.detail.set_text(t('detail.copied'))
+            self.deadline = time.monotonic() + (COPIED_SECONDS if self.copied_all else PREVIEW_SECONDS)
+            self.detail.set_text(t('detail.copied_all', seconds=COPIED_SECONDS) if self.copied_all else t('detail.copied'))
         else:
             self.detail.set_text(t('detail.copy_failed'))
 
@@ -2182,6 +2178,19 @@ class VoiceWindow:
         clipboard = self.window.get_clipboard()
         if clipboard.get_content() == clip:
             clipboard.set_content(None)
+
+    def keep_copy(self):
+        """Wayland drops a copy when the program that offers it ends. So stay, without window, microphone and lock,
+        until another program puts something into the clipboard."""
+        if self.clip is None:
+            return
+        clipboard = Gdk.Display.get_default().get_clipboard()
+        clipboard.connect('changed', lambda *_: self.loop.quit())
+        if clipboard.get_content() != self.clip:
+            return
+        if sys.stderr.isatty():  # otherwise a shell without a prompt looks stuck
+            print(t('copy.kept'), file=sys.stderr, flush=True)
+        self.loop.run()
 
     def run(self):
         GLib.timeout_add(50, self.tick)
@@ -2213,11 +2222,11 @@ class VoiceWindow:
         finally:
             try:
                 self.close_audio()
-                self.clear_clipboard()
             finally:
                 self.window.destroy()
                 if self.lock is not None:
                     os.close(self.lock)
+        self.keep_copy()
         if self.result_due() and self.parent_alive():
             print(json.dumps({'version': 1, 'text': self.payload}, ensure_ascii=False), flush=True)
         return self.exit_code

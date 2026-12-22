@@ -136,13 +136,13 @@ Here, "terminal coding tools" means the input fields of **OpenCode**, **Aider**,
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/preview-en-light.png">
-    <img alt="Whisptastic standalone preview window showing transcribed text and Copy all for 45 s button" src="docs/assets/preview-en-dark.png" width="460">
+    <img alt="Whisptastic standalone preview window showing transcribed text and Copy all button" src="docs/assets/preview-en-dark.png" width="460">
   </picture>
-  <br><sub>Standalone mode (whisptastic or app menu): inspect or select parts of the transcript, or copy everything with 45 s auto-clear</sub>
+  <br><sub>Standalone mode (whisptastic or app menu): inspect or select parts of the transcript, or copy everything</sub>
 </div>
 
 - **Works with any app:** Launch `whisptastic` (or pick **Whisptastic** from the app menu) without a coding tool.
-- **Short-lived clipboard copy:** Clicking the copy button marks the clipboard with KDE's password-manager hint (`x-kde-passwordManagerHint`) and clears it after 45 seconds (clipboard managers may still keep copies, see [Privacy and sandboxing](#privacy-and-sandboxing)). The window closes at the same time. If you copied only a part, it stays open with the whole text.
+- **The copy outlives the window:** Clicking the copy button puts the whole text on the clipboard, and the window closes 45 seconds later. The copy stays until you copy something else or log out, and any program can read it until then. It carries KDE's password-manager hint (`x-kde-passwordManagerHint`), but clipboard managers may still keep copies, see [Privacy and sandboxing](#privacy-and-sandboxing). If you copied only a part, the window stays open with the whole text.
 - **Uncopied text stays:** After 5 minutes without a copy the window hides the text and keeps it, in memory only, until you close the window. **Show text** brings it back.
 
 ### Settings, microphone test and dictionary
@@ -222,7 +222,7 @@ Every supported coding tool receives text through its own official draft path. W
 
 | Target | Start | Trigger dictation | Draft path |
 | --- | --- | --- | --- |
-| **Standalone** (any app) | App menu › **Whisptastic** (or `whisptastic`) | Record & click Copy | Preview window → 45 s clipboard |
+| **Standalone** (any app) | App menu › **Whisptastic** (or `whisptastic`) | Record & click Copy | Preview window → clipboard |
 | **OpenCode** | `opencode-voice` (all args pass through) | <kbd>Ctrl+Alt+V</kbd> or <kbd>Meta+Space</kbd> | Relay → `Ctrl+Alt+G` external editor |
 | **Aider** | `aider-voice` | <kbd>Ctrl+Alt+V</kbd> (or <kbd>Meta+Space</kbd> in Konsole) | Relay → `Ctrl+X` `Ctrl+E` external editor |
 | **Pi** | `pi` (after `/reload`) or `pi-voice` | `/voice`, <kbd>Ctrl+Alt+V</kbd>, or <kbd>Meta+Space</kbd> | Extension → `setEditorText()`, or relay → `Ctrl+G` external editor |
@@ -300,7 +300,7 @@ To reproduce the run locally or inspect the raw numbers, see [tools/bench/benchm
 
 - **No network during dictation:** Recording (`pw-record`) and recognition (`whisper.cpp`) run in Bubblewrap sandboxes with isolated network namespaces. Network access happens only during setup (`install.sh` fetching `whisper.cpp` from GitHub and verified models from Hugging Face).
 - **In-memory audio:** Audio lives in a nameless `0600` file (`O_TMPFILE`) in `$XDG_RUNTIME_DIR` (tmpfs) and is never intentionally written to disk. *Honest limit:* like any process memory or tmpfs, the OS can swap it to disk if swap is enabled.
-- **Target-tool and OS boundaries:** **Codex** writes its temporary external-editor file to `~/.codex/editor/` on disk. **Aider** keeps its own `.aider.input.history` and `.aider.chat.history.md` files. **Clipboard managers** may retain copied text in standalone mode despite the 45 s auto-clear and KDE password hint. **Your dictionary** is a plain text file, so do not put secrets in it or in bug reports.
+- **Target-tool and OS boundaries:** **Codex** writes its temporary external-editor file to `~/.codex/editor/` on disk. **Aider** keeps its own `.aider.input.history` and `.aider.chat.history.md` files. **Clipboard managers** may retain copied text in standalone mode despite the KDE password hint, and the copy itself stays in the clipboard until you copy something else or log out. **Your dictionary** is a plain text file, so do not put secrets in it or in bug reports.
 
 Full threat model, sandbox layout, and accepted residual risks: [docs/security.md](docs/security.md).
 

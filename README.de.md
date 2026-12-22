@@ -136,13 +136,13 @@ Whisptastic nimmt lokal auf und sendet den Entwurf nicht ab. Nutze es eigenstän
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/preview-de-light.png">
-    <img alt="Eigenständige Whisptastic-Vorschau mit erkanntem Text und Knopf Alles temporär kopieren (45 s)" src="docs/assets/preview-de-dark.png" width="460">
+    <img alt="Eigenständige Whisptastic-Vorschau mit erkanntem Text und Knopf Alles kopieren" src="docs/assets/preview-de-dark.png" width="460">
   </picture>
-  <br><sub>Eigenständiger Modus (whisptastic oder Anwendungsmenü): Text prüfen, Teilbereiche markieren oder komplett kopieren (45 s automatisches Leeren)</sub>
+  <br><sub>Eigenständiger Modus (whisptastic oder Anwendungsmenü): Text prüfen, Teilbereiche markieren oder alles kopieren</sub>
 </div>
 
 - **Für jedes Programm nutzbar:** `whisptastic` (oder **Whisptastic** aus dem Anwendungsmenü) startet unabhängig von Coding-Tools.
-- **Kurzlebige Zwischenablage:** Der Kopieren-Knopf setzt KDEs Passwort-Hinweis (`x-kde-passwordManagerHint`) und leert die Zwischenablage nach 45 Sekunden automatisch (Zwischenablage-Manager können dennoch Kopien behalten, siehe [Datenschutz und Sandboxen](#datenschutz-und-sandboxen)). Gleichzeitig schließt sich das Fenster. Wer nur einen Teil kopiert hat, behält das Fenster mit dem ganzen Text.
+- **Die Kopie überlebt das Fenster:** Der Kopieren-Knopf legt den ganzen Text in die Zwischenablage, 45 Sekunden später schließt sich das Fenster. Die Kopie bleibt, bis du etwas anderes kopierst oder dich abmeldest, und jedes Programm kann sie so lange lesen. Sie trägt KDEs Passwort-Hinweis (`x-kde-passwordManagerHint`), Zwischenablage-Manager können dennoch Kopien behalten, siehe [Datenschutz und Sandboxen](#datenschutz-und-sandboxen). Wer nur einen Teil kopiert hat, behält das Fenster mit dem ganzen Text.
 - **Nicht kopierter Text bleibt:** Nach 5 Minuten ohne Kopieren verdeckt das Fenster den Text und behält ihn, nur im Arbeitsspeicher, bis du es schließt. **Text zeigen** holt ihn zurück.
 
 ### Einstellungen, Mikrofontest und Wörterbuch
@@ -222,7 +222,7 @@ Jedes unterstützte Coding-Tool erhält den Text über seinen eigenen offizielle
 
 | Ziel | Starten | Diktat auslösen | Entwurfsweg |
 | --- | --- | --- | --- |
-| **Eigenständig** (jedes Programm) | Anwendungsmenü › **Whisptastic** (oder `whisptastic`) | Aufnehmen & Kopieren klicken | Vorschaufenster → 45-s-Zwischenablage |
+| **Eigenständig** (jedes Programm) | Anwendungsmenü › **Whisptastic** (oder `whisptastic`) | Aufnehmen & Kopieren klicken | Vorschaufenster → Zwischenablage |
 | **OpenCode** | `opencode-voice` (alle Argumente gehen durch) | <kbd>Strg+Alt+V</kbd> oder <kbd>Meta+Leertaste</kbd> | Relay → `Strg+Alt+G` externer Editor |
 | **Aider** | `aider-voice` | <kbd>Strg+Alt+V</kbd> (oder <kbd>Meta+Leertaste</kbd> in Konsole) | Relay → `Strg+X` `Strg+E` externer Editor |
 | **Pi** | `pi` (nach `/reload`) oder `pi-voice` | `/voice`, <kbd>Strg+Alt+V</kbd> oder <kbd>Meta+Leertaste</kbd> | Erweiterung → `setEditorText()`, oder Relay → `Strg+G` externer Editor |
@@ -300,7 +300,7 @@ Wer die Messung lokal wiederholen oder die Rohdaten prüfen möchte, findet Skri
 
 - **Kein Netzwerk beim Diktieren:** Aufnahme (`pw-record`) und Erkennung (`whisper.cpp`) laufen in Bubblewrap-Sandboxen mit isoliertem Netzwerk-Namespace. Netzwerkzugriff erfolgt nur bei der Einrichtung (`install.sh` lädt `whisper.cpp` von GitHub und geprüfte Modelle von Hugging Face).
 - **Audio im Arbeitsspeicher:** Audio liegt als namenlose `0600`-Datei (`O_TMPFILE`) in `$XDG_RUNTIME_DIR` (tmpfs) und wird nicht bewusst auf Platte gespeichert. *Ehrliche Grenze:* Wie jeder Arbeitsspeicher oder tmpfs kann das Betriebssystem Inhalte in den Swap auslagern, falls Swap aktiv ist.
-- **Grenzen bei Zielprogrammen und System:** **Codex** schreibt seine temporäre Editor-Datei auf Platte nach `~/.codex/editor/`. **Aider** führt eigene Verlaufsdateien (`.aider.input.history`, `.aider.chat.history.md`). **Zwischenablage-Manager** können kopierten Text im eigenständigen Modus trotz 45-s-Leerung und KDE-Passwort-Hinweis behalten. **Dein Wörterbuch** ist eine einfache Textdatei, daher gehören keine Geheimnisse hinein und auch nicht in Fehlerberichte.
+- **Grenzen bei Zielprogrammen und System:** **Codex** schreibt seine temporäre Editor-Datei auf Platte nach `~/.codex/editor/`. **Aider** führt eigene Verlaufsdateien (`.aider.input.history`, `.aider.chat.history.md`). **Zwischenablage-Manager** können kopierten Text im eigenständigen Modus trotz KDE-Passwort-Hinweis behalten, und die Kopie selbst bleibt in der Zwischenablage, bis du etwas anderes kopierst oder dich abmeldest. **Dein Wörterbuch** ist eine einfache Textdatei, daher gehören keine Geheimnisse hinein und auch nicht in Fehlerberichte.
 
 Vollständiges Sicherheitsmodell, Sandbox-Aufbau und akzeptierte Restrisiken: [docs/de/sicherheit.md](docs/de/sicherheit.md).
 

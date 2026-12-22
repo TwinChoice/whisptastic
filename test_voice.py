@@ -27,6 +27,7 @@ import wave
 import backend
 import i18n
 import voice
+from gi.repository import Gio, GLib  # after voice, which sets the backend before GTK loads
 
 i18n.set_language('de')  # the assertions below read German texts; English has its own tests
 
@@ -687,6 +688,7 @@ class KeyStateTests(unittest.TestCase):
         self.w.mode_selector = Mock()
         self.w.record_key = None
         self.w.payload = None
+        self.w.clip = None
         self.w.deadline = None
         self.w.state = 'pause'
         self.w.active_once = True
@@ -1283,6 +1285,19 @@ class UiTests(unittest.TestCase):
         buffer = view.get_buffer()
         return buffer.get_text(*buffer.get_bounds(), False)
 
+    def pasted(self):
+        """The text a paste gives now, None for an empty clipboard."""
+        provider = self.w.window.get_clipboard().get_content()
+        if provider is None:
+            return None
+        stream, done = Gio.MemoryOutputStream.new_resizable(), []
+        provider.write_mime_type_async('text/plain;charset=utf-8', stream, GLib.PRIORITY_HIGH, None,
+                                       lambda source, result: done.append(source.write_mime_type_finish(result)))
+        while not done:
+            GLib.MainContext.default().iteration(True)
+        stream.close()
+        return stream.steal_as_bytes().get_data().decode('utf-8')
+
     def test_standalone_preview_shows_the_text_and_its_length(self):
         # Bug: without an agent a finished dictation ended in an error, its audio file was closed already.
         self.open_preview('Hallo Welt')
@@ -1303,24 +1318,22 @@ class UiTests(unittest.TestCase):
         self.assertTrue(self.tick_at(opened + 24 * 3600 + 301))
         self.assertIsNone(self.preview_shows())  # shown again it is covered again
 
-    def test_a_copied_part_leaves_the_clipboard_after_45_seconds_but_not_the_window(self):
-        # Bug: copying a selection closed the window 45 s later and lost the rest. The docs promise the 45 s.
+    def test_a_copied_part_stays_in_the_clipboard_and_the_window_stays_open(self):
+        # Bug: copying a selection closed the window 45 s later and lost the rest. Asked for: a copy does not disappear.
         opened = self.open_preview('Hallo Welt')
-        clipboard = self.w.window.get_clipboard()
-        self.addCleanup(clipboard.set_content, None)
         buffer = self.w.preview_text.get_buffer()
         buffer.select_range(buffer.get_start_iter(), buffer.get_iter_at_offset(5))
+        self.addCleanup(self.w.window.get_clipboard().set_content, None)
         with patch('voice.time.monotonic', return_value=opened + 10):
             self.w.preview_text.emit('copy-clipboard')
-        self.assertTrue(self.tick_at(opened + 54))
-        self.assertIsNotNone(clipboard.get_content())
-        self.assertTrue(self.tick_at(opened + 56))
-        self.assertIsNone(clipboard.get_content())
+        self.assertTrue(self.tick_at(opened + 60))
+        self.assertEqual((self.preview_shows(), self.pasted()), ('Hallo Welt', 'Hallo'))
+        self.assertTrue(self.tick_at(opened + 311))  # nobody copied the rest: covered like any other uncopied text
+        self.assertEqual((self.preview_shows(), self.pasted()), (None, 'Hallo'))
         self.assertFalse(buffer.get_has_selection())  # a selection could still be pasted with a middle click
-        self.assertEqual(self.preview_shows(), 'Hallo Welt')
 
     def test_copying_everything_from_the_covered_preview_still_ends_after_45_seconds(self):
-        # The docs promise that the clipboard is cleared after 45 s; showing the text again must not stretch that.
+        # The docs say the window closes 45 s after everything was copied; showing the text again must not stretch that.
         opened = self.open_preview('Hallo Welt')
         self.addCleanup(self.w.window.get_clipboard().set_content, None)
         self.assertTrue(self.tick_at(opened + 301))
@@ -1329,6 +1342,58 @@ class UiTests(unittest.TestCase):
             self.w.show_button.emit('clicked')
         self.assertTrue(self.tick_at(opened + 354))
         self.assertFalse(self.tick_at(opened + 356))
+
+    def copy_and_close(self, then):
+        """Runs the program like `whisptastic` does: everything is copied, the window closes. Calls then(clipboard) if the
+        program goes on without its window. Returns what a paste gave at that moment."""
+        folder = Path(tempfile.mkdtemp(prefix='whisptastic-copytest-', dir=backend.runtime_dir()))
+        self.addCleanup(shutil.rmtree, folder)
+        self.addCleanup(self.w.window.get_clipboard().set_content, None)
+        self.w.args.host = None
+        found, waiting = [], []
+
+        def windowless():
+            if self.w.window.get_mapped():
+                return True
+            waiting.clear()
+            found.append(self.pasted())
+            then(self.w.window.get_clipboard())
+            return False
+
+        def use():
+            self.w.close_audio()  # run() opened its own; the finished dictation brings another one
+            self.open_preview('Hallo Welt')
+            self.w.copy('Hallo Welt')
+            self.w.request_close()
+            waiting.append(GLib.timeout_add(20, windowless))
+            return False
+
+        def endless():
+            found.append('did not end')
+            self.w.loop.quit()
+            return True
+
+        GLib.idle_add(use)
+        limit = GLib.timeout_add_seconds(10, endless)
+        with patch('voice.runtime_dir', return_value=folder), patch('voice.add_unix_signal'), \
+                patch.object(self.w, 'microphone'):
+            self.w.run()
+        for source in (limit, *waiting):
+            GLib.source_remove(source)
+        return found
+
+    def test_a_copied_text_outlives_the_window_until_something_else_is_copied(self):
+        # Asked for: the window closes by itself, but the copied text must not disappear with it.
+        other = voice.Gdk.ContentProvider.new_for_bytes('text/plain;charset=utf-8', GLib.Bytes.new(b'etwas anderes'))
+        found = self.copy_and_close(lambda clipboard: clipboard.set_content(other))
+        self.assertEqual(found, ['Hallo Welt'])
+        self.assertEqual(self.pasted(), 'etwas anderes')
+
+    def test_ending_the_program_after_its_window_closed_removes_the_copy(self):
+        # The setup guide: in a terminal the command goes on after the window closed, Ctrl+C there removes the copy.
+        found = self.copy_and_close(lambda _: self.w.terminate())
+        self.assertEqual(found, ['Hallo Welt'])
+        self.assertIsNone(self.pasted())
 
     def test_an_open_preview_lets_the_next_dictation_start(self):
         # The preview may stay open for hours; before, its lock answered the next one with "already open".

@@ -275,9 +275,13 @@ detects it itself.
 ### Without an agent
 
 App menu › **Whisptastic**, or `whisptastic` in a terminal. The text shows up in a preview. The copy button puts it on
-the clipboard for 45 s, then the window closes. Ctrl+C copies the selection, or everything when nothing is selected.
-After a copied part the clipboard is cleared after 45 s too, but the window stays open with the whole text. After
-everything it closes, as with the button.
+the clipboard, and the window closes 45 s later. Ctrl+C copies the selection, or everything when nothing is selected.
+After a copied part the window stays open with the whole text. After everything it closes, as with the button.
+
+The copy stays in the clipboard until you copy something else or log out, also when you close the window yourself. For
+that Whisptastic keeps running without a window and without the microphone, and ends by itself as soon as something else
+is copied. If you started it in a terminal, the command ends only then. Ctrl+C there or closing the terminal removes the
+copy.
 
 After 5 minutes without a copy the window hides the text, in case nobody is at the screen. **Show text** brings it back.
 The text is kept in memory only and is gone when you close the window (Esc or ×) or log out. You can start another

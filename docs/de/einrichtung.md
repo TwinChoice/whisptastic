@@ -287,9 +287,14 @@ immer selbst.
 ### Ohne Agent
 
 Anwendungsmenü › **Whisptastic**, oder `whisptastic` im Terminal. Der Text erscheint in einer Vorschau. Der
-Kopieren-Knopf legt ihn für 45 s in die Zwischenablage, danach schließt sich das Fenster. Strg+C kopiert die Auswahl,
-ohne Auswahl den ganzen Text. Nach einem kopierten Teil wird die Zwischenablage ebenfalls nach 45 s geleert, das Fenster
-bleibt aber mit dem ganzen Text offen. Wurde alles kopiert, schließt es sich wie beim Knopf.
+Kopieren-Knopf legt ihn in die Zwischenablage, 45 s später schließt sich das Fenster. Strg+C kopiert die Auswahl, ohne
+Auswahl den ganzen Text. Nach einem kopierten Teil bleibt das Fenster mit dem ganzen Text offen. Wurde alles kopiert,
+schließt es sich wie beim Knopf.
+
+Die Kopie bleibt in der Zwischenablage, bis du etwas anderes kopierst oder dich abmeldest, auch wenn du das Fenster selbst
+schließt. Dafür läuft Whisptastic ohne Fenster und ohne Mikrofon weiter und beendet sich von selbst, sobald etwas anderes
+kopiert wird. Hast du es im Terminal gestartet, endet der Befehl erst dann. Strg+C dort oder das Schließen des Terminals
+entfernt die Kopie.
 
 Nach 5 Minuten ohne Kopieren verdeckt das Fenster den Text, falls niemand am Bildschirm ist. **Text zeigen** holt ihn
 zurück. Der Text liegt nur im Arbeitsspeicher und ist weg, wenn du das Fenster schließt (Esc oder ×) oder dich
