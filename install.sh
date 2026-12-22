@@ -1614,10 +1614,10 @@ offer_bwrap_apparmor() {
   if [[ -e $BWRAP_AA_DST ]]; then
     printf '  sudo apparmor_parser -r %s\n' "$BWRAP_AA_DST"
   else
-    printf 'Undo later: sudo apparmor_parser -R %s && sudo rm %s\n' "$BWRAP_AA_DST" "$BWRAP_AA_DST"
     [[ -f $BWRAP_AA_SRC ]] || printf '  sudo apt install apparmor-profiles\n'
     printf '  sudo ln -s %s %s\n' "$BWRAP_AA_SRC" "$BWRAP_AA_DST"
     printf '  sudo apparmor_parser -r %s\n' "$BWRAP_AA_DST"
+    printf 'Undo later: sudo apparmor_parser -R %s && sudo rm %s\n' "$BWRAP_AA_DST" "$BWRAP_AA_DST"
   fi
   read -r -p 'Run it now? [y/N] ' answer || return 1
   [[ $answer == [Yy] || $answer == [Yy][Ee][Ss] ]] || return 1

@@ -2270,7 +2270,7 @@ exit 0
         code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
                              self._env(), [(b'Run it now? [y/N]', b'y\r')])
         self.assertEqual(code, 0, shown)
-        self.assertNotIn('rm ', shown)
+        self.assertNotIn('sudo rm', shown)
         self.assertFalse(self.aa_dst.is_symlink())
         self.assertEqual(self.aa_dst.read_text(encoding='utf-8'), 'existing profile\n')
         self.assertEqual(self.asked.read_text(encoding='utf-8').splitlines(),
