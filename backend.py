@@ -771,11 +771,16 @@ WINDOW_BYTES = RATE // 10 * 2
 QUIET_RMS = 32768 * 10 ** (-50 / 20)
 
 
-def window_rms(block):
+def pcm(block):
     samples = array.array('h')
     samples.frombytes(block[:len(block) // 2 * 2])
     if sys.byteorder != 'little':
         samples.byteswap()
+    return samples
+
+
+def window_rms(block):
+    samples = pcm(block)
     return math.sqrt(math.sumprod(samples, samples) / len(samples)) if samples else 0.0
 
 
@@ -826,9 +831,29 @@ def split_at_pauses(fd, size):
     return pieces
 
 
-def loud_enough(fd, start, end):
-    return any(window_rms(os.pread(fd, min(WINDOW_BYTES, end - at), 44 + at)) >= QUIET_RMS
-               for at in range(start, end, WINDOW_BYTES))
+# A quiet level alone does not mean a piece holds no words: the recognizers understand speech far below QUIET_RMS.
+# What tells noise apart is that it stays level. Measured on 30 s pieces, each 2.5 ms block around its own mean (so
+# rumble and hum barely count): the loudest 100 ms of hiss or rumble stand at most 2.5 dB above the quiet tenth, of
+# speech 3 dB above its noise about 5 dB, of clean speech over 40 dB.
+NOISE_BLOCK = RATE // 400
+STEADY_RATIO = 10 ** (4 / 20)
+SILENT_RMS = 32768 * 10 ** (-85 / 20)  # next to digital silence, whatever its shape; speech at -78 dBFS is understood
+
+
+def only_noise(fd, start, end):
+    """A quiet piece holding nothing but steady noise or next to digital silence."""
+    levels = []
+    for at in range(start, end, WINDOW_BYTES):
+        block = os.pread(fd, min(WINDOW_BYTES, end - at), 44 + at)
+        if window_rms(block) >= QUIET_RMS:
+            return False
+        samples, energy = pcm(block), 0.0
+        for i in range(0, len(samples), NOISE_BLOCK):
+            part = samples[i:i + NOISE_BLOCK]
+            energy += math.sumprod(part, part) - sum(part) ** 2 / len(part)
+        levels.append(math.sqrt(max(energy, 0.0) / len(samples)))
+    levels.sort()
+    return levels[-1] <= max(SILENT_RMS, levels[len(levels) // 10] * STEADY_RATIO)
 
 
 def annotation_only(raw):
@@ -1053,9 +1078,10 @@ class Audio:
         self.words = words
         self.attempt = (language, options)
         pieces = split_at_pauses(self.wav.fileno(), self.size)
-        if len(pieces) > 1 and loudest >= QUIET_RMS:
-            # A piece that is only room noise holds no words, and a recognizer alone with it may invent some.
-            pieces = [p for p in pieces if loud_enough(self.wav.fileno(), *p)] or pieces
+        if len(pieces) > 1 and loudest >= QUIET_RMS and ENGINES.get(options['model']) == 'whisper':
+            # Whisper alone with noise invents words ("Thank you."). Parakeet writes nothing for it, so it hears
+            # every piece and no judgement of ours can cost a word.
+            pieces = [p for p in pieces if not only_noise(self.wav.fileno(), *p)] or pieces
         self.pieces, self.piece, self.texts = pieces, 0, []
         self.run_engine()
 

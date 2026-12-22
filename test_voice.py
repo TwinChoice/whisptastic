@@ -6053,6 +6053,16 @@ class LongRecordingTests(unittest.TestCase):
 
     VOICE = array.array('h', (int(8000 * math.sin(n / 6)) for n in range(backend.RATE))).tobytes()  # 1 s, audible
     PAUSE = bytes(backend.RATE)  # 0.5 s of silence
+    WHISPER = 'ggml-small.bin'
+    # dBFS of 3 s of computer-voice speech, 100 ms each, read with its loudest at -52 over room noise at -78
+    QUIET_SPEECH = (-78, -58, -64, -70, -60, -57, -75, -71, -59, -54, -57, -64, -66, -60, -78,
+                    -78, -78, -74, -59, -55, -65, -71, -57, -54, -58, -62, -72, -57, -57, -63)
+
+    def at_levels(self, levels):
+        """Sound with these levels, 100 ms each."""
+        window = backend.RATE // 10
+        return b''.join(array.array('h', [a, -a] * (window // 2)).tobytes()
+                        for a in (round(32768 * 10 ** (level / 20)) for level in levels))
 
     def setUp(self):
         self.audio = backend.Audio(backend.runtime_dir())
@@ -6075,10 +6085,10 @@ class LongRecordingTests(unittest.TestCase):
         self.addCleanup(os.close, proc.stderr.fileno.return_value)
         return proc
 
-    def transcribe(self, samples):
+    def transcribe(self, samples, model=None):
         self.audio.wav.write(samples)
         self.audio.segments = 1
-        self.audio.transcribe('en')
+        self.audio.transcribe('en', model and dict(backend.DEFAULT_ENGINE, model=model))
         for _ in range(100):
             text = self.audio.transcript()
             if text is not None:
@@ -6105,17 +6115,40 @@ class LongRecordingTests(unittest.TestCase):
         self.assertEqual(self.transcribe(samples), 'Sentence 1.')
         self.assertEqual([data[44:] for data in self.given], [samples])
 
-    def test_a_silent_stretch_is_not_given_to_the_recognizer(self):
-        samples = self.VOICE * 25 + bytes(70 * backend.RATE * 2) + self.VOICE * 25
+    def test_whisper_is_not_given_a_stretch_of_silence_or_steady_noise(self):
+        """Whisper invents words for such a stretch ("Thank you.")."""
+        window = backend.RATE // 10
+        hiss = self.at_levels([-65] * 700)
+        swell = array.array('h', (x + int((n // backend.RATE % 2) * 58 * math.sin(2 * math.pi * 5 * n / backend.RATE))
+                                  for n, x in enumerate(array.array('h', hiss))))  # a slow rumble comes and goes
+        for name, stretch in (('digital silence', bytes(700 * window * 2)), ('hiss', hiss),
+                              ('hiss with rumble', swell.tobytes())):
+            with self.subTest(name):
+                self.given.clear()
+                self.audio.close()
+                self.audio = backend.Audio(backend.runtime_dir())
+                samples = self.VOICE * 25 + stretch + self.VOICE * 25
+                self.transcribe(samples, self.WHISPER)
+                heard = b''.join(data[44:] for data in self.given)
+                self.assertLess(len(heard), len(samples) - 30 * backend.RATE * 2)
+                self.assertTrue(heard.startswith(self.VOICE * 25))  # every spoken second still arrives, in order
+                self.assertTrue(heard.endswith(self.VOICE * 25))
+
+    def test_whisper_is_given_quiet_speech_beside_a_louder_moment(self):
+        """A dictation must arrive whole: quiet speech is not silence because another moment was louder."""
+        samples = self.VOICE + self.at_levels(self.QUIET_SPEECH * 30)
+        self.transcribe(samples, self.WHISPER)
+        self.assertEqual(b''.join(data[44:] for data in self.given), samples)
+
+    def test_the_default_model_is_given_every_piece(self):
+        """Parakeet writes nothing for noise, so no level decides over a word for it."""
+        samples = self.VOICE * 25 + self.at_levels([-65] * 700) + self.VOICE * 25
         self.transcribe(samples)
-        heard = b''.join(data[44:] for data in self.given)
-        self.assertLess(len(heard), len(samples) - 30 * backend.RATE * 2)
-        self.assertTrue(heard.startswith(self.VOICE * 25))  # every spoken second still arrives, in order
-        self.assertTrue(heard.endswith(self.VOICE * 25))
+        self.assertEqual(b''.join(data[44:] for data in self.given), samples)
 
     def test_speech_before_a_microphone_left_open_is_handed_over_as_a_piece(self):
         samples = self.VOICE * 20 + bytes(100 * backend.RATE * 2)
-        self.assertEqual(self.transcribe(samples), 'Sentence 1.')
+        self.assertEqual(self.transcribe(samples, self.WHISPER), 'Sentence 1.')
         [heard] = [data[44:] for data in self.given]
         self.assertLessEqual(len(heard), 32 * backend.RATE * 2)
         self.assertTrue(heard.startswith(self.VOICE * 20))
