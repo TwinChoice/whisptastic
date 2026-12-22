@@ -142,7 +142,8 @@ Whisptastic nimmt lokal auf und sendet den Entwurf nicht ab. Nutze es eigenstän
 </div>
 
 - **Für jedes Programm nutzbar:** `whisptastic` (oder **Whisptastic** aus dem Anwendungsmenü) startet unabhängig von Coding-Tools.
-- **Kurzlebige Zwischenablage:** Der Kopieren-Knopf setzt KDEs Passwort-Hinweis (`x-kde-passwordManagerHint`) und leert die Zwischenablage nach 45 Sekunden automatisch (Zwischenablage-Manager können dennoch Kopien behalten, siehe [Datenschutz und Sandboxen](#datenschutz-und-sandboxen)).
+- **Kurzlebige Zwischenablage:** Der Kopieren-Knopf setzt KDEs Passwort-Hinweis (`x-kde-passwordManagerHint`) und leert die Zwischenablage nach 45 Sekunden automatisch (Zwischenablage-Manager können dennoch Kopien behalten, siehe [Datenschutz und Sandboxen](#datenschutz-und-sandboxen)). Gleichzeitig schließt sich das Fenster. Wer nur einen Teil kopiert hat, behält das Fenster mit dem ganzen Text.
+- **Nicht kopierter Text bleibt:** Nach 5 Minuten ohne Kopieren verdeckt das Fenster den Text und behält ihn, nur im Arbeitsspeicher, bis du es schließt. **Text zeigen** holt ihn zurück.
 
 ### Einstellungen, Mikrofontest und Wörterbuch
 

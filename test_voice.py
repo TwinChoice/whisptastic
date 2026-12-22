@@ -1257,18 +1257,85 @@ class UiTests(unittest.TestCase):
     def tearDown(self):
         self.w.window.destroy()
 
-    def test_standalone_preview_after_real_transcript(self):
-        # Without an agent the transcript closes the real audio file, then the preview shows the length.
+    def open_preview(self, text):
+        """A finished standalone dictation, its real audio file closed by the transcript. Returns the time it opened."""
         audio = backend.Audio(backend.runtime_dir())
         audio.wav.write(bytes(32000))
         audio.close()
         self.w.args.host = None
         self.w.audio = audio
-        self.w.state, self.w.payload = 'transcribe', 'Hallo Welt'
-        self.w.parent_alive = lambda: True
-        self.w.held = set()
-        self.assertTrue(self.w.tick())
+        self.w.state, self.w.payload = 'transcribe', text
+        opened = time.monotonic()
+        with patch('voice.time.monotonic', return_value=opened):
+            self.assertTrue(self.w.tick())
         self.assertEqual(self.w.state, 'preview')
+        return opened
+
+    def tick_at(self, moment):
+        with patch('voice.time.monotonic', return_value=moment):
+            return self.w.tick()
+
+    def preview_shows(self):
+        """The text a person can read in the preview, None while it is covered."""
+        view = self.w.preview_text
+        if self.w.preview.get_visible_child() is not view.get_parent():
+            return None
+        buffer = view.get_buffer()
+        return buffer.get_text(*buffer.get_bounds(), False)
+
+    def test_standalone_preview_shows_the_text_and_its_length(self):
+        # Bug: without an agent a finished dictation ended in an error, its audio file was closed already.
+        self.open_preview('Hallo Welt')
+        self.assertEqual(self.preview_shows(), 'Hallo Welt')
+        self.assertEqual(self.w.elapsed.get_text(), '00:01')
+
+    def test_uncopied_text_is_covered_after_five_minutes_and_never_lost(self):
+        # Bug: the preview closed after five minutes and a text nobody had copied was gone without a notice.
+        opened = self.open_preview('Hallo Welt')
+        self.assertTrue(self.tick_at(opened + 299))
+        self.assertEqual(self.preview_shows(), 'Hallo Welt')
+        self.assertTrue(self.tick_at(opened + 301))
+        self.assertIsNone(self.preview_shows())
+        self.assertTrue(self.tick_at(opened + 24 * 3600))
+        with patch('voice.time.monotonic', return_value=opened + 24 * 3600):
+            self.w.show_button.emit('clicked')
+        self.assertEqual(self.preview_shows(), 'Hallo Welt')
+        self.assertTrue(self.tick_at(opened + 24 * 3600 + 301))
+        self.assertIsNone(self.preview_shows())  # shown again it is covered again
+
+    def test_a_copied_part_leaves_the_clipboard_after_45_seconds_but_not_the_window(self):
+        # Bug: copying a selection closed the window 45 s later and lost the rest. The docs promise the 45 s.
+        opened = self.open_preview('Hallo Welt')
+        clipboard = self.w.window.get_clipboard()
+        self.addCleanup(clipboard.set_content, None)
+        buffer = self.w.preview_text.get_buffer()
+        buffer.select_range(buffer.get_start_iter(), buffer.get_iter_at_offset(5))
+        with patch('voice.time.monotonic', return_value=opened + 10):
+            self.w.preview_text.emit('copy-clipboard')
+        self.assertTrue(self.tick_at(opened + 54))
+        self.assertIsNotNone(clipboard.get_content())
+        self.assertTrue(self.tick_at(opened + 56))
+        self.assertIsNone(clipboard.get_content())
+        self.assertFalse(buffer.get_has_selection())  # a selection could still be pasted with a middle click
+        self.assertEqual(self.preview_shows(), 'Hallo Welt')
+
+    def test_copying_everything_from_the_covered_preview_still_ends_after_45_seconds(self):
+        # The docs promise that the clipboard is cleared after 45 s; showing the text again must not stretch that.
+        opened = self.open_preview('Hallo Welt')
+        self.addCleanup(self.w.window.get_clipboard().set_content, None)
+        self.assertTrue(self.tick_at(opened + 301))
+        with patch('voice.time.monotonic', return_value=opened + 310):
+            self.w.copy(self.w.payload)
+            self.w.show_button.emit('clicked')
+        self.assertTrue(self.tick_at(opened + 354))
+        self.assertFalse(self.tick_at(opened + 356))
+
+    def test_an_open_preview_lets_the_next_dictation_start(self):
+        # The preview may stay open for hours; before, its lock answered the next one with "already open".
+        folder = backend.runtime_dir()
+        self.w.lock = backend.lock_runtime(folder)
+        self.open_preview('Hallo Welt')
+        os.close(backend.lock_runtime(folder))
 
     def test_wrong_types_in_settings_fall_back_to_defaults(self):
         broken = {'space_mode': [], 'placement': {}, 'microphone': 7, 'start_view': ['pill'], 'gpu': True}

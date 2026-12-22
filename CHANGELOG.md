@@ -66,6 +66,9 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   journal. Such a report no longer contains them.
 - An update that is cut off partway still starts and can be installed over.
 - Pi and OMP keep a finished text they could not insert; the next use of dictation inserts it.
+- **The standalone window no longer throws away a text nobody copied.** It closed after 5 minutes without a notice. Now
+  it hides the text and keeps it until you close the window; **Show text** brings it back. Copying only a part no longer
+  closes the window after 45 s, the clipboard is still cleared then. An open preview does not block the next dictation.
 - The installer names a full disk, a failed download leaves no folder behind, and one user's terminals cannot keep
   another user from the Right Ctrl service.
 

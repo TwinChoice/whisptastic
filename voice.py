@@ -60,6 +60,7 @@ MARK = Path(__file__).with_name('whisptastic-mark.svg')
 MARK_SIZE = (40, 22)  # the mark's viewBox is 232.3 x 129.5
 
 CLIPBOARD_SECONDS = 45
+PREVIEW_SECONDS = 300  # s without a copy until the standalone preview covers its text, for an unattended screen
 ENTER = (Gdk.KEY_Return, Gdk.KEY_KP_Enter)
 MODIFIERS = (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK |
              Gdk.ModifierType.SUPER_MASK | Gdk.ModifierType.SHIFT_MASK)
@@ -722,6 +723,7 @@ class VoiceWindow:
         self.capture_live = False
         self.lock = None
         self.clip = None
+        self.copied_all = False  # the clipboard holds the whole text, not only a selected part
         self.payload = None
         self.last_progress = None
         self.last_pulse = 0.0
@@ -1945,6 +1947,16 @@ class VoiceWindow:
         except Exception as exc:  # noqa: BLE001 - a lost pipe or a failing hand-over ends in the error view
             self.fail(exc)
 
+    def release_recorder(self):
+        """The text exists: give up the microphone and the lock, so another window can dictate while this one is open."""
+        try:
+            self.close_audio()
+        except VoiceError:
+            pass  # the text exists already; the recording file is nameless and goes with this process
+        if self.lock is not None:
+            lock, self.lock = self.lock, None
+            os.close(lock)
+
     def hand_over(self, again=False):
         """--relay with the floating layer: the text goes to the relay now and the window stays until the relay reports
         the end of the handover. The keyboard goes back to the terminal (closing a dialog, Ctrl+Alt+V), the microphone
@@ -1959,13 +1971,7 @@ class VoiceWindow:
             self.recorded = self.total_seconds()
             self._transition(WindowState.HANDED)
             self.deadline = None
-            try:
-                self.close_audio()
-            except VoiceError:
-                pass  # the text is out already; the recording file is nameless and goes with this process
-            if self.lock is not None:
-                lock, self.lock = self.lock, None
-                os.close(lock)
+            self.release_recorder()
             LayerShell.set_keyboard_mode(self.window, LayerShell.KeyboardMode.NONE)
             for view in self.stateful:  # the width stays when the key hints go: no jump while the handover runs
                 view.set_size_request(view.get_width() or -1, -1)
@@ -2065,14 +2071,17 @@ class VoiceWindow:
                     self.progress.pulse()
                     self.last_pulse = now
             elif self.deadline is not None and time.monotonic() >= self.deadline:
-                self.finish()
+                if self.state == 'preview':
+                    self.preview_due()
+                else:
+                    self.finish()
         except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
             self.recover(exc)
         return self.state != 'closed'
 
     def show_preview(self, text):
         self._transition(WindowState.PREVIEW)
-        self.deadline = time.monotonic() + 300
+        self.deadline = time.monotonic() + PREVIEW_SECONDS
         self.present_state(t('state.done'), t('status.ready'), '', 'finished', self.total_seconds())
         self.toggle_view('studio')
         self.controls.set_visible(False)
@@ -2082,7 +2091,7 @@ class VoiceWindow:
             widget.set_visible(False)
         self.detail.set_text(t('detail.copy_hint'))
         scroll = Gtk.ScrolledWindow(min_content_height=160, max_content_height=260,
-                                    propagate_natural_height=True, margin_top=4, css_classes=['voice-preview'])
+                                    propagate_natural_height=True, css_classes=['voice-preview'])
         scroll.set_size_request(440, -1)
         view = Gtk.TextView(editable=False, cursor_visible=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
         view.set_left_margin(12)
@@ -2092,13 +2101,58 @@ class VoiceWindow:
         view.get_buffer().set_text(text)
         view.connect('copy-clipboard', self.copy_selection, text)
         scroll.set_child(view)
-        self.box.append(scroll)
+        self.preview_text = view
+        note = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, hexpand=True, vexpand=True,
+                       halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        note.append(label(t('preview.hidden', minutes=PREVIEW_SECONDS // 60)))
+        self.show_button = Gtk.Button(label=t('button.show_text'), halign=Gtk.Align.CENTER)
+        self.show_button.connect('clicked', lambda *_: self.show_text())
+        note.append(self.show_button)
+        cover = Gtk.Box(css_classes=['voice-preview'])
+        cover.append(note)
+        self.preview = Gtk.Stack(margin_top=4)  # homogeneous by default: covering the text never resizes the window
+        self.preview.add_named(scroll, 'text')
+        self.preview.add_named(cover, 'cover')
+        self.box.append(self.preview)
         button = Gtk.Button(label=t('button.copy', seconds=CLIPBOARD_SECONDS), css_classes=['voice-primary'], margin_top=8)
         button.set_tooltip_text(t('tip.copy', seconds=CLIPBOARD_SECONDS))
         button.connect('clicked', lambda *_: self.copy(text))
         self.box.append(button)
         point_at_controls(self.box)
         view.grab_focus()
+        self.release_recorder()  # the preview can stay open for hours; it must not block the next dictation
+
+    def preview_due(self):
+        """The preview has one timer: the clipboard time after a copy, otherwise how long the text stays readable."""
+        if self.clip is None:
+            self.hide_text()
+        elif self.copied_all:
+            self.finish()
+        else:
+            self.clear_clipboard()
+            self.drop_selection()
+            self.detail.set_text(t('detail.copy_removed'))
+            self.deadline = time.monotonic() + PREVIEW_SECONDS
+
+    def drop_selection(self):
+        """Without a selection GTK also gives up the primary selection, which a middle click pastes in any program."""
+        buffer = self.preview_text.get_buffer()
+        buffer.place_cursor(buffer.get_iter_at_mark(buffer.get_insert()))
+
+    def hide_text(self):
+        """Nobody may be at the screen: cover the text, but keep it in memory until the window closes."""
+        self.drop_selection()
+        self.preview.set_visible_child_name('cover')
+        self.detail.set_text(t('detail.text_kept'))
+        self.deadline = None
+        self.show_button.grab_focus()
+
+    def show_text(self):
+        self.preview.set_visible_child_name('text')
+        if self.clip is None:  # a running clipboard time keeps its own end
+            self.detail.set_text(t('detail.copy_hint'))
+            self.deadline = time.monotonic() + PREVIEW_SECONDS
+        self.preview_text.grab_focus()
 
     def copy_selection(self, view, text):
         view.stop_emission_by_name('copy-clipboard')
@@ -2114,10 +2168,20 @@ class VoiceWindow:
         clipboard = self.window.get_clipboard()
         if clipboard.set_content(provider):
             self.clip = provider
+            self.copied_all = text == self.payload
             self.deadline = time.monotonic() + CLIPBOARD_SECONDS
             self.detail.set_text(t('detail.copied'))
         else:
             self.detail.set_text(t('detail.copy_failed'))
+
+    def clear_clipboard(self):
+        """Take back our own copy; what another program put there since stays."""
+        if self.clip is None:
+            return
+        clip, self.clip = self.clip, None
+        clipboard = self.window.get_clipboard()
+        if clipboard.get_content() == clip:
+            clipboard.set_content(None)
 
     def run(self):
         GLib.timeout_add(50, self.tick)
@@ -2149,10 +2213,7 @@ class VoiceWindow:
         finally:
             try:
                 self.close_audio()
-                if self.clip is not None:
-                    clipboard = self.window.get_clipboard()
-                    if clipboard.get_content() == self.clip:
-                        clipboard.set_content(None)
+                self.clear_clipboard()
             finally:
                 self.window.destroy()
                 if self.lock is not None:

@@ -142,7 +142,8 @@ Here, "terminal coding tools" means the input fields of **OpenCode**, **Aider**,
 </div>
 
 - **Works with any app:** Launch `whisptastic` (or pick **Whisptastic** from the app menu) without a coding tool.
-- **Short-lived clipboard copy:** Clicking the copy button marks the clipboard with KDE's password-manager hint (`x-kde-passwordManagerHint`) and clears it after 45 seconds (clipboard managers may still keep copies, see [Privacy and sandboxing](#privacy-and-sandboxing)).
+- **Short-lived clipboard copy:** Clicking the copy button marks the clipboard with KDE's password-manager hint (`x-kde-passwordManagerHint`) and clears it after 45 seconds (clipboard managers may still keep copies, see [Privacy and sandboxing](#privacy-and-sandboxing)). The window closes at the same time. If you copied only a part, it stays open with the whole text.
+- **Uncopied text stays:** After 5 minutes without a copy the window hides the text and keeps it, in memory only, until you close the window. **Show text** brings it back.
 
 ### Settings, microphone test and dictionary
 

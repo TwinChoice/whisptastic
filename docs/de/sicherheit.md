@@ -176,6 +176,11 @@ nur lesbar.
 - Grafikzugriff vergrößert die Angriffsfläche um den amdgpu-Kerneltreiber. Kernel und Mesa aktuell halten.
 - Ohne Agent: Text in der Vorschau markieren setzt die Wayland-Primärauswahl. Ob Klipper sie speichert, ist nicht
   geprüft. Der Kopieren-Knopf setzt Klippers Passwort-Hinweis und leert die Zwischenablage nach 45 s.
+- Ohne Agent: Ein fertiger Text bleibt im Arbeitsspeicher des Vorschaufensters, bis du es schließt, und wird nie in eine
+  Datei geschrieben. Verlässt ein kopierter Teil nach 45 s die Zwischenablage, hebt das Fenster auch die Markierung auf,
+  ein Mittelklick fügt dann ebenfalls nichts mehr ein. Nach 5 Minuten ohne Kopieren verdeckt es den Text und hebt die
+  Markierung ebenso auf. Das schützt vor einem Blick auf den unbeaufsichtigten Bildschirm, nicht vor jemandem, der den
+  entsperrten Rechner benutzt: Ein Klick zeigt den Text wieder.
 - Die App prüft bei jedem Start die Größe eines Modells. Die SHA256 prüft nur `install.sh` (400 MB bei jedem Diktat zu
   hashen wäre langsam). Wer in `~/.local/share/whisptastic/models/` (oder das frühere `~/.local/src/whisper.cpp/models/`)
   schreiben kann, könnte eine gleich große Datei unterschieben. Der Ordner gehört nur deinem Benutzer.

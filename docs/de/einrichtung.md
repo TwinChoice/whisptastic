@@ -286,7 +286,12 @@ immer selbst.
 ### Ohne Agent
 
 Anwendungsmenü › **Whisptastic**, oder `whisptastic` im Terminal. Der Text erscheint in einer Vorschau. Der
-Kopieren-Knopf legt ihn in die Zwischenablage.
+Kopieren-Knopf legt ihn für 45 s in die Zwischenablage, danach schließt sich das Fenster. Strg+C kopiert nur die
+Auswahl. Auch dann wird die Zwischenablage nach 45 s geleert, das Fenster bleibt aber mit dem ganzen Text offen.
+
+Nach 5 Minuten ohne Kopieren verdeckt das Fenster den Text, falls niemand am Bildschirm ist. **Text zeigen** holt ihn
+zurück. Der Text liegt nur im Arbeitsspeicher und ist weg, wenn du das Fenster schließt (Esc oder ×) oder dich
+abmeldest. Während eine Vorschau offen ist, kannst du das nächste Diktat starten.
 
 ## Diktiertaste
 

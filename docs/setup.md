@@ -274,7 +274,12 @@ detects it itself.
 ### Without an agent
 
 App menu › **Whisptastic**, or `whisptastic` in a terminal. The text shows up in a preview. The copy button puts it on
-the clipboard.
+the clipboard for 45 s, then the window closes. Ctrl+C copies only the selection; the clipboard is cleared after 45 s
+too, but the window stays open with the whole text.
+
+After 5 minutes without a copy the window hides the text, in case nobody is at the screen. **Show text** brings it back.
+The text is kept in memory only and is gone when you close the window (Esc or ×) or log out. You can start another
+dictation while a preview is open.
 
 ## Dictation key
 

@@ -28,5 +28,5 @@ Erster Schritt bei fast allem: `./install.sh --check`. Zeigt, was fehlt, und än
 | Kein Fehlerton | Einstellungen › Fehlerton prüfen (nicht Aus) und ob `pw-play` da ist (`/usr/bin/pw-play`, PipeWire) |
 | Pi will, dass der bestehende Entwurf erst gespeichert wird | alte Erweiterung noch geladen, `/reload` in Pi |
 | Pi oder OMP meldet „Tastenkürzel bereits belegt“ | eine andere Erweiterung nutzt Strg+Alt+V oder deine Zusatztaste. `/voice` oder `/voice-local` nehmen. Nach einem Update von vor 1.7.0 einmal `./install.sh` ausführen, das entfernt die alte `herdr-voice.ts` |
-| „Ein Sprachfenster ist bereits geöffnet.“ | es läuft immer nur ein Whisptastic |
+| „Ein Sprachfenster ist bereits geöffnet.“ | es nimmt immer nur ein Whisptastic auf. Das andere Fenster beenden oder schließen. Eine Vorschau mit fertigem Text zählt nicht |
 | `PyGIDeprecationWarning: GLib.unix_signal_add_full is deprecated` | bekannter Fehler in PyGObject 3.56.3 (entsteht direkt in `gi/overrides/GLib.py` beim Import von `GLib`, nicht in Whisptastic — Whisptastic nutzt bereits `GLibUnix.signal_add`). Ohne Whisptastic reproduzierbar mit `python3 -W error::DeprecationWarning -c "from gi.repository import GLib"`. Harmlos; es wird kein Warnungsfilter gesetzt, damit echte Warnungen sichtbar bleiben |
