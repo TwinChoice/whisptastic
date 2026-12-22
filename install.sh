@@ -42,8 +42,11 @@ ENGINE_CURRENT="$ENGINE_ROOT/current"
 MODELS_DIR="$TARGET/models"
 LEGACY_WHISPER="$HOME/.local/src/whisper.cpp"  # read-only legacy location, never modified or deleted
 
+KEY_COLOR=0
+[[ -t 1 && ! ${NO_COLOR+x} && ${TERM:-} != dumb ]] && KEY_COLOR=1
+
 key_block() {
-  if [[ -t 1 && ! ${NO_COLOR+x} && ${TERM:-} != dumb ]]; then
+  if ((KEY_COLOR)); then
     printf '\033[1;7m %s \033[0m%s' "$1" "${2:-}"
   else
     printf '[%s]' "$1"
@@ -205,8 +208,7 @@ IS_TTY_OUT=0
 [[ -t 1 ]] && IS_TTY_OUT=1
 IS_TTY_ERR=0
 [[ -t 2 ]] && IS_TTY_ERR=1
-COLOR_OUT=0
-((IS_TTY_OUT)) && [[ ! ${NO_COLOR+x} && ${TERM:-} != dumb ]] && COLOR_OUT=1
+COLOR_OUT=$KEY_COLOR
 COLOR_ERR=0
 ((IS_TTY_ERR)) && [[ ! ${NO_COLOR+x} && ${TERM:-} != dumb ]] && COLOR_ERR=1
 # Redrawing a live progress line emits CSI K (ESC), so NO_COLOR and TERM=dumb stay plain text too.

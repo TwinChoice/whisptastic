@@ -1618,6 +1618,25 @@ if survivors:
         self.assertNotIn('fully set up', out)
         self.assertTrue(out.rstrip().endswith('is installed but was not opened: this shell has no desktop.'), out)
 
+    def test_installer_highlights_keys_on_a_coloured_terminal(self):
+        """The approved key highlight requires terminal-aware installer output."""
+        output, status = self._run_in_pty(['--herdr', '--list-models'])
+        self.assertEqual(os.waitstatus_to_exitcode(status), 0, output)
+        self.assertIn('\x1b[1;7m Ctrl+Alt+V \x1b[0m', output)
+        for overrides in ({'NO_COLOR': ''}, {'TERM': 'dumb'}):
+            with self.subTest(overrides=overrides):
+                output, status = self._run_in_pty(['--herdr', '--list-models'], extra_env=overrides)
+                self.assertEqual(os.waitstatus_to_exitcode(status), 0, output)
+                self.assertIn('[Ctrl+Alt+V]', output)
+                self.assertNotIn('\x1b', output)
+        pipe = self.sb.run_install('--herdr', '--list-models', extra_env={'TERM': 'xterm-256color'})
+        self.assertEqual(pipe.returncode, 0, pipe.stdout + pipe.stderr)
+        self.assertIn('[Ctrl+Alt+V]', pipe.stdout)
+        self.assertNotIn('\x1b', pipe.stdout + pipe.stderr)
+        output, status = self._run_in_pty(['--no-shell-integration'])
+        self.assertEqual(os.waitstatus_to_exitcode(status), 0, output)
+        self.assertIn('\x1b[1;7m Ctrl+Space \x1b[0m', output)
+
     def test_ctrl_c_in_pty_prints_stop_line_ends_by_sigint_and_cleans_up(self):
         """Ctrl+C in a pty under a persistent session leader prints stop, ends by SIGINT, removes staging dir, and leaves no printer or build process in the installer group."""
         first = self.sb.run_install()
