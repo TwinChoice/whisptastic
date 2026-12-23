@@ -1737,9 +1737,9 @@ class SettingsWindowTests(unittest.TestCase):
                   and w.get_text() in (i18n.t('row.space'), i18n.t('row.right_ctrl'), self.s.mode_sub.get_text())]
         self.assertEqual(len(labels), 3)
         for label in labels:
-            minimum, _natural, _baseline, _natural_baseline = label.measure(voice.Gtk.Orientation.VERTICAL,
-                                                                              label.get_width())
-            self.assertGreaterEqual(label.get_height(), minimum, label.get_text())
+            y, line_height = label.get_line_yrange(label.get_buffer().get_end_iter())
+            self.assertGreater(y + line_height, 0, label.get_text())
+            self.assertGreaterEqual(label.get_height(), y + line_height, label.get_text())
 
     def test_key_rows_fit_their_native_lines_on_first_paint(self):
         """The simpler-key plan requires readable keys when Settings first appears."""
@@ -1807,7 +1807,8 @@ class SettingsWindowTests(unittest.TestCase):
         minimum, natural, _, _ = scroll.measure(voice.Gtk.Orientation.VERTICAL, 322)
         self.assertGreater(natural, 0)
         self.assertLess(minimum, natural)
-        self.assertLess(natural, 700)
+        card_natural = self.s.right_ctrl_card.measure(voice.Gtk.Orientation.VERTICAL, 322)[1]
+        self.assertEqual(natural, card_natural)
 
     def test_right_column_never_grows_past_its_width(self):
         columns = [w for w in self.widgets(self.s.window)
