@@ -330,13 +330,28 @@ def fingerprint(env=None):
 
 
 # interactive test
-def read_until(fd, pattern, seconds):
+def wait_input(fd, seconds, wake=None):
+    end = time.monotonic() + seconds
+    while True:
+        left = end - time.monotonic()
+        if left <= 0:
+            return False
+        ready = select.select([fd] if wake is None else [fd, wake], [], [], left)[0]
+        if wake in ready:
+            os.read(wake, 4096)
+        if fd in ready:
+            return True
+        if not ready:
+            return False
+
+
+def read_until(fd, pattern, seconds, wake=None):
     """Bytes from fd until pattern matched or the time is up."""
     data = b''
     end = time.monotonic() + seconds
     while not pattern.search(data):
         left = end - time.monotonic()
-        if left <= 0 or not select.select([fd], [], [], left)[0]:
+        if left <= 0 or not wait_input(fd, left, wake):
             break
         chunk = os.read(fd, 4096)
         if not chunk:
@@ -371,7 +386,7 @@ def run_test(name):
         old = enter()
         signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
         os.write(1, QUERY + b'\x1b[c')
-        reply = read_until(0, DA1, REPLY_WAIT)
+        reply = read_until(0, DA1, REPLY_WAIT, old[2])
         protocol = bool(ANSWER.search(reply))
         answered = bool(DA1.search(reply))
         if protocol:
@@ -379,7 +394,7 @@ def run_test(name):
         write(t('keytest.press', key=label(name), seconds=int(KEY_WAIT)) + '\n')
         seen = []
         while len(seen) < TRIES:
-            if not select.select([0], [], [], KEY_WAIT)[0]:
+            if not wait_input(0, KEY_WAIT, old[2]):
                 break
             time.sleep(0.05)  # the rest of a sequence
             data = os.read(0, 4096)
@@ -429,20 +444,28 @@ def enter():
         raise SystemExit(1)  # closed window or kill: the finally around the measurement still restores the terminal
     attrs = termios.tcgetattr(0)
     handlers = [signal.getsignal(sig) for sig in SIGNALS]
+    wake, writer = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+    previous_wakeup = None
     try:
+        # A signal between Python's signal check and select must wake the terminal wait too.
+        previous_wakeup = signal.set_wakeup_fd(writer)
         for sig in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, stop)
         tty.setraw(0, termios.TCSANOW)
     except BaseException:
         for sig, handler in zip(SIGNALS, handlers):
             signal.signal(sig, handler)
+        if previous_wakeup is not None:
+            signal.set_wakeup_fd(previous_wakeup)
+        os.close(wake)
+        os.close(writer)
         raise
-    return attrs, handlers
+    return attrs, handlers, wake, writer, previous_wakeup
 
 
 def leave(old, pushed):
     """The terminal as it was: protocol flags off again, late answers and key releases not left for the shell."""
-    attrs, handlers = old
+    attrs, handlers, wake, writer, previous_wakeup = old
     for sig in SIGNALS:
         signal.signal(sig, signal.SIG_IGN)  # the terminal is put back first, no second signal stops that
     if pushed:
@@ -459,6 +482,9 @@ def leave(old, pushed):
         termios.tcsetattr(0, termios.TCSADRAIN, attrs)
     except termios.error:
         pass  # the terminal is gone
+    signal.set_wakeup_fd(previous_wakeup)
+    os.close(wake)
+    os.close(writer)
     for sig, handler in zip(SIGNALS, handlers):
         signal.signal(sig, handler)
 
@@ -515,7 +541,7 @@ def run_terminal_test():
         old = enter()
         signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
         os.write(1, QUERY + b'\x1b[c')
-        reply = read_until(0, DA1, REPLY_WAIT)
+        reply = read_until(0, DA1, REPLY_WAIT, old[2])
         if not ANSWER.search(reply):
             return RightCtrlOutcome.NO_PROTOCOL
         push_protocol(RIGHT_CTRL_PUSH, pushed)
@@ -525,7 +551,7 @@ def run_terminal_test():
         end = time.monotonic() + KEY_WAIT
         while others < TRIES:
             wait = (end if pressed is None else pressed + RELEASE_WAIT) - time.monotonic()
-            if wait <= 0 or not select.select([0], [], [], wait)[0]:
+            if wait <= 0 or not wait_input(0, wait, old[2]):
                 break
             data = os.read(0, 4096)
             if not data:
