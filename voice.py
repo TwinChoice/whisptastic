@@ -245,6 +245,8 @@ class KeyText(Gtk.TextView):
             self.add_css_class(style)
         self.value = ''
         self.set_text(text)
+        # TextView learns anchored widgets' heights after mapping; its parent otherwise keeps the shorter first measure.
+        self.connect('map', lambda widget: GLib.idle_add(lambda: (widget.queue_resize(), False)[1]))
 
     def set_text(self, text):
         self.value = text

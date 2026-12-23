@@ -1712,6 +1712,35 @@ class SettingsWindowTests(unittest.TestCase):
             yield from self.widgets(child)
             child = child.get_next_sibling()
 
+    def test_initial_key_rows_are_not_clipped(self):
+        """The simpler-key plan requires the highlighted keys to be readable as Settings opens."""
+        loop = GLib.MainLoop()
+        frames = []
+
+        def frame(_widget, _clock):
+            frames.append(True)
+            if len(frames) == 4:
+                loop.quit()
+                return False
+            return True
+
+        self.s.present()
+        tick = self.s.window.add_tick_callback(frame)
+        timeout = GLib.timeout_add_seconds(5, lambda: (loop.quit(), False)[1])
+        loop.run()
+        if len(frames) == 4:
+            GLib.source_remove(timeout)
+        else:
+            self.s.window.remove_tick_callback(tick)
+        self.assertEqual(len(frames), 4, 'Settings did not render four frames')
+        labels = [w for w in self.widgets(self.s.window) if isinstance(w, voice.KeyText) and w.get_mapped()
+                  and w.get_text() in (i18n.t('row.space'), i18n.t('row.right_ctrl'), self.s.mode_sub.get_text())]
+        self.assertEqual(len(labels), 3)
+        for label in labels:
+            minimum, _natural, _baseline, _natural_baseline = label.measure(voice.Gtk.Orientation.VERTICAL,
+                                                                              label.get_width())
+            self.assertGreaterEqual(label.get_height(), minimum, label.get_text())
+
     def test_right_column_never_grows_past_its_width(self):
         columns = [w for w in self.widgets(self.s.window)
                    if isinstance(w, voice.Gtk.Box) and w.get_size_request()[0] == self.sw.DROPDOWN_WIDTH]
