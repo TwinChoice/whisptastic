@@ -162,6 +162,13 @@ def info_button(tooltip):
     popover = Gtk.Popover(child=scroll, css_classes=['voice-info'], has_arrow=False)
     glyph = Gtk.Label(label='i', css_classes=['voice-info-glyph'], halign=Gtk.Align.CENTER, hexpand=True, xalign=0.5)
     button = Gtk.MenuButton(child=glyph, popover=popover, css_classes=['voice-icon'])
+
+    def limit_height(button, _param):
+        if button.get_active() and (root := button.get_root()) and root.get_height() > 0:
+            # Leave room for the popover frame and the Settings header on short screens.
+            scroll.set_max_content_height(max(1, root.get_height() - 96))
+
+    button.connect('notify::active', limit_height)
     button.set_tooltip_text(tooltip)
     return button, card
 

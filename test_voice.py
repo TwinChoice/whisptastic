@@ -1810,6 +1810,50 @@ class SettingsWindowTests(unittest.TestCase):
         card_natural = self.s.right_ctrl_card.measure(voice.Gtk.Orientation.VERTICAL, 322)[1]
         self.assertEqual(natural, card_natural)
 
+    def dictation_help_sizes(self, window_height):
+        self.s.window.set_default_size(584, window_height)
+        self.s.present()
+        loop = GLib.MainLoop()
+        frames = []
+
+        def frame(_widget, _clock):
+            frames.append(True)
+            if len(frames) == 3:
+                loop.quit()
+                return False
+            return True
+
+        tick = self.s.window.add_tick_callback(frame)
+        timeout = GLib.timeout_add_seconds(5, lambda: (loop.quit(), False)[1])
+        loop.run()
+        if len(frames) == 3:
+            GLib.source_remove(timeout)
+        else:
+            self.s.window.remove_tick_callback(tick)
+        self.assertEqual(len(frames), 3)
+        self.s.key_info.popup()
+        popover = self.s.key_info.get_popover()
+        scroll = popover.get_child()
+        height = self.s.window.get_height()
+        natural = scroll.measure(voice.Gtk.Orientation.VERTICAL, 320)[1]
+        card = scroll.get_child().get_child()
+        card_height = card.measure(voice.Gtk.Orientation.VERTICAL, 320)[1]
+        self.s.key_info.popdown()
+        return height, natural, card_height
+
+    def test_dictation_help_fits_a_short_settings_window(self):
+        """The simpler-key plan requires help to remain readable on a short screen."""
+        height, natural, card_height = self.dictation_help_sizes(418)
+        self.assertGreater(card_height, height - 70)
+        self.assertLessEqual(natural, height - 70)
+        self.assertLess(natural, card_height)
+
+    def test_dictation_help_keeps_its_height_with_room(self):
+        """The simpler-key plan keeps the complete help visible when it fits."""
+        height, natural, card_height = self.dictation_help_sizes(800)
+        self.assertLess(card_height, height - 96)
+        self.assertEqual(natural, card_height)
+
     def test_right_column_never_grows_past_its_width(self):
         columns = [w for w in self.widgets(self.s.window)
                    if isinstance(w, voice.Gtk.Box) and w.get_size_request()[0] == self.sw.DROPDOWN_WIDTH]
