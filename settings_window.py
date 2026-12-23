@@ -158,7 +158,8 @@ def info_button(tooltip):
     """i button with the info card popover, as next to the model. Returns (button, card)."""
     card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, css_classes=['voice-info-card'])
     card.set_size_request(INFO_WIDTH, -1)
-    popover = Gtk.Popover(child=card, css_classes=['voice-info'], has_arrow=False)
+    scroll = Gtk.ScrolledWindow(child=card, hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True)
+    popover = Gtk.Popover(child=scroll, css_classes=['voice-info'], has_arrow=False)
     glyph = Gtk.Label(label='i', css_classes=['voice-info-glyph'], halign=Gtk.Align.CENTER, hexpand=True, xalign=0.5)
     button = Gtk.MenuButton(child=glyph, popover=popover, css_classes=['voice-icon'])
     button.set_tooltip_text(tooltip)

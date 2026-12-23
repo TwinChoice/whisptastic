@@ -1741,6 +1741,74 @@ class SettingsWindowTests(unittest.TestCase):
                                                                               label.get_width())
             self.assertGreaterEqual(label.get_height(), minimum, label.get_text())
 
+    def test_key_rows_fit_their_native_lines_on_first_paint(self):
+        """The simpler-key plan requires readable keys when Settings first appears."""
+        loop = GLib.MainLoop()
+        allocations = []
+        labels = [w for w in self.widgets(self.s.window) if isinstance(w, voice.KeyText)
+                  and not w.get_ancestor(voice.Gtk.Popover)
+                  and w.get_text() in (i18n.t('row.space'), i18n.t('row.right_ctrl'),
+                                       self.s.mode_sub.get_text(), self.s.key_sub.get_text())]
+
+        def realized(window):
+            clock = window.get_frame_clock()
+
+            def painted(clock):
+                if not window.get_mapped():
+                    return
+                clock.disconnect(handler)
+                for widget in labels:
+                    y, height = widget.get_line_yrange(widget.get_buffer().get_end_iter())
+                    allocations.append((widget.get_text(), widget.get_height(), y + height))
+                loop.quit()
+
+            handler = clock.connect('after-paint', painted)
+
+        self.s.window.connect('realize', realized)
+        self.s.present()
+        timeout = GLib.timeout_add_seconds(5, lambda: (loop.quit(), False)[1])
+        loop.run()
+        if allocations:
+            GLib.source_remove(timeout)
+        self.assertEqual(len(allocations), 4, 'Settings did not paint all key rows')
+        for text, height, bottom in allocations:
+            self.assertGreater(bottom, 0, text)
+            self.assertEqual(height, bottom, text)
+
+    def test_key_text_measurement_matches_native_lines(self):
+        """The simpler-key plan requires wrapped key text to fit at different widths."""
+        self.addCleanup(i18n.set_language, 'de')
+        for lang in ('de', 'en'):
+            i18n.set_language(lang)
+            for text in (i18n.t('row.space'), i18n.t('row.right_ctrl'), i18n.t('sub.pause'),
+                         i18n.t('info.key.note'), 'Üß · Space und Enter\nPress Ctrl+Space to try again'):
+                widget = voice.KeyText(text, 'voice-row-sub')
+                window = voice.Gtk.Window(child=widget)
+                window.present()
+                try:
+                    for width in (128, 238, 251, 266, 389, 429):
+                        with self.subTest(lang=lang, text=text, width=width):
+                            height = widget.measure(voice.Gtk.Orientation.VERTICAL, width)[0]
+                            widget.allocate(width, height, -1, None)
+                            y, line_height = widget.get_line_yrange(widget.get_buffer().get_end_iter())
+                            self.assertGreater(y + line_height, 0)
+                            self.assertEqual(height, y + line_height)
+                finally:
+                    window.destroy()
+
+    def test_key_help_popover_has_bounded_scrollable_height(self):
+        """The simpler-key plan requires the key help to remain usable in limited space."""
+        popover = self.s.right_ctrl_info.get_popover()
+        scroll = popover.get_child()
+        self.assertIsInstance(scroll, voice.Gtk.ScrolledWindow)
+        self.assertIs(scroll.get_child().get_child(), self.s.right_ctrl_card)
+        self.assertEqual(scroll.get_policy()[0], voice.Gtk.PolicyType.NEVER)
+        self.assertTrue(scroll.get_propagate_natural_height())
+        minimum, natural, _, _ = scroll.measure(voice.Gtk.Orientation.VERTICAL, 322)
+        self.assertGreater(natural, 0)
+        self.assertLess(minimum, natural)
+        self.assertLess(natural, 700)
+
     def test_right_column_never_grows_past_its_width(self):
         columns = [w for w in self.widgets(self.s.window)
                    if isinstance(w, voice.Gtk.Box) and w.get_size_request()[0] == self.sw.DROPDOWN_WIDTH]

@@ -245,24 +245,48 @@ class KeyText(Gtk.TextView):
             self.add_css_class(style)
         self.value = ''
         self.set_text(text)
-        self._layout_tick = 0
-        self.connect('map', self._await_first_allocation)
-        self.connect('unmap', self._cancel_allocation_tick)
 
-    def _await_first_allocation(self, _widget):
-        # TextView learns anchored widgets' height during allocation, when GTK ignores resize requests.
-        def resize_after_allocation(widget, _clock):
-            if widget.get_height() <= 0:
-                return True
-            self._layout_tick = 0
-            widget.queue_resize()
-            return False
-        self._layout_tick = self.add_tick_callback(resize_after_allocation)
+    def do_get_request_mode(self):
+        return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
 
-    def _cancel_allocation_tick(self, _widget):
-        if self._layout_tick:
-            self.remove_tick_callback(self._layout_tick)
-            self._layout_tick = 0
+    def do_measure(self, orientation, for_size):
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            minimum, natural, *_ = Gtk.TextView.do_measure(self, orientation, for_size)
+            return minimum, natural, -1, -1
+        # TextView validates anchored widgets only during allocation, too late for the first size request.
+        buf = self.get_buffer()
+        text = buf.get_slice(*buf.get_bounds(), True)
+        height = offset = 0
+        for paragraph in text.split('\n'):
+            height += self._paragraph_height(paragraph, offset, for_size)
+            offset += len(paragraph) + 1
+        return height, height, -1, -1
+
+    def _paragraph_height(self, text, offset, for_size):
+        layout = self.create_pango_layout(text)
+        layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+        if for_size >= 0:
+            layout.set_width(max(1, for_size - 1) * Pango.SCALE)  # TextView reserves one cursor pixel.
+        attrs = Pango.AttrList()
+        for index, char in enumerate(text):
+            if char != '\ufffc':
+                continue
+            anchor = self.get_buffer().get_iter_at_offset(offset + index).get_child_anchor()
+            if not anchor:
+                continue
+            child = anchor.get_widgets()[0]
+            rect = Pango.Rectangle()
+            width = child.measure(Gtk.Orientation.HORIZONTAL, -1)[1]
+            rect.width = width * Pango.SCALE
+            rect.height = child.measure(Gtk.Orientation.VERTICAL, width)[1] * Pango.SCALE
+            rect.y = -rect.height
+            shape = Pango.attr_shape_new(rect, rect)
+            shape.start_index = len(text[:index].encode())
+            shape.end_index = shape.start_index + len(char.encode())
+            attrs.insert(shape)
+        layout.set_attributes(attrs)
+        height = (layout.get_size()[1] + Pango.SCALE // 2) // Pango.SCALE
+        return height + self.get_pixels_above_lines() + self.get_pixels_below_lines()
 
     def set_text(self, text):
         self.value = text
@@ -286,6 +310,7 @@ class KeyText(Gtk.TextView):
             self.add_child_at_anchor(overlay, anchor)
             pos = match.end()
         buffer.insert(buffer.get_end_iter(), text[pos:])
+        self.queue_resize()
 
     def get_text(self):
         return self.value
