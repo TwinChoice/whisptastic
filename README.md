@@ -142,7 +142,7 @@ Here, "terminal coding tools" means the input fields of **OpenCode**, **Aider**,
 </div>
 
 - **Works with any app:** Launch `whisptastic` (or pick **Whisptastic** from the app menu) without a coding tool.
-- **The copy outlives the window:** Clicking the copy button puts the whole text on the clipboard, and the window closes 45 seconds later. The copy stays until you copy something else or log out, and any program can read it until then. It carries KDE's password-manager hint (`x-kde-passwordManagerHint`), but clipboard managers may still keep copies, see [Privacy and sandboxing](#privacy-and-sandboxing). If you copied only a part, the window stays open with the whole text.
+- **The copy outlives the window:** Clicking the copy button puts the whole text on the clipboard, and the window closes 45 seconds later. The copy stays until you copy something else or log out, and any program can read it until then. A clipboard manager with a history, such as Plasma's, can keep the text in its history and on disk. Whisptastic gives KDE's password-manager hint (`x-kde-passwordManagerHint`) with the copy, but that does not prevent this at present. After a secret dictation, remove the entry from that history too, see [Privacy and sandboxing](#privacy-and-sandboxing). If you copied only a part, the window stays open with the whole text.
 - **Uncopied text stays:** After 5 minutes without a copy the window hides the text and keeps it, in memory only, until you close the window. **Show text** brings it back.
 
 ### Settings, microphone test and dictionary
@@ -300,7 +300,7 @@ To reproduce the run locally or inspect the raw numbers, see [tools/bench/benchm
 
 - **No network during dictation:** Recording (`pw-record`) and recognition (`whisper.cpp`) run in Bubblewrap sandboxes with isolated network namespaces. Network access happens only during setup (`install.sh` fetching `whisper.cpp` from GitHub and verified models from Hugging Face).
 - **In-memory audio:** Audio lives in a nameless `0600` file (`O_TMPFILE`) in `$XDG_RUNTIME_DIR` (tmpfs) and is never intentionally written to disk. *Honest limit:* like any process memory or tmpfs, the OS can swap it to disk if swap is enabled.
-- **Target-tool and OS boundaries:** **Codex** writes its temporary external-editor file to `~/.codex/editor/` on disk. **Aider** keeps its own `.aider.input.history` and `.aider.chat.history.md` files. **Clipboard managers** may retain copied text in standalone mode despite the KDE password hint, and the copy itself stays in the clipboard until you copy something else or log out. **Your dictionary** is a plain text file, so do not put secrets in it or in bug reports.
+- **Target-tool and OS boundaries:** **Codex** writes its temporary external-editor file to `~/.codex/editor/` on disk. **Aider** keeps its own `.aider.input.history` and `.aider.chat.history.md` files. **Clipboard managers** with a history, such as Plasma's, can keep text copied in standalone mode in their history and on disk. The KDE password hint does not prevent this at present, so remove a secret dictation from that history too. The copy itself stays in the clipboard until you copy something else or log out. **Your dictionary** is a plain text file, so do not put secrets in it or in bug reports.
 
 Full threat model, sandbox layout, and accepted residual risks: [docs/security.md](docs/security.md).
 

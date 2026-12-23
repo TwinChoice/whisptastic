@@ -1343,29 +1343,37 @@ class UiTests(unittest.TestCase):
         self.assertTrue(self.tick_at(opened + 354))
         self.assertFalse(self.tick_at(opened + 356))
 
-    def copy_and_close(self, then):
-        """Runs the program like `whisptastic` does: everything is copied, the window closes. Calls then(clipboard) if the
-        program goes on without its window. Returns what a paste gave at that moment."""
+    def copy_and_close(self, then, time_over=False):
+        """Runs the program like `whisptastic` does: everything is copied, the window is closed by hand, with time_over
+        just when it would close by itself. Calls then(clipboard) if the program goes on after its last tick. Returns
+        whether the window was still there at that moment and what a paste gave."""
         folder = Path(tempfile.mkdtemp(prefix='whisptastic-copytest-', dir=backend.runtime_dir()))
         self.addCleanup(shutil.rmtree, folder)
         self.addCleanup(self.w.window.get_clipboard().set_content, None)
         self.w.args.host = None
         found, waiting = [], []
 
-        def windowless():
-            if self.w.window.get_mapped():
-                return True
+        def after_last_tick():
             waiting.clear()
-            found.append(self.pasted())
+            found.append((self.w.window.get_mapped(), self.pasted()))
             then(self.w.window.get_clipboard())
             return False
+
+        real_tick = self.w.tick
+
+        def tick():
+            goes_on = real_tick()
+            if not goes_on:  # in the next round of the loop, which never comes when this tick ended the program
+                waiting.append(GLib.idle_add(after_last_tick))
+            return goes_on
 
         def use():
             self.w.close_audio()  # run() opened its own; the finished dictation brings another one
             self.open_preview('Hallo Welt')
             self.w.copy('Hallo Welt')
+            if time_over:
+                self.w.deadline = time.monotonic()
             self.w.request_close()
-            waiting.append(GLib.timeout_add(20, windowless))
             return False
 
         def endless():
@@ -1376,7 +1384,7 @@ class UiTests(unittest.TestCase):
         GLib.idle_add(use)
         limit = GLib.timeout_add_seconds(10, endless)
         with patch('voice.runtime_dir', return_value=folder), patch('voice.add_unix_signal'), \
-                patch.object(self.w, 'microphone'):
+                patch.object(self.w, 'microphone'), patch.object(self.w, 'tick', tick):
             self.w.run()
         for source in (limit, *waiting):
             GLib.source_remove(source)
@@ -1386,13 +1394,18 @@ class UiTests(unittest.TestCase):
         # Asked for: the window closes by itself, but the copied text must not disappear with it.
         other = voice.Gdk.ContentProvider.new_for_bytes('text/plain;charset=utf-8', GLib.Bytes.new(b'etwas anderes'))
         found = self.copy_and_close(lambda clipboard: clipboard.set_content(other))
-        self.assertEqual(found, ['Hallo Welt'])
+        self.assertEqual(found, [(False, 'Hallo Welt')])
         self.assertEqual(self.pasted(), 'etwas anderes')
+
+    def test_closing_by_hand_just_when_the_time_is_over_keeps_the_copy(self):
+        # Bug: the tick still pending found the time over and ended the program, and the copied text was gone.
+        found = self.copy_and_close(lambda _: self.w.terminate(), time_over=True)
+        self.assertEqual(found, [(False, 'Hallo Welt')])
 
     def test_ending_the_program_after_its_window_closed_removes_the_copy(self):
         # The setup guide: in a terminal the command goes on after the window closed, Ctrl+C there removes the copy.
         found = self.copy_and_close(lambda _: self.w.terminate())
-        self.assertEqual(found, ['Hallo Welt'])
+        self.assertEqual(found, [(False, 'Hallo Welt')])
         self.assertIsNone(self.pasted())
 
     def test_an_open_preview_lets_the_next_dictation_start(self):

@@ -175,16 +175,20 @@ nur lesbar.
   nur der Text.
 - Grafikzugriff vergrößert die Angriffsfläche um den amdgpu-Kerneltreiber. Kernel und Mesa aktuell halten.
 - Ohne Agent: Text in der Vorschau markieren setzt die Wayland-Primärauswahl. Ob Klipper sie speichert, ist nicht
-  geprüft. Der Kopieren-Knopf setzt Klippers Passwort-Hinweis.
+  geprüft.
 - Ohne Agent: Eine Kopie bleibt in der Zwischenablage, bis etwas anderes kopiert wird oder du dich abmeldest, auch nachdem
   sich das Fenster geschlossen hat. So lange kann jedes Programm sie lesen, das die Zwischenablage lesen kann, und der
-  Text bleibt im Arbeitsspeicher von Whisptastic, das dafür ohne Fenster, Mikrofon und Sperre weiterläuft. Nach einem
-  geheimen Diktat kopiere etwas anderes.
-- Ohne Agent: Ein fertiger Text bleibt im Arbeitsspeicher des Vorschaufensters, bis du es schließt. Whisptastic schreibt
-  ihn nie auf die Festplatte, aber wie jeder Speicher kann er im Swap oder im Speicherabbild des Ruhezustands landen.
-  Nach 5 Minuten ohne Kopieren verdeckt das Fenster den Text und hebt die Markierung auf, ein Mittelklick fügt dann nichts
-  mehr ein. Beim Schließen hebt es die Markierung ebenfalls auf. Das Verdecken schützt vor einem Blick auf den
-  unbeaufsichtigten Bildschirm, nicht vor jemandem, der den entsperrten Rechner benutzt: Ein Klick zeigt den Text wieder.
+  Text bleibt im Arbeitsspeicher von Whisptastic, das dafür ohne Fenster, Mikrofon und Sperre weiterläuft.
+- Ohne Agent: Ein Zwischenablage-Manager mit Verlauf, etwa der von Plasma, kann den kopierten Text in seinem Verlauf und
+  auf der Festplatte behalten, auch nachdem du etwas anderes kopiert hast. Der Passwort-Hinweis, den Whisptastic der
+  Kopie mitgibt, verhindert das derzeit nicht. Nach einem geheimen Diktat kopiere etwas anderes und entferne den Eintrag
+  auch aus diesem Verlauf.
+- Ohne Agent: Ein fertiger Text bleibt im Arbeitsspeicher des Vorschaufensters, bis du es schließt. Whisptastic selbst
+  schreibt ihn nie auf die Festplatte, aber wie jeder Speicher kann er im Swap oder im Speicherabbild des Ruhezustands
+  landen, und nach dem Kopieren kann ihn ein Zwischenablage-Manager auf die Festplatte schreiben. Nach 5 Minuten ohne
+  Kopieren verdeckt das Fenster den Text und hebt die Markierung auf, ein Mittelklick fügt dann nichts mehr ein. Beim
+  Schließen hebt es die Markierung ebenfalls auf. Das Verdecken schützt vor einem Blick auf den unbeaufsichtigten
+  Bildschirm, nicht vor jemandem, der den entsperrten Rechner benutzt: Ein Klick zeigt den Text wieder.
 - Die App prüft bei jedem Start die Größe eines Modells. Die SHA256 prüft nur `install.sh` (400 MB bei jedem Diktat zu
   hashen wäre langsam). Wer in `~/.local/share/whisptastic/models/` (oder das frühere `~/.local/src/whisper.cpp/models/`)
   schreiben kann, könnte eine gleich große Datei unterschieben. Der Ordner gehört nur deinem Benutzer.

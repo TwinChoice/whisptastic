@@ -1450,6 +1450,7 @@ class VoiceWindow:
     def finish(self, code=1):
         self.right_ctrl.reset_all()
         self.exit_code = code
+        self.deadline = None  # else the pending tick finds it due and finishes again, which ends the wait in keep_copy()
         self._transition(WindowState.CLOSED)
         self.loop.quit()
 
