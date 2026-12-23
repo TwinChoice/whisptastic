@@ -2269,7 +2269,7 @@ class VoiceWindow:
         if clipboard.get_content() != self.clip:
             return
         if sys.stderr.isatty():  # otherwise a shell without a prompt looks stuck
-            print(t('copy.kept'), file=sys.stderr, flush=True)
+            print(keytest.key_blocks(t('copy.kept')), file=sys.stderr, flush=True)
         self.loop.run()
 
     def run(self):

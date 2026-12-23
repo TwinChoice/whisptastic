@@ -1397,6 +1397,23 @@ class UiTests(unittest.TestCase):
         self.assertEqual(found, [(False, 'Hallo Welt')])
         self.assertEqual(self.pasted(), 'etwas anderes')
 
+    def test_kept_copy_terminal_line_shows_its_key(self):
+        """The approved key plan highlights key names in terminal messages."""
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        output = os.fdopen(slave, 'w', encoding='utf-8')
+        self.addCleanup(output.close)
+        other = voice.Gdk.ContentProvider.new_for_bytes('text/plain;charset=utf-8', GLib.Bytes.new(b'etwas anderes'))
+        with patch('voice.sys.stderr', output), patch.dict(os.environ, {'NO_COLOR': '1'}):
+            self.copy_and_close(lambda clipboard: clipboard.set_content(other))
+        os.set_blocking(master, False)
+        data = b''
+        while select.select([master], [], [], 0)[0]:
+            data += os.read(master, 4096)
+        lines = [line for line in data.decode().splitlines() if line.startswith('Der kopierte Text')]
+        self.assertEqual(lines, ['Der kopierte Text bleibt in der Zwischenablage, bis du etwas anderes kopierst. '
+                                 '[Strg+C] hier entfernt ihn.'])
+
     def test_closing_by_hand_just_when_the_time_is_over_keeps_the_copy(self):
         # Bug: the tick still pending found the time over and ended the program, and the copied text was gone.
         found = self.copy_and_close(lambda _: self.w.terminate(), time_over=True)
@@ -3210,6 +3227,50 @@ class KeyTestTests(unittest.TestCase):
                             proc.wait()
                         os.close(master)
                         os.close(slave)
+
+    def test_signal_on_another_thread_wakes_the_key_test(self):
+        """Interruption must restore the terminal when another thread receives the signal."""
+        import termios
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base)
+        env = {'HOME': str(base), 'PATH': '/usr/bin', 'TERM': 'xterm-256color', 'NO_COLOR': '1'}
+        script = '''import signal, threading
+import keytest
+# The helper must inherit an unblocked SIGTERM so it, not the waiting main thread, receives it.
+threading.Thread(target=threading.Event().wait, daemon=True).start()
+signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+keytest.run_test("ctrl+space")
+'''
+        master, slave = os.openpty()
+        before = termios.tcgetattr(slave)
+        proc = subprocess.Popen([sys.executable, '-B', '-c', script], env=env, stdin=slave,
+                                stdout=slave, stderr=slave, start_new_session=True)
+        try:
+            seen = b''
+            answered = False
+            end = time.monotonic() + 5
+            while not (b'\x1b[>1u' in seen and b'\r\n' in seen) and time.monotonic() < end:
+                if select.select([master], [], [], max(0, end - time.monotonic()))[0]:
+                    seen += os.read(master, 4096)
+                    if not answered and b'\x1b[?u\x1b[c' in seen:
+                        os.write(master, b'\x1b[?0u\x1b[?62c')
+                        answered = True
+            self.assertIn(b'\x1b[>1u', seen)
+            self.assertIn(b'\r\n', seen)
+            proc.send_signal(signal.SIGTERM)
+            end = time.monotonic() + 5
+            while b'\x1b[<u' not in seen and time.monotonic() < end:
+                if select.select([master], [], [], max(0, end - time.monotonic()))[0]:
+                    seen += os.read(master, 4096)
+            self.assertIn(b'\x1b[<u', seen)
+            self.assertNotEqual(proc.wait(timeout=5), 0)
+            self.assertEqual(termios.tcgetattr(slave), before)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            os.close(master)
+            os.close(slave)
 
     def test_approved_key_blocks_follow_terminal_colour_settings(self):
         import pty
