@@ -9,6 +9,7 @@ from collections import deque, namedtuple
 import json
 import os
 from pathlib import Path
+import re
 import select
 import signal
 import stat
@@ -294,7 +295,7 @@ class KeyText(Gtk.TextView):
         buffer = self.get_buffer()
         buffer.set_text('')
         pos = 0
-        for match in keytest.KEY_NAMES.finditer(text):
+        for match in re.finditer(rf'{keytest.KEY_NAMES.pattern}|(?<!\S)×(?=\s)', text):
             end = buffer.get_end_iter()
             buffer.insert(end, text[pos:match.start()])
             anchor = buffer.create_child_anchor(buffer.get_end_iter())
