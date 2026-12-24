@@ -63,7 +63,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - **Right Ctrl with another key no longer types `;5~` into a shell in Herdr.** Herdr now gets F25 only for a tap or a
   hold of Right Ctrl alone.
 - **In kitty, the next Right Ctrl hold or tap after a hold opens Whisptastic again.** When the Whisptastic window took
-  the focus before the key was let go, kitty reported the next press as a repeat, which was ignored.
+  the focus before the key was let go, kitty reported the next press as a repeat, which was ignored. This also holds for
+  the first press in an agent started afterwards, or running in another tab or split of the same kitty window.
 - **A microphone or recognizer failure keeps the recording.** The window stays paused and Enter processes what was
   recorded.
 - **Long recordings keep far more of what was said and need less memory.** They are recognized in pieces cut at

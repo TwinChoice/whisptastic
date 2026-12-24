@@ -766,26 +766,25 @@ class KeyFilter:
 
 
 class RightCtrlSeen:
-    """Whether the terminal still owes a release of Right Ctrl. kitty 0.47.1 keeps the key listed as down when the
-    dictation window took the focus before it was let go, and reports the next press as a repeat."""
+    """Tells a repeat of Right Ctrl that stands for a press from one of a held key. kitty 0.47.1 keeps the key listed as
+    down when the dictation window took the focus before it was let go, and reports the next press as a repeat. It keeps
+    one list for all its tabs and splits, so that repeat can reach a relay that never saw the first press."""
 
     def __init__(self):
-        self.down = False
         self.guessed = False  # the last press was such a repeat
+        self.repeating = False  # held and repeated by the terminal, until the next press or release
 
     def follow(self, gesture, pending, idle):
         """What gesture stands for. pending: a press waits to become a tap or a hold. idle: no dictation runs. None: the
         repeat that was taken for a press was one of a key held all along."""
-        if gesture == PRESS:
-            self.down, self.guessed = True, False
-        elif gesture in (RELEASE, LET_GO):
-            self.down = False
-        elif gesture == REPEAT and not pending and self.down and idle:
+        if gesture in (PRESS, RELEASE, LET_GO):
+            self.guessed = self.repeating = False
+        elif gesture == REPEAT and pending and self.guessed:
+            self.repeating = True  # a second repeat: nothing was pressed anew
+            return None
+        elif gesture == REPEAT and not pending and idle and not self.repeating:
             self.guessed = True
             return PRESS
-        elif gesture == REPEAT and pending and self.guessed:
-            self.down = False  # a second repeat: this terminal repeats a held key, so nothing was pressed anew
-            return None
         return gesture
 
 
@@ -858,7 +857,7 @@ class HerdrKeys:
         return out + data
 
     def follow(self, event):
-        """Keeps track of the release the terminal owes; a repeat in its place starts a press (RightCtrlSeen)."""
+        """Lets a repeat that stands for a press start one (RightCtrlSeen)."""
         # no idle check: only the relay in the pane knows of a dictation, and a tap during one is meant for its window
         gesture = self.seen.follow(event, self.pressed_at is not None, True)
         if event == REPEAT and gesture == PRESS:
