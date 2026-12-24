@@ -765,6 +765,30 @@ class KeyFilter:
         return held
 
 
+class RightCtrlSeen:
+    """Whether the terminal still owes a release of Right Ctrl. kitty 0.47.1 keeps the key listed as down when the
+    dictation window took the focus before it was let go, and reports the next press as a repeat."""
+
+    def __init__(self):
+        self.down = False
+        self.guessed = False  # the last press was such a repeat
+
+    def follow(self, gesture, pending, idle):
+        """What gesture stands for. pending: a press waits to become a tap or a hold. idle: no dictation runs. None: the
+        repeat that was taken for a press was one of a key held all along."""
+        if gesture == PRESS:
+            self.down, self.guessed = True, False
+        elif gesture in (RELEASE, LET_GO):
+            self.down = False
+        elif gesture == REPEAT and not pending and self.down and idle:
+            self.guessed = True
+            return PRESS
+        elif gesture == REPEAT and pending and self.guessed:
+            self.down = False  # a second repeat: this terminal repeats a held key, so nothing was pressed anew
+            return None
+        return gesture
+
+
 class HerdrKeys:
     """What the terminal sends on its way to Herdr: every byte as it is, but Right Ctrl alone as F25. Stands in for
     KeyFilter in Relay.loop.
@@ -779,6 +803,7 @@ class HerdrKeys:
         self.held_since = 0.0
         self.pressed_at = None  # Right Ctrl is down alone, nothing passed on yet
         self.holding = False  # passed on as a hold, its release is still to come
+        self.seen = RightCtrlSeen()
         self.gestures = []
         self.escapes = 0
         self.paste = False
@@ -803,9 +828,12 @@ class HerdrKeys:
         for match in RIGHT_CTRL_KEY.finditer(data):
             out += self.others(data[done:match.start()])
             event = key_event(match.group(1), match.group(2))
-            if event is not None and event.event != REPEAT:
+            if event is not None:
                 alone = event.event == RELEASE or not (event.mods - 1) & ~(CTRL | LOCKS)
-                out += self.right_ctrl(event.event if alone else KEY)
+                if event.event != REPEAT:
+                    out += self.right_ctrl(event.event if alone else KEY)
+                if alone:
+                    self.follow(event.event)
             done = match.end()
         return bytes(out + self.others(data[done:]))
 
@@ -828,6 +856,15 @@ class HerdrKeys:
             if self.focus.answer(answer.group(1)):
                 data = data.replace(answer.group(0), b'', 1)
         return out + data
+
+    def follow(self, event):
+        """Keeps track of the release the terminal owes; a repeat in its place starts a press (RightCtrlSeen)."""
+        # no idle check: only the relay in the pane knows of a dictation, and a tap during one is meant for its window
+        gesture = self.seen.follow(event, self.pressed_at is not None, True)
+        if event == REPEAT and gesture == PRESS:
+            self.pressed_at = time.monotonic()  # holding stays: a held key that repeats still owes Herdr its release
+        elif gesture is None:
+            self.pressed_at = None
 
     def right_ctrl(self, event):
         """PRESS, RELEASE or KEY (another key while it is held). Returns what Herdr gets."""
@@ -1076,6 +1113,7 @@ class Relay:
         self.service_at = time.monotonic() + SERVICE_AFTER
         self.rctrl_at = None  # when a Right Ctrl press alone began (a tap or a hold), None without one
         self.rctrl_hold = False  # a hold opened the window and its release is still to come
+        self.rctrl_seen = RightCtrlSeen()
         self.let_go_at = None  # when a LET_GO counts, as a tap or the end of a hold, unless the focus is lost first
         self.keys.paste_allowed = False  # until the agent turns bracketed paste on
         self.modes_tail = b''
@@ -1506,7 +1544,11 @@ class Relay:
                 self.let_go_at = None  # no tap; a hold goes on, and the window that took the focus sees its release
             elif self.let_go_at is not None:
                 self.let_go()
-            if gesture == PRESS:
+            # after let_go, which ends the pending press the repeat would otherwise belong to
+            gesture = self.rctrl_seen.follow(gesture, self.rctrl_at is not None, self.phase != RelayPhase.DICTATING)
+            if gesture is None:
+                self.rctrl_at = None
+            elif gesture == PRESS:
                 self.rctrl_hold = False  # a fresh press means any earlier hold ended out of sight (e.g. in the window)
                 if self.rctrl_at is None:
                     self.rctrl_at = time.monotonic()

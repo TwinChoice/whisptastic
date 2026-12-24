@@ -7231,6 +7231,9 @@ RIGHT_CTRL_C = (
 )
 # Right Ctrl alone, press and release, as these terminals send it with WIDE on (the same encoding as around Right Ctrl+C).
 RIGHT_CTRL_ALONE = {'konsole': (b'\x1b[57448;5u', b'\x1b[57448;1:3u'), 'wezterm': (b'\x1b[57448;1u', b'\x1b[57448;5:3u')}
+# Right Ctrl from kitty 0.47.1 on KDE Plasma when the dictation window took the focus before the key was let go: that
+# release never reaches the terminal, and the next press arrives as a repeat.
+KITTY_PRESS, KITTY_REPEAT, KITTY_RELEASE = b'\x1b[57448;5u', b'\x1b[57448;5:2u', b'\x1b[57448;1:3u'
 # What a Herdr 0.9.5 pane gets when the bridge around Herdr renamed Right Ctrl to F25 (read in a pane of Herdr).
 RIGHT_CTRL_FROM_HERDR = (b'\x1b[57388;5u', b'\x1b[57388;5:3u')
 HERDR_TAP = b''.join(RIGHT_CTRL_FROM_HERDR)  # what the bridge gives Herdr once Right Ctrl was let go
@@ -7488,6 +7491,70 @@ class RelayRightCtrlTests(unittest.TestCase):
     def opened(self):
         """right_ctrl of each dictation started ('tap', 'hold', or None for the dictation key)."""
         return [c.kwargs['args'][1] for c in self.thread.call_args_list]
+
+    def close_dictation(self):
+        self.r.results.put((None, False, self.r.dictation))
+        self.r.handle_results()
+
+    def kitty_hold_released_in_the_window(self, report):
+        """A hold whose release the dictation window got. kitty sends CSI O for the lost focus, or nothing at all (as
+        in two runs under sway)."""
+        self.key(KITTY_PRESS, 1300)
+        self.key(b'', 250)
+        if report:
+            self.key(b'\x1b[O', 650)
+        self.close_dictation()
+        if report:
+            self.key(b'\x1b[I', 50)
+
+    def test_in_kitty_a_hold_opens_right_after_a_hold_released_in_the_window(self):
+        """Asked for: in kitty every Right Ctrl hold opens the dictation window."""
+        for report in (True, False):
+            self.r = self.make()
+            self.thread.reset_mock()
+            self.start()
+            self.kitty_hold_released_in_the_window(report)
+            self.key(KITTY_REPEAT, 1300)
+            self.key(b'', 249)
+            self.assertEqual(self.opened(), ['hold'], report)
+            self.key(b'', 1)
+            self.assertEqual(self.opened(), ['hold', 'hold'], report)
+            self.close_dictation()
+            self.key(KITTY_REPEAT, 1300)  # the third in a row, its release unseen again
+            self.key(b'', 250)
+            self.assertEqual(self.opened(), ['hold', 'hold', 'hold'], report)
+
+    def test_in_kitty_a_tap_opens_right_after_a_hold_released_in_the_window(self):
+        """Asked for: in kitty every Right Ctrl tap opens the dictation window."""
+        for report in (True, False):
+            self.r = self.make()
+            self.thread.reset_mock()
+            self.start()
+            self.kitty_hold_released_in_the_window(report)
+            self.key(KITTY_REPEAT, 600)
+            self.key(KITTY_RELEASE, 80)
+            self.key(b'', 50)
+            self.assertEqual(self.opened(), ['hold', 'tap'], report)
+
+    def test_a_key_still_held_when_the_window_closes_does_not_reopen_it(self):
+        """Asked for: in a terminal that repeats modifier keys, a held Right Ctrl opens the window only once."""
+        for batched in (False, True):
+            self.r = self.make()
+            self.thread.reset_mock()
+            self.start()
+            self.key(KITTY_PRESS)
+            self.key(b'', 250)
+            self.key(KITTY_REPEAT, 350)  # the dictation still runs
+            self.close_dictation()
+            if batched:
+                self.key(KITTY_REPEAT * 20, 100)
+            else:
+                for _ in range(20):
+                    self.key(KITTY_REPEAT, 33)
+            self.key(b'', 300)
+            self.key(KITTY_RELEASE, 33)
+            self.key(b'', 50)
+            self.assertEqual(self.opened(), ['hold'], batched)
 
     def test_the_f25_from_herdr_is_right_ctrl(self):
         self.start()
@@ -7808,6 +7875,36 @@ raise SystemExit(7)
         self.assertEqual(keys.flush(), b'\x1b[57388;5u\x1b[57388;5:2u')
         self.assertIsNone(keys.deadline())
         self.assertEqual(keys.feed(release), b'\x1b[57388;5:3u')
+
+    def test_in_kitty_herdr_gets_the_hold_or_tap_after_a_hold_released_in_the_window(self):
+        """Asked for: in kitty every Right Ctrl hold or tap opens the dictation window, also with Herdr inside kitty,
+        where the bridge around Herdr reads the keys."""
+        keys = self.bridge()
+        hold = self.relay.HERDR_PRESS + self.relay.HERDR_REPEAT
+        keys.feed(KITTY_PRESS)
+        self.now += 0.25
+        self.assertEqual(keys.flush(), hold)
+        keys.feed(b'\x1b[O')
+        keys.feed(b'\x1b[I')
+        self.assertEqual(keys.feed(KITTY_REPEAT), b'')
+        self.now += 0.25
+        self.assertEqual(keys.flush(), hold)
+        keys.feed(b'\x1b[O')
+        keys.feed(b'\x1b[I')
+        self.assertEqual(keys.feed(KITTY_REPEAT), b'')
+        self.now += 0.08
+        self.assertEqual(keys.feed(KITTY_RELEASE), self.relay.HERDR_PRESS + self.relay.HERDR_RELEASE)
+
+    def test_a_held_key_that_repeats_keeps_its_one_hold_through_herdr(self):
+        """Asked for: in a terminal that repeats modifier keys, a held Right Ctrl stays one hold, released once."""
+        keys = self.bridge()
+        keys.feed(KITTY_PRESS)
+        self.now += 0.25
+        self.assertEqual(keys.flush(), self.relay.HERDR_PRESS + self.relay.HERDR_REPEAT)
+        for _ in range(20):
+            self.now += 0.033
+            self.assertEqual(keys.feed(KITTY_REPEAT) + keys.flush(), b'')
+        self.assertEqual(keys.feed(KITTY_RELEASE), self.relay.HERDR_RELEASE)
 
     def test_right_ctrl_with_another_key_sends_herdr_only_the_other_key(self):
         """1.17.0 sent F25 at every press. A pane without the kitty protocol, like a shell, got it before Ctrl+C."""
