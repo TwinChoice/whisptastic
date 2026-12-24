@@ -21,7 +21,7 @@ kwin_wayland --virtual --socket=wayland-verify --no-lockscreen >/out/kwin.log 2>
 for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/wayland-verify" ] && break; sleep 0.1; done
 export WAYLAND_DISPLAY=wayland-verify
 # refuse to run next to a real screen or sound server
-[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && [ -z "${DISPLAY-}" ] && [ ! -e /dev/snd ] &&
+[ "$XDG_RUNTIME_DIR" = /tmp/run ] && [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && [ -z "${DISPLAY-}" ] && [ ! -e /dev/snd ] &&
   [ ! -e "$XDG_RUNTIME_DIR/pipewire-0" ] && [ ! -e "$XDG_RUNTIME_DIR/pulse" ] &&
   [[ $DBUS_SESSION_BUS_ADDRESS == unix:path=/tmp/* ]] || { echo 'sandbox incomplete, not running' >&2; exit 1; }
 "$@"

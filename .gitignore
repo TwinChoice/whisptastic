@@ -3,13 +3,6 @@ __pycache__/
 *.pyc
 
 # Local state, never published
-!.claude/
-.claude/*
-!.claude/skills/
-.claude/skills/*
-!.claude/skills/verify/
-.claude/skills/verify/*
-!.claude/skills/verify/SKILL.md
 .codex/
 .vscode/
 .idea/
@@ -17,6 +10,16 @@ __pycache__/
 .env.*
 settings.json
 whisptastic-pending*
+
+# Claude state stays local except the verify skill; !/.claude/ also overrides a machine-wide ignore.
+.claude/
+!/.claude/
+/.claude/*
+!/.claude/skills/
+/.claude/skills/*
+!/.claude/skills/verify/
+/.claude/skills/verify/*
+!/.claude/skills/verify/SKILL.md
 
 # Recordings and logs (Whisptastic never writes these, this is a safety net)
 *.wav
