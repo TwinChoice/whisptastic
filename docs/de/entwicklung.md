@@ -13,6 +13,14 @@ VOICE_INTEGRATION=1 /usr/bin/python3 -B -m unittest -v  # plus echte Erkennung m
 
 Die Tests werden nicht mit dem Programm installiert.
 
+Manche Tests des Einstellungsfensters warten auf echte Frames. Sollen sie abseits des eigenen Desktops auf einem
+virtuellen KWin laufen (`kwin_wayland --virtual`, mit eigenem Session-Bus und eigenem `XDG_RUNTIME_DIR`), muss die
+Sandbox einen Render-Node der Grafikkarte freigeben, bei Mesa-Treibern in Bubblewrap mit
+`--dev-bind /dev/dri/renderD128 /dev/dri/renderD128`, und darf `KWIN_COMPOSE=Q` nicht setzen. Fehlt eines davon, kann
+KWin 6.8 das Compositing nicht starten, jedes Fenster bekommt nur ein einziges Frame und die Tests schlagen mit
+„Runner limitation“ fehl. Der Render-Node zeichnet nur im Hintergrund. Die `card*`-Geräte, die die Monitore steuern,
+bleiben verborgen.
+
 GitHub lässt die Unit-Tests nur bei einem Push laufen ([tests.yml](../../.github/workflows/tests.yml)): Fedora 44,
 Debian 13, Ubuntu 24.04 und Arch Linux, jeweils im Container, GTK auf einem Wayland-Compositor ohne Bildschirm (weston),
 ohne Mikro, ohne Modelle, ohne Netzwerk aus den Tests, mit bash, zsh und fish für die Tests der Shell-Integration.
