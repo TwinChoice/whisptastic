@@ -71,6 +71,7 @@ Release `VERSION` auf die nächste Nummer mit `-dev` setzen.
 | `voice.css`, `whisptastic.svg`, `whisptastic-mark.svg`, `icons/` | Aussehen (hell und dunkel), App-Icon, Zeichen, symbolische Icons |
 | `install.sh` | Einrichtung und Prüfung |
 | `opencheck.py` | die letzte Stufe des Installers: öffnet das Fenster über den Menüeintrag und über das Relay |
+| `tools/sandbox.sh` | führt einen Befehl auf eigenem virtuellen Bildschirm, Session-Bus und Tonserver aus, um eine Änderung abseits des Desktops zu testen |
 | `tools/release/` | das Ein-Befehl-Skript und was ein Release packt und ausprobiert |
 | `test_voice.py` | Unit- und Integrationstests |
 | `test_install.py` | Installer-Datensicherheit, Manifest, Engine- und Lebenszyklustests |

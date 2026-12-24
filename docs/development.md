@@ -68,6 +68,7 @@ number with `-dev`.
 | `voice.css`, `whisptastic.svg`, `whisptastic-mark.svg`, `icons/` | look (light and dark), app icon, mark, symbolic icons |
 | `install.sh` | setup and checks |
 | `opencheck.py` | the installer's last stage: opens the window from the menu entry and through the relay |
+| `tools/sandbox.sh` | runs a command on a private virtual screen, session bus and sound server, for trying a change away from your desktop |
 | `tools/release/` | the one-command script and what packs and tries a release |
 | `test_voice.py` | unit and integration tests |
 | `test_install.py` | installer data-safety, manifest, engine and lifecycle tests |
