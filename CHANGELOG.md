@@ -68,6 +68,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - Recording failed on PipeWire versions older than `--sample-count` (such as Ubuntu 24.04 with PipeWire 1.0.5 and
   Debian 13 with PipeWire 1.4.2): `pw-record` now receives `--raw` and `--sample-count` only when `pw-record --help`
   supports them.
+- **Open Settings no longer stand still while the device list is read.** Every 2 s the window stuttered with many audio
+  devices, and froze for 3 s when PipeWire did not answer.
 - The docs no longer call Meta+Space free on KDE Plasma, where it can open the desktop search.
 - On a Fedora without the `gobject-introspection` package the installer stopped at PyGObject; the Fedora package list
   now names it.

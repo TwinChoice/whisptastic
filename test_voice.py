@@ -18,6 +18,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from types import SimpleNamespace
 import unittest
@@ -2026,6 +2027,64 @@ class SettingsWindowTests(unittest.TestCase):
         for column in columns:
             minimum, natural, _b, _bn = column.measure(voice.Gtk.Orientation.HORIZONTAL, -1)
             self.assertEqual((minimum, natural), (self.sw.DROPDOWN_WIDTH, self.sw.DROPDOWN_WIDTH))
+
+    def slow_devices(self, inventory):
+        """Device queries that answer only once the returned event is set; also the list of started queries."""
+        answer, started = threading.Event(), []
+
+        def query():
+            started.append(threading.current_thread())
+            answer.wait(5)
+            return inventory
+
+        patcher = patch('settings_window.audio_inventory', side_effect=query)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(lambda: [thread.join(5) for thread in started if thread is not threading.current_thread()])
+        self.addCleanup(answer.set)
+        return answer, started
+
+    def finish_device_query(self, answer):
+        answer.set()
+        self.s.device_query.join(5)
+        self.assertFalse(self.s.device_query.is_alive())
+        while GLib.MainContext.default().pending():
+            GLib.MainContext.default().iteration(False)
+
+    def test_a_slow_device_query_does_not_stop_the_window(self):
+        # Bug: the window froze for each device query, 3 s when PipeWire hung. Asked for: cut what makes users wait.
+        answer, started = self.slow_devices(backend.AudioInventory())
+        self.assertTrue(self.s.poll_devices())
+        self.assertNotIn(threading.current_thread(), started)
+        self.assertTrue(self.s.device_query.is_alive())  # still without an answer, and the window goes on
+        first = self.s.device_query
+        self.assertTrue(self.s.poll_devices())
+        self.assertIs(self.s.device_query, first)  # a hanging PipeWire must not pile up queries
+        self.finish_device_query(answer)
+        self.assertEqual(started, [first])
+        self.assertTrue(self.s.poll_devices())
+        self.assertIsNot(self.s.device_query, first)
+
+    def test_a_changed_device_list_appears_and_keeps_a_choice_made_meanwhile(self):
+        # The usage guide: Settings read the device list every 2 s.
+        first, second = (backend.Microphone(f'mic{i}', f'Mic {i}', 'usb', 0) for i in (1, 2))
+        self.s.show_devices(backend.AudioInventory([first], 'mic1'))
+        answer, _started = self.slow_devices(backend.AudioInventory([second, first], 'mic2'))
+        self.s.poll_devices()
+        with patch('voice.save_settings'):
+            self.s.mic.set_selected(self.s.mic_choices.index('mic1'))
+        self.finish_device_query(answer)
+        self.assertEqual(self.s.mic_choices, ['auto', 'mic2', 'mic1'])
+        self.assertEqual(self.s.mic_choices[self.s.mic.get_selected()], 'mic1')
+
+    def test_a_device_answer_after_closing_is_ignored(self):
+        # Closing Settings must not wait for the query, so its answer can come later.
+        answer, _started = self.slow_devices(backend.AudioInventory([backend.Microphone('mic1', 'Mic 1', 'usb', 0)]))
+        self.s.poll_devices()
+        self.s.close(show_main=False)
+        with patch.object(self.s, 'fill_microphones') as fill:
+            self.finish_device_query(answer)
+        fill.assert_not_called()
 
     def test_hardware_row_opens_and_closes_and_names_what_runs(self):
         s = self.s

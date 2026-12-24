@@ -646,6 +646,7 @@ class SettingsWindow:
         self.show_current_microphone()
         self.timer = GLib.timeout_add(25, self.tick)  # one meter frame per tick
         self.device_timer = GLib.timeout_add(DEVICE_POLL_MS, self.poll_devices)
+        self.device_query = None  # thread of the latest device query
 
     def present(self):
         self.window.present()
@@ -704,14 +705,23 @@ class SettingsWindow:
         return mic.name
 
     def poll_devices(self):
-        inventory = audio_inventory()
+        """Ask PipeWire in a thread: pw-dump may take 3 s to give up. One query at a time."""
+        if self.device_query is None or not self.device_query.is_alive():
+            self.device_query = threading.Thread(
+                target=lambda: GLib.idle_add(self.show_devices, audio_inventory()), daemon=True)
+            self.device_query.start()
+        return True
+
+    def show_devices(self, inventory):
+        if not self.device_timer:  # closed while the query ran
+            return False
         changed = (inventory.microphones != self.inventory.microphones or inventory.default != self.inventory.default
                    or inventory.idle_headsets != self.inventory.idle_headsets)
         if changed:
             self.inventory = inventory
             self.fill_microphones()
             self.show_current_microphone()
-        return True
+        return False
 
     def mic_changed(self, *_):
         if self.updating_mics:
