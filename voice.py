@@ -79,6 +79,9 @@ LIMIT_WARNING = 60  # s before the total limit a warning appears
 MODES = {'pause': 'mode.pause', 'tap': 'mode.tap', 'hold': 'mode.hold'}  # i18n keys
 DEFAULT_MODE = 'pause'
 SPACE_HINT = {'tap': 'hint.tap', 'pause': 'hint.pause', 'hold': 'hint.hold'}  # i18n keys
+MODE_NOTE_SECONDS = 2  # s the footer names the Space mode when switching it changes no footer word
+# px of the standard view: the widest state in both languages, so the window keeps its width from state to state
+STUDIO_WIDTH = 484
 VIEWS = ('studio', 'pill')  # shown as Standard / Mini; settings.json "start_view" picks one, P toggles
 PLACEMENTS = ('top', 'center', 'bottom', 'last')  # settings.json "placement"; last = where it was dragged to
 DEFAULT_PLACEMENT = 'last'  # the behaviour before the setting existed
@@ -339,23 +342,6 @@ def key_words(text):
     return box
 
 
-class KeyModeButton(Gtk.ToggleButton):
-    def __init__(self, text):
-        super().__init__(focusable=False)
-        self.value = ''
-        self.set_label(text)
-
-    def set_label(self, text):
-        self.value = text
-        box = key_words(text)
-        box.set_halign(Gtk.Align.CENTER)
-        self.set_child(box)
-        self.update_property([Gtk.AccessibleProperty.LABEL], [text])
-
-    def get_label(self):
-        return self.value
-
-
 def theme():
     """'dark' or 'light' as the desktop reports it (portal colour scheme, GTK 4.20+)."""
     settings = Gtk.Settings.get_default()
@@ -368,6 +354,16 @@ def theme():
 STYLE = []  # the one CSS provider; kept alive for the property binding
 
 
+def resolve_css(css, mode):
+    """voice.css for GTK below 4.16, which knows neither var() nor the colour-scheme @media: without
+    this it drops every themed rule and the window has no background."""
+    light = r'@media \(prefers-color-scheme: light\) \{((?:[^{}]|\{[^{}]*\})*)\}'
+    css = re.sub(light, r'\1' if mode == 'light' else '', css)
+    declaration = r'^\s*(--[a-z]+):\s*([^;]+);\n'
+    tokens = dict(re.findall(declaration, css, re.M))  # the light block comes later and wins
+    return re.sub(r'var\((--[a-z]+)\)', lambda m: tokens[m[1]], re.sub(declaration, '', css, flags=re.M))
+
+
 def install_style(display):
     """Load voice.css once. A CssProvider resolves @media (prefers-color-scheme) from its own property,
     which does not follow the desktop by itself: bind it to the portal-backed GTK setting."""
@@ -378,7 +374,11 @@ def install_style(display):
     if hasattr(provider.props, 'prefers_color_scheme') and hasattr(settings.props, 'gtk_interface_color_scheme'):
         settings.bind_property('gtk-interface-color-scheme', provider, 'prefers-color-scheme',
                                GObject.BindingFlags.SYNC_CREATE)
-    provider.load_from_path(str(Path(__file__).with_name('voice.css')))
+    path = Path(__file__).with_name('voice.css')
+    if (Gtk.get_major_version(), Gtk.get_minor_version()) < (4, 16):
+        provider.load_from_string(resolve_css(path.read_text(), theme()))
+    else:
+        provider.load_from_path(str(path))
     # Own symbolic icons live in icons/ (only there, so no other file of the app can shadow a theme icon).
     Gtk.IconTheme.get_for_display(display).add_search_path(str(Path(__file__).with_name('icons')))
     Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
@@ -777,9 +777,11 @@ class RightCtrlGesture:
 
 class VoiceWindow:
     again_offered = False  # the relay holds a last dictation that this window may ask for (key R)
+    asked = None  # (state line, detail) under a pending "discard?" question
     right_ctrl_enabled = True
     start_gesture = None  # --start-right-ctrl until the window has shown and started recording
     open_check = False  # --open-check: the installer's window, which closes after its first frame
+    mode_note_until = None  # until then the footer names the Space mode
 
     @property
     def right_ctrl(self):
@@ -916,13 +918,10 @@ class VoiceWindow:
         self.space_mode = settings.get('space_mode', DEFAULT_MODE)
         if self.space_mode not in MODES:
             self.space_mode = DEFAULT_MODE
-        self.mode_buttons[self.space_mode].set_active(True)
         self.retranslate()
-        self.present_state(t('state.ready'), '', '')
+        self.present_state(t('state.ready'), '')
         if settings.get('start_view') == 'pill':
             self.toggle_view('pill')
-        for mode, button in self.mode_buttons.items():
-            button.connect('toggled', self.on_space_mode, mode)
         Gtk.Settings.get_default().connect('notify::gtk-interface-color-scheme', self.theme_changed)
 
         keys = Gtk.EventControllerKey()
@@ -982,6 +981,7 @@ class VoiceWindow:
 
     def build_studio(self):
         studio = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        studio.set_size_request(STUDIO_WIDTH, -1)
         header = Gtk.Box(spacing=8, css_classes=['voice-header'])
         header.append(brand())
         header.append(Gtk.Box(hexpand=True))
@@ -989,7 +989,7 @@ class VoiceWindow:
         chip.append(Gtk.Image(icon_name='audio-input-microphone-symbolic'))
         self.mic_label = label('', '')
         self.mic_label.set_ellipsize(Pango.EllipsizeMode.END)
-        self.mic_label.set_max_width_chars(20)
+        self.mic_label.set_max_width_chars(14)  # a long name must not widen the window
         chip.append(self.mic_label)
         chip.append(Gtk.Image(icon_name='pan-down-symbolic', css_classes=['voice-chip-arrow']))
         self.mic_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=['voice-mic-list'])
@@ -1030,39 +1030,21 @@ class VoiceWindow:
         self.kicker.set_valign(Gtk.Align.CENTER)
         self.kicker.set_hexpand(True)
         top.append(self.kicker)
-        modes = Gtk.Box(css_classes=['voice-modes'], valign=Gtk.Align.CENTER)
-        modes.update_property([Gtk.AccessibleProperty.LABEL], [t('a11y.modes')])
-        self.mode_buttons = {}
-        for mode, text in MODES.items():
-            button = KeyModeButton(t(text))
-            if self.mode_buttons:
-                button.set_group(next(iter(self.mode_buttons.values())))
-            self.mode_buttons[mode] = button
-            modes.append(button)
-        modes.set_tooltip_text(t('tip.modes'))
-        self.mode_selector = modes
-        top.append(modes)
         self.box.append(top)
 
         timer_row = Gtk.Box(spacing=16)
-        timer = Gtk.Box(spacing=8, valign=Gtk.Align.BASELINE_FILL)
         self.elapsed = label('00:00', 'voice-timer')
         self.elapsed.set_valign(Gtk.Align.BASELINE_FILL)
-        self.limit = label(f'/ {clock(HOLD_SECONDS)}', 'voice-timer-limit')
-        self.limit.set_valign(Gtk.Align.BASELINE_FILL)
-        timer.append(self.elapsed)
-        timer.append(self.limit)
-        timer_row.append(timer)
-        message = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True,
-                          valign=Gtk.Align.CENTER, halign=Gtk.Align.END)
-        self.status = label(style='voice-state')
+        timer_row.append(self.elapsed)
+        # Right of the timer: only the way out or the reason; what is going on stands in the line above.
         self.detail = KeyText(style='voice-detail')
-        for text in (self.status, self.detail):
-            text.set_xalign(1)
-            text.set_justify(Gtk.Justification.RIGHT)
-            text.set_max_width_chars(34)
-            message.append(text)
-        timer_row.append(message)
+        self.detail.set_xalign(1)
+        self.detail.set_justify(Gtk.Justification.RIGHT)
+        self.detail.set_max_width_chars(34)
+        self.detail.set_hexpand(True)
+        self.detail.set_halign(Gtk.Align.END)
+        self.detail.set_valign(Gtk.Align.CENTER)
+        timer_row.append(self.detail)
         self.box.append(timer_row)
 
         self.meter = LevelMeter()
@@ -1077,22 +1059,18 @@ class VoiceWindow:
         studio.append(self.box)
 
         self.controls = Gtk.Box(spacing=16, css_classes=['voice-footer'])
-        hints = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, valign=Gtk.Align.CENTER)
-        primary_hints = Gtk.Box(spacing=16)
-        space, self.space_hint = key_hint('Space', '')
-        primary_hints.append(space)
-        new, self.new_hint = key_hint('⌫', t('key.new'))
-        primary_hints.append(new)
-        discard, self.discard_hint = key_hint('Esc', t('key.discard'))
-        primary_hints.append(discard)
-        hints.append(primary_hints)
-        self.right_ctrl_hint_box, self.right_ctrl_hint = key_hint(t('key.right_ctrl'), t('hint.right_ctrl'))
-        self.right_ctrl_key_label = self.right_ctrl_hint_box.get_first_child()
-        hints.append(self.right_ctrl_hint_box)
+        hints = Gtk.Box(spacing=16, valign=Gtk.Align.CENTER)
+        hints.set_size_request(-1, 40)  # as high as the round buttons: the footer stays when they go
+        self.hints = {name: key_hint(key, '') for name, key in
+                      (('space', 'Space'), ('enter', 'Enter'), ('restart', '⌫'), ('esc', 'Esc'))}
+        self.mode_note = Gtk.Box(valign=Gtk.Align.CENTER, visible=False)
+        hints.append(self.mode_note)
+        for group, _text in self.hints.values():
+            hints.append(group)
         self.controls.append(hints)
         self.controls.append(Gtk.Box(hexpand=True))
         # Same two round actions as the pill: record/pause and the accent check mark for "Fertig".
-        actions = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
+        actions = self.actions = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
         self.studio_record = icon_button('media-record-symbolic', t('tip.record'),
                                          self.click_record, 'voice-round')
         actions.append(self.studio_record)
@@ -1268,8 +1246,6 @@ class VoiceWindow:
                 self.right_ctrl.reset_all()
                 if is_rctrl and self.state == WindowState.RECORD:
                     self.pause()
-                elif is_rctrl and self.state == WindowState.PAUSE and self.pending_action is None:
-                    self.mode_selector.set_sensitive(True)
             elif state == RelayState.RCTRL_TAP and self.right_ctrl_enabled and self.pending_action is None:
                 if self.start_gesture == 'tap':
                     self.start_gesture = None  # tapped twice before the window was shown: nothing to record
@@ -1414,18 +1390,19 @@ class VoiceWindow:
 
     # ---- state ----------------------------------------------------------------------------------
 
-    def present_state(self, category, title, detail, style=None, seconds=0):
+    def present_state(self, title, detail, style=None, seconds=0):
         for widget in self.stateful:
             for name in ('recording', 'processing', 'finished', 'failed', 'alert'):
                 widget.remove_css_class(name)
             if style:
                 widget.add_css_class(style)
-        self.kicker.set_text(category.upper())
+        self.asked = None
+        self.kicker.remove_css_class('voice-ask')
+        self.kicker.set_text(title.upper())
         self.elapsed.set_text(clock(seconds))
-        self.limit.set_visible(style in ('recording', None, 'failed') and self.state != 'error')
-        self.status.set_text(title)
         self.detail.set_text(detail)
         self.wave_stack.set_visible_child_name('progress' if style == 'processing' else 'wave')
+        self.wave_stack.set_visible(style not in ('failed', 'alert'))  # nothing moves there, the reason counts
         has_audio = self.audio is not None and self.audio.segments > 0
         for wave in (self.wave, self.pill_wave):
             wave.set_opacity({'recording': 1.0, 'failed': 0.2, 'alert': 0.2}.get(style, 0.45))
@@ -1433,10 +1410,11 @@ class VoiceWindow:
                       'processing': DotMode.PROCESSING, 'finished': DotMode.DONE,
                       'failed': DotMode.FAILED, 'alert': DotMode.ALERT}.get(
                           style, DotMode.PAUSED if has_audio else DotMode.IDLE))
-        idle = self.state == WindowState.PAUSE and self.pending_action is None
-        self.mode_selector.set_sensitive(idle)
         self.settings_button.set_sensitive(self.state == WindowState.PAUSE)
         self.mic_chip.set_sensitive(self.state == WindowState.PAUSE)  # the device is fixed while a segment records
+        for widget in (self.mic_chip, self.settings_button):
+            widget.set_visible(self.state not in (WindowState.TRANSCRIBE, WindowState.HANDED, WindowState.PREVIEW))
+        self.compact_button.set_visible(self.state not in (WindowState.HANDED, WindowState.PREVIEW))
         can_finish = self.state == WindowState.RECORD or (self.state == WindowState.PAUSE and has_audio)
         for button in (self.done_button, self.pill_done):
             button.set_sensitive(can_finish)
@@ -1450,19 +1428,42 @@ class VoiceWindow:
             self.toggle_view('studio')  # details only fit the studio
         # Visible in the taskbar of the fallback window too, so background recording is never unnoticed.
         self.window.set_title(t('app.recording_title') if style == 'recording' else APP_NAME)
+        self.update_footer()
         self.refresh_again()
+
+    def footer_hints(self):
+        """{hint name: action} of the keys that do something right now."""
+        if self.state == WindowState.ERROR:
+            restart = {'restart': t('hint.restart')} if self.runtime is not None else {}
+            return {**restart, 'esc': t('hint.close')}
+        if self.state == WindowState.TRANSCRIBE:
+            return {'esc': t('key.discard')}
+        if self.state == WindowState.RECORD:
+            if self.space_mode == 'tap':  # Space finishes: Enter would only repeat it
+                return {'space': t('hint.done'), 'esc': t('key.discard')}
+            return {'space': t('hint.stop'), 'enter': t('hint.done'), 'esc': t('key.discard')}
+        if self.state != WindowState.PAUSE:
+            return {}  # the text is out or shown: no key of the recorder works any more
+        if self.audio is not None and self.audio.segments:
+            return {'space': t('hint.continue'), 'enter': t('hint.done'), 'esc': t('key.discard')}
+        return {'space': t(SPACE_HINT[self.space_mode])}
+
+    def update_footer(self):
+        hints = self.footer_hints()
+        if self.state != WindowState.PAUSE:
+            self.mode_note_until = None
+        noting = self.mode_note_until is not None
+        for name, (group, text) in self.hints.items():
+            text.set_text(hints.get(name, ''))
+            group.set_visible(name in hints and not (noting and name == 'space'))
+        self.mode_note.set_visible(noting)
+        self.actions.set_visible(self.state in RECORD_OR_PAUSE)
+        self.controls.set_visible(bool(hints))
 
     def retranslate(self):
         """Apply the interface language to every fixed text (state texts follow with the next state)."""
-        for mode, button in self.mode_buttons.items():
-            button.set_label(t(MODES[mode]))
-        self.mode_selector.set_tooltip_text(t('tip.modes'))
-        self.space_hint.set_text(t(SPACE_HINT[self.space_mode]))
-        self.new_hint.set_text(t('key.new'))
-        self.discard_hint.set_text(t('key.discard'))
         self.again_button.set_tooltip_text(t('tip.again'))
         self.again_button.update_property([Gtk.AccessibleProperty.LABEL], [t('tip.again').split(' (')[0]])
-        self.mode_selector.update_property([Gtk.AccessibleProperty.LABEL], [t('a11y.modes')])
         self.progress.update_property([Gtk.AccessibleProperty.LABEL], [t('a11y.progress')])
         for wave in (self.wave, self.pill_wave):
             wave.update_property([Gtk.AccessibleProperty.LABEL], [t('a11y.level')])
@@ -1471,14 +1472,9 @@ class VoiceWindow:
                             (self.studio_button, 'tip.studio'), (self.close_button, 'tip.close')):
             button.set_tooltip_text(t(key))
             button.update_property([Gtk.AccessibleProperty.LABEL], [t(key).split(' (')[0]])
-        self.refresh_right_ctrl_hints()
+        self.refresh_record_tips()
 
-    def refresh_right_ctrl_hints(self):
-        """Show or hide the Right Ctrl hints in Standard and Mini views."""
-        if hasattr(self, 'right_ctrl_key_label'):
-            self.right_ctrl_key_label.set_text(t('key.right_ctrl'))
-            self.right_ctrl_hint.set_text(t('hint.right_ctrl'))
-            self.right_ctrl_hint_box.set_visible(self.right_ctrl_enabled)
+    def refresh_record_tips(self):
         record_tip = t('tip.record_rctrl' if self.right_ctrl_enabled else 'tip.record')
         for button in (getattr(self, 'studio_record', None), getattr(self, 'record_button', None)):
             if button is not None:
@@ -1491,7 +1487,7 @@ class VoiceWindow:
             self._cancel_right_ctrl_press(pause_hold=False)
             self.right_ctrl.tapped_recording = False
             self.right_ctrl.limit_stopped = False
-        self.refresh_right_ctrl_hints()
+        self.refresh_record_tips()
 
     def set_language(self, code):
         """Settings changed the interface language: switch now, without restarting."""
@@ -1499,11 +1495,9 @@ class VoiceWindow:
         self.retranslate()
         if self.state == 'pause':
             if self.audio is not None and self.audio.segments:
-                count = self.audio.segments
-                segments = t('detail.segments.1') if count == 1 else t('detail.segments.n', count=count)
-                self.present_state(t('state.paused'), '', segments, seconds=self.total_seconds())
+                self.present_state(t('state.paused'), '', seconds=self.total_seconds())
             else:
-                self.present_state(t('state.ready'), '', '')
+                self.present_state(t('state.ready'), '')
         try:
             self.microphone()
         except VoiceError:
@@ -1512,22 +1506,47 @@ class VoiceWindow:
     def warn(self, text, kind):
         """Unusual situations need words: show them, and leave the pill once per kind and recording
         (confirmations always leave the pill so the question is visible)."""
-        self.detail.set_text(text)
+        if text and kind in ('close', 'reset'):
+            self.ask(text)
+        else:
+            self.detail.set_text(text)
         if text and self.view == 'pill' and (kind in ('close', 'reset') or kind not in self.warned):
             if kind not in ('close', 'reset'):
                 self.warned.add(kind)
             self.toggle_view('studio')
 
-    def on_space_mode(self, button, mode):
-        if not button.get_active():
-            return
+    def ask(self, text):
+        """A "discard?" text: the question takes the state line, the keys that answer it stand beside the timer."""
+        question, _, way = text.partition('? ')
+        if self.asked is None:
+            self.asked = (self.kicker.get_text(), self.detail.get_text())
+        self.kicker.set_text(f'{question}?'.upper())
+        self.kicker.add_css_class('voice-ask')
+        self.detail.set_text(way)
+
+    def withdraw_question(self):
+        """The second press did not come in time: the state line says the state again."""
+        (title, detail), self.asked = self.asked, None
+        self.kicker.remove_css_class('voice-ask')
+        self.kicker.set_text(title)
+        self.detail.set_text(detail)
+
+    def set_space_mode(self, mode):
+        """M or the settings window chose what Space does."""
+        before = self.footer_hints()
         self.space_mode = mode
-        self.space_hint.set_text(t(SPACE_HINT[mode]))
         save_settings(space_mode=mode)
+        self.mode_note_until = None
+        if self.footer_hints() == before:  # nothing else on screen would show the switch
+            while child := self.mode_note.get_first_child():
+                self.mode_note.remove(child)
+            self.mode_note.append(key_words(t(MODES[mode])))
+            self.mode_note_until = time.monotonic() + MODE_NOTE_SECONDS
+        self.update_footer()
 
     def next_mode(self):
         order = list(MODES)
-        self.mode_buttons[order[(order.index(self.space_mode) + 1) % len(order)]].set_active(True)
+        self.set_space_mode(order[(order.index(self.space_mode) + 1) % len(order)])
 
     def click_record(self):
         """Pill button: same as Space in the pause mode (start, pause, continue)."""
@@ -1588,8 +1607,9 @@ class VoiceWindow:
         self.finish()
 
     def close_pending(self):
-        """The "discard?" question is still on screen: progress texts must not paint over it."""
-        return self.close_guard.is_armed(time.monotonic())
+        """A "discard?" question still waits for its answer: progress texts must not paint over it."""
+        now = time.monotonic()
+        return self.close_guard.is_armed(now) or self.reset_guard.is_armed(now)
 
     def close_request(self, *_):
         self.request_close()
@@ -1607,8 +1627,6 @@ class VoiceWindow:
         self.right_ctrl.clear_press()
         if pause_hold and was_hold and self.state == WindowState.RECORD:
             self.pause()
-        elif self.state == WindowState.PAUSE and self.pending_action is None:
-            self.mode_selector.set_sensitive(True)
 
     def _right_ctrl_hold_timeout(self, token):
         gesture = self.right_ctrl
@@ -1620,8 +1638,6 @@ class VoiceWindow:
                 or self.menu_open() or self.pending_action is not None
                 or self.state != WindowState.PAUSE or self.audio is None or self.audio.segments != 0):
             gesture.clear_press()
-            if self.state == WindowState.PAUSE and self.pending_action is None:
-                self.mode_selector.set_sensitive(True)
             return False
         gesture.hold_started = True
         try:
@@ -1651,11 +1667,7 @@ class VoiceWindow:
         # Transcription keeps running in the background. Forget held keys and half-finished key
         # actions instead of waiting for releases that will never arrive here.
         self.held.clear()
-        if self.pending_action is not None:
-            self.pending_action = None
-            self.mode_selector.set_sensitive(self.state == 'pause')
-        elif self.state == 'pause':
-            self.mode_selector.set_sensitive(True)
+        self.pending_action = None
 
     def fail(self, exc):
         self.right_ctrl.reset_all()
@@ -1667,8 +1679,7 @@ class VoiceWindow:
             return
         self.deadline = time.monotonic() + 30
         self.play_error()
-        detail = failure_reason(exc, 'error.generic')
-        self.present_state(t('state.error'), t('status.nothing_inserted'), f"{detail}\n{t('detail.restart')}", 'failed',
+        self.present_state(t('status.nothing_inserted'), failure_reason(exc, 'error.generic'), 'failed',
                            seconds=self.total_seconds())
 
     def play_error(self):
@@ -1698,9 +1709,8 @@ class VoiceWindow:
         self.right_ctrl.reset_all()
         self._transition(WindowState.PAUSE)
         self.play_error()
-        reason = failure_reason(exc, 'error.recording')
-        self.present_state(t('state.paused'), t('status.recording_kept'), t('detail.kept', reason=reason),
-                           'failed', seconds=self.total_seconds())
+        self.present_state(t('status.recording_kept'), failure_reason(exc, 'error.recording'), 'failed',
+                           seconds=self.total_seconds())
 
     def request_reset(self):
         """Backspace: discard at once for short takes, ask for a second press once there is real work."""
@@ -1729,7 +1739,7 @@ class VoiceWindow:
             return
         self._transition(WindowState.PAUSE)
         self.deadline = None
-        self.present_state(t('state.ready'), '', '')
+        self.present_state(t('state.ready'), '')
 
     def menu_open(self):
         popover = getattr(self, 'mic_popover', None)
@@ -1812,7 +1822,6 @@ class VoiceWindow:
                     token = self.right_ctrl.begin_hold(code, time.monotonic())
                     self.right_ctrl.timer_id = GLib.timeout_add(
                         RIGHT_CTRL_HOLD_MS, self._right_ctrl_hold_timeout, token)
-                    self.mode_selector.set_sensitive(False)
                 return True
             if key == Gdk.KEY_m and self.state == 'pause':
                 self.next_mode()
@@ -1841,7 +1850,6 @@ class VoiceWindow:
                 self.pending_action = (code, action, key)
                 if was_recording:
                     self.pause()
-                self.mode_selector.set_sensitive(False)
         except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
             self.recover(exc)
         return True
@@ -1881,8 +1889,6 @@ class VoiceWindow:
                         self.pause()
                         if self.state == WindowState.PAUSE and self.audio is not None and self.audio.segments:
                             self.transcribe()
-                    elif self.state == WindowState.PAUSE and self.pending_action is None:
-                        self.mode_selector.set_sensitive(True)
                 else:
                     elapsed = time.monotonic() - pressed_at
                     if (elapsed < RIGHT_CTRL_HOLD_SECONDS and self.right_ctrl_enabled
@@ -1891,8 +1897,6 @@ class VoiceWindow:
                             and self.audio is not None and self.audio.segments == 0):
                         self.right_ctrl.tapped_recording = True
                         self.start_recording(None, Gdk.KEY_Control_R)
-                    elif self.state == WindowState.PAUSE and self.pending_action is None:
-                        self.mode_selector.set_sensitive(True)
             elif code == self.record_key and self.state == 'record':
                 self.pause()
             elif self.pending_action is not None and code == self.pending_action[0]:
@@ -1903,8 +1907,6 @@ class VoiceWindow:
                         self.start_recording(None, key)
                     elif action == 'transcribe' and self.audio.segments:
                         self.transcribe()
-                    else:
-                        self.mode_selector.set_sensitive(True)
         except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
             self.recover(exc)
 
@@ -1912,8 +1914,7 @@ class VoiceWindow:
         """Node to record from, resolved fresh each time so connecting or removing a device just works."""
         mic, note = resolve_microphone(load_settings().get('microphone', 'auto'), audio_inventory())
         self.mic_label.set_text(mic.title)
-        self.mic_chip.set_tooltip_text('\n'.join([t('tip.microphone', title=mic.title), *([note] if note else []),
-                                                  t('tip.microphone_pick')]))
+        self.mic_chip.set_tooltip_text('\n'.join([t('tip.microphone', title=mic.title), *([note] if note else [])]))
         self.microphone_note = f'{note}: {mic.title}' if note else None
         return mic.name
 
@@ -1984,7 +1985,7 @@ class VoiceWindow:
         self.recording_hint = self.microphone_note or ''  # recording from another mic must be obvious
         self.capture_live = False
         self.warned.clear()
-        self.present_state(t('state.recording'), '', '', 'recording', seconds=self.total_seconds())
+        self.present_state(t('state.recording'), '', 'recording', seconds=self.total_seconds())
         self.warn(self.recording_hint, 'microphone')
 
     def pause(self):
@@ -1994,9 +1995,7 @@ class VoiceWindow:
         self.close_guard.disarm()
         self._transition(WindowState.PAUSE)
         self.deadline = None  # recorded audio is never discarded by a timeout; Esc or Backspace does that
-        count = self.audio.segments
-        segments = t('detail.segments.1') if count == 1 else t('detail.segments.n', count=count)
-        self.present_state(t('state.paused'), '', segments, seconds=self.total_seconds())
+        self.present_state(t('state.paused'), '', seconds=self.total_seconds())
         if not recorded:
             self.warn(t('warn.short'), 'short')
 
@@ -2007,8 +2006,7 @@ class VoiceWindow:
         self._transition(WindowState.TRANSCRIBE)
         self.preparing = True
         self.quiet_skipped = False
-        self.present_state(t('state.processing'), t('status.transcribing'), t('detail.local'), 'processing',
-                           seconds=self.total_seconds())
+        self.present_state(t('status.transcribing'), t('detail.local'), 'processing', seconds=self.total_seconds())
         self.progress.set_fraction(0)
         self.progress.pulse()
 
@@ -2150,8 +2148,7 @@ class VoiceWindow:
             LayerShell.set_keyboard_mode(self.window, LayerShell.KeyboardMode.NONE)
             for view in self.stateful:  # the width stays when the key hints go: no jump while the handover runs
                 view.set_size_request(view.get_width() or -1, -1)
-            for widget in (self.controls, self.mode_selector, self.mic_chip, self.settings_button, self.record_button,
-                           self.pill_done):
+            for widget in (self.controls, self.mic_chip, self.settings_button, self.record_button, self.pill_done):
                 widget.set_visible(False)
             self.close_button.set_tooltip_text(t('tip.close').split(' (')[0])  # Esc goes to the terminal now
             # KWin (measured with 6.8.3) keeps an active layer focused when it gives up the keyboard. Shown anew
@@ -2170,7 +2167,7 @@ class VoiceWindow:
             return
         view = relay_view(state, reason, self.args.host)
         self.relay_state = state
-        self.present_state(view.kicker, view.title, view.detail, view.style, seconds=self.recorded)
+        self.present_state(view.title, view.detail, view.style, seconds=self.recorded)
         if (view.style == 'alert' or state == RelayState.WAITING) and self.view == 'pill':
             self.toggle_view('studio')  # the explanation only fits the studio
         self.deadline = time.monotonic() + ALERT_SECONDS if view.style == 'alert' else None
@@ -2187,6 +2184,11 @@ class VoiceWindow:
             self.finish()
             return False
         self.keep_placed()
+        if self.asked is not None and not self.close_pending():
+            self.withdraw_question()
+        if self.mode_note_until is not None and time.monotonic() >= self.mode_note_until:
+            self.mode_note_until = None
+            self.update_footer()
         try:
             if self.state == 'record':
                 total = self.total_seconds()
@@ -2197,8 +2199,7 @@ class VoiceWindow:
                     self.pause()
                     if was_rctrl_tap:
                         self.right_ctrl.limit_stopped = True
-                    self.present_state(t('state.paused'), t('status.limit'),
-                                       t('detail.limit', minutes=HOLD_SECONDS // 60),
+                    self.present_state(t('status.limit'), t('detail.limit', minutes=HOLD_SECONDS // 60),
                                        seconds=self.total_seconds())
                     return True
                 self.audio.check_capture()
@@ -2210,7 +2211,6 @@ class VoiceWindow:
                     self.warn(t('warn.limit', left=clock(HOLD_SECONDS - total)), 'limit')
                 if not self.capture_live and self.audio.size_since_start:
                     self.capture_live = True  # first PCM arrived: speech is captured from now on
-                    self.status.set_text('')
                     if not self.close_pending():
                         self.detail.set_text(self.recording_hint)
                     self.set_dot('live')
@@ -2259,14 +2259,10 @@ class VoiceWindow:
     def show_preview(self, text):
         self._transition(WindowState.PREVIEW)
         self.deadline = time.monotonic() + PREVIEW_SECONDS
-        self.present_state(t('state.done'), t('status.ready'), '', 'finished', self.total_seconds())
+        self.present_state(t('status.ready'), '', 'finished', self.total_seconds())
         self.toggle_view('studio')
-        self.controls.set_visible(False)
-        self.mode_selector.set_visible(False)
         self.wave_stack.set_visible(False)
-        for widget in (self.mic_chip, self.settings_button, self.compact_button):
-            widget.set_visible(False)
-        self.detail.set_text(t('warn.quiet_piece') if getattr(self, 'quiet_skipped', False) else t('detail.copy_hint'))
+        self.detail.set_text(t('warn.quiet_piece') if getattr(self, 'quiet_skipped', False) else '')
         scroll = Gtk.ScrolledWindow(min_content_height=160, max_content_height=260,
                                     propagate_natural_height=True, css_classes=['voice-preview'])
         scroll.set_size_request(440, -1)
@@ -2322,7 +2318,7 @@ class VoiceWindow:
     def show_text(self):
         self.preview.set_visible_child_name('text')
         if self.deadline is None:  # after copying the whole text the window still closes on time
-            self.detail.set_text(t('warn.quiet_piece') if getattr(self, 'quiet_skipped', False) else t('detail.copy_hint'))
+            self.detail.set_text(t('warn.quiet_piece') if getattr(self, 'quiet_skipped', False) else '')
             self.deadline = time.monotonic() + PREVIEW_SECONDS
         self.preview_text.grab_focus()
 
@@ -2382,7 +2378,7 @@ class VoiceWindow:
                 self.lock = lock_runtime(path)
                 self.runtime = path
                 self.audio = Audio(path)
-                self.present_state(t('state.ready'), '', '')
+                self.present_state(t('state.ready'), '')
                 if not self.open_check:
                     try:
                         self.microphone()  # show which microphone "auto" picks before recording
@@ -2412,7 +2408,7 @@ class VoiceWindow:
         return self.exit_code
 
 
-RelayView = namedtuple('RelayView', 'kicker title detail style sound')
+RelayView = namedtuple('RelayView', 'title detail style sound')
 
 
 def relay_state(line):
@@ -2459,18 +2455,16 @@ class RelayInput:
 def relay_view(state, reason, host):
     """What the window shows for a relay state. host is the agent name from --host, never from relay data."""
     if state == RelayState.WAITING:
-        return RelayView(t('window.kicker.waiting'), t('window.waiting', agent=host),
-                         t(f'window.waiting.{reason}', agent=host), 'processing', False)
+        return RelayView(t('window.waiting', agent=host), t(f'window.waiting.{reason}', agent=host), 'processing', False)
     if state == RelayState.NOT_TAKEN:
         name = next((name for name, agent in AGENTS.items() if agent.host == host), '')
         key = f'window.not_taken.{name}' if f'window.not_taken.{name}' in i18n.STRINGS else 'window.not_taken.detail'
         detail = t(key, agent=host, minutes=KEEP_SECONDS // 60, keys=keytest.dictation_keys())
-        return RelayView(t('state.error'), t('window.not_taken'), f"{detail}\n{t('window.closes')}", 'alert', True)
+        return RelayView(t('window.not_taken'), detail, 'alert', True)
     if state == RelayState.FAILED:
-        return RelayView(t('state.error'), t('window.failed'),
-                         f"{t('window.failed.detail')}\n{t('window.closes')}", 'alert', True)
-    detail = t('window.late', agent=host) if state == RelayState.LATE else t('window.delivering.detail', agent=host)
-    return RelayView(t('window.kicker.handover'), t('window.delivering'), detail, 'processing', False)
+        return RelayView(t('window.failed'), t('window.failed.detail'), 'alert', True)
+    detail = t('window.late', agent=host) if state == RelayState.LATE else ''
+    return RelayView(t('window.delivering'), detail, 'processing', False)
 
 
 # harnesses with an adapter that takes the text as a draft: Pi and OMP (harness.mjs) and the terminal agents

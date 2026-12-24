@@ -895,8 +895,11 @@ def notify(text):
 
 
 def _notify(text):
+    title, _, body = text.partition('\n')  # "what happened\nthe way out"
+    if not body:
+        title, body = 'Whisptastic', title
     try:
-        subprocess.run(['/usr/bin/notify-send', '--app-name=Whisptastic', 'Whisptastic', text], env={
+        subprocess.run(['/usr/bin/notify-send', '--app-name=Whisptastic', title, body], env={
             k: os.environ[k] for k in ('DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'WAYLAND_DISPLAY', 'DISPLAY')
             if k in os.environ}, cwd='/', stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, timeout=5, check=False)

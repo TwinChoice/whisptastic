@@ -17,22 +17,22 @@ const BLOCKED = new Set(['ctrl+c', 'ctrl+d', 'ctrl+z', 'ctrl+s', 'ctrl+q', 'ctrl
 // Interface language: settings.json "ui_language" (auto/de/en), auto follows this process's locale.
 const TEXT = {
   en: {
-    desc: (k) => `Local dictation as a draft (${k})`, help: 'Local dictation in the Whisptastic window · Esc cancels',
+    desc: (k) => `Local dictation as a draft (${k})`, help: 'Local dictation',
     usage: (c) => `Usage: /${c} [de|en|auto]`, busy: 'Dictation needs an idle session.',
-    cancelled: 'Dictation cancelled. Nothing inserted.', invalidReply: 'Invalid dictation reply. Nothing inserted.',
+    cancelled: 'Dictation cancelled.', invalidReply: 'Dictation failed. Nothing inserted.',
     unavailable: 'Dictation window not available.', ended: 'Dictation ended. Nothing inserted.',
-    failed: 'Dictation window failed.', empty: 'Invalid or empty dictation. Nothing inserted.',
-    changed: 'Session or editor changed. Not inserted yet: use dictation again to insert the text.', inserted: 'Dictation inserted. Not sent.',
-    conflict: (c) => `Shortcut already taken. Use /${c} instead.`,
+    failed: 'Dictation window failed.', empty: 'Dictation was empty.',
+    changed: 'Not inserted yet. Use dictation again to insert the text.', inserted: 'Inserted, not sent.',
+    conflict: (c) => `Shortcut taken. Use /${c}.`,
   },
   de: {
-    desc: (k) => `Lokales Diktat als Entwurf (${k})`, help: 'Lokales Diktat im Whisptastic-Fenster · Esc bricht ab',
+    desc: (k) => `Lokales Diktat als Entwurf (${k})`, help: 'Lokales Diktat',
     usage: (c) => `Verwendung: /${c} [de|en|auto]`, busy: 'Diktat benötigt eine freie Sitzung.',
-    cancelled: 'Diktat abgebrochen. Nichts eingefügt.', invalidReply: 'Ungültige Diktat-Antwort. Nichts eingefügt.',
+    cancelled: 'Diktat abgebrochen.', invalidReply: 'Diktat fehlgeschlagen. Nichts eingefügt.',
     unavailable: 'Diktatfenster nicht verfügbar.', ended: 'Diktat beendet. Nichts eingefügt.',
-    failed: 'Diktatfenster fehlgeschlagen.', empty: 'Ungültiges oder leeres Diktat. Nichts eingefügt.',
-    changed: 'Sitzung oder Editor hat sich verändert. Noch nicht eingefügt: Diktat erneut auslösen, um den Text einzufügen.', inserted: 'Diktat eingefügt. Nicht gesendet.',
-    conflict: (c) => `Tastenkürzel bereits belegt. Stattdessen /${c} verwenden.`,
+    failed: 'Diktatfenster fehlgeschlagen.', empty: 'Diktat war leer.',
+    changed: 'Noch nicht eingefügt. Diktat erneut auslösen, dann kommt der Text.', inserted: 'Eingefügt, nicht gesendet.',
+    conflict: (c) => `Kürzel belegt. /${c} nutzen.`,
   },
 };
 

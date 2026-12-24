@@ -1056,35 +1056,31 @@ class InstallerStatusAndUxTests(unittest.TestCase):
         self.assertIn('info', res.stdout)
 
     def test_prerequisites_path_and_pi_omp_hints_shown(self):
+        """The clean-interface plan: the header says what takes time, and an agent is named only when it was found
+        and still needs a step."""
         sb = InstallerSandbox(test_passes=True)
         self.addCleanup(sb.cleanup)
 
-        # Verify real models.json reports ~416 MB in the prerequisites header before Step 1.
+        # --check keeps the full list, with the real models.json size of the default model.
         real_check = subprocess.run(
             ['/usr/bin/bash', str(REPO / 'install.sh'), '--check'],
             env={'HOME': str(sb.home), 'PATH': f'{sb.fakebin}:/usr/bin:/bin', 'LANG': 'C.UTF-8'},
             capture_output=True, text=True, timeout=30,
         )
-        real_header = real_check.stdout[:real_check.stdout.find('== 1/8')]
-        self.assertIn('416 MB', real_header)
+        self.assertIn('416 MB', real_check.stdout[:real_check.stdout.find('== 1/8')])
 
+        for name in ('pi', 'omp'):
+            _write_exec(sb.fakebin / name, '#!/usr/bin/bash\nexit 0\n')
         res = sb.run_install(include_local_bin_in_path=False)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         out = res.stdout
-        # Prerequisites named before step 1
-        step1_pos = out.find('== 1/8')
-        self.assertGreater(step1_pos, 0)
-        header = out[:step1_pos]
-        self.assertIn('git', header)
-        self.assertIn('Python', header)
-        self.assertRegex(header, r'~\d+ MB default model')
-        self.assertRegex(header.lower(), r'internet|network')
-        self.assertRegex(header.lower(), r'compil|build')
+        header = out[:out.find('  ok    1/8 System')]
+        self.assertIn('installer · first install\n', header)
+        self.assertIn('Builds the speech engine and downloads ', header)
+        self.assertIn('Takes several minutes.\nProgram folder: ~/.local/share/whisptastic\n', header)
         # Home-relative launcher path shown when ~/.local/bin not on PATH (without leaking $HOME)
-        self.assertIn('~/.local/bin/whisptastic', out)
-        # Pi/OMP rerun hint shown
-        self.assertRegex(out, r'Pi.*install\.sh|install\.sh.*Pi')
-        self.assertRegex(out, r'OMP.*install\.sh|install\.sh.*OMP')
+        self.assertIn('Start with: ~/.local/bin/whisptastic, or ~/.local/bin/whisptastic-agent claude\n', out)
+        self.assertIn('  info  Pi, OMP: start once, then run ./install.sh again\n', out)
 
     def test_spaces_in_home_path_install_and_desktop_quoting(self):
         sb = InstallerSandbox(test_passes=True)
@@ -1598,28 +1594,26 @@ if survivors:
         self.assertIn('6 open', summary)
         self.assertIn('Incomplete or outdated installation: 21 open items in 4 stages.', summary)
 
-    def test_install_overview_this_run_and_grouped_updates(self):
-        """Install mode prints This run: preflight, plain started/done lines, grouped counts, aligned agents and Summary."""
+    def test_a_passing_install_says_one_line_per_stage(self):
+        """The clean-interface plan: what takes time, one line per passed stage, and two lines on what to do next."""
         _write_exec(self.sb.fakebin / 'claude', '#!/usr/bin/bash\nexit 0\n')
-        res = self.sb.run_install()
+        # no Right Ctrl service on this "system", whatever the computer running the test has installed
+        res = self.sb.run_install(extra_env={'DESTDIR': str(self.sb.root / 'system')})
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         out = res.stdout
-        header = out[:out.find('== 1/8 ')]
-        self.assertIn('This run:', header)
-        self.assertIn('build the speech engine', header)
-        self.assertIn('download parakeet-compact', header)
-        self.assertIn('  ...   CPU build started, log: ~/.local/share/whisptastic/engine/build.log', out)
+        self.assertEqual(re.findall(r'^  ok    (\d/8 .+)$', out, re.M),
+                         ['1/8 System', '2/8 Conflicts', '3/8 Speech engine', '4/8 Models', '5/8 Program files',
+                          '6/8 Launchers and menu', '7/8 Agents', '8/8 Opens'])
+        self.assertIn('  ...   CPU build started\n', out)
         self.assertRegex(out, r'  ok    CPU build done \(\d+:\d\d\)')
-        self.assertIn('  ok    47 installed', out)
-        self.assertIn('  ok    Claude Code  whisptastic-agent claude  [Ctrl+Space]', out)
-        self.assertNotIn('[Ctrl+Space], [Ctrl+Alt+V]', out)
+        for full_output in ('== ', '\nSummary\n', 'build.log', 'right-ctrl-service install', 'Claude Code'):
+            self.assertNotIn(full_output, out)
         self.assertNotIn('\x1b', out)
-        self.assertIn('  info  not installed, skipped:', out)
-        self.assertIn('sudo ~/.local/share/whisptastic/right-ctrl-service install\n', out)  # only offered, never run
         self.assertTrue(os.access(self.sb.home / '.local/share/whisptastic/right-ctrl-service', os.X_OK))
-        self.assertIn('\nSummary\n', out)
-        self.assertNotIn('fully set up', out)
-        self.assertTrue(out.rstrip().endswith('is installed but was not opened: this shell has no desktop.'), out)
+        self.assertTrue(out.endswith('\nRestart agents that are already running.\n'
+                                     'Start with: whisptastic, or whisptastic-agent claude\n'
+                                     'Whisptastic ' + out.split()[1] + ' is installed but was not opened: '
+                                     'this shell has no desktop.\n'), out)
 
     def test_installer_highlights_keys_on_a_coloured_terminal(self):
         """The approved key highlight requires terminal-aware installer output."""
@@ -1638,6 +1632,8 @@ if survivors:
         self.assertNotIn('\x1b', pipe.stdout + pipe.stderr)
         _write_exec(self.sb.fakebin / 'claude', '#!/usr/bin/bash\nexit 0\n')
         output, status = self._run_in_pty(['--no-shell-integration'])
+        self.assertEqual(os.waitstatus_to_exitcode(status), 0, output)
+        output, status = self._run_in_pty(['--check'])
         self.assertEqual(os.waitstatus_to_exitcode(status), 0, output)
         self.assertIn('\x1b[1;7m Ctrl+Space \x1b[0m\r\n', output)
         empty, status = self._run_in_pty(['--herdr', '--list-models'], extra_env={'NO_COLOR': ''})
@@ -2084,8 +2080,8 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         self.env = {'WAYLAND_DISPLAY': _wayland_socket()}
         first = self.sb.run_install(extra_env=self.env)
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
-        self.assertIn('  ok    opened from the menu entry', first.stdout)
-        self.assertIn('  ok    opened through the [Right Ctrl] path', first.stdout)
+        self.assertIn('  ok    8/8 Opens\n', first.stdout)
+        self.assertIn('is installed and has opened.', first.stdout)
 
     def _break(self, after, line):
         voice = self.sb.src / 'voice.py'
@@ -2181,7 +2177,7 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         shell question comes once, and a fish file of the user's is kept without failing the install."""
         env = {'HOME': str(self.sb.home), 'PATH': f'{self.sb.home}/.local/bin:{self.sb.fakebin}:/usr/bin:/bin',
                'LANG': 'C.UTF-8', 'SHELL': '/usr/bin/bash', 'TERM': 'xterm-256color', 'NO_COLOR': '1',
-               'XDG_RUNTIME_DIR': str(self.sb.runtime), **self.env}
+               'XDG_RUNTIME_DIR': str(self.sb.runtime), 'DESTDIR': str(self.sb.root / 'system'), **self.env}
         argv = ['/usr/bin/bash', str(self.sb.src / 'install.sh')]
         ctrl_alt_v = b'\x1b[118;7u'
 
@@ -2196,6 +2192,7 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         self.assertEqual(code, 0, shown)
         self.assertIn('[Right Ctrl] did not open it here', shown)
         self.assertIn('You are in this terminal.', shown)
+        self.assertIn('service not installed (optional', shown)  # offered now that Right Ctrl did not arrive
         last = re.sub(r'\x1b\[[0-9;?<>=]*[a-zA-Z]', '', shown).rstrip().splitlines()[-1]
         self.assertTrue(last.endswith('has opened. [Right Ctrl] does not work here, use [Ctrl+Alt+V].'), last)
         self.assertIn('# >>> whisptastic >>>', (self.sb.home / '.bashrc').read_text(encoding='utf-8'))
@@ -2300,7 +2297,7 @@ class InstallerShellIntegrationTests(unittest.TestCase):
         self.assertEqual(self.zshrc.read_text(encoding='utf-8'), self.ZSHRC)
         self.assertFalse(self.fish_conf.exists())
         self.assertEqual(self.backups(self.bashrc), [])
-        self.assertIn('optional: ./install.sh --shell-integration', out)
+        self.assertIn('optional: ./install.sh --shell-integration', self.install('--check'))
 
     def test_an_older_block_is_replaced_in_place(self):
         older = (f'{self.START}\nif [ -r ~/.local/share/whisptastic/shell-init.sh ]; then '
@@ -2319,6 +2316,9 @@ class InstallerShellIntegrationTests(unittest.TestCase):
             res = self.sb.run_install(*args, extra_env={'SHELL': '/bin/bash'})
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertIn(f'TODO  {self.disp(self.bashrc)}: the Whisptastic block markers are unpaired', res.stdout)
+            # a stage with something open shows its heading, and the run ends with the summary
+            self.assertRegex(res.stdout, r'== 7/8 Agent integrations\n  TODO  ')
+            self.assertIn('\nSummary\n', res.stdout)
             self.assertEqual(self.bashrc.read_text(encoding='utf-8'), broken)
             self.assertEqual(self.backups(self.bashrc), [])
 
@@ -2541,7 +2541,7 @@ exit 0
         self.assertTrue(self.aa_dst.is_file() and not self.aa_dst.is_symlink())
         profile_text = self.aa_dst.read_text(encoding='utf-8')
         self.assertEqual(profile_text.count('flags=(attach_disconnected,mediate_deleted)'), 2)
-        self.assertIn('  ok    bubblewrap user namespace sandbox works', shown)
+        self.assertIn('  ok    1/8 System', shown)
 
     def test_existing_profile_is_reloaded_without_overwriting_and_missing_src_creates_no_dead_link(self):
         self.aa_dst.write_text('existing profile\n', encoding='utf-8')

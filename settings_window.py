@@ -14,7 +14,6 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
 from i18n import t
 import i18n
-from bridge import FAIL_SECONDS
 from backend import (Audio, CATALOG_BY_FILE, hardware, VoiceError, engine_options, installed_models,
                      audio_inventory, microphone_choices, resolve_microphone)
 import dictionary
@@ -31,7 +30,6 @@ INFO_WIDTH = 320  # model info card: fixed width, so lines wrap the same for eve
 DROPDOWN_WIDTH = 256  # the right column has the same width in every row (4 px grid)
 CONTROL_GAP = 8  # between a field and its buttons in the right column
 ICON_BUTTON = 32  # play and i buttons: 32 px square (voice.css .voice-icon)
-SPACE_SUB = {'pause': 'sub.pause', 'tap': 'sub.tap', 'hold': 'sub.hold'}  # i18n keys
 METER_SEGMENTS = 36  # narrow segments: 3 px bar, 2 px gap, so the level moves in fine steps
 TEST_BUTTON_WIDTH = 64
 SCROLL_HEIGHT = 640  # settings content above this scrolls, so the window stays compact
@@ -78,15 +76,22 @@ def model_label(file):
 
 
 def group(box, title):
-    box.append(voice.label(title, 'voice-group-title'))
+    if title:
+        box.append(voice.label(title, 'voice-group-title'))
     rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=['voice-group'])
     rows.set_overflow(Gtk.Overflow.HIDDEN)  # a hovered expander row keeps the card's round corners
     box.append(rows)
     return rows
 
 
+def set_sub(sub, text):
+    """A second line only while it says something; without one the title stands centred, with no gap."""
+    sub.set_text(text)
+    sub.set_visible(bool(text))
+
+
 def row(rows, title, subtitle, *widgets, key_text=False):
-    """System-settings row: title and short subtitle left, controls in the right column. The column has one width
+    """System-settings row: title and, if needed, a short subtitle left, controls in the right column. The column has one width
     in every row: the first control fills what its buttons (play, i) leave. A switch or number field keeps its own
     size at the right end, and without an i button an empty slot takes its place, so all switches line up."""
     line = Gtk.Box(spacing=16, css_classes=['voice-row'])
@@ -95,6 +100,7 @@ def row(rows, title, subtitle, *widgets, key_text=False):
     text.append(heading)
     sub = voice.KeyText(subtitle, 'voice-row-sub') if key_text or keytest.KEY_NAMES.search(subtitle) else voice.label(subtitle, 'voice-row-sub', wrap=True)
     sub.set_max_width_chars(34)
+    sub.set_visible(bool(subtitle))
     text.append(sub)
     line.append(text)
     if widgets:
@@ -180,18 +186,26 @@ def field_button(text):
     return button
 
 
-def fill_info(card, title, note, facts=(), foot=None, key_text=False):
+def fill_info(card, title, note=None, facts=(), foot=None, key_text=False, keys=False):
     """Info card content: title, one-line advice, the facts as an aligned label/value grid, an optional foot."""
     while (child := card.get_first_child()) is not None:
         card.remove(child)
     for text, style in ((title, 'voice-info-title'), (note, 'voice-info-note')):
+        if not text:
+            continue
         widget = voice.KeyText(text, style) if keytest.KEY_NAMES.search(text) else voice.label(text, style, wrap=True)
         widget.set_max_width_chars(40)  # a wrapping label asks for its full length otherwise
         card.append(widget)
     if facts:
         grid = Gtk.Grid(column_spacing=16, row_spacing=8, css_classes=['voice-info-facts'])
         for index, (key, value) in enumerate(facts):
-            name = voice.KeyText(key, 'voice-info-key') if keytest.KEY_NAMES.search(key) else voice.label(key, 'voice-info-key')
+            if keys:  # the first column is the key itself, also a single letter or a sign
+                name = voice.label(key, 'voice-key')
+                name.set_halign(Gtk.Align.START)
+            elif keytest.KEY_NAMES.search(key):
+                name = voice.KeyText(key, 'voice-info-key')
+            else:
+                name = voice.label(key, 'voice-info-key')
             name.set_valign(Gtk.Align.START)
             grid.attach(name, 0, index, 1, 1)
             text = voice.KeyText(value, 'voice-info-value') if key_text or keytest.KEY_NAMES.search(value) else voice.label(value, 'voice-info-value', wrap=True)
@@ -328,20 +342,21 @@ class DictionaryWindow:
         title = voice.label(t('dict.title'), 'voice-dialog-title')
         title.set_hexpand(True)
         header.append(title)
+        self.info, card = info_button(t('info.dict.tip'))
+        fill_info(card, t('row.dictionary'), t('info.dict.note'), foot=t('info.dict.word.text'))
+        header.append(self.info)
         header.append(voice.close_button(self.close))
         surface.append(header)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         for edge, size in (('top', 16), ('bottom', 20), ('start', 20), ('end', 20)):
             getattr(box, f'set_margin_{edge}')(size)
         surface.append(box)
-        explain = voice.label(t('dict.explain'), 'voice-row-sub', wrap=True)
-        explain.set_max_width_chars(68)
-        explain.set_margin_bottom(16)
-        box.append(explain)
 
-        rows = group(box, t('dict.add_title'))
+        rows = group(box, None)
         self.heard = Gtk.Entry(placeholder_text=t('dict.heard'), max_length=dictionary.MAX_SIDE, hexpand=True)
         self.word = Gtk.Entry(placeholder_text=t('dict.word'), max_length=dictionary.MAX_SIDE, hexpand=True)
+        for entry, key in ((self.heard, 'dict.heard'), (self.word, 'dict.word')):
+            entry.update_property([Gtk.AccessibleProperty.LABEL], [t(key)])
         self.heard.connect('activate', lambda *_: self.word.grab_focus())
         self.word.connect('activate', lambda *_: self.add())
         arrow = voice.label('→', 'voice-arrow')
@@ -517,7 +532,11 @@ class SettingsWindow:
         self.test_button = Gtk.ToggleButton(label=t('test.start'), css_classes=['voice-test'])
         self.test_button.set_size_request(TEST_BUTTON_WIDTH, -1)
         self.test_button.connect('toggled', self.test_toggled)
-        _line, self.verdict = row(rows, t('row.level'), t('test.idle'), self.bars, self.test_button)
+        line, self.verdict = row(rows, t('row.level'), '', self.bars, self.test_button)
+        # The row keeps the height it has with a verdict, so starting a test moves nothing below it.
+        set_sub(self.verdict, t('test.speak'))
+        line.set_size_request(-1, line.measure(Gtk.Orientation.VERTICAL, -1)[1])
+        set_sub(self.verdict, '')
 
         # Recognition
         rows = group(box, t('group.recognition'))
@@ -533,7 +552,7 @@ class SettingsWindow:
             self.model.set_selected(self.models.index(options['model']))
         self.model.connect('notify::selected', self.model_changed)
         self.info, self.info_card = info_button(t('model.info_tip'))
-        _line, self.model_sub = row(rows, t('row.model'), '', self.model, self.info)
+        row(rows, t('row.model'), '', self.model, self.info)
         self.show_model_info()
         hw = hardware(refresh=True)  # re-read on every open: a new card or driver shows up at once
         gpu_ok = hw.gpu_ready is not None
@@ -549,7 +568,7 @@ class SettingsWindow:
         self.threads.update_property([Gtk.AccessibleProperty.LABEL], [t('sub.cores', threads=hw.usable_threads)])
         self.threads.connect('value-changed', self.threads_changed)
         cpu = hw.cpu.split(' w/ ')[0]  # 'AMD Ryzen 7 7840U w/ Radeon 780M': the GPU has its own row
-        row(hardware_rows, t('row.cpu'), f"{cpu}\n{t('sub.cpu', cores=hw.cores, threads=hw.threads)}", self.threads)
+        row(hardware_rows, t('row.cpu'), cpu, self.threads)
         self.threads.set_visible(not self.gpu.get_active())  # thread count only matters without the GPU
         self.show_hardware()
 
@@ -563,54 +582,50 @@ class SettingsWindow:
             setter(factory)
         self.mode.set_selected(self.mode_keys.index(main.space_mode))
         self.mode.connect('notify::selected', self.mode_changed)
-        _line, self.mode_sub = row(rows, t('row.space'), t(SPACE_SUB[main.space_mode]), self.mode)
+        self.keys_info, card = info_button(t('info.keys.tip'))
+        fill_info(card, t('info.keys.tip'), facts=(
+            ('Space', f"{t('hint.pause')} / {t('hint.stop')}"), ('Enter', t('hint.done')), ('Esc', t('key.discard')),
+            ('⌫', t('hint.restart')), (t('key.right_ctrl'), t('info.keys.rctrl')), ('M', t('info.keys.mode')),
+            ('P', t('info.keys.view'))), keys=True)
+        row(rows, t('row.space'), '', self.mode, self.keys_info)
         self.right_ctrl = Gtk.Switch(active=voice.right_ctrl_dictation(self.settings))
         self.right_ctrl.update_property([Gtk.AccessibleProperty.LABEL], [t('row.right_ctrl')])
         self.right_ctrl.connect('notify::active', self.right_ctrl_changed)
         self.right_ctrl_info, self.right_ctrl_card = info_button(t('info.right_ctrl.tip'))
         fill_info(self.right_ctrl_card, t('row.right_ctrl'), t('info.right_ctrl.note'),
-                  [(t(f'info.right_ctrl.{k}'), t(f'info.right_ctrl.{k}.text'))
-                   for k in ('tap', 'hold', 'terminal', 'guard')])
-        row(rows, t('row.right_ctrl'), t('sub.right_ctrl'), self.right_ctrl, self.right_ctrl_info)
+                  [(t(f'info.right_ctrl.{k}'), t(f'info.right_ctrl.{k}.text')) for k in ('terminal', 'guard')])
+        row(rows, t('row.right_ctrl'), '', self.right_ctrl, self.right_ctrl_info)
         self.view = Gtk.DropDown.new_from_strings([t(f'view.{view}') for view in voice.VIEWS])
         start = self.settings.get('start_view')
         self.view.set_selected(voice.VIEWS.index(start if start in voice.VIEWS else voice.VIEWS[0]))
         self.view.connect('notify::selected', self.view_changed)
-        row(rows, t('row.view'), t('sub.view'), self.view)
+        row(rows, t('row.view'), '', self.view)
         if layered:  # a normal window (no gtk4-layer-shell) is placed by the desktop, not by Whisptastic
             self.placement = Gtk.DropDown.new_from_strings([t(f'pos.{key}') for key in voice.PLACEMENTS])
             self.placement.set_selected(voice.PLACEMENTS.index(main.placement))
             self.placement.connect('notify::selected', self.placement_changed)
-            _line, self.placement_sub = row(rows, t('row.position'), t(f'sub.pos.{main.placement}'),
-                                            self.placement)
+            row(rows, t('row.position'), '', self.placement)
 
         self.key_button = field_button(key_label(hotkey.configured(self.settings)))
         self.key_button.get_child().add_css_class('voice-key')
         self.key_button.get_child().set_halign(Gtk.Align.START)
         self.key_button.connect('clicked', lambda *_: self.record_key())
-        self.key_button.set_tooltip_text(t('key.restart_pi'))
         self.recording_key = False
         self.key_info, card = info_button(t('info.key.tip'))
         fill_info(card, t('row.key'), t('info.key.note'),
-                  [(t(f'info.key.{k}'), t(f'info.key.{k}.text')) for k in ('change', 'refused', 'meta', 'agents')],
-                  key_text=True)
+                  [(t('info.key.agents'), t('info.key.agents.text'))], key_text=True)
         _line, self.key_sub = row(rows, t('row.key'), '', self.key_button, self.key_info, key_text=True)
         self.show_key_notes()
         self.dict_button = field_button(t('dict.edit'))
         self.dict_button.connect('clicked', lambda *_: DictionaryWindow(self).present())
-        self.dict_info, card = info_button(t('info.dict.tip'))
-        fill_info(card, t('row.dictionary'), t('info.dict.note'),
-                  [(t(f'info.dict.{k}'), t(f'info.dict.{k}.text')) for k in ('word', 'rule', 'case', 'limits')],
-                  t('info.dict.file', path='~/.config/whisptastic/dictionary.txt'))
-        _line, self.dict_sub = row(rows, t('row.dictionary'), '', self.dict_button, self.dict_info)
+        _line, self.dict_sub = row(rows, t('row.dictionary'), '', self.dict_button)
         self.show_dictionary_summary()
         self.symbols = Gtk.Switch(active=voice.spoken_symbols(self.settings))
         self.symbols.update_property([Gtk.AccessibleProperty.LABEL], [t('row.symbols')])
         self.symbols.connect('notify::active', lambda switch, _param: self.save(spoken_symbols=switch.get_active()))
         self.symbols_info, card = info_button(t('info.symbols.tip'))
-        fill_info(card, t('row.symbols'), t('info.symbols.note'),  # one line per sign, only the names to say
-                  [(sign, ', '.join(names)) for sign, names, _variants in dictionary.SYMBOL_NAMES],
-                  t('info.symbols.foot'))
+        fill_info(card, t('row.symbols'), t('info.symbols.foot'),  # one line per sign, only the names to say
+                  [(sign, ', '.join(names)) for sign, names, _variants in dictionary.SYMBOL_NAMES])
         row(rows, t('row.symbols'), t('sub.symbols'), self.symbols, self.symbols_info)
 
         # General
@@ -618,19 +633,14 @@ class SettingsWindow:
         self.language = Gtk.DropDown.new_from_strings([t(f'lang.{code}') for code in i18n.CHOICES])
         self.language.set_selected(i18n.CHOICES.index(i18n.configured()))
         self.language.connect('notify::selected', self.language_changed)
-        row(rows, t('row.language'), t('sub.language'), self.language)
+        row(rows, t('row.language'), '', self.language)
         self.player = sound.Player()
         self.sound = Gtk.DropDown.new_from_strings([t(f'sound.{key}') for key in sound.CHOICES])
         self.sound.set_selected(sound.CHOICES.index(sound.choice(self.settings)))
         self.sound.connect('notify::selected', self.sound_changed)
         self.sound_preview = voice.icon_button('media-playback-start-symbolic', t('tip.sound_preview'),
                                                lambda: self.player.play(self.sound_choice()))
-        self.sound_info, self.sound_card = info_button(t('info.sound.tip'))
-        fill_info(self.sound_card, t('row.error_sound'), t('info.sound.note'),
-                  [(t('info.sound.when'), t('info.sound.when.text', seconds=FAIL_SECONDS)),
-                   (t('info.sound.source'), t('info.sound.source.text')),
-                   (t('info.sound.license'), t('info.sound.license.text'))])
-        row(rows, t('row.error_sound'), t('sub.error_sound'), self.sound, self.sound_preview, self.sound_info)
+        row(rows, t('row.error_sound'), '', self.sound, self.sound_preview)
         self.sound_preview.set_sensitive(self.sound_choice() != 'off')
         self.show_current_microphone()
         self.timer = GLib.timeout_add(25, self.tick)  # one meter frame per tick
@@ -656,19 +666,16 @@ class SettingsWindow:
         while (child := self.info_card.get_first_child()) is not None:
             self.info_card.remove(child)
         if not self.models:
-            self.model_sub.set_text(t('model.none'))
             self.info_card.append(voice.label(t('model.none_info'), 'voice-info-note', wrap=True))
             return
         entry = CATALOG_BY_FILE[self.models[self.model.get_selected()]]
-        self.model_sub.set_text(t('sub.local_model', name=entry['name']))
         wer = entry.get('wer')
         facts = ((t('model.fact.languages'), t(entry['languages'])),
                  (t('model.fact.errors'), t('model.errors.measured', value=number(wer)) if wer is not None
                   else t('model.errors.unmeasured')),
                  (t('model.fact.speed'), t(entry['speed'])),
                  (t('model.fact.size'), f"{number(entry['bytes'] / 1e6, 0)} MB"))
-        fill_info(self.info_card, f"{entry['name']} · {t(entry['variant'])}", t(entry['note']), facts,
-                  t('model.more'))
+        fill_info(self.info_card, f"{entry['name']} · {t(entry['variant'])}", t(entry['note']), facts)
 
     def fill_microphones(self):
         """(Re)build the device list from PipeWire, keeping the saved choice selected."""
@@ -686,18 +693,13 @@ class SettingsWindow:
         try:
             mic, note = resolve_microphone(self.mic_choices[self.mic.get_selected()], self.inventory)
         except VoiceError as exc:
-            self.mic_now.set_text(str(exc))
+            set_sub(self.mic_now, str(exc))
             return None
-        lines = [t('sub.follows_default') if self.mic_choices[self.mic.get_selected()] == 'auto'
-                 else t('sub.active', title=mic.title)]
-        if note:
-            lines.append(note)  # a fallback microphone must stay visible
-        self.mic_now.set_text('\n'.join(lines))
         # Bluetooth details only on demand; a small marker shows that there is something to read.
         headsets = '\n'.join(f'Bluetooth: {item}' for item in self.inventory.idle_headsets)
         self.mic_now.set_tooltip_text(headsets or None)
-        if headsets:
-            self.mic_now.set_text(self.mic_now.get_text() + t('sub.bluetooth'))
+        marker = t('sub.bluetooth').removeprefix(' · ') if headsets else ''
+        set_sub(self.mic_now, ' · '.join(filter(None, (note, marker))))  # a fallback microphone must stay visible
         return mic.name
 
     def poll_devices(self):
@@ -722,8 +724,7 @@ class SettingsWindow:
 
     def mode_changed(self, *_):
         mode = self.mode_keys[self.mode.get_selected()]
-        self.main.mode_buttons[mode].set_active(True)
-        self.mode_sub.set_text(t(SPACE_SUB[mode]))
+        self.main.set_space_mode(mode)
 
     def right_ctrl_changed(self, switch, _param):
         active = switch.get_active()
@@ -737,7 +738,6 @@ class SettingsWindow:
         """Applies when the main window shows again (it is hidden while the settings are open)."""
         placement = voice.PLACEMENTS[self.placement.get_selected()]
         self.main.placement = placement
-        self.placement_sub.set_text(t(f'sub.pos.{placement}'))
         self.save(placement=placement)
 
     def language_changed(self, *_):
@@ -802,7 +802,7 @@ class SettingsWindow:
         self.meter.reset()
         self.pacer = voice.FramePacer()
         self.test_button.set_label(t('test.stop'))
-        self.verdict.set_text(t('test.speak'))
+        set_sub(self.verdict, t('test.speak'))
 
     def close_test_audio(self):
         if self.audio is not None:
@@ -817,7 +817,7 @@ class SettingsWindow:
         self.test_button.set_label(t('test.start'))
         if self.test_button.get_active():
             self.test_button.set_active(False)
-        self.verdict.set_text(message or t('test.idle'))
+        set_sub(self.verdict, message or '')
         self.level = 0.0
         self.glide()
         self.show_light('idle')
@@ -884,7 +884,7 @@ class SettingsWindow:
             self.audio.check_capture()
             frames = self.audio.frames()
         except (VoiceError, OSError) as exc:
-            self.stop_test(str(exc) if isinstance(exc, VoiceError) else t('test.aborted'))
+            self.stop_test(str(exc) if isinstance(exc, VoiceError) else None)
             return True
         now = time.monotonic()
         self.pacer.add(frames or [], now)
@@ -897,10 +897,10 @@ class SettingsWindow:
             text, colour = verdict(max(p for p, _v in self.peaks), max(v for _p, v in self.peaks),
                                    self.meter.noise)
             if now - self.test_started > 0.6:
-                self.verdict.set_text(text)
+                set_sub(self.verdict, text)
                 self.show_light(colour)
         if now - self.test_started > TEST_SECONDS:
-            self.stop_test(t('test.ended', seconds=TEST_SECONDS))
+            self.stop_test()
         return True
 
     def key(self, keys, key, code, mods):
@@ -916,7 +916,7 @@ class SettingsWindow:
         self.recording_key = True
         self.key_button.set_label(t('key.press'))
         self.key_button.get_child().remove_css_class('voice-key')
-        self.key_sub.set_text(t('sub.key_recording'))
+        set_sub(self.key_sub, t('sub.key_recording'))
 
     def take_key(self, keys, key, code, mods):
         if key in MODIFIER_KEYS:
@@ -931,7 +931,7 @@ class SettingsWindow:
         why = hotkey.problem(name) if name else 'key.invalid'
         if why:
             self.end_key_recording()
-            self.key_sub.set_text(t(why, name=key_label(name) if name else '?'))
+            set_sub(self.key_sub, t(why, name=key_label(name) if name else '?'))
             return True
         self.end_key_recording(name)
         return True
@@ -946,16 +946,16 @@ class SettingsWindow:
         self.show_key_notes()
 
     def show_key_notes(self):
-        """Subtitle: Ctrl+Alt+V always works; warnings for the extra key. The desktop is asked in a thread."""
+        """Subtitle: only warnings for the extra key. The desktop is asked in a thread."""
         name = hotkey.configured(self.settings)
-        notes = [t('sub.key', fixed=key_label(hotkey.FIXED))]
+        notes = []
         if name:
             mods, letter = hotkey.parse(name)
             if hotkey.legacy(mods, letter) is None:
                 notes.append(t('key.warn_kitty'))
             if (name != hotkey.DEFAULT or 'dictation_key' in self.settings) and len(mods) == 1 and mods & {'ctrl', 'alt'}:
                 notes.append(t('key.warn_common'))
-        self.key_sub.set_text(' · '.join(notes))
+        set_sub(self.key_sub, ' · '.join(notes))
         if name:
             def ask():
                 owner = hotkey.desktop_owner(name)
@@ -965,7 +965,8 @@ class SettingsWindow:
 
     def show_desktop_owner(self, name, owner):
         if name == hotkey.configured(self.settings) and not self.recording_key and self.window.get_visible():
-            self.key_sub.set_text(t('key.warn_desktop', owner=owner) + ' · ' + self.key_sub.get_text())
+            notes = filter(None, (t('key.warn_desktop', owner=owner), self.key_sub.get_text()))
+            set_sub(self.key_sub, ' · '.join(notes))
         return False
 
     def show_dictionary_summary(self, words=None):
@@ -973,14 +974,14 @@ class SettingsWindow:
             try:
                 words = dictionary.Dictionary(dictionary.read())
             except dictionary.DictionaryError as exc:
-                self.dict_sub.set_text(t(exc.args[0]))
+                set_sub(self.dict_sub, t(exc.args[0]))
                 return
         count = len(words.entries)
         text = t('sub.dictionary.0') if not count else t('sub.dictionary.1') if count == 1 else \
             t('sub.dictionary.n', count=count)
         if words.invalid:
             text += ' · ' + t('dict.invalid_lines', lines=', '.join(map(str, words.invalid[:5])))
-        self.dict_sub.set_text(text)
+        set_sub(self.dict_sub, text)
 
     def close(self, *_, show_main=True):
         self.stop_test()

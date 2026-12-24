@@ -261,7 +261,7 @@ class BackendTests(unittest.TestCase):
             audio.wav.write(bytes(3200))
             audio.check_capture()  # growing: fine
             audio.grew_at -= backend.STALL_SECONDS + 0.1
-            with self.assertRaisesRegex(backend.VoiceError, 'keine Daten mehr'):
+            with self.assertRaisesRegex(backend.VoiceError, 'Mikrofon getrennt'):
                 audio.check_capture()
         finally:
             audio.proc = None
@@ -338,7 +338,7 @@ class BackendTests(unittest.TestCase):
     def test_missing_model_gives_a_clear_message(self):
         import tempfile
         with tempfile.TemporaryDirectory() as empty, patch('backend.MODELS', Path(empty)), \
-                self.assertRaisesRegex(backend.VoiceError, 'Kein Erkennungsmodell'):
+                self.assertRaisesRegex(backend.VoiceError, 'Kein Sprachmodell'):
             backend.transcriber_command('de', {'model': 'ggml-small.bin', 'threads': 4, 'gpu': False})
 
     def test_engine_options_reject_unknown_values(self):
@@ -715,7 +715,6 @@ class KeyStateTests(unittest.TestCase):
         self.w.player, self.w.in_fd = Mock(), 0
         self.w.pending_action = None
         self.w.space_mode = 'tap'
-        self.w.mode_selector = Mock()
         self.w.record_key = None
         self.w.payload = None
         self.w.clip = None
@@ -728,6 +727,7 @@ class KeyStateTests(unittest.TestCase):
         self.w.audio.segments = 0
         self.w.audio.size = 0
         self.w.progress, self.w.detail, self.w.elapsed = Mock(), Mock(), Mock()
+        self.w.kicker = Mock()
         self.w.present_state = Mock()
         self.w.meter = voice.LevelMeter()
         self.w.wave = Mock()
@@ -792,11 +792,11 @@ class KeyStateTests(unittest.TestCase):
         self.assertEqual(self.w.state, 'transcribe')
 
     def test_changed_mode_updates_hint_without_starting_recording(self):
-        self.w.space_hint = Mock()
+        self.w.footer_hints, self.w.update_footer = Mock(side_effect=[{'space': 'a'}, {'space': 'b'}]), Mock()
         with patch('voice.save_settings'):
-            self.w.on_space_mode(Mock(), 'hold')
+            self.w.set_space_mode('hold')
         self.assertEqual(self.w.space_mode, 'hold')
-        self.w.space_hint.set_text.assert_called_once_with(i18n.t('hint.hold'))
+        self.w.update_footer.assert_called_once_with()
         self.w.audio.start.assert_not_called()
 
     def test_enter_cannot_repeat_into_pi_during_handoff(self):
@@ -939,7 +939,7 @@ class KeyStateTests(unittest.TestCase):
         self.w.audio.size_since_start = 3200
         self.assertTrue(self.w.tick())
         self.assertTrue(self.w.capture_live)
-        self.w.status.set_text.assert_called_with('')  # the pulsing live dot replaces the words
+        self.w.detail.set_text.assert_called_with('')  # the pulsing live dot replaces the words
         self.assertEqual(self.w.dot_mode, 'live')
 
     def test_muted_microphone_is_reported_and_cleared(self):
@@ -947,8 +947,8 @@ class KeyStateTests(unittest.TestCase):
         self.w.quiet_ticks, self.w.recording_hint = 0, 'Space pausiert'
         for _ in range(voice.MUTED_TICKS):
             self.w.check_muted(-84.0)
-        self.assertIn('stummgeschaltet', self.w.detail.set_text.call_args[0][0])
-        self.w.detail.get_text.return_value = 'Kaum Signal · Mikrofon stummgeschaltet oder Gain auf null?'
+        self.assertEqual(self.w.detail.set_text.call_args[0][0], 'Kein Signal · Mikrofon stumm?')
+        self.w.detail.get_text.return_value = 'Kein Signal · Mikrofon stumm?'
         self.w.check_muted(-30.0)
         self.w.detail.set_text.assert_called_with('Space pausiert')
 
@@ -1028,8 +1028,8 @@ class KeyStateTests(unittest.TestCase):
         audio.started = voice.time.monotonic()
         audio.grew_at = audio.started
         audio.diagnostics = io.BytesIO(b'bwrap: setting up uid map: Permission denied\n')
-        for lang, expected_words in (('en', ('Bubblewrap', 'sandbox', 'bwrap-userns-restrict')),
-                                     ('de', ('Bubblewrap-Sandbox', 'bwrap-userns-restrict'))):
+        for lang, expected_words in (('en', ('security sandbox', './install.sh')),
+                                     ('de', ('Sicherheits-Sandbox', './install.sh'))):
             i18n.set_language(lang)
             with self.assertRaises(backend.VoiceError) as ctx:
                 audio.check_capture()
@@ -1089,7 +1089,8 @@ class KeyStateTests(unittest.TestCase):
             self.down(voice.Gdk.KEY_BackSpace)
             self.up(voice.Gdk.KEY_BackSpace)
             old.close.assert_not_called()
-            self.assertIn('noch einmal', self.w.detail.set_text.call_args[0][0])
+            self.w.kicker.set_text.assert_called_with('00:45 VERWERFEN?')
+            self.w.detail.set_text.assert_called_with('Nochmal ⌫')
             self.down(voice.Gdk.KEY_BackSpace)
         old.close.assert_called_once()
 
@@ -1162,7 +1163,7 @@ class KeyStateTests(unittest.TestCase):
         inv = backend.parse_inventory(objects)
         self.assertNotIn('bluetooth', [m.kind for m in inv.microphones])
         self.assertEqual(len(inv.idle_headsets), 1)
-        self.assertIn('im System deaktiviert', inv.idle_headsets[0])
+        self.assertIn('im System ausgeschaltet', inv.idle_headsets[0])
 
     def test_auto_follows_system_default_then_priority(self):
         inv = backend.parse_inventory(self.pipewire(default='alsa_input.pci-mic1'))
@@ -1176,7 +1177,7 @@ class KeyStateTests(unittest.TestCase):
                          (inv.find('alsa_input.usb-mic'), None))
         mic, note = backend.resolve_microphone('bluez_input.gone', inv)
         self.assertEqual(mic.name, 'alsa_input.pci-mic1')
-        self.assertIn('nicht verbunden', note)
+        self.assertIn('Nicht verbunden', note)
         with self.assertRaisesRegex(backend.VoiceError, 'Kein Mikrofon'):
             backend.resolve_microphone('auto', backend.AudioInventory())
 
@@ -1195,7 +1196,7 @@ class KeyStateTests(unittest.TestCase):
         self.assertEqual(backend.parse_inventory({'not': 'a list'}).microphones, [])
         with patch('backend.subprocess.check_output', side_effect=OSError):
             self.assertEqual(backend.audio_inventory().microphones, [])
-        with self.assertRaisesRegex(backend.VoiceError, 'Mikrofonname'):
+        with self.assertRaisesRegex(backend.VoiceError, 'Mikrofon nicht nutzbar'):
             backend.Audio.start(Mock(proc=None, out=None), 'bad name')
 
     def test_mic_test_traffic_light(self):
@@ -1210,11 +1211,11 @@ class KeyStateTests(unittest.TestCase):
         self.assertEqual(v(-0.2, -10, -60)[1], 'red')     # real clipping
 
     def test_space_mode_is_saved(self):
-        self.w.space_hint = Mock()
+        self.w.footer_hints, self.w.update_footer = Mock(side_effect=[{'space': 'a'}, {'space': 'b'}]), Mock()
         with patch('voice.save_settings') as save:
-            self.w.on_space_mode(Mock(), 'pause')
+            self.w.set_space_mode('pause')
         save.assert_called_once_with(space_mode='pause')
-        self.w.space_hint.set_text.assert_called_once_with(i18n.t('hint.pause'))
+        self.assertIsNone(self.w.mode_note_until)  # the footer itself shows the new action
 
     def test_fertig_button_stops_and_transcribes_like_enter(self):
         self.w.space_mode = 'pause'
@@ -1403,8 +1404,8 @@ class UiTests(unittest.TestCase):
         GLib.source_remove(deadline)
         if not any(event[0] == 'frame' for event in events):
             require_frames(self, self.w.window, 2, 'Voice window')
-        self.assertEqual(events, [('frame', i18n.t('state.processing').upper()),
-                                  ('start', i18n.t('state.processing').upper())])
+        self.assertEqual(events, [('frame', i18n.t('status.transcribing').upper()),
+                                  ('start', i18n.t('status.transcribing').upper())])
 
     def test_transcription_starts_once_when_no_frame_arrives(self):
         """The processing-frame fix must not leave a hidden window waiting forever."""
@@ -1573,9 +1574,8 @@ class UiTests(unittest.TestCase):
         data = b''
         while select.select([master], [], [], 0)[0]:
             data += os.read(master, 4096)
-        lines = [line for line in data.decode().splitlines() if line.startswith('Der kopierte Text')]
-        self.assertEqual(lines, ['Der kopierte Text bleibt in der Zwischenablage, bis du etwas anderes kopierst. '
-                                 '[Strg+C] hier entfernt ihn.'])
+        lines = [line for line in data.decode().splitlines() if line.startswith('Die Kopie')]
+        self.assertEqual(lines, ['Die Kopie bleibt in der Zwischenablage. [Strg+C] hier entfernt sie.'])
 
     def test_closing_by_hand_just_when_the_time_is_over_keeps_the_copy(self):
         # Bug: the tick still pending found the time over and ended the program, and the copied text was gone.
@@ -1622,7 +1622,7 @@ class UiTests(unittest.TestCase):
         self.assertNotEqual(self.w.state, 'transcribe')
 
     def test_ready_state_runs_no_frame_clock_callbacks(self):
-        self.w.present_state('Bereit', '', '')
+        self.w.present_state('Bereit', '')
         self.assertEqual(self.w.meter.drawn, {})
         self.assertEqual(self.w.dot_ticks, set())
         self.w.meter.push(-20.0)
@@ -1631,20 +1631,19 @@ class UiTests(unittest.TestCase):
     def test_state_matrix(self):
         w = self.w
         w.state = 'pause'
-        w.present_state('Bereit', '', '')
+        w.present_state('Bereit', '')
         self.assertFalse(w.done_button.get_sensitive())  # nothing recorded yet
         self.assertTrue(w.settings_button.get_sensitive())
         self.assertEqual(w.dot_mode, 'idle')
         w.state, w.capture_live, w.audio.segments = 'record', True, 1
-        w.present_state('Aufnahme', '', '', 'recording')
+        w.present_state('Aufnahme', '', 'recording')
         self.assertTrue(w.done_button.get_sensitive())
         self.assertTrue(w.pill_done.get_sensitive())
         self.assertFalse(w.settings_button.get_sensitive())
-        self.assertFalse(w.mode_selector.get_sensitive())
         self.assertEqual(w.dot_mode, 'live')
         self.assertEqual(w.record_button.get_icon_name(), 'media-playback-pause-symbolic')
         w.state = 'transcribe'
-        w.present_state('Verarbeitung', 'Wird transkribiert', '', 'processing')
+        w.present_state('Wird transkribiert', '', 'processing')
         self.assertFalse(w.done_button.get_sensitive())
         self.assertFalse(w.record_button.get_sensitive())
         self.assertEqual(w.wave_stack.get_visible_child_name(), 'progress')
@@ -1656,7 +1655,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(w.views.get_visible_child_name(), 'pill')
         self.assertTrue(w.window.has_css_class('pill'))
         w.state = 'error'
-        w.present_state('Fehler', 'Nichts eingefügt', 'x', 'failed')
+        w.present_state('Nichts eingefügt', 'x', 'failed')
         self.assertEqual(w.view, 'studio')  # details only fit the studio
         self.assertFalse(w.window.has_css_class('pill'))
         w.state = 'preview'
@@ -1666,11 +1665,11 @@ class UiTests(unittest.TestCase):
     def test_record_button_is_red_only_while_it_starts_a_recording(self):
         w = self.w
         w.audio = SimpleNamespace(segments=0, size=0, stop=Mock(return_value=False))
-        w.present_state('Bereit', '', '')
+        w.present_state('Bereit', '')
         for button in (w.record_button, w.studio_record):
             self.assertTrue(button.has_css_class('voice-rec'))
         w.state = 'record'
-        w.present_state('Aufnahme', '', '', 'recording')
+        w.present_state('Aufnahme', '', 'recording')
         for button in (w.record_button, w.studio_record):
             self.assertFalse(button.has_css_class('voice-rec'))  # pause icon stays neutral
 
@@ -1813,7 +1812,7 @@ class UiTests(unittest.TestCase):
         try:
             with patch.object(w, 'microphone'):
                 w.set_language('en')
-            self.assertEqual(w.mode_buttons['tap'].get_label(), 'Space finishes')
+            self.assertEqual(w.hints['space'][1].get_text(), 'Record')
             self.assertEqual(w.kicker.get_text(), 'READY')
             self.assertEqual(w.done_button.get_tooltip_text(), 'Done (Enter)')
         finally:
@@ -1918,8 +1917,8 @@ class SettingsWindowTests(unittest.TestCase):
         self.s.present()
         require_frames(self, self.s.window, 4)
         labels = [w for w in self.widgets(self.s.window) if isinstance(w, voice.KeyText) and w.get_mapped()
-                  and w.get_text() in (i18n.t('row.space'), i18n.t('row.right_ctrl'), self.s.mode_sub.get_text())]
-        self.assertEqual(len(labels), 3)
+                  and w.get_text() in (i18n.t('row.space'), i18n.t('row.right_ctrl'))]
+        self.assertEqual(len(labels), 2)
         for label in labels:
             y, line_height = label.get_line_yrange(label.get_buffer().get_end_iter())
             self.assertGreater(y + line_height, 0, label.get_text())
@@ -1931,8 +1930,7 @@ class SettingsWindowTests(unittest.TestCase):
         allocations = []
         labels = [w for w in self.widgets(self.s.window) if isinstance(w, voice.KeyText)
                   and not w.get_ancestor(voice.Gtk.Popover)
-                  and w.get_text() in (i18n.t('row.space'), i18n.t('row.right_ctrl'),
-                                       self.s.mode_sub.get_text(), self.s.key_sub.get_text())]
+                  and w.get_text() in (i18n.t('row.space'), i18n.t('row.right_ctrl'))]
 
         def realized(window):
             clock = window.get_frame_clock()
@@ -1954,7 +1952,7 @@ class SettingsWindowTests(unittest.TestCase):
         loop.run()
         if allocations:
             GLib.source_remove(timeout)
-        self.assertEqual(len(allocations), 4, 'Settings did not paint all key rows')
+        self.assertEqual(len(allocations), 2, 'Settings did not paint all key rows')
         for text, height, bottom in allocations:
             self.assertGreater(bottom, 0, text)
             self.assertEqual(height, bottom, text)
@@ -1964,7 +1962,7 @@ class SettingsWindowTests(unittest.TestCase):
         self.addCleanup(i18n.set_language, 'de')
         for lang in ('de', 'en'):
             i18n.set_language(lang)
-            for text in (i18n.t('row.space'), i18n.t('row.right_ctrl'), i18n.t('sub.pause'),
+            for text in (i18n.t('row.space'), i18n.t('row.right_ctrl'), i18n.t('info.right_ctrl.note'),
                          i18n.t('info.key.note'), 'Üß · Space und Enter\nPress Ctrl+Space to try again'):
                 widget = voice.KeyText(text, 'voice-row-sub')
                 window = voice.Gtk.Window(child=widget)
@@ -1998,19 +1996,19 @@ class SettingsWindowTests(unittest.TestCase):
         self.s.window.set_default_size(584, window_height)
         self.s.present()
         require_frames(self, self.s.window, 3)
-        self.s.key_info.popup()
-        popover = self.s.key_info.get_popover()
+        self.s.keys_info.popup()
+        popover = self.s.keys_info.get_popover()
         scroll = popover.get_child()
         height = self.s.window.get_height()
         natural = scroll.measure(voice.Gtk.Orientation.VERTICAL, 320)[1]
         card = scroll.get_child().get_child()
         card_height = card.measure(voice.Gtk.Orientation.VERTICAL, 320)[1]
-        self.s.key_info.popdown()
+        self.s.keys_info.popdown()
         return height, natural, card_height
 
     def test_dictation_help_fits_a_short_settings_window(self):
         """The simpler-key plan requires help to remain readable on a short screen."""
-        height, natural, card_height = self.dictation_help_sizes(418)
+        height, natural, card_height = self.dictation_help_sizes(300)
         self.assertGreater(card_height, height - 70)
         self.assertLessEqual(natural, height - 70)
         self.assertLess(natural, card_height)
@@ -2066,29 +2064,20 @@ class SettingsWindowTests(unittest.TestCase):
         self.assertTrue(s.sound_preview.get_sensitive())
         s.sound_preview.emit('clicked')
         s.player.play.assert_called_with('bell')
-        card = []
-        child = s.sound_card.get_first_child()
-        while child is not None:
-            card.append(child)
-            child = child.get_next_sibling()
-        self.assertEqual(card[0].get_text(), 'Fehlerton')
-        texts = []
-        grid = card[2]
-        child = grid.get_first_child()
-        while child is not None:
-            texts.append(child.get_text())
-            child = child.get_next_sibling()
-        self.assertTrue(any('Ocean' in text for text in texts))
-        self.assertTrue(any('CC BY-SA 4.0' in text for text in texts))
+
+    def test_a_row_without_a_second_line_leaves_no_gap(self):
+        """The clean-interface plan: Settings shows a second line only when it says something."""
+        subs = [w for w in self.widgets(self.s.window) if w.has_css_class('voice-row-sub')]
+        self.assertIn(self.s.key_sub, subs)
+        self.assertFalse(self.s.key_sub.get_visible())
+        for sub in subs:
+            self.assertEqual(sub.get_visible(), bool(sub.get_text()), sub.get_text())
 
     def test_dictation_key_is_recorded_and_checked(self):
         s, G = self.s, voice.Gdk
         self.assertEqual(s.key_button.get_label(), 'Strg+Leertaste')
-        self.assertIn('Zusätzlich zu Strg+Alt+V', s.key_sub.get_text())
-        self.assertNotIn('Shells und Agenten nutzen diese Taste oft', s.key_sub.get_text())
+        self.assertFalse(s.key_sub.get_visible())  # nothing to say about a key that works
         self.assertTrue(s.key_button.get_child().has_css_class('voice-key'))
-        self.assertTrue(any(w.has_css_class('voice-key') and w.get_text() == 'Strg+Alt+V'
-                            for w in self.widgets(s.key_sub)))
         keys = voice.Gtk.EventControllerKey()
         s.window.add_controller(keys)
         with patch('voice.save_settings') as save:
@@ -2099,13 +2088,13 @@ class SettingsWindowTests(unittest.TestCase):
             with patch.object(self.sw, 'key_name', return_value='ctrl+c'):
                 s.key(keys, G.KEY_c, 54, G.ModifierType.CONTROL_MASK)
             save.assert_not_called()
-            self.assertIn('braucht das Terminal selbst', s.key_sub.get_text())
+            self.assertIn('Das Terminal braucht Strg+C', s.key_sub.get_text())
             s.record_key()
             with patch.object(self.sw, 'key_name', return_value='ctrl+space'):
                 s.key(keys, G.KEY_space, 65, G.ModifierType.CONTROL_MASK)
             save.assert_called_with(dictation_key='ctrl+space')
             self.assertEqual(s.key_button.get_label(), 'Strg+Leertaste')
-            self.assertIn('Shells und Agenten nutzen diese Taste oft', s.key_sub.get_text())
+            self.assertIn('von Shells und Agenten oft genutzt', s.key_sub.get_text())
             s.record_key()
             s.key(keys, G.KEY_BackSpace, 22, 0)
             save.assert_called_with(dictation_key='')
@@ -2201,7 +2190,6 @@ class SettingsWindowTests(unittest.TestCase):
             self.s.placement.set_selected(voice.PLACEMENTS.index('top'))
         save.assert_called_with(placement='top')
         self.assertEqual(self.w.placement, 'top')
-        self.assertEqual(self.s.placement_sub.get_text(), 'Oben in der Bildschirmmitte')
 
     def card_texts(self):
         texts, stack = [], [self.s.info_card]
@@ -2388,6 +2376,21 @@ class LevelDisplayTests(unittest.TestCase):
 
 
 class StyleTests(unittest.TestCase):
+    def test_gtk_without_css_variables_still_gets_the_light_background(self):
+        """Ubuntu 24.04 ships GTK 4.14, which drops every rule that uses var(): no window background."""
+        css = Path(voice.__file__).with_name('voice.css').read_text()
+        light = css[css.index('@media (prefers-color-scheme: light)'):]
+        hexa = re.search(r'--bg: #([0-9a-f]{6});', light)[1]
+        with patch('voice.STYLE', []), patch('voice.theme', return_value='light'), \
+                patch.object(voice.Gtk, 'get_major_version', return_value=4), \
+                patch.object(voice.Gtk, 'get_minor_version', return_value=14), \
+                patch.object(voice.Gtk.StyleContext, 'add_provider_for_display'):
+            voice.install_style(voice.Gdk.Display.get_default())
+            loaded = voice.STYLE[0].to_string()
+        self.assertNotIn('var(', loaded)
+        self.assertNotIn('@media', loaded)
+        self.assertIn('rgb(%d,%d,%d)' % tuple(bytes.fromhex(hexa)), loaded)
+
     def test_dropdown_value_row_never_turns_blue(self):
         """Breeze paints row.activatable:hover solid blue; the value row of every drop-down must override it."""
         css = Path(voice.__file__).with_name('voice.css').read_text()
@@ -2472,7 +2475,7 @@ class LanguageTests(unittest.TestCase):
         self.assertEqual(i18n.t('mode.pause'), 'Space pauses')
         with self.assertRaises(backend.VoiceError) as caught:
             backend.clean_text(b'   ')
-        self.assertIn('nothing sent', str(caught.exception))
+        self.assertEqual(str(caught.exception), 'No speech recognised.')
         self.assertEqual(backend.clean_text(b'/help'), 'Dictation: /help')
         i18n.set_language('de')
         self.assertEqual(backend.clean_text(b'/help'), 'Diktat: /help')
@@ -3519,15 +3522,15 @@ class KeyTestTests(unittest.TestCase):
         env = {'HOME': str(base), 'PATH': '/usr/bin', 'TERM': 'dumb'}
         script = 'import sys, keytest; sys.exit(keytest.main())'
         term = PtyTerminal(self, [sys.executable, '-B', '-c', script], env)
-        self.assertTrue(term.read(b'run whisptastic --key-test in a normal terminal.'))
+        self.assertTrue(term.read(b'Run whisptastic --key-test in a normal terminal.'))
         self.assertEqual(term.proc.wait(timeout=5), 2)
-        self.assertIn(b'[Ctrl+Space] was not checked', term.seen)
+        self.assertIn(b'[Ctrl+Space] not checked', term.seen)
         self.assertNotIn(b'\x1b', term.seen)
         env['TERM'] = 'xterm-256color'
         pipe = subprocess.run([sys.executable, '-B', '-c', script], env=env, stdin=subprocess.DEVNULL,
                               capture_output=True, timeout=5)
         self.assertEqual(pipe.returncode, 2)
-        self.assertIn(b'[Ctrl+Space]', pipe.stdout)
+        self.assertIn(b'Run whisptastic --key-test in the terminal you dictate in.', pipe.stderr)
         self.assertNotIn(b'\x1b', pipe.stdout + pipe.stderr)
 
     def test_keyboard_mode_and_terminal_are_restored_after_interruption(self):
@@ -3770,7 +3773,7 @@ keytest.run_test("ctrl+space")
                 self.assertIn('KRunner', ' '.join(keytest.advice('nothing', 'konsole', [], 'super+space', 'KRunner')))
                 self.assertEqual(len(keytest.advice('aborted', 'vte', [], 'super+space')), 1)
                 hidden = keytest.advice('plain', None, ['herdr'], 'super+space')
-                self.assertTrue(any('Herdr' in line and '--key-test' in line for line in hidden), hidden)
+                self.assertTrue(any('Herdr' in line and i18n.t('keytest.term.hidden', mux='Herdr') == line for line in hidden), hidden)
             finally:
                 i18n.set_language('de')
 
@@ -3794,7 +3797,7 @@ keytest.run_test("ctrl+space")
                         child = child.get_next_sibling()
                 self.assertEqual(list(visible_keys(widget)), [expected])
                 self.assertEqual(widget.get_text(), text)
-                close_text = i18n.t('window.closes')
+                close_text = i18n.t('warn.close', length='00:45')
                 close_detail = voice.KeyText(close_text, 'voice-detail')
                 self.assertEqual(list(visible_keys(close_detail)), ['Esc', '×'])
                 self.assertEqual(close_detail.get_text(), close_text)
@@ -3833,11 +3836,11 @@ keytest.KEY_WAIT = 1.5
 sys.exit(keytest.main())
 """
         for reply, key, want_code, want_text in (
-                (b'\x1b[?0u\x1b[?62c', b'\x1b[32;5u', 0, b'arrives'),
+                (b'\x1b[?0u\x1b[?62c', b'\x1b[32;5u', 0, b'works here'),
                 (b'\x1b[?62c', b' ', 1, b'a space'),
-                (b'\x1b[?0u\x1b[?62c', None, 1, b'Nothing arrived'),
-                (b'\x1b[?0u\x1b[?62c', b'q', 130, b'nothing measured'),
-                (None, b'\x1b[?0u\x1b[?62c\x1b[32;5u', 0, b'arrives')):  # a slow terminal: answer after the wait
+                (b'\x1b[?0u\x1b[?62c', None, 1, b'did not arrive'),
+                (b'\x1b[?0u\x1b[?62c', b'q', 130, b'Test ended.'),
+                (None, b'\x1b[?0u\x1b[?62c\x1b[32;5u', 0, b'works here')):  # a slow terminal: answer after the wait
             env = {'HOME': str(base), 'PATH': '/usr/bin', 'TERM': 'xterm-256color', 'VTE_VERSION': '8002'}
             fd, slave = os.openpty()
             proc = subprocess.Popen(['/usr/bin/python3', '-EsB', '-c', script], env=env, stdin=slave,
@@ -4845,7 +4848,8 @@ class RelayHandoverTests(unittest.TestCase):
         self.window.close.assert_called_once()
         self.assertIsNone(self.r.window)
         self.assertEqual(self.r.closing, [self.window])
-        self.notify.assert_called_once_with('Der Agent hat den Text nicht übernommen. Offenen Dialog im Agenten schließen, dann fügt [Strg+Leertaste] ihn ein.')
+        self.notify.assert_called_once_with(
+            'Text nicht übernommen\nDialog im Agenten schließen, dann [Strg+Leertaste] drücken.')
         self.r.report('late')
         self.r.report('done')
         self.r.report('waiting', 'editor')
@@ -5490,22 +5494,21 @@ class RelayProtocolTests(unittest.TestCase):
         failed = voice.relay_view('failed', None, 'Codex')
         self.assertEqual((delivering.style, delivering.sound, delivering.title), ('processing', False, 'Wird eingefügt …'))
         self.assertEqual((late.style, late.sound), ('processing', False))
-        self.assertIn('OpenCode übernimmt den Text noch nicht', late.detail)
+        self.assertIn('OpenCode übernimmt noch nicht', late.detail)
         self.assertEqual((busy.style, busy.sound, busy.title), ('processing', False, 'Wartet auf Aider'))
         self.assertIn('trotzdem', busy.detail)
         self.assertIn('Editor', editor.detail)
-        self.assertEqual((refused.style, refused.sound, refused.title), ('alert', True, 'Nicht übernommen'))
-        self.assertIn('In OpenCode ist ein Dialog offen. Schließen, dann fügt Strg+Leertaste den Text ein',
-                      refused.detail)
-        self.assertTrue(refused.detail.endswith('Esc oder\xa0×\xa0schließt'))  # one Esc: the agent's dialog and the window
-        self.assertIn('Sobald es bereit ist: Strg+Leertaste.', aider.detail)
+        self.assertEqual((refused.style, refused.sound, refused.title), ('alert', True, 'Text nicht übernommen'))
+        self.assertEqual(refused.detail,
+                         'Dialog in OpenCode schließen, dann Strg+Leertaste drücken. Bleibt 10 Minuten')
+        self.assertIn('Strg+Leertaste drücken, sobald Aider bereit ist.', aider.detail)
         with patch.object(hotkey, 'configured', return_value=None):  # no extra key: only the fixed one is named
-            self.assertIn('dann fügt Strg+Alt+V den Text ein', voice.relay_view('not_taken', None, 'Codex').detail)
+            self.assertIn('dann Strg+Alt+V drücken', voice.relay_view('not_taken', None, 'Codex').detail)
         self.assertNotEqual(aider.detail, refused.detail.replace('OpenCode', 'Aider'))  # Aider has no dialogs
         self.assertEqual((failed.style, failed.sound, failed.title), ('alert', True, 'Diktat fehlgeschlagen'))
-        self.assertEqual(failed.detail.split('\n')[0], 'Nichts eingefügt.')
+        self.assertEqual(failed.detail, 'Nichts eingefügt.')
         for view in (delivering, late, busy, editor, refused, aider, failed):
-            self.assertNotIn('{', view.title + view.detail + view.kicker)
+            self.assertNotIn('{', view.title + view.detail)
 
 
 class RelayWindowTests(unittest.TestCase):
@@ -5553,8 +5556,8 @@ class RelayWindowTests(unittest.TestCase):
         import fcntl
         fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)  # another terminal can dictate now
         self.assertIsNone(self.w.audio)
-        self.assertEqual(self.w.status.get_text(), 'Wird eingefügt …')
-        self.assertEqual(self.w.detail.get_text(), 'In OpenCode')
+        self.assertEqual(self.w.kicker.get_text(), 'WIRD EINGEFÜGT …')
+        self.assertEqual(self.w.detail.get_text(), '')
         self.assertEqual(self.w.elapsed.get_text(), '00:02')  # the recorded length stays
         self.assertFalse(self.w.controls.get_visible())  # keys reach the terminal now, no key hints
         self.assertFalse(self.w.mic_chip.get_visible())
@@ -5564,13 +5567,13 @@ class RelayWindowTests(unittest.TestCase):
         self.w.tick()
         self.send({'state': 'late'})
         self.assertTrue(self.w.tick())
-        self.assertEqual(self.w.detail.get_text(), 'OpenCode übernimmt den Text noch nicht …')
+        self.assertEqual(self.w.detail.get_text(), 'OpenCode übernimmt noch nicht …')
         self.assertIn('processing', self.classes())
         self.w.player.play.assert_not_called()
         self.send({'state': 'not_taken'})
         self.w.tick()
         self.assertIn('alert', self.classes())
-        self.assertEqual(self.w.status.get_text(), 'Nicht übernommen')
+        self.assertEqual(self.w.kicker.get_text(), 'TEXT NICHT ÜBERNOMMEN')
         self.w.player.play.assert_called_once_with('serious')
         self.send({'state': 'not_taken'})
         self.w.tick()
@@ -5586,8 +5589,7 @@ class RelayWindowTests(unittest.TestCase):
         self.w.tick()
         self.send({'state': 'waiting', 'reason': 'editor'})
         self.w.tick()
-        self.assertEqual(self.w.kicker.get_text(), 'WARTET')
-        self.assertEqual(self.w.status.get_text(), 'Wartet auf OpenCode')
+        self.assertEqual(self.w.kicker.get_text(), 'WARTET AUF OPENCODE')
         self.assertIn('Editor', self.w.detail.get_text())
         os.close(self.in_w)
         self.in_w = None
@@ -5630,7 +5632,7 @@ class RelayWindowTests(unittest.TestCase):
         self.shell.set_keyboard_mode.side_effect = RuntimeError('compositor')
         self.assertTrue(self.w.tick())
         self.assertEqual(self.w.state, 'handed')
-        self.assertEqual(self.w.status.get_text(), 'Wird eingefügt …')
+        self.assertEqual(self.w.kicker.get_text(), 'WIRD EINGEFÜGT …')
         self.w.player.play.assert_not_called()
         self.send({'state': 'done'})
         self.assertFalse(self.w.tick())
@@ -5747,9 +5749,8 @@ class CloseConfirmTests(unittest.TestCase):
         self.down(voice.Gdk.KEY_Escape)
         self.assertEqual(self.w.state, 'pause')
         self.w.loop.quit.assert_not_called()
-        self.assertIn('Esc', self.w.detail.set_text.call_args[0][0])
-        self.assertIn('noch einmal', self.w.detail.set_text.call_args[0][0])
-        self.assertIn('00:45', self.w.detail.set_text.call_args[0][0])
+        self.w.kicker.set_text.assert_called_with('00:45 VERWERFEN?')
+        self.w.detail.set_text.assert_called_with('Nochmal Esc oder × drücken')
         self.at(0.5)
         self.down(voice.Gdk.KEY_Escape)  # held Esc (key repeat) never discards
         self.assertEqual(self.w.state, 'pause')
@@ -5872,14 +5873,12 @@ class RelayNoticeTests(unittest.TestCase):
         for env in ({}, {'WHISPTASTIC_RELAY': ''}):
             with self.subTest(env=env):
                 text = ' '.join(self.keytest.relay_notice(env))
-                for launcher in ('whisptastic-agent', 'codex-voice', 'opencode-voice', 'aider-voice', 'agy-voice', 'pi-voice'):
-                    self.assertIn(launcher, text)
+                self.assertIn('whisptastic-agent claude', text)  # one example, the guide lists the launchers
 
-    def test_says_what_it_cannot_know(self):
-        text = ' '.join(self.keytest.relay_notice({}))
-        self.assertIn('Shell', text)  # this shell only, not "your agent has no relay"
-        self.assertIn('Pi und OMP brauchen keinen Starter', text)  # they take the key through their own extension
-        self.assertIn('kann er nicht erkennen', text)  # and other panes stay unknown
+    def test_asks_to_start_the_agent_through_whisptastic_in_one_line(self):
+        """The clean-interface plan: one short line. What the test cannot see is in the guides."""
+        self.assertEqual(self.keytest.relay_notice({}),
+                         ['Starte deinen Agenten über Whisptastic, zum Beispiel: whisptastic-agent claude'])
 
     def test_english_text(self):
         i18n.set_language('en')
@@ -5887,7 +5886,7 @@ class RelayNoticeTests(unittest.TestCase):
             text = ' '.join(self.keytest.relay_notice({}))
         finally:
             i18n.set_language('de')
-        self.assertIn('This shell', text)
+        self.assertIn('Start your agent through Whisptastic', text)
         self.assertIn('whisptastic-agent', text)
 
     def test_main_prints_it_after_the_advice_for_every_outcome(self):
@@ -6048,7 +6047,7 @@ class AgainWindowTests(unittest.TestCase):
         self.w.active_once = True
         self.w.window = Mock(wraps=self.w.window, is_active=Mock(return_value=True))
         self.w.input_ready = Mock(return_value=True)
-        self.w.present_state(voice.t('state.ready'), '', '')
+        self.w.present_state(voice.t('state.ready'), '')
 
     def send(self, *lines):
         os.write(self.in_w, b''.join(json.dumps(line).encode() + b'\n' for line in lines))
@@ -6066,7 +6065,7 @@ class AgainWindowTests(unittest.TestCase):
         self.assertFalse(self.w.again_button.get_visible())
         self.send({'state': 'again'})
         self.assertTrue(self.w.tick())
-        self.w.present_state(voice.t('state.ready'), '', '')
+        self.w.present_state(voice.t('state.ready'), '')
         self.assertTrue(self.w.again_button.get_visible())
 
     def test_r_hands_the_request_over_and_the_window_shows_the_handover(self):
@@ -6077,7 +6076,7 @@ class AgainWindowTests(unittest.TestCase):
         self.assertEqual(self.w.state, 'handed')
         self.assertIsNone(self.w.lock)
         self.shell.set_keyboard_mode.assert_called_with(self.w.window, self.shell.KeyboardMode.NONE)
-        self.assertEqual(self.w.status.get_text(), 'Wird eingefügt …')
+        self.assertEqual(self.w.kicker.get_text(), 'WIRD EINGEFÜGT …')
         self.assertFalse(self.w.again_button.get_visible())
         self.send({'state': 'done'})
         self.assertFalse(self.w.tick())
@@ -6101,7 +6100,7 @@ class AgainWindowTests(unittest.TestCase):
         self.w.tick()
         self.press(mods=voice.Gdk.ModifierType.CONTROL_MASK)
         self.w.audio.segments = 1
-        self.w.present_state(voice.t('state.paused'), '', '')
+        self.w.present_state(voice.t('state.paused'), '')
         self.assertFalse(self.w.again_button.get_visible())
         self.press()
         self.w.audio.segments = 0
@@ -6114,13 +6113,13 @@ class AgainWindowTests(unittest.TestCase):
         self.w.layered = False  # a normal window cannot give the keyboard back, the text could not be handed over
         self.send({'state': 'again'})
         self.w.tick()
-        self.w.present_state(voice.t('state.ready'), '', '')
+        self.w.present_state(voice.t('state.ready'), '')
         self.assertFalse(self.w.again_button.get_visible())
 
     def test_the_offer_is_ignored_outside_relay_mode(self):
         self.w.args = SimpleNamespace(host='Pi', language='de')
         self.w.again_offered = True
-        self.w.present_state(voice.t('state.ready'), '', '')
+        self.w.present_state(voice.t('state.ready'), '')
         self.assertFalse(self.w.again_button.get_visible())
 
     def test_texts_in_both_languages(self):
@@ -6185,7 +6184,7 @@ class CloseConfirmHardeningTests(unittest.TestCase):
         self.w.keep_placed = MagicMock()
         self.w.elapsed = MagicMock()
         self.down(voice.Gdk.KEY_Escape)
-        self.assertIn('14:15', self.w.detail.set_text.call_args[0][0])
+        self.assertIn('14:15', self.w.kicker.set_text.call_args[0][0])
         self.w.detail.set_text.reset_mock()
         self.at(0.05)
         voice.VoiceWindow.tick(self.w)
@@ -6315,6 +6314,16 @@ class RelayProtocolStateBaselineTests(unittest.TestCase):
             set(relay.NOTICES),
             {('waiting', 'editor'), ('waiting', 'busy'), ('not_taken', None), ('failed', None)},
         )
+
+    def test_relay_notification_title_says_what_happened(self):
+        """The clean-interface plan: the title says what happened, the body the way out."""
+        relay = load_relay()
+        self.addCleanup(i18n.set_language, i18n.language())
+        i18n.set_language('en')
+        with patch.object(relay.subprocess, 'run') as run:
+            relay._notify(i18n.t('relay.not_taken', keys='[Ctrl+Space]'))
+        self.assertEqual(run.call_args.args[0][-2:],
+                         ['Text not taken', 'Close the dialog in the agent, then press [Ctrl+Space].'])
 
     def test_relay_view_styles_and_sounds_for_handover_states(self):
         expected = {
@@ -6626,7 +6635,6 @@ class MockWindowTestCase(unittest.TestCase):
         self.w.player, self.w.in_fd = Mock(), 0
         self.w.pending_action = None
         self.w.space_mode = 'pause'
-        self.w.mode_selector = Mock()
         self.w.record_key = None
         self.w.payload = None
         self.w.deadline = None
@@ -6646,6 +6654,7 @@ class MockWindowTestCase(unittest.TestCase):
         self.w.audio.frames.return_value = None
         self.w.audio.transcript.return_value = None
         self.w.progress, self.w.detail, self.w.elapsed = Mock(), Mock(), Mock()
+        self.w.kicker = Mock()
         self.w.detail.get_text.return_value = ''
         self.w.present_state = Mock()
         self.w.meter = voice.LevelMeter()
@@ -6819,7 +6828,7 @@ class FinishedTextTests(KeptRecordingTests):
             self.key(voice.Gdk.KEY_space)
             full[0] = True
             self.w.tick()
-            self.assertIn('XDG_RUNTIME_DIR', self.w.present_state.call_args.args[2])
+            self.assertEqual(self.w.present_state.call_args.args[1], 'Speicher voll. Platz schaffen, dann erneut.')
             full[0] = False
             self.assert_kept_and_transcribed()
 
@@ -6837,7 +6846,7 @@ class FinishedTextTests(KeptRecordingTests):
             with patch('backend.spawn', no_room):
                 self.key(voice.Gdk.KEY_Return)
                 self.w.tick()
-            self.assertIn('XDG_RUNTIME_DIR', self.w.present_state.call_args.args[2])
+            self.assertEqual(self.w.present_state.call_args.args[1], 'Speicher voll. Platz schaffen, dann erneut.')
             full[0] = False
             self.assert_kept_and_transcribed()
 
@@ -7251,6 +7260,62 @@ class RightCtrlDictationTests(MockWindowTestCase):
         self.assertEqual(self.w.state, voice.WindowState.PAUSE)
 
 
+class CleanWindowTests(unittest.TestCase):
+    """The clean-interface plan on the real widgets: keys that work now, warnings that stay."""
+
+    def setUp(self):
+        self.addCleanup(i18n.set_language, i18n.language())
+        i18n.set_language('en')
+        with patch('voice.load_settings', return_value={}):
+            self.w = voice.VoiceWindow(SimpleNamespace(host='Pi', language='en'))
+        self.addCleanup(self.w.window.destroy)
+        self.w.audio = Mock()
+        self.w.audio.segments = 0
+
+    def footer(self, state, mode='pause', segments=0, runtime=True):
+        self.w.state, self.w.space_mode, self.w.audio.segments = state, mode, segments
+        self.w.runtime = Path('/run/test') if runtime else None
+        self.w.update_footer()
+        if not self.w.controls.get_visible():
+            return {}
+        return {name: text.get_text() for name, (group, text) in self.w.hints.items() if group.get_visible()}
+
+    def test_footer_offers_only_the_keys_that_work_now(self):
+        state = voice.WindowState
+        full = {'enter': 'Done', 'esc': 'Discard'}
+        for case, want in (
+                ((state.PAUSE, 'pause'), {'space': 'Record'}),
+                ((state.PAUSE, 'hold'), {'space': 'Hold to talk'}),
+                ((state.RECORD, 'pause'), {'space': 'Pause', **full}),
+                ((state.RECORD, 'tap'), {'space': 'Done', 'esc': 'Discard'}),
+                ((state.PAUSE, 'pause', 1), {'space': 'Continue', **full}),
+                ((state.TRANSCRIBE, 'pause', 1), {'esc': 'Discard'}),
+                ((state.ERROR, 'pause'), {'restart': 'Start over', 'esc': 'Close'}),
+                ((state.ERROR, 'pause', 0, False), {'esc': 'Close'}),
+                ((state.HANDED, 'pause'), {}),
+                ((state.PREVIEW, 'pause'), {})):
+            with self.subTest(case=case):
+                self.assertEqual(self.footer(*case), want)
+
+    def test_a_switch_the_footer_cannot_show_names_the_mode(self):
+        self.footer(voice.WindowState.PAUSE, 'pause')  # ready: Space records in either mode
+        with patch('voice.save_settings'):
+            self.w.set_space_mode('tap')
+        self.assertTrue(self.w.mode_note.get_visible())
+        self.assertEqual(self.w.mode_note.get_first_child().get_first_child().get_text(), 'Space')
+        self.assertFalse(self.w.hints['space'][0].get_visible())
+
+    def test_the_discard_question_takes_the_state_line_and_gives_it_back(self):
+        """Warnings about losing audio stay visible, short, with the way out."""
+        self.w.present_state('Paused', 'Kept', seconds=45)
+        self.w.ask(i18n.t('warn.reset', length='00:45'))
+        self.assertEqual((self.w.kicker.get_text(), self.w.detail.get_text()), ('DISCARD 00:45?', '⌫ again'))
+        self.assertTrue(self.w.kicker.has_css_class('voice-ask'))
+        self.w.withdraw_question()
+        self.assertEqual((self.w.kicker.get_text(), self.w.detail.get_text()), ('PAUSED', 'Kept'))
+        self.assertFalse(self.w.kicker.has_css_class('voice-ask'))
+
+
 class RightCtrlUiTests(unittest.TestCase):
     """Real GTK4 tests for Standard/Mini hints, DE/EN settings toggle + info, existing clicks, and standalone preview."""
 
@@ -7271,15 +7336,12 @@ class RightCtrlUiTests(unittest.TestCase):
 
     def test_standard_mini_hints_and_de_en_toggle_in_settings(self):
         import settings_window
-        self.assertTrue(self.w.right_ctrl_hint_box.get_visible())
-        self.assertEqual(self.w.right_ctrl_key_label.get_text(), 'Rechte Strg')
-        self.assertIn('Rechte Strg', self.w.record_button.get_tooltip_text())
-        self.assertIn('Rechte Strg', self.w.studio_record.get_tooltip_text())
+        self.assertEqual(self.w.record_button.get_tooltip_text(), 'Aufnehmen / Pause (Space)')
+        self.assertEqual(self.w.studio_record.get_tooltip_text(), 'Aufnehmen / Pause (Space)')
 
-        # Language switch updates hints in both Standard and Mini.
+        # Language switch updates the tooltips in both Standard and Mini.
         self.w.set_language('en')
-        self.assertEqual(self.w.right_ctrl_key_label.get_text(), 'Right Ctrl')
-        self.assertIn('Right Ctrl', self.w.record_button.get_tooltip_text())
+        self.assertEqual(self.w.record_button.get_tooltip_text(), 'Record / pause (Space)')
         self.w.set_language('de')
 
         example = backend.Hardware('Example CPU', 4, 8, 8, ['Example GPU'], 'Example GPU', True)
@@ -7293,7 +7355,6 @@ class RightCtrlUiTests(unittest.TestCase):
             s.right_ctrl.set_active(False)
         save.assert_called_with(right_ctrl_dictation=False)
         self.assertFalse(self.w.right_ctrl_enabled)
-        self.assertFalse(self.w.right_ctrl_hint_box.get_visible())
         self.assertEqual(self.w.record_button.get_tooltip_text(), i18n.t('tip.record'))
 
         # Info popover carries title and explanation.
@@ -8657,7 +8718,6 @@ class RightCtrlKeyTestTests(unittest.TestCase):
                         self.assertIn(fixed, lines[0], (lang, outcome))
                 herdr, *others = keytest.right_ctrl_advice('nothing', muxes)[1:]
                 self.assertIn('Herdr', herdr)
-                self.assertIn('0.9.5', herdr)  # the version it was measured with
                 install = f'sudo {Path(keytest.__file__).resolve().parent}/right-ctrl-service install'
                 self.assertIn(install, herdr)
                 self.assertIn(install, keytest.right_ctrl_advice('no_service', [])[0])
@@ -8682,14 +8742,14 @@ sys.exit(keytest.main())
         konsole, wezterm = RIGHT_CTRL_ALONE['konsole'], RIGHT_CTRL_ALONE['wezterm']
         protocol, da1_only = b'\x1b[?0u\x1b[?62;1;4c', b'\x1b[?65;1;9c'
         for name, settings, env, answer, keys, want in (
-                ('konsole', {}, {}, protocol, konsole[0] + konsole[1], b'Right Ctrl and its release arrive here'),
-                ('wezterm', {}, {}, protocol, wezterm[0] + wezterm[1], b'Right Ctrl and its release arrive here'),
-                ('press only', {}, {}, protocol, konsole[0], b'its release did not'),
-                ('nothing in herdr', {}, {'HERDR_ENV': '1'}, protocol, b'', b'(checked with Herdr 0.9.5)'),
+                ('konsole', {}, {}, protocol, konsole[0] + konsole[1], b'Right Ctrl works here.'),
+                ('wezterm', {}, {}, protocol, wezterm[0] + wezterm[1], b'Right Ctrl works here.'),
+                ('press only', {}, {}, protocol, konsole[0], b'Right Ctrl does not work here.'),
+                ('nothing in herdr', {}, {'HERDR_ENV': '1'}, protocol, b'', b'whisptastic-agent herdr'),
                 ('no protocol', {}, {}, da1_only, b'', b'/right-ctrl-service install'),
-                ('no protocol over ssh', {}, {'SSH_CONNECTION': 'x'}, da1_only, b'', b'this terminal did not answer for it'),
-                ('switched off', {'right_ctrl_dictation': False}, {}, None, b'', b'Right Ctrl dictation is switched off'),
-                ('right ctrl+c', {}, {}, protocol, konsole[0] + b'\x1b[99;5u', b'Test ended, nothing measured')):
+                ('no protocol over ssh', {}, {'SSH_CONNECTION': 'x'}, da1_only, b'', b'Right Ctrl does not work here.'),
+                ('switched off', {'right_ctrl_dictation': False}, {}, None, b'', b'Right Ctrl is switched off in Settings.'),
+                ('right ctrl+c', {}, {}, protocol, konsole[0] + b'\x1b[99;5u', b'Test ended.')):
             with self.subTest(name):
                 base = Path(tempfile.mkdtemp())
                 self.addCleanup(shutil.rmtree, base)
@@ -8706,7 +8766,7 @@ sys.exit(keytest.main())
                     self.assertTrue(term.read(b'\x1b[?u\x1b[c'))
                     term.type(answer)
                     if answer == protocol:
-                        self.assertTrue(term.read(b'\x1b[>11uNow tap [Right Ctrl] alone'))
+                        self.assertTrue(term.read(b'\x1b[>11uTap [Right Ctrl] once'))
                     if keys:
                         term.type(keys)
                 term.read(seconds=3.0)
@@ -9179,10 +9239,10 @@ class RightCtrlServiceEndToEndTests(unittest.TestCase):
 
     def test_the_key_test_with_the_service(self):
         for name, answer, keys, want in (
-                ('ok', b'\x1b[?1004;1$y\x1b[I', True, b'arrive here through the Right Ctrl service'),
-                ('reports changes only', b'\x1b[?1004;1$y', True, b'arrive here through the Right Ctrl service'),
-                ('nothing', b'\x1b[?1004;1$y\x1b[I', False, b'reported no Right Ctrl pressed alone'),
-                ('no focus', b'\x1b[?1004;0$y', True, b'does not say whether it has the')):
+                ('ok', b'\x1b[?1004;1$y\x1b[I', True, b'Right Ctrl works here, through the extra service.'),
+                ('reports changes only', b'\x1b[?1004;1$y', True, b'Right Ctrl works here, through the extra service.'),
+                ('nothing', b'\x1b[?1004;1$y\x1b[I', False, b'Right Ctrl service did not report the key.'),
+                ('no focus', b'\x1b[?1004;0$y', True, b'cannot tell whether it is in front')):
             with self.subTest(name):
                 stand_in = ServiceStandIn(self)
                 stand_in.start(self)

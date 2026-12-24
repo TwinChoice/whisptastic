@@ -309,7 +309,7 @@ Drei Tasten öffnen Whisptastic:
   Plasma (Klipper nutzt Meta+V), Xfce, Cinnamon, den üblichen Terminals oder in tmux, screen und zellij und geht auch über
   SSH (`xterm` braucht `metaSendsEscape: true`).
 - **Meta+Leertaste** (die Windows-Taste) als Zusatztaste, eine Hand reicht. Ändern unter Einstellungen › Diktiertaste:
-  klicken und neue Taste drücken, Rücktaste für keine. Agenten, die mit einem `*-voice`-Starter laufen, nutzen eine neue Taste sofort.
+  klicken und neue Taste drücken, Rücktaste für keine, Esc bricht ab. Agenten, die mit einem `*-voice`-Starter laufen, nutzen eine neue Taste sofort.
 - **Rechte Strg** allein, in Terminals mit Kitty-Tastaturprotokoll und, mit dem [Dienst für die rechte
   Strg](#dienst-für-die-rechte-strg), in den anderen: Tippen nimmt freihändig auf, Halten nimmt bis zum Loslassen auf.
   Siehe [Rechte Strg im Terminal](#rechte-strg-im-terminal).
@@ -325,6 +325,8 @@ drücken. Er sagt, ob sie als eigene Taste ankommt, und wenn nicht, welche Schic
 Die `*-voice`-Starter schicken außerdem einmal pro Terminal eine Desktop-Meldung, wenn das Terminal dem
 Agenten ohne Kitty-Tastaturprotokoll antwortet. In Multiplexern, die selbst antworten (Herdr, zellij), und in Konsole
 mit im Profil abgeschaltetem Protokoll sieht diese Meldung das Terminal darum herum nicht, der Tastentest schon.
+Der Tastentest sieht nur die Shell, in der er läuft: Ob ein anderer Bereich mit einem Starter geöffnet wurde, kann er
+nicht erkennen.
 
 | Meta+Leertaste | Terminals und Multiplexer |
 | --- | --- |
@@ -426,11 +428,11 @@ Klammeraffe -> @
 
 - Ein Wort allein ist ein Schreibhinweis für Whisper-Modelle. Parakeet kennt keine Hinweise, es nutzt nur Ersetzungen.
 - `Gehört -> Wort` ersetzt nach der Erkennung, was gehört wurde, bei jedem Modell. Nur ganze Wörter, Groß- und
-  Kleinschreibung egal, längere Wendungen zuerst, und ein Ergebnis wird nie noch einmal ersetzt.
+  Kleinschreibung egal (das Wort wird genau wie eingetragen geschrieben), längere Wendungen zuerst, und ein Ergebnis wird nie noch einmal ersetzt.
 - Gesprochene Zeichen sind eingebaut, wie beim Diktat in macOS und Dragon: „Schrägstrich“, „slash“ oder „forward
   slash“ schreiben `/`, „umgekehrter Schrägstrich“ oder „backslash“ schreiben `\`, „Prozentzeichen“ oder „percent
   sign“ schreiben `%`. „Prozent“ allein bleibt ein Wort. Einstellungen › Gesprochene Zeichen schaltet sie ab; ein
-  eigener Eintrag für dieselben Wörter geht vor.
+  eigener Eintrag für dieselben Wörter geht vor. Sie wirken bei jedem Modell.
 - Die geschriebene Seite darf sich nur in der Groß- und Kleinschreibung unterscheiden (`opencode -> OpenCode`) oder
   nur aus Zeichen bestehen (`Klammeraffe -> @`). Ein Schrägstrich verbindet die Wörter daneben wie in einem Pfad:
   „src Schrägstrich main“ wird `src/main`. Andere Zeichen behalten ihre Leerzeichen, ebenso ein Schrägstrich neben

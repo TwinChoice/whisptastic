@@ -25,6 +25,7 @@ First step for almost everything: `./install.sh --check`. It lists what is missi
 | "Not taken" in the window (or as a desktop notification after you closed it) | a dialog was open in the agent. Esc closes the dialog and the window, nothing is inserted. Then press the dictation key: it inserts the text, for 10 minutes |
 | "Waiting for Aider" | Aider is answering, running a program or asking a yes/no question. The text goes into the draft as soon as Aider shows its prompt again (waits up to 10 minutes, then the next dictation key offers it again), answer the question first. × closes the window, the text still comes |
 | The clipboard was pasted into OpenCode instead of a dictation | OpenCode pastes on Ctrl+V. Pressing Ctrl+Alt+V very quickly can let go of Alt first, then the terminal sends Ctrl+V. Use Meta+Space, or hold Ctrl+Alt until V is down |
+| "Memory full. Free some, then try again." | the memory folder `$XDG_RUNTIME_DIR` holds the recording and is full (`df -h "$XDG_RUNTIME_DIR"`); remove what no longer belongs there, then try again |
 | No error sound | check Settings › Error sound (not Off) and that `pw-play` exists (`/usr/bin/pw-play`, PipeWire) |
 | Pi asks to save the existing draft first | old extension still loaded, type `/reload` in Pi |
 | Pi or OMP says "Shortcut already taken" | another extension uses Ctrl+Alt+V or your extra key. Use `/voice` or `/voice-local`. After updating from before 1.7.0, run `./install.sh` once, it removes the old `herdr-voice.ts` |

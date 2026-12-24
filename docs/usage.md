@@ -41,7 +41,8 @@ The mic chip at the top opens a menu with all microphones. Switching works betwe
 
 ### Space modes
 
-Shown at the top of the window, saved for next time.
+Chosen in Settings (S) or with **M**, saved for next time. The footer of the window names what Space does now; the **i**
+beside the Space setting lists all keys of the window.
 
 - **Space pauses** (default): Space starts, Space pauses, Space continues. Only Enter transcribes.
 - **Space finishes**: Space starts, the second Space finishes and transcribes.
@@ -63,13 +64,13 @@ Shown at the top of the window, saved for next time.
   When a very quiet part is skipped, the window says so; if the text goes to an agent, a desktop notification says so too.
 - If the microphone is lost (device unplugged, PipeWire restarted, signal gone) or speech recognition fails, the window
   pauses and keeps what was recorded. Enter transcribes it, again after a failure; Esc or Backspace discards it.
-- After 2 s of almost no signal (below −72 dBFS) Whisptastic says so: mic muted or gain at zero?
+- After 2 s of almost no signal (below −72 dBFS) Whisptastic says so: “No signal · microphone muted?” (muted, or gain at zero).
 - The draft is appended to text that is already in the input field, with a blank line in between.
 - Text that would start with `/`, `!` or `#` gets `Dictation: ` in front, so dictated text never runs as a command.
 - In `whisptastic-agent claude`, `codex-voice`, `opencode-voice` and `aider-voice` the window stays after Enter until the editor
   wrote the draft file (final display in the target program depends on the target reading that file back): "Inserting …"
   (usually a fraction of a second), "Waiting for <agent>" while the agent is busy or your own editor is open, a neutral
-  note after 2 s and a red **Not taken** with the way out after 6 s. The keyboard is back in the terminal right away, so
+  note after 2 s and a red **Text not taken** with the way out after 6 s. The keyboard is back in the terminal right away, so
   Esc no longer reaches the window: close it with × (the text still comes). On a red error, one Esc closes the agent's
   open dialog (OpenCode's command list, for example) and the window; nothing is inserted, and the dictation key named in
   the error inserts the text. An error closes after 30 s.
@@ -112,8 +113,9 @@ Invalid values are ignored, the default applies.
 
 The settings window also has a **mic test**: a level meter in traffic light colours. Green is good, amber too quiet,
 red means no signal or clipping (from −0.5 dBFS). It stops after 30 s or when you close the window. Nothing is saved.
-The **i** next to the model list explains each model. **Error sound** has a play button and an **i** that says when it
-plays: a failed recording or dictation, or a text the agent did not take.
+The **i** next to the model list explains each model. **Error sound** has a play button. It plays only when something
+goes wrong: a failed recording or dictation, or a text the agent did not take within a few seconds (source and licence
+in [THIRD_PARTY.md](../THIRD_PARTY.md)). The dictionary explains itself with the **i** in its own window.
 
 **Hardware** is closed when the window opens; its line shows the chosen hardware, the graphics card or the
 processor. Open it to switch the graphics card on or off or to set the processor threads. The list
@@ -129,4 +131,4 @@ scrolls, so the window stays compact.
 - If a fixed device is missing, Whisptastic uses the system default and says so next to the timer.
 - **Bluetooth headsets** show up once they offer a mic (profile Headset/HFP). If only the music profile (A2DP) runs, the
   settings tell you how to switch. If a WirePlumber rule blocks the headset profile on purpose, Whisptastic says
-  "Microphone disabled in the system" and uses another mic. Tested with one Bluetooth headset.
+  "microphone turned off in the system" and uses another mic. Tested with one Bluetooth headset.

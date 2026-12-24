@@ -31,6 +31,12 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ### Changed
 
+- **Cleaner windows with far less text.** One line says what is going on, the footer shows only the keys that work at
+  that moment, and Space modes are chosen in Settings or with M. Settings shows a second line only when there is
+  something to say, help cards are short and a new one lists all keys of the window. Warnings about losing audio or
+  text and about the microphone stay visible, with the way out.
+- **Shorter notifications, key test and installer.** A notification's title says what happened. The installer prints
+  one line per passed stage; the full output and summary appear on a fault, an open step or with `--check`.
 - The installer now probes `bwrap` with the exact sandbox flags from `backend.py`, counts a failure as open, and on
   Ubuntu 24.04 offers to install a copy of Ubuntu's `bwrap-userns-restrict` AppArmor profile with `mediate_deleted`
   added (LP #2072811, so Flatpak apps can still save files and settings, with notice and undo command) without
@@ -44,6 +50,7 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 ### Fixed
 
 - Relay cleanup keeps waiting text when the system cannot check whether its relay is still running.
+- On GTK older than 4.16, such as on Ubuntu 24.04, the window draws with its background and colours again.
 - **Skipped quiet parts are no longer silent.** The window warns when it skips a very quiet part of a long recording;
   when the text goes to an agent, a desktop notification warns too.
 - **Show text responds to Enter** when its button has the focus on a covered preview.

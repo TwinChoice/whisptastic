@@ -296,7 +296,7 @@ Three keys open Whisptastic:
   (Klipper uses Meta+V), Xfce, Cinnamon, the common terminals or tmux, screen and zellij, and it also works over SSH
   (`xterm` needs `metaSendsEscape: true`).
 - **Meta+Space** (the Windows key) as the extra key, one hand is enough. Change it under Settings › Dictation key: click
-  and press the new key, Backspace for none. Agents started with a `*-voice` launcher use a new key at once.
+  and press the new key, Backspace for none, Esc cancels. Agents started with a `*-voice` launcher use a new key at once.
 - **Right Ctrl** alone, in terminals with the kitty keyboard protocol and, with the [Right Ctrl
   service](#right-ctrl-service), in the others: a tap records hands-free, a hold records until you let go. See [Right
   Ctrl in the terminal](#right-ctrl-in-the-terminal).
@@ -312,6 +312,7 @@ key arrives as its own key, and if not, which layer keeps it and what helps ther
 send one desktop notification per terminal that answers the agent without the kitty keyboard protocol. Inside
 multiplexers that answer for themselves (Herdr, zellij) and in Konsole with the protocol switched off in the profile,
 that notice cannot see the terminal around them, the key test can.
+The key test only sees the shell it runs in: it cannot tell whether another pane was started through a launcher.
 
 | Meta+Space | Terminals and multiplexers |
 | --- | --- |
@@ -408,10 +409,10 @@ at sign -> @
 
 - A word alone is a spelling hint for Whisper models. Parakeet has no hints, it only uses replacements.
 - `heard -> Word` replaces what was heard after recognition, with every model. Whole words only, upper and lower case
-  do not matter, longer phrases first, and a result is never replaced again.
+  do not matter (the word is written exactly as entered), longer phrases first, and a result is never replaced again.
 - Spoken symbols are built in, as in macOS and Dragon dictation: "slash", "forward slash" or "Schrägstrich" write `/`,
   "backslash" or "umgekehrter Schrägstrich" write `\`, "percent sign" or "Prozentzeichen" write `%`. "Percent" alone
-  stays a word. Settings › Spoken symbols switches them off; an own entry for the same words wins.
+  stays a word. Settings › Spoken symbols switches them off; they work with every model, and an own entry for the same words wins.
 - The written side may differ only in capitals (`opencode -> OpenCode`) or be symbols only (`at sign -> @`). A slash
   joins the words next to it like a path: "src slash main" becomes `src/main`. Other symbols keep their spaces, and
   so does a slash next to a comma or other punctuation. Text that starts with `/`, `!` or `#` still gets

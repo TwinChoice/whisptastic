@@ -319,36 +319,6 @@ join_comma() {
   printf '%s' "$out"
 }
 
-wrap_plain_line() {
-  local indent=$1 text=$2 maxw=$TERM_COLS line="" word first=1
-  local -a words=()
-  read -r -a words <<< "$text"
-  for word in "${words[@]+"${words[@]}"}"; do
-    if [[ -z $line ]]; then
-      line=$word
-    elif ((${#line} + 1 + ${#word} <= maxw)); then
-      line+=" $word"
-    else
-      if ((first)); then
-        printf '%s\n' "$line"
-        first=0
-      else
-        printf '%*s%s\n' "$indent" "" "$line"
-      fi
-      line=$word
-      maxw=$((TERM_COLS - indent))
-      ((maxw < 20)) && maxw=20
-    fi
-  done
-  if [[ -n $line ]]; then
-    if ((first)); then
-      printf '%s\n' "$line"
-    else
-      printf '%*s%s\n' "$indent" "" "$line"
-    fi
-  fi
-}
-
 wrap_todo_items() {
   local lead=$1; shift
   local maxw=$TERM_COLS line="        $lead" item first=1
@@ -411,10 +381,48 @@ record_stage_open() {
 ok() {
   local msg
   msg=$(disp "$*")
-  printf '  %sok%s    %s\n' "$C_OK" "$C_RST" "$msg"
+  hold STAGE_HELD "  ${C_OK}ok${C_RST}    $msg" || printf '  %sok%s    %s\n' "$C_OK" "$C_RST" "$msg"
+}
+
+# Installing says one line per passed stage, so a stage's lines wait: a TODO, conflict or error prints the
+# heading and all of them, a passing stage prints only its notes. --check prints everything as it comes.
+STAGE_SHOWN=1
+STAGE_HELD=()
+STAGE_NOTES=()
+STAGE_DIRECT=0
+hold() {  # hold ARRAY LINE, false when the stage already shows its lines
+  ((!STAGE_SHOWN)) || return 1
+  [[ $1 != STAGE_NOTES ]] || ((!STAGE_DIRECT)) || return 1
+  local -n held=$1
+  held+=("$2")
+}
+
+reveal() {
+  ((!STAGE_SHOWN)) || return 0
+  STAGE_SHOWN=1
+  stage_heading
+  local line
+  for line in "${STAGE_HELD[@]+"${STAGE_HELD[@]}"}" "${STAGE_NOTES[@]+"${STAGE_NOTES[@]}"}"; do
+    printf '%s\n' "$line"
+  done
+}
+
+close_stage() {
+  ((!STAGE_SHOWN)) || return 0
+  STAGE_SHOWN=1
+  local name=${STAGE_SHORT[STAGE_INDEX]/Launchers, menu/Launchers and menu} line
+  printf '  %sok%s    %d/%d %s\n' "$C_OK" "$C_RST" "$STAGE_INDEX" "$STAGE_TOTAL" "$name"
+  for line in "${STAGE_NOTES[@]+"${STAGE_NOTES[@]}"}"; do printf '%s\n' "$line"; done
+}
+
+stage_heading() {
+  local total=$STAGE_TOTAL
+  ((STAGE_INDEX <= STAGE_TOTAL)) || total=$STAGE_INDEX
+  printf '\n%s== %d/%d%s %s%s%s\n' "$C_HN" "$STAGE_INDEX" "$total" "$C_RST" "$C_H" "$CURRENT_STAGE_TITLE" "$C_RST"
 }
 
 todo() {
+  reveal
   local msg
   msg=$(disp "$*")
   printf '  %sTODO%s  %s\n' "$C_TODO" "$C_RST" "$msg"
@@ -426,6 +434,7 @@ todo() {
 }
 
 todo_group() {
+  reveal
   local count=$1 summary_note=$2 lead=$3
   shift 3
   local msg
@@ -443,6 +452,7 @@ todo_group() {
 }
 
 conflict() {
+  reveal
   local msg
   msg=$(disp "$*")
   printf '  %sCONFLICT%s  %s\n' "$CE_ERR" "$CE_RST" "$msg" >&2
@@ -454,6 +464,7 @@ conflict() {
 }
 
 fail_item() {
+  reveal
   local msg
   msg=$(disp "$*")
   printf '  %sFAIL%s  %s\n' "$CE_ERR" "$CE_RST" "$msg" >&2
@@ -467,6 +478,7 @@ fail_item() {
 fail() {
   stop_progress_printer
   ((LIVE_PROGRESS)) && [[ -n ${CURRENT_SUBSTEP:-} ]] && printf '\r\033[K'
+  reveal
   local msg
   msg=$(disp "$*")
   printf '  %sERROR%s %s\n' "$CE_ERR" "$CE_RST" "$msg" >&2
@@ -476,19 +488,22 @@ fail() {
 info() {
   local msg
   msg=$(disp "$*")
-  printf '  %sinfo%s  %s\n' "$C_INFO" "$C_RST" "$msg"
+  hold STAGE_NOTES "  ${C_INFO}info${C_RST}  $msg" || printf '  %sinfo%s  %s\n' "$C_INFO" "$C_RST" "$msg"
 }
 
+detail() { ((!CHECK)) || info "$@"; }  # nothing to act on: only --check reads it
+changed() { if ((CHECK)); then ok "$@"; else info "$@"; fi; }  # one of the user's own files: said in a passed stage too
+
 step() {
+  ((STAGE_INDEX == 0)) || close_stage
   STAGE_INDEX=$((STAGE_INDEX + 1))
-  local short title total=$STAGE_TOTAL
+  local short title
   if ((STAGE_INDEX <= STAGE_TOTAL)); then
     short=${STAGES[STAGE_INDEX - 1]%%|*}
     title=${STAGES[STAGE_INDEX - 1]#*|}
   else
     title=${1:-"Stage $STAGE_INDEX"}
     short=$title
-    total=$STAGE_INDEX
   fi
   CURRENT_STAGE_TITLE=$title
   CURRENT_SUBSTEP=
@@ -498,7 +513,10 @@ step() {
   STAGE_FAILURES[STAGE_INDEX]=0
   STAGE_FIRST_OPEN[STAGE_INDEX]=
   STAGE_NOTE[STAGE_INDEX]=
-  printf '\n%s== %d/%d%s %s%s%s\n' "$C_HN" "$STAGE_INDEX" "$total" "$C_RST" "$C_H" "$title" "$C_RST"
+  STAGE_HELD=()
+  STAGE_NOTES=()
+  STAGE_SHOWN=$CHECK
+  ((!CHECK)) || stage_heading
 }
 
 # From stage 5 until the opening check has passed, every file is copied before it changes (keep), so a failed
@@ -1441,119 +1459,65 @@ if ((CHECK)); then
     printf 'Installed: partial or unknown version %s this folder: %s\n' "$SEP" "$THIS_VERSION"
   fi
 else
-  printf '%sWhisptastic %s installer %s install or update%s\n' "$C_H" "$THIS_LABEL" "$SEP" "$C_RST"
-  if ((FRESH_INSTALL)); then
-    printf 'Not installed yet %s installing %s\n' "$SEP" "$THIS_VERSION"
-  elif [[ -n $INSTALLED_VERSION ]]; then
-    if [[ $INSTALLED_VERSION == "$THIS_VERSION" ]]; then
-      printf 'Installed: %s %s repairing or verifying %s\n' "$INSTALLED_VERSION" "$SEP" "$THIS_VERSION"
-    else
-      printf 'Installed: %s %s updating to %s\n' "$INSTALLED_VERSION" "$SEP" "$THIS_VERSION"
-    fi
-  else
-    printf 'Installed: partial or unknown version %s updating to %s\n' "$SEP" "$THIS_VERSION"
+  _kind="update"
+  if ((FRESH_INSTALL)); then _kind="first install"
+  elif [[ $INSTALLED_VERSION == "$THIS_VERSION" ]]; then _kind="repair"
+  elif [[ -n $INSTALLED_VERSION ]]; then _kind="update from $INSTALLED_VERSION"
   fi
+  printf '%sWhisptastic %s installer %s %s%s\n' "$C_H" "$THIS_LABEL" "$SEP" "$_kind" "$C_RST"
 fi
 
-_engine_desc="whisper.cpp $WHISPER_TAG, built here for CPU"
-((VULKAN_DEPS)) && _engine_desc="whisper.cpp $WHISPER_TAG, built here for CPU and GPU"
-_extra_models=()
-for _w in "${WANTED[@]+"${WANTED[@]}"}"; do
-  [[ $_w != "$REQUIRED_MODEL" ]] && _extra_models+=("$_w")
-done
-if ((${#_extra_models[@]})); then
-  _model_desc="$REQUIRED_MODEL, ~${DEFAULT_MODEL_MB} MB default model (+ $(join_comma "${_extra_models[@]}")), SHA256-checked"
+if ((CHECK)); then
+  _engine_desc="whisper.cpp $WHISPER_TAG, built here for CPU"
+  ((VULKAN_DEPS)) && _engine_desc="whisper.cpp $WHISPER_TAG, built here for CPU and GPU"
+  _extra_models=()
+  for _w in "${WANTED[@]+"${WANTED[@]}"}"; do
+    [[ $_w != "$REQUIRED_MODEL" ]] && _extra_models+=("$_w")
+  done
+  if ((${#_extra_models[@]})); then
+    _model_desc="$REQUIRED_MODEL, ~${DEFAULT_MODEL_MB} MB default model (+ $(join_comma "${_extra_models[@]}")), SHA256-checked"
+  else
+    _model_desc="$REQUIRED_MODEL, ~${DEFAULT_MODEL_MB} MB default model, SHA256-checked"
+  fi
+
+  printf '\n%sWhat gets installed%s\n' "$C_H" "$C_RST"
+  printf '  Speech engine  %s\n' "$_engine_desc"
+  printf '  Model          %s\n' "$_model_desc"
+  printf '  Program        %d files in ~/.local/share/whisptastic\n' "$PROGRAM_TOTAL"
+  printf '  Commands       whisptastic + %d agent launchers in ~/.local/bin\n' "$AGENT_LAUNCHER_COUNT"
+  printf '  Menu entry     Whisptastic, with icon\n'
+  printf 'Needs: x86_64 Linux (Wayland + PipeWire), git, system Python (/usr/bin/python3),\n'
+  printf '       C++ build tools and internet on first run.\n'
 else
-  _model_desc="$REQUIRED_MODEL, ~${DEFAULT_MODEL_MB} MB default model, SHA256-checked"
-fi
-
-printf '\n%sWhat gets installed%s\n' "$C_H" "$C_RST"
-printf '  Speech engine  %s\n' "$_engine_desc"
-printf '  Model          %s\n' "$_model_desc"
-printf '  Program        %d files in ~/.local/share/whisptastic\n' "$PROGRAM_TOTAL"
-printf '  Commands       whisptastic + %d agent launchers in ~/.local/bin\n' "$AGENT_LAUNCHER_COUNT"
-printf '  Menu entry     Whisptastic, with icon\n'
-printf 'Needs: x86_64 Linux (Wayland + PipeWire), git, system Python (/usr/bin/python3),\n'
-printf '       C++ build tools and internet on first run.\n'
-
-# Install mode: read-only preflight count for the "This run:" overview line.
-if ((! CHECK)); then
-  _run_items=()
+  # What takes time: an engine build and model downloads.
+  _build= _bytes=0
   if command -v git >/dev/null 2>&1 && command -v sha256sum >/dev/null 2>&1 \
      && verify_engine_dir "$WHISPER_DIR" 2>/dev/null; then
-    if ((VULKAN_DEPS)) && ! engine_has_verified_vulkan "$WHISPER_DIR" 2>/dev/null; then
-      _run_items+=("build GPU engine (Vulkan)")
-    elif [[ ! -L $ENGINE_CURRENT || $(readlink -- "$ENGINE_CURRENT" 2>/dev/null || true) != "$ENGINE_NAME" ]]; then
-      _run_items+=("switch active speech engine")
-    fi
+    ((!VULKAN_DEPS)) || engine_has_verified_vulkan "$WHISPER_DIR" 2>/dev/null || _build="the GPU speech engine"
   elif [[ ! -e $WHISPER_DIR && ! -L $WHISPER_DIR ]]; then
-    _run_items+=("build the speech engine (several minutes)")
+    _build="the speech engine"
   fi
   for _id in "${MODEL_IDS[@]}"; do
     _wanted=0
     [[ $_id == "$REQUIRED_MODEL" ]] && _wanted=1
     for _w in "${WANTED[@]+"${WANTED[@]}"}"; do [[ $_w == "$_id" ]] && _wanted=1; done
     ((_wanted)) || continue
-    _mfile=${MODEL_FILE[$_id]}
-    _mpath="$MODELS_DIR/$_mfile"
-    _lpath="$LEGACY_WHISPER/models/$_mfile"
-    if [[ -f $_mpath && ! -L $_mpath ]] \
-       && [[ $(stat -c %s -- "$_mpath" 2>/dev/null || echo 0) == "${MODEL_BYTES[$_id]}" ]]; then
-      continue
-    elif [[ -f $_lpath && ! -L $_lpath ]] \
-         && [[ $(stat -c %s -- "$_lpath" 2>/dev/null || echo 0) == "${MODEL_BYTES[$_id]}" ]]; then
-      _run_items+=("copy $_id")
-    else
-      _run_items+=("download $_id")
-    fi
+    _have=0
+    for _mpath in "$MODELS_DIR/${MODEL_FILE[$_id]}" "$LEGACY_WHISPER/models/${MODEL_FILE[$_id]}"; do
+      [[ -f $_mpath && ! -L $_mpath ]] \
+        && [[ $(stat -c %s -- "$_mpath" 2>/dev/null || echo 0) == "${MODEL_BYTES[$_id]}" ]] && _have=1
+    done
+    ((_have)) || _bytes=$((_bytes + MODEL_BYTES[$_id]))
   done
-  _prog_diff=0
-  if [[ $HERE != "$TARGET" ]] && command -v cmp >/dev/null 2>&1; then
-    for _f in "${PROGRAM_FILES[@]}"; do
-      if [[ -f "$HERE/$_f" ]] && { [[ ! -f "$TARGET/$_f" || -L "$TARGET/$_f" ]] || ! cmp -s -- "$HERE/$_f" "$TARGET/$_f"; }; then
-        _prog_diff=$((_prog_diff + 1))
-      fi
-    done
-    if [[ -n $THIS_COMMIT ]] && [[ $(head -n 1 -- "$TARGET/COMMIT" 2>/dev/null || true) != "$THIS_COMMIT" ]]; then
-      _prog_diff=$((_prog_diff + 1))
-    fi
-    for _f in "${PROGRAM_BINS[@]}"; do
-      if [[ -f "$HERE/bin/$_f" ]] && { [[ ! -f "$TARGET/bin/$_f" || -L "$TARGET/bin/$_f" ]] || ! cmp -s -- "$HERE/bin/$_f" "$TARGET/bin/$_f"; }; then
-        _prog_diff=$((_prog_diff + 1))
-      fi
-    done
+  _mb=$(((_bytes + 500000) / 1000000))
+  if [[ -n $_build ]] && ((_bytes)); then
+    printf 'Builds %s and downloads %d MB. Takes several minutes.\n' "$_build" "$_mb"
+  elif [[ -n $_build ]]; then
+    printf 'Builds %s. Takes several minutes.\n' "$_build"
+  elif ((_bytes)); then
+    printf 'Downloads %d MB.\n' "$_mb"
   fi
-  _launch_diff=0
-  if command -v cmp >/dev/null 2>&1; then
-    for _f in "${LAUNCHERS[@]}"; do
-      if [[ -f "$HERE/bin/$_f" ]] && { [[ ! -f "$HOME/.local/bin/$_f" || -L "$HOME/.local/bin/$_f" ]] || ! cmp -s -- "$HERE/bin/$_f" "$HOME/.local/bin/$_f"; }; then
-        _launch_diff=$((_launch_diff + 1))
-      fi
-    done
-  fi
-  _verb="update"
-  ((FRESH_INSTALL)) && _verb="install"
-  if ((_prog_diff == 1)); then _run_items+=("$_verb 1 program file")
-  elif ((_prog_diff > 1)); then _run_items+=("$_verb $_prog_diff program files"); fi
-  if ((_launch_diff == 1)); then _run_items+=("$_verb 1 launcher")
-  elif ((_launch_diff > 1)); then _run_items+=("$_verb $_launch_diff launchers"); fi
-
-  if ((${#_run_items[@]} == 0)); then
-    wrap_plain_line 0 "This run: verify installation and check that it opens."
-  else
-    _joined=""
-    _n=${#_run_items[@]}
-    for ((_i = 0; _i < _n; _i++)); do
-      if ((_i == 0)); then
-        _joined=${_run_items[_i]}
-      elif ((_i == _n - 1)); then
-        _joined+=" and ${_run_items[_i]}"
-      else
-        _joined+=", ${_run_items[_i]}"
-      fi
-    done
-    wrap_plain_line 0 "This run: ${_joined}."
-  fi
+  printf 'Program folder: %s\n\n' "$(disp "$TARGET")"
 fi
 
 step
@@ -1835,7 +1799,7 @@ if verify_engine_dir "$WHISPER_DIR"; then
   if engine_has_verified_vulkan "$WHISPER_DIR"; then
     ok "GPU build (Vulkan) active"
   elif ((! VULKAN_DEPS)); then
-    info "No Vulkan build, Whisptastic runs on the CPU"
+    detail "No Vulkan build, Whisptastic runs on the CPU"
   elif ((CHECK)); then
     todo "GPU build (Vulkan) missing (dependencies are there)"
     [[ -z ${STAGE_FIRST_OPEN[STAGE_INDEX]:-} ]] && STAGE_FIRST_OPEN[STAGE_INDEX]="build GPU (Vulkan)"
@@ -1843,8 +1807,7 @@ if verify_engine_dir "$WHISPER_DIR"; then
     vstage="$WHISPER_DIR/.build-vulkan.tmp.$$"
     TMP_PATHS+=("$vstage")
     rm -rf -- "$vstage"
-    ((LIVE_PROGRESS)) && printf '        %slog: %s%s\n' "$C_DIM" "$(disp "$BUILD_LOG")" "$C_RST"
-    long_step_begin "GPU build (Vulkan)" log "" 0 "GPU build (Vulkan) started, log: $BUILD_LOG"
+    long_step_begin "GPU build (Vulkan)" log "" 0 "GPU build (Vulkan) started"
     run_logged cmake -S "$WHISPER_DIR" -B "$vstage" -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF \
       || fail "GPU build (Vulkan) configure failed (see $BUILD_LOG)"
     run_logged cmake --build "$vstage" --target whisper-cli parakeet-cli -j "$(nproc)" \
@@ -1885,8 +1848,7 @@ else
   status=$(git -C "$stage" status --porcelain 2>/dev/null || echo dirty)
   [[ -z $status ]] || fail "Fresh whisper.cpp checkout is not clean. Stopping before building."
   long_step_done "source $tag downloaded, commit ${WHISPER_COMMIT:0:12} verified" 0
-  ((LIVE_PROGRESS)) && printf '        %slog: %s%s\n' "$C_DIM" "$(disp "$BUILD_LOG")" "$C_RST"
-  long_step_begin "CPU build" log "" 0 "CPU build started, log: $BUILD_LOG"
+  long_step_begin "CPU build" log "" 0 "CPU build started"
   run_logged cmake -S "$stage" -B "$stage/build" -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF \
     || fail "CPU configure failed (see $BUILD_LOG)"
   run_logged cmake --build "$stage/build" --target whisper-cli parakeet-cli -j "$(nproc)" \
@@ -1906,7 +1868,7 @@ else
     done
     long_step_done "GPU build (Vulkan) done"
   else
-    info "No Vulkan build, Whisptastic runs on the CPU"
+    detail "No Vulkan build, Whisptastic runs on the CPU"
   fi
   write_engine_stamp "$stage"
   verify_engine_dir "$stage" || fail "Engine build verification failed; previous installation left untouched."
@@ -1993,10 +1955,10 @@ for id in "${MODEL_IDS[@]}"; do
   fi
 done
 if ((${#opt_legacy[@]})); then
-  info "also in $LEGACY_WHISPER: $(join_comma "${opt_legacy[@]}")"
+  detail "also in $LEGACY_WHISPER: $(join_comma "${opt_legacy[@]}")"
 fi
 if ((${#opt_missing[@]})); then
-  info "not installed: $(join_comma "${opt_missing[@]}") (--model <id>)"
+  detail "not installed: $(join_comma "${opt_missing[@]}") (--model <id>)"
 fi
 
 # The opening check needs the window lock, and a window still dictating would go on with the old program. A window whose
@@ -2481,7 +2443,7 @@ shell_integration() {
       [[ $state == current || $state == outdated ]] || continue
       if ((CHECK)); then todo "shell integration in $rc (removed with --no-shell-integration)"; continue; fi
       keep "$(realpath -m -- "$rc")"
-      if backup=$(rc_block remove "$rc"); then ok "shell integration removed from $rc (backup: $backup)"
+      if backup=$(rc_block remove "$rc"); then changed "shell integration removed from $rc (backup: $backup)"
       else todo "could not remove the shell integration from $rc"; fi
     elif ((wanted)); then
       if [[ $state == current ]]; then ok "shell integration in $rc"; SHELL_ACTIVE=1; continue; fi
@@ -2489,8 +2451,8 @@ shell_integration() {
       keep "$(realpath -m -- "$rc")"
       if ! backup=$(rc_block add "$rc"); then todo "could not add the shell integration to $rc"; continue; fi
       SHELL_ACTIVE=1
-      if [[ -n $backup ]]; then ok "shell integration added to $rc (backup: $backup)"
-      else ok "shell integration added to $rc (new file)"; fi
+      if [[ -n $backup ]]; then changed "shell integration added to $rc (backup: $backup)"
+      else changed "shell integration added to $rc (new file)"; fi
     fi
   done
   if [[ $SHELL_INT == off && ( -e $FISH_CONF || -L $FISH_CONF ) ]]; then
@@ -2499,7 +2461,7 @@ shell_integration() {
       drop "$FISH_CONF"
       unset "MANIFEST_MAP[$FISH_CONF]"
       MANIFEST_DIRTY=1
-      ok "$FISH_CONF removed"
+      changed "$FISH_CONF removed"
     else
       todo "$FISH_CONF differs from Whisptastic's and was kept: delete it yourself to turn the fish integration off"
     fi
@@ -2512,15 +2474,21 @@ shell_integration() {
   if [[ $SHELL_INT == on ]] && ((!SHELL_FOUND)); then
     info "no startup file for bash, zsh or fish found (login shell: ${LOGIN_SHELL:-unknown}), shell integration not added"
   elif ((SHELL_ACTIVE)) && [[ $SHELL_INT == on ]] && ((!CHECK)); then
-    info "plain claude, codex, agy, opencode and aider start with dictation in shells opened from now on (new terminals, new Herdr panes)"
+    detail "plain claude, codex, agy, opencode and aider start with dictation in shells opened from now on (new terminals, new Herdr panes)"
   elif ((!SHELL_ACTIVE)) && [[ -z $SHELL_INT ]]; then
-    info "optional: $RERUN --shell-integration lets plain claude, codex, agy, opencode and aider start with dictation"
+    detail "optional: $RERUN --shell-integration lets plain claude, codex, agy, opencode and aider start with dictation"
   fi
 }
 shell_integration
+SERVICE_OFFER=
 if [[ -x $TARGET/right-ctrl-service ]]; then
   service_status=$("$TARGET/right-ctrl-service" status || true)
-  info "${service_status//Right Ctrl/$(key_block 'Right Ctrl')}"
+  service_line=${service_status//Right Ctrl/$(key_block 'Right Ctrl')}
+  case $service_status in
+    *"not installed"*) SERVICE_OFFER=$service_line; detail "$service_line" ;;
+    *"installed and running"*) detail "$service_line" ;;
+    *) info "$service_line" ;;
+  esac
 fi
 HERDR_CONFIG="$HOME/.config/herdr/config.toml"
 # Before 1.10.0 Whisptastic added a Herdr key binding for Ctrl+Alt+V. The relay in whisptastic-agent and codex-voice now
@@ -2575,7 +2543,7 @@ os.replace(tmp, path)  # atomic: Herdr never sees a half-written config
     if ! grep -qsxF -e "${HERDR_CMDS[0]}" -e "${HERDR_CMDS[1]}" "$HERDR_CONFIG" \
         && { [[ -z $HERDR_BIN ]] || "$HERDR_BIN" config check >/dev/null 2>&1; }; then
       # The running Herdr server is never touched: reloading it is the user's call.
-      ok "old Whisptastic key binding removed from Herdr (backup: $backup)"
+      changed "old Whisptastic key binding removed from Herdr (backup: $backup)"
       info "Herdr uses it after 'herdr server reload-config' or its next start, then $(key_block 'Ctrl+Alt+V') goes to the relay"
     else
       cp -p -- "$backup" "$HERDR_CONFIG"
@@ -2652,13 +2620,19 @@ else
   info "optional: notify-send (package libnotify, on Debian/Ubuntu libnotify-bin) shows a message when an agent did not take a text"
 fi
 if ((${#missing_agents[@]})); then
-  info "not installed, skipped: $(join_comma "${missing_agents[@]}")"
+  detail "not installed, skipped: $(join_comma "${missing_agents[@]}")"
 fi
-if [[ $pi_ext_state == absent && $omp_ext_state == absent ]]; then
+if ((!CHECK)); then
+  unstarted=()
+  ((pi_bin)) && [[ $pi_ext_state == absent ]] && unstarted+=("Pi")
+  [[ $omp_ext_state == absent ]] && command -v omp >/dev/null 2>&1 && unstarted+=("OMP")
+  ((${#unstarted[@]} == 0)) || info "$(join_comma "${unstarted[@]}"): start once, then run $RERUN again"
+fi
+if ((CHECK)) && [[ $pi_ext_state == absent && $omp_ext_state == absent ]]; then
   info "Pi and OMP extensions skipped (~/.pi/agent, ~/.omp/agent not found); after starting them, run $RERUN again, then /reload in Pi or restart OMP"
-elif [[ $pi_ext_state == absent ]]; then
+elif ((CHECK)) && [[ $pi_ext_state == absent ]]; then
   info "Pi extension skipped (~/.pi/agent not found); after starting Pi, run $RERUN again, then /reload in Pi"
-elif [[ $omp_ext_state == absent ]]; then
+elif ((CHECK)) && [[ $omp_ext_state == absent ]]; then
   info "OMP extension skipped (~/.omp/agent not found); after starting OMP, run $RERUN again, then restart OMP"
 fi
 STAGE_NOTE[STAGE_INDEX]="$found_agents found, ${#missing_agents[@]} not installed"
@@ -2818,6 +2792,7 @@ ask_shell_integration() {
 }
 
 if [[ $WINDOW == opened && -t 0 && -t 1 ]] && ((!CHECK)); then
+  STAGE_DIRECT=1  # notes about a key press belong under its prompt
   if [[ ${TERM:-} == dumb ]]; then
     info "Key not checked: run $RERUN again in a normal terminal to check it."
   elif [[ -n ${WHISPTASTIC_RELAY:-} ]]; then
@@ -2828,6 +2803,9 @@ if [[ $WINDOW == opened && -t 0 && -t 1 ]] && ((!CHECK)); then
   if [[ -z $SHELL_INT && ! -e $ANSWER_FILE ]] && ((!SHELL_ACTIVE)); then ask_shell_integration; fi
 fi
 
+close_stage
+((!RIGHT_CTRL_MISS)) || [[ -z $SERVICE_OFFER ]] || info "$SERVICE_OFFER"
+if ((CHECK || TODOS || CONFLICTS || FAILURES)); then
 printf '\n%sSummary%s\n' "$C_H" "$C_RST"
 open_stages=0
 stage_count=$STAGE_TOTAL
@@ -2864,6 +2842,7 @@ for ((i = 1; i <= stage_count; i++)); do
     printf '\n'
   fi
 done
+fi
 
 if ((FAILURES || CONFLICTS)); then
   printf '%sSetup failed: %d failure(s), %d conflict(s)' "$CE_ERR" "$FAILURES" "$CONFLICTS" >&2
@@ -2887,23 +2866,16 @@ if ((TODOS)); then
   printf '%d open items (see TODO above).\n' "$TODOS"
 fi
 if ! ((CHECK)); then
-  if ((ON_PATH && SHELL_ACTIVE)); then
-    LAUNCHER_CMD="whisptastic"
-    AGENT_CMDS="claude, codex, opencode, aider or agy in a new terminal (or whisptastic-agent claude, codex-voice, ...)"
-  elif ((ON_PATH)); then
-    LAUNCHER_CMD="whisptastic"
-    AGENT_CMDS="whisptastic-agent claude, codex-voice, opencode-voice, aider-voice, agy-voice or pi-voice"
-  else
-    LAUNCHER_CMD="~/.local/bin/whisptastic"
-    AGENT_CMDS="~/.local/bin/whisptastic-agent claude (and codex-voice, opencode-voice, aider-voice, agy-voice, pi-voice in ~/.local/bin)"
+  LAUNCHER_CMD="whisptastic" AGENT_CMD="whisptastic-agent claude"
+  if ((!ON_PATH)); then
+    LAUNCHER_CMD="~/.local/bin/whisptastic" AGENT_CMD="~/.local/bin/whisptastic-agent claude"
+  elif ((SHELL_ACTIVE)); then
+    AGENT_CMD="claude in a new terminal"
   fi
-  printf 'Next:\n'
-  printf '  Standalone: start %s (or from the app menu), record, then click Copy.\n' "$LAUNCHER_CMD"
-  printf '  Coding tools: /reload in Pi (or pi-voice), restart OMP, or start with %s.\n' "$AGENT_CMDS"
-  printf '  Agents that are running keep the old version: quit them, open a new terminal or Herdr pane\n'
-  printf '  (or type exec bash in an old bash one), then start them again.\n'
+  printf '\nRestart agents that are already running.\n'
+  printf 'Start with: %s, or %s\n' "$LAUNCHER_CMD" "$AGENT_CMD"
   for removed in "${REMOVED_COMMANDS[@]+"${REMOVED_COMMANDS[@]}"}"; do
-    printf '  Removed: %s.\n' "$removed"
+    printf 'Removed: %s.\n' "$removed"
   done
 fi
 

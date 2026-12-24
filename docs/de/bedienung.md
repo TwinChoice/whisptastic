@@ -42,7 +42,8 @@ Der Mikrofon-Chip oben öffnet ein Menü mit allen Mikrofonen. Umschalten geht z
 
 ### Space-Modi
 
-Oben im Fenster, werden gespeichert.
+In den Einstellungen (S) oder mit **M** gewählt und gespeichert. Die Fußzeile des Fensters nennt, was Space gerade tut; das
+**i** neben der Space-Einstellung zeigt alle Tasten des Fensters.
 
 - **Space pausiert** (Standard): Space startet, Space pausiert, Space macht weiter. Nur Enter erkennt den Text.
 - **Space beendet**: Space startet, das zweite Space beendet und erkennt den Text.
@@ -67,13 +68,13 @@ Oben im Fenster, werden gespeichert.
 - Fällt das Mikrofon aus (Gerät abgezogen, PipeWire neu gestartet, Signal weg) oder schlägt die Erkennung fehl,
   pausiert das Fenster und behält das Aufgenommene. Enter verarbeitet es, nach einem Fehlschlag auch erneut; Esc oder
   ⌫ verwirft es.
-- Nach 2 s fast ohne Signal (unter −72 dBFS) sagt Whisptastic Bescheid: Mikro stumm oder Verstärkung auf null?
+- Nach 2 s fast ohne Signal (unter −72 dBFS) sagt Whisptastic Bescheid: „Kein Signal · Mikrofon stumm?“ (stumm oder Verstärkung auf null).
 - Der Entwurf wird an Text angehängt, der schon im Eingabefeld steht, mit einer Leerzeile dazwischen.
 - Text, der mit `/`, `!` oder `#` anfangen würde, bekommt `Diktat: ` davor. So wird Diktiertes nie als Befehl ausgeführt.
 - In `whisptastic-agent claude`, `codex-voice`, `opencode-voice` und `aider-voice` bleibt das Fenster nach Enter offen, bis der
   Editor die Entwurfsdatei geschrieben hat (die sichtbare Anzeige im Zielprogramm hängt davon ab, dass das Ziel sie
   einliest): „Wird eingefügt …“ (meist Sekundenbruchteile), „Wartet auf <Agent>“, solange der Agent beschäftigt oder
-  dein eigener Editor offen ist, nach 2 s ein neutraler Hinweis und nach 6 s ein rotes **Nicht übernommen** mit dem
+  dein eigener Editor offen ist, nach 2 s ein neutraler Hinweis und nach 6 s ein rotes **Text nicht übernommen** mit dem
   Ausweg. Die Tastatur ist sofort wieder im Terminal, Esc erreicht das Fenster dann nicht mehr: mit × schließen (der Text
   kommt trotzdem). Bei einem roten Fehler schließt ein Esc den offenen Dialog im Agenten (etwa die Befehlsliste in
   OpenCode) und das Fenster; eingefügt wird nichts, die im Fehler genannte Diktiertaste fügt den Text ein. Ein Fehler
@@ -117,8 +118,10 @@ Oben im Fenster, werden gespeichert.
 
 Im Einstellungsfenster gibt es außerdem einen **Mikrotest**: eine Pegelanzeige in Ampelfarben. Grün passt, Gelb ist zu
 leise, Rot heißt kein Signal oder Übersteuerung (ab −0,5 dBFS). Er endet nach 30 s oder beim Schließen. Nichts wird
-gespeichert. Das **i** neben der Modellliste erklärt jedes Modell. **Fehlerton** hat einen Abspielknopf und ein **i**, das sagt, wann er
-kommt: bei einer gescheiterten Aufnahme oder einem gescheiterten Diktat und wenn der Agent den Text nicht übernommen hat.
+gespeichert. Das **i** neben der Modellliste erklärt jedes Modell. **Fehlerton** hat einen Abspielknopf. Er kommt nur, wenn etwas
+schiefgeht: bei einer gescheiterten Aufnahme oder einem gescheiterten Diktat und wenn der Agent den Text nach einigen
+Sekunden nicht übernommen hat (Quelle und Lizenz in [THIRD_PARTY.md](../../THIRD_PARTY.md)). Das Wörterbuch erklärt
+sich mit dem **i** in seinem eigenen Fenster.
 
 **Hardware** ist beim Öffnen zugeklappt; die Zeile zeigt die gewählte Hardware, Grafikkarte oder Prozessor.
 Aufgeklappt schaltest du dort die Grafikkarte an oder aus und stellst die Prozessor-Threads ein. Die Liste
@@ -134,4 +137,4 @@ scrollt, so bleibt das Fenster kompakt.
 - Fehlt ein fest gewähltes Gerät, nimmt Whisptastic den Systemstandard und sagt das neben dem Timer.
 - **Bluetooth-Headsets** erscheinen, sobald sie ein Mikro anbieten (Profil Headset/HFP). Läuft nur das Musikprofil
   (A2DP), zeigen die Einstellungen, wie man umschaltet. Sperrt eine WirePlumber-Regel das Headset-Profil absichtlich,
-  meldet Whisptastic „Mikrofon im System deaktiviert“ und nimmt ein anderes Mikro. Getestet mit einem Bluetooth-Headset.
+  meldet Whisptastic „Mikrofon im System ausgeschaltet“ und nimmt ein anderes Mikro. Getestet mit einem Bluetooth-Headset.

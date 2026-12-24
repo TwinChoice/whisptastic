@@ -14,7 +14,7 @@ layers instead of guessing:
   without the protocol gets one desktop notification instead of a key that silently types a space.
 
 Terminals and multiplexers are recognised by the environment variables they set themselves. Inside a multiplexer those
-can come from the terminal the multiplexer was started in, so the advice says "probably" there.
+can come from the terminal the multiplexer was started in.
 """
 from enum import Enum
 import os
@@ -119,7 +119,7 @@ def relay_notice(env=None):
     env = os.environ if env is None else env
     if env.get('WHISPTASTIC_RELAY'):
         return []
-    return [t('keytest.no_relay'), t('keytest.no_relay_limit')]
+    return [t('keytest.no_relay')]
 
 
 def needs_protocol(name):
@@ -209,9 +209,8 @@ def advice(outcome, terminal, multiplexers, name, owner=None):
     if terminal is None and multiplexers:
         # a multiplexer hides the terminal around it: test there once without it
         lines.append(t('keytest.term.hidden', mux=t(f'keytest.name.{multiplexers[0]}')))
-    elif name != 'ctrl+space':
-        lines.append(t(f'keytest.term.{terminal or "unknown"}', key=key_label,
-                       probably=t('keytest.probably') if multiplexers else ''))
+    elif name != 'ctrl+space' and (advised := f'keytest.term.{terminal or "unknown"}') in STRINGS:
+        lines.append(t(advised, key=key_label))
     lines.append(t('keytest.fallback', fixed=label(hotkey.FIXED)))
     return lines
 
@@ -391,7 +390,7 @@ def run_test(name):
         answered = bool(DA1.search(reply))
         if protocol:
             push_protocol(PUSH, pushed)
-        write(t('keytest.press', key=label(name), seconds=int(KEY_WAIT)) + '\n')
+        write(t('keytest.press', key=label(name)) + '\n')
         seen = []
         while len(seen) < TRIES:
             if not wait_input(0, KEY_WAIT, old[2]):
@@ -545,7 +544,7 @@ def run_terminal_test():
         if not ANSWER.search(reply):
             return RightCtrlOutcome.NO_PROTOCOL
         push_protocol(RIGHT_CTRL_PUSH, pushed)
-        write(t('keytest.rctrl.press', seconds=int(KEY_WAIT)) + '\n')
+        write(t('keytest.rctrl.press') + '\n')
         pressed = None
         others = 0
         end = time.monotonic() + KEY_WAIT
@@ -583,7 +582,7 @@ def run_service_test():
     old = enter()
     try:
         os.write(1, keys.focus.request(True))
-        write(t('keytest.rctrl.press', seconds=int(KEY_WAIT)) + '\n')
+        write(t('keytest.rctrl.press') + '\n')
         pressed = False
         end = time.monotonic() + KEY_WAIT
         while time.monotonic() < end:
@@ -614,8 +613,6 @@ def main():
         print(key_blocks(t('keytest.dumb', key=label(name))))
         return 2
     if not (os.isatty(0) and os.isatty(1)):
-        name = hotkey.configured() or hotkey.FIXED
-        print(key_blocks(t('keytest.configured', key=label(name))))
         print(t('keytest.no_tty'), file=sys.stderr)
         return 2
     try:
