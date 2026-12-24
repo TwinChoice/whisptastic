@@ -2480,11 +2480,20 @@ exit 0
         self.assertIn(f'Undo: sudo rm {self.aa_dst}', shown)
 
     def test_profile_the_edit_does_not_fully_match_is_not_installed(self):
-        """No copy is written, or suggested, unless every profile header gets mediate_deleted."""
+        """No copy is written, offered or suggested unless every profile header gets mediate_deleted."""
         code, shown = self._answer_yes({'FAKE_APT_OTHER_FLAGS': '1'})
         self.assertEqual(code, 0, shown)
         self.assertIn('not in the expected form', shown)
         self.assertNotIn('On Ubuntu 24.04, copy', shown)
+        self.assertEqual(self.asked.read_text(encoding='utf-8').splitlines(), ['apt install apparmor-profiles'])
+        self.assertFalse(self.aa_dst.exists())
+
+        # The source now exists, so both a check run and a terminal run can read it before suggesting anything.
+        for flags in (['--check'], []):
+            code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh'), *flags], self._env(), [])
+            self.assertIn('not in the expected form', shown)
+            self.assertNotIn('Run it now?', shown)
+            self.assertNotIn('sudo tee', shown)
         self.assertEqual(self.asked.read_text(encoding='utf-8').splitlines(), ['apt install apparmor-profiles'])
         self.assertFalse(self.aa_dst.exists())
 

@@ -1626,16 +1626,24 @@ apparmor_blocks_bwrap() {
   bwrap_userns_err
 }
 
-BWRAP_AA_UNEXPECTED=0
+BWRAP_AA_EDIT='s/flags=(attach_disconnected)/flags=(attach_disconnected,mediate_deleted)/g'
+
+# A profile header the edit does not match would be installed uncorrected.
+bwrap_aa_src_ok() {
+  local headers
+  headers=$(sed "$BWRAP_AA_EDIT" "$BWRAP_AA_SRC" | grep -E '^[[:space:]]*profile[[:space:]].*\{') || return 1
+  ! grep -qv mediate_deleted <<<"$headers"
+}
+
 offer_bwrap_apparmor() {
-  local answer='' headers=''
-  local edit='s/flags=(attach_disconnected)/flags=(attach_disconnected,mediate_deleted)/g'
+  local answer=
   apparmor_blocks_bwrap || return 1
   if ((CHECK)) || [[ $PKG != sudo\ * || ! -t 0 || ! -t 1 ]]; then return 1; fi
   if [[ -L $BWRAP_AA_DST && ! -e $BWRAP_AA_DST ]]; then
     info "$BWRAP_AA_DST is a broken symlink; leaving it untouched."
     return 1
   fi
+  if [[ ! -e $BWRAP_AA_DST && -f $BWRAP_AA_SRC ]] && ! bwrap_aa_src_ok; then return 1; fi
   printf '\nbubblewrap user namespaces are blocked by Ubuntu AppArmor.\n'
   printf 'Note: loading bwrap-userns-restrict applies to all /usr/bin/bwrap callers.\n'
   if [[ -e $BWRAP_AA_DST ]]; then
@@ -1670,14 +1678,8 @@ offer_bwrap_apparmor() {
     printf '%s already exists; leaving it untouched.\n' "$BWRAP_AA_DST" >&2
     return 1
   fi
-  # A profile header the edit does not match would be installed uncorrected.
-  headers=$(sed "$edit" "$BWRAP_AA_SRC" | grep -E '^[[:space:]]*profile[[:space:]].*\{') || headers=
-  if [[ -z $headers ]] || grep -qv mediate_deleted <<<"$headers"; then
-    BWRAP_AA_UNEXPECTED=1
-    printf '%s is not in the expected form, so mediate_deleted cannot be added; nothing written.\n' "$BWRAP_AA_SRC" >&2
-    return 1
-  fi
-  sed "$edit" "$BWRAP_AA_SRC" | sudo tee "$BWRAP_AA_DST" >/dev/null || return 1
+  bwrap_aa_src_ok || return 1
+  sed "$BWRAP_AA_EDIT" "$BWRAP_AA_SRC" | sudo tee "$BWRAP_AA_DST" >/dev/null || return 1
   if ! sudo apparmor_parser -r "$BWRAP_AA_DST"; then
     printf 'Loading failed; the new copy is still at %s.\nUndo: sudo rm %s\n' "$BWRAP_AA_DST" "$BWRAP_AA_DST" >&2
     return 1
@@ -1703,7 +1705,11 @@ else
     if apparmor_blocks_bwrap; then
       if [[ -e $BWRAP_AA_DST ]]; then
         info "On Ubuntu, reload the profile: sudo apparmor_parser -r $BWRAP_AA_DST"
-      elif [[ ! -L $BWRAP_AA_DST ]] && ((!BWRAP_AA_UNEXPECTED)); then
+      elif [[ -L $BWRAP_AA_DST ]]; then
+        :
+      elif [[ -f $BWRAP_AA_SRC ]] && ! bwrap_aa_src_ok; then
+        info "$BWRAP_AA_SRC is not in the expected form, so no copy with mediate_deleted can be made from it"
+      else
         info "On Ubuntu 24.04, copy bwrap-userns-restrict with mediate_deleted (LP #2072811): sudo apt install apparmor-profiles && sed 's/flags=(attach_disconnected)/flags=(attach_disconnected,mediate_deleted)/g' $BWRAP_AA_SRC | sudo tee $BWRAP_AA_DST >/dev/null && sudo apparmor_parser -r $BWRAP_AA_DST"
       fi
     fi
