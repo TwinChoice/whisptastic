@@ -84,9 +84,12 @@ bash box.sh bash -c 'for f in install.sh right-ctrl-service bin/* shell-init.sh 
   bash -n "$f" || exit; done; node --check harness.mjs'                         # parse checks
 ```
 
-The recognition tests use the engine and models installed in `~/.local/share/whisptastic` and skip what is missing; an
-engine kept elsewhere is not visible. The sandbox has no network or git history, so the tests that need them are
-skipped, as are zsh, fish and node tests where those programs are missing.
+The recognition tests use the engine and models installed in `~/.local/share/whisptastic`; an engine kept elsewhere is
+not visible. A missing model skips its tests, except `test_offline_whisper`, which fails without `ggml-small.bin`.
+Without the installed engine the GPU test skips, and the others fail unless a missing model skips them.
+
+The sandbox has no network or git history, so the tests that need them are skipped, as are zsh, fish and node tests
+where those programs are missing.
 
 ## Silent start
 
