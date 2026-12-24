@@ -1718,6 +1718,44 @@ def sound_module():
     return sound
 
 
+def frames_seen(window, wanted):
+    """How many frames, up to `wanted`, the display asks `window` to draw within five seconds."""
+    loop, frames = GLib.MainLoop(), []
+
+    def frame(_widget, _clock):
+        frames.append(True)
+        if len(frames) < wanted:
+            return True
+        loop.quit()
+        return False
+
+    tick = window.add_tick_callback(frame)
+    timeout = GLib.timeout_add_seconds(5, lambda: (loop.quit(), False)[1])
+    loop.run()
+    if len(frames) == wanted:
+        GLib.source_remove(timeout)
+    else:
+        window.remove_tick_callback(tick)
+    return len(frames)
+
+
+def require_frames(test, window, wanted):
+    """Fail unless `window` draws `wanted` frames, and say whether the window or the display is at fault."""
+    seen = frames_seen(window, wanted)
+    if seen == wanted:
+        return
+    empty = voice.Gtk.Window(child=voice.Gtk.Label(label='frame probe'))
+    empty.present()
+    try:
+        control = frames_seen(empty, wanted)
+    finally:
+        empty.destroy()
+    if control < wanted:
+        test.fail(f'Runner limitation: the display gave an empty window only {control} of {wanted} frames. A virtual '
+                  'KWin needs a GPU render node (/dev/dri/renderD*) for this, see docs/development.md.')
+    test.fail(f'Settings drew {seen} of {wanted} frames while an empty window drew all of them')
+
+
 class SettingsWindowTests(unittest.TestCase):
     """The settings window with real GTK widgets; the microphone is never opened."""
 
@@ -1746,25 +1784,8 @@ class SettingsWindowTests(unittest.TestCase):
 
     def test_initial_key_rows_are_not_clipped(self):
         """The simpler-key plan requires the highlighted keys to be readable as Settings opens."""
-        loop = GLib.MainLoop()
-        frames = []
-
-        def frame(_widget, _clock):
-            frames.append(True)
-            if len(frames) == 4:
-                loop.quit()
-                return False
-            return True
-
         self.s.present()
-        tick = self.s.window.add_tick_callback(frame)
-        timeout = GLib.timeout_add_seconds(5, lambda: (loop.quit(), False)[1])
-        loop.run()
-        if len(frames) == 4:
-            GLib.source_remove(timeout)
-        else:
-            self.s.window.remove_tick_callback(tick)
-        self.assertEqual(len(frames), 4, 'Settings did not render four frames')
+        require_frames(self, self.s.window, 4)
         labels = [w for w in self.widgets(self.s.window) if isinstance(w, voice.KeyText) and w.get_mapped()
                   and w.get_text() in (i18n.t('row.space'), i18n.t('row.right_ctrl'), self.s.mode_sub.get_text())]
         self.assertEqual(len(labels), 3)
@@ -1845,24 +1866,7 @@ class SettingsWindowTests(unittest.TestCase):
     def dictation_help_sizes(self, window_height):
         self.s.window.set_default_size(584, window_height)
         self.s.present()
-        loop = GLib.MainLoop()
-        frames = []
-
-        def frame(_widget, _clock):
-            frames.append(True)
-            if len(frames) == 3:
-                loop.quit()
-                return False
-            return True
-
-        tick = self.s.window.add_tick_callback(frame)
-        timeout = GLib.timeout_add_seconds(5, lambda: (loop.quit(), False)[1])
-        loop.run()
-        if len(frames) == 3:
-            GLib.source_remove(timeout)
-        else:
-            self.s.window.remove_tick_callback(tick)
-        self.assertEqual(len(frames), 3)
+        require_frames(self, self.s.window, 3)
         self.s.key_info.popup()
         popover = self.s.key_info.get_popover()
         scroll = popover.get_child()

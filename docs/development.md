@@ -13,6 +13,12 @@ VOICE_INTEGRATION=1 /usr/bin/python3 -B -m unittest -v  # plus real recognition 
 
 The tests are not installed with the program.
 
+Some settings window tests wait for real frames. To run them away from your desktop on a virtual KWin
+(`kwin_wayland --virtual`, on a session bus and `XDG_RUNTIME_DIR` of its own), the sandbox must expose a GPU render node,
+for Mesa drivers `--dev-bind /dev/dri/renderD128 /dev/dri/renderD128` in bubblewrap, and must not set `KWIN_COMPOSE=Q`.
+Without both, KWin 6.8 cannot start compositing, every window gets a single frame, and the tests fail with "Runner
+limitation". The render node draws off screen; the `card*` nodes, which drive the monitors, stay hidden.
+
 GitHub runs the unit tests only on pushes ([tests.yml](../.github/workflows/tests.yml)): Fedora 44, Debian 13, Ubuntu
 24.04 and Arch Linux, each in a container, GTK on a headless Wayland compositor (weston), no mic, no models, no network
 from the tests, with bash, zsh and fish installed for the shell integration tests. The same job runs `bash -n` on
