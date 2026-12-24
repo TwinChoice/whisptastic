@@ -6,6 +6,9 @@ name: Tests
 on:
   push:
     branches: ['**']  # tags run these through release.yml
+    # No test reads these. Not here: README.md and README.de.md, whose download commands a test runs, and the Markdown
+    # files that install.sh installs (SECURITY, THIRD_PARTY, CHANGELOG).
+    paths-ignore: ['docs/**', 'CONTRIBUTING.md', '.github/ISSUE_TEMPLATE/**', '.claude/**']
   workflow_call:
 
 permissions:

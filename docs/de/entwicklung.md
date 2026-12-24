@@ -21,7 +21,8 @@ KWin 6.8 das Compositing nicht starten, jedes Fenster bekommt nur ein einziges F
 „Runner limitation“ fehl. Der Render-Node zeichnet nur im Hintergrund. Die `card*`-Geräte, die die Monitore steuern,
 bleiben verborgen.
 
-GitHub lässt die Unit-Tests nur bei einem Push laufen ([tests.yml](../../.github/workflows/tests.yml)): Fedora 44,
+GitHub lässt die Unit-Tests nur bei einem Push laufen, der mehr als `docs/`, `CONTRIBUTING.md`, die Issue-Vorlagen und
+`.claude/` ändert ([tests.yml](../../.github/workflows/tests.yml)): Fedora 44,
 Debian 13, Ubuntu 24.04 und Arch Linux, jeweils im Container, GTK auf einem Wayland-Compositor ohne Bildschirm (weston),
 ohne Mikro, ohne Modelle, ohne Netzwerk aus den Tests, mit bash, zsh und fish für die Tests der Shell-Integration.
 Derselbe Job prüft `install.sh`, `right-ctrl-service`, alle acht Starter in `bin/`, `shell-init.sh` mit bash und zsh,

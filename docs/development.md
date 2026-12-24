@@ -19,7 +19,8 @@ for Mesa drivers `--dev-bind /dev/dri/renderD128 /dev/dri/renderD128` in bubblew
 Without both, KWin 6.8 cannot start compositing, every window gets a single frame, and the tests fail with "Runner
 limitation". The render node draws off screen; the `card*` nodes, which drive the monitors, stay hidden.
 
-GitHub runs the unit tests only on pushes ([tests.yml](../.github/workflows/tests.yml)): Fedora 44, Debian 13, Ubuntu
+GitHub runs the unit tests only on pushes that change more than `docs/`, `CONTRIBUTING.md`, the issue templates and
+`.claude/` ([tests.yml](../.github/workflows/tests.yml)): Fedora 44, Debian 13, Ubuntu
 24.04 and Arch Linux, each in a container, GTK on a headless Wayland compositor (weston), no mic, no models, no network
 from the tests, with bash, zsh and fish installed for the shell integration tests. The same job runs `bash -n` on
 `install.sh`, `right-ctrl-service` and all eight launchers in `bin/`, parses `shell-init.sh` with bash and zsh and
