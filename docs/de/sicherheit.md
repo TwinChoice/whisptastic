@@ -86,8 +86,10 @@ nur lesbar.
   die Kitty-Tastatur-Flags 2, 8 und 16, übersetzt jede andere Taste zurück in das, was der Agent erbeten hat, und gibt
   beim Beenden, bei Strg+Z oder beim Abschalten die Flags des Agenten zurück. Solange es auf die rechte Strg hört, schaltet
   es in diesen Terminals und in denen, die der Dienst für die rechte Strg bedient, außerdem Fokusmeldungen ein (beim
-  Beenden wieder aus) und fragt unter XWayland den X-Server, welches Fenster die Tastatur hat, und sonst nichts. Die
-  einzige Taste, die es selbst erzeugt, ist die Editor-Taste des Agenten, und nur nach einem fertigen Diktat. Solange dein eigener Editor aus dieser Taste offen ist, hält er eine Sperre
+  Beenden wieder aus). Meldet eine solche, dass der Fokus innerhalb von 0,1 s nach dem Verlust zurück ist, egal ob das
+  Relay oder der Agent die Meldungen eingeschaltet hat, und ist `DISPLAY` außerhalb von SSH gesetzt, fragt das Relay
+  diesen X-Server, ob er XWayland ist, und wenn ja, welches Fenster die Tastatur hat, und sonst nichts. Die einzige
+  Taste, die es selbst erzeugt, ist die Editor-Taste des Agenten, und nur nach einem fertigen Diktat. Solange dein eigener Editor aus dieser Taste offen ist, hält er eine Sperre
   (`whisptastic-pending/relay-<id>.editor`), und das Relay wartet mit seiner Taste, bis dieser Editor zu ist. So landet
   die Taste nie in nano oder vim. Bei Aider wartet es außerdem, solange Aider antwortet (sein Terminal ist im
   Zeilenmodus), ein Programm ausführt (`/run`, `/test`, ein Lint) oder eine Ja/Nein-Frage stellt (die zuletzt

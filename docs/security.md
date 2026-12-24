@@ -78,9 +78,11 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   protocol while Right Ctrl dictation is on, Right Ctrl alone). For Right Ctrl alone the relay temporarily asks the
   terminal for kitty keyboard flags 2, 8 and 16 on top of the agent's own flags, translates every other key back to
   what the agent asked for and restores the agent's flags on exit, Ctrl+Z or when switched off. While it listens for Right Ctrl, in these terminals and
-  in those served by the Right Ctrl service, it also switches focus reports on (off again on exit) and, under XWayland,
-  asks the X server which window has the keyboard and nothing else. The only key it creates itself is the agent's editor
-  key, and only after a finished dictation.
+  in those served by the Right Ctrl service, it also switches focus reports on (off again on exit). Whenever such a
+  report says the focus came back within 0.1 s of leaving, whether the relay or the agent switched the reports on, and
+  `DISPLAY` is set outside SSH, the relay asks that X server whether it is XWayland and, if so, which window has the
+  keyboard, and nothing else. The only key it creates itself is the agent's editor key, and only after a finished
+  dictation.
   While your own editor from that key is open, it holds a lock (`whisptastic-pending/relay-<id>.editor`), and the relay
   waits with its key until that editor is closed, so the key never lands in nano or vim. For Aider it also waits while
   Aider answers (its terminal is in line mode), runs a program (`/run`, `/test`, a lint) or asks a yes/no question (the
