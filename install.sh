@@ -122,7 +122,7 @@ if ((SELF_TEST)); then
 fi
 
 # Package names differ per distribution, the checks do not: they look for commands and files.
-. "${WHISPTASTIC_OS_RELEASE:-/etc/os-release}" 2>/dev/null || true
+. /etc/os-release 2>/dev/null || true
 case " ${ID:-} ${ID_LIKE:-} " in
   *" fedora "*|*" rhel "*)
     PKG="sudo dnf install"
@@ -1605,9 +1605,9 @@ bwrap_probe() {
   BWRAP_ERR=$(bwrap "${BWRAP_PROBE_ARGS[@]}" 2>&1 >/dev/null)
 }
 
-BWRAP_AA_SRC=${WHISPTASTIC_BWRAP_AA_SRC:-/usr/share/apparmor/extra-profiles/bwrap-userns-restrict}
-BWRAP_AA_DST=${WHISPTASTIC_BWRAP_AA_DST:-/etc/apparmor.d/bwrap-userns-restrict}
-BWRAP_AA_SYSCTL=${WHISPTASTIC_BWRAP_AA_SYSCTL:-/proc/sys/kernel/apparmor_restrict_unprivileged_userns}
+BWRAP_AA_SRC=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+BWRAP_AA_DST=/etc/apparmor.d/bwrap-userns-restrict
+BWRAP_AA_SYSCTL=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
 
 is_ubuntu() {
   [[ ${ID:-} == ubuntu || " ${ID_LIKE:-} " == *" ubuntu "* ]]
@@ -1626,8 +1626,10 @@ apparmor_blocks_bwrap() {
   bwrap_userns_err
 }
 
+BWRAP_AA_UNEXPECTED=0
 offer_bwrap_apparmor() {
-  local answer=
+  local answer='' headers=''
+  local edit='s/flags=(attach_disconnected)/flags=(attach_disconnected,mediate_deleted)/g'
   apparmor_blocks_bwrap || return 1
   if ((CHECK)) || [[ $PKG != sudo\ * || ! -t 0 || ! -t 1 ]]; then return 1; fi
   if [[ -L $BWRAP_AA_DST && ! -e $BWRAP_AA_DST ]]; then
@@ -1668,8 +1670,18 @@ offer_bwrap_apparmor() {
     printf '%s already exists; leaving it untouched.\n' "$BWRAP_AA_DST" >&2
     return 1
   fi
-  sed 's/flags=(attach_disconnected)/flags=(attach_disconnected,mediate_deleted)/g' "$BWRAP_AA_SRC" | sudo tee "$BWRAP_AA_DST" >/dev/null || return 1
-  sudo apparmor_parser -r "$BWRAP_AA_DST" || return 1
+  # A profile header the edit does not match would be installed uncorrected.
+  headers=$(sed "$edit" "$BWRAP_AA_SRC" | grep -E '^[[:space:]]*profile[[:space:]].*\{') || headers=
+  if [[ -z $headers ]] || grep -qv mediate_deleted <<<"$headers"; then
+    BWRAP_AA_UNEXPECTED=1
+    printf '%s is not in the expected form, so mediate_deleted cannot be added; nothing written.\n' "$BWRAP_AA_SRC" >&2
+    return 1
+  fi
+  sed "$edit" "$BWRAP_AA_SRC" | sudo tee "$BWRAP_AA_DST" >/dev/null || return 1
+  if ! sudo apparmor_parser -r "$BWRAP_AA_DST"; then
+    printf 'Loading failed; the new copy is still at %s.\nUndo: sudo rm %s\n' "$BWRAP_AA_DST" "$BWRAP_AA_DST" >&2
+    return 1
+  fi
 }
 
 if bwrap_probe; then
@@ -1685,12 +1697,13 @@ else
       todo "bubblewrap sandbox probe failed"
     fi
     if [[ -n $BWRAP_ERR ]]; then
-      info "bwrap: ${BWRAP_ERR%%$'\n'*}"
+      first_line=${BWRAP_ERR%%$'\n'*}
+      info "bwrap: ${first_line#bwrap: }"
     fi
     if apparmor_blocks_bwrap; then
       if [[ -e $BWRAP_AA_DST ]]; then
         info "On Ubuntu, reload the profile: sudo apparmor_parser -r $BWRAP_AA_DST"
-      elif [[ ! -L $BWRAP_AA_DST ]]; then
+      elif [[ ! -L $BWRAP_AA_DST ]] && ((!BWRAP_AA_UNEXPECTED)); then
         info "On Ubuntu 24.04, copy bwrap-userns-restrict with mediate_deleted (LP #2072811): sudo apt install apparmor-profiles && sed 's/flags=(attach_disconnected)/flags=(attach_disconnected,mediate_deleted)/g' $BWRAP_AA_SRC | sudo tee $BWRAP_AA_DST >/dev/null && sudo apparmor_parser -r $BWRAP_AA_DST"
       fi
     fi

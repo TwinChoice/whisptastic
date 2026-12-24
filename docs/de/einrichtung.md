@@ -486,7 +486,14 @@ in `~/.local/share/whisptastic/.install-manifest.sha256`):
 4. Falls früher eine ältere Version mit `~/.local/src/whisper.cpp/` genutzt wurde: vor dem Löschen prüfen, dass kein
    anderes Programm und keine eigenen Dateien oder Modelle darin liegen.
 5. Falls für eine ältere Version eingetragen: den `ctrl+alt+v`-Eintrag in `~/.claude/keybindings.json` entfernen.
-6. Falls du `bwrap-userns-restrict` unter Ubuntu 24.04 über den Installer geladen hast: `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict && sudo rm /etc/apparmor.d/bwrap-userns-restrict`.
+6. Ubuntu 24.04, nur wenn der Installer `/etc/apparmor.d/bwrap-userns-restrict` angelegt hat (dann hat er eine Zeile
+   `Undo later` angezeigt): `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict && sudo rm /etc/apparmor.d/bwrap-userns-restrict`.
+   Hat er nur angeboten, eine schon vorhandene Datei neu zu laden, lass diese Datei liegen. Dann gibt es nichts
+   rückgängig zu machen. Führe denselben Rücknahmebefehl aus, bevor du auf eine neuere Ubuntu-Version aktualisierst,
+   auch wenn du Whisptastic behältst, denn neuere Versionen liefern unter diesem Pfad eine eigene Datei mit. Hat der
+   Installer auch das Paket `apparmor-profiles` installiert (er hat den Befehl dann angezeigt), liegen dadurch weitere
+   Profildateien in `/etc/apparmor.d/`. `sudo apt purge apparmor-profiles` entfernt sie, wenn nichts anderes das Paket
+   braucht.
 7. In Pi `/reload`, OMP und die mit einem `*-voice`-Starter gestarteten Agenten neu starten.
 
 Schon gesendete Nachrichten bleiben im normalen Verlauf der Agenten.

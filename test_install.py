@@ -2406,6 +2406,13 @@ class InstallerBwrapAppArmorOfferTests(unittest.TestCase):
         self.aa_sysctl.write_text('1\n', encoding='utf-8')
         self.asked = self.sb.root / 'sudo.log'
         self.unblocked = self.sb.root / 'unblocked'
+        # The installer reads no override for what its root step touches, so the sandbox copy is re-pointed.
+        self._repoint({
+            '. /etc/os-release ': f'. {self.os_release} ',
+            'BWRAP_AA_SRC=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict': f'BWRAP_AA_SRC={self.aa_src}',
+            'BWRAP_AA_DST=/etc/apparmor.d/bwrap-userns-restrict': f'BWRAP_AA_DST={self.aa_dst}',
+            'BWRAP_AA_SYSCTL=/proc/sys/kernel/apparmor_restrict_unprivileged_userns': f'BWRAP_AA_SYSCTL={self.aa_sysctl}',
+        })
         _write_exec(self.sb.fakebin / 'bwrap', f'''#!/usr/bin/bash
 if [[ ! -e "{self.unblocked}" ]]; then
   echo "bwrap: setting up uid map: Permission denied" >&2
@@ -2419,7 +2426,10 @@ if [[ $1 == apt && $2 == install && $3 == apparmor-profiles ]]; then
   if [[ ${{FAKE_APT_CREATE_DST:-0}} == 1 ]]; then
     echo "from apt" > "{self.aa_dst}"
   fi
-  if [[ ${{FAKE_APT_MISSING_SRC:-0}} != 1 ]]; then
+  if [[ ${{FAKE_APT_OTHER_FLAGS:-0}} == 1 ]]; then
+    printf '%s\\n' 'profile bwrap /usr/bin/bwrap flags=(attach_disconnected) {{' '}}' \\
+      'profile unpriv_bwrap flags=(attach_disconnected,chroot_relative) {{' '}}' > "{self.aa_src}"
+  elif [[ ${{FAKE_APT_MISSING_SRC:-0}} != 1 ]]; then
     cat > "{self.aa_src}" <<'EOF'
 profile bwrap /usr/bin/bwrap flags=(attach_disconnected) {{
   allow userns,
@@ -2432,6 +2442,7 @@ EOF
 elif [[ $1 == tee ]]; then
   cat > "$2"
 elif [[ $1 == apparmor_parser && $2 == -r ]]; then
+  [[ ${{FAKE_PARSER_FAIL:-0}} != 1 ]] || exit 1
   touch "{self.unblocked}"
 fi
 exit 0
@@ -2443,14 +2454,55 @@ exit 0
             'PATH': f'{self.sb.fakebin}:/usr/bin:/bin',
             'LANG': 'C.UTF-8',
             'XDG_RUNTIME_DIR': str(self.sb.runtime),
-            'WHISPTASTIC_OS_RELEASE': str(self.os_release),
-            'WHISPTASTIC_BWRAP_AA_SRC': str(self.aa_src),
-            'WHISPTASTIC_BWRAP_AA_DST': str(self.aa_dst),
-            'WHISPTASTIC_BWRAP_AA_SYSCTL': str(self.aa_sysctl),
         }
         if extra:
             env.update(extra)
         return env
+
+    def _repoint(self, lines):
+        script = self.sb.src / 'install.sh'
+        text = script.read_text(encoding='utf-8')
+        for shipped, stand_in in lines.items():
+            self.assertEqual(text.count(shipped), 1, shipped)
+            text = text.replace(shipped, stand_in)
+        script.write_text(text, encoding='utf-8')
+
+    def _answer_yes(self, extra=None):
+        return _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
+                      self._env(extra), [(b'Run it now? [y/N]', b'y\r')])
+
+    def test_failed_load_of_the_new_copy_says_how_to_remove_it(self):
+        """A copy that stays behind comes with its undo."""
+        code, shown = self._answer_yes({'FAKE_PARSER_FAIL': '1'})
+        self.assertEqual(code, 0, shown)
+        self.assertTrue(self.aa_dst.is_file())
+        self.assertIn(f'the new copy is still at {self.aa_dst}', shown)
+        self.assertIn(f'Undo: sudo rm {self.aa_dst}', shown)
+
+    def test_profile_the_edit_does_not_fully_match_is_not_installed(self):
+        """No copy is written, or suggested, unless every profile header gets mediate_deleted."""
+        code, shown = self._answer_yes({'FAKE_APT_OTHER_FLAGS': '1'})
+        self.assertEqual(code, 0, shown)
+        self.assertIn('not in the expected form', shown)
+        self.assertNotIn('On Ubuntu 24.04, copy', shown)
+        self.assertEqual(self.asked.read_text(encoding='utf-8').splitlines(), ['apt install apparmor-profiles'])
+        self.assertFalse(self.aa_dst.exists())
+
+    def test_environment_cannot_move_what_the_root_step_writes(self):
+        """The root step keeps its own target whatever the environment says."""
+        shutil.copy2(REPO / 'install.sh', self.sb.src / 'install.sh')
+        self._repoint({
+            '. /etc/os-release ': f'. {self.os_release} ',
+            'BWRAP_AA_SYSCTL=/proc/sys/kernel/apparmor_restrict_unprivileged_userns': f'BWRAP_AA_SYSCTL={self.aa_sysctl}',
+        })
+        elsewhere = self.sb.root / 'elsewhere'
+        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
+                             self._env({'WHISPTASTIC_BWRAP_AA_DST': str(elsewhere)}),
+                             [(b'Run it now? [y/N]', b'n\r')])
+        self.assertEqual(code, 0, shown)
+        self.assertIn('/etc/apparmor.d/bwrap-userns-restrict', shown)
+        self.assertNotIn(str(elsewhere), shown)
+        self.assertFalse(self.asked.exists())
 
     def test_no_leaves_system_untouched_and_yes_installs_corrected_profile(self):
         expected_cmd = (
@@ -2542,6 +2594,7 @@ exit 0
         self.assertNotIn('Run it now?', shown)
         self.assertNotIn('apparmor_parser', shown)
         self.assertIn('bwrap: setting up uid map: Permission denied', shown)
+        self.assertNotIn('bwrap: bwrap:', shown)
 
 if __name__ == '__main__':
     unittest.main()

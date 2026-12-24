@@ -464,7 +464,13 @@ list installed on your machine):
 4. If you previously installed an older version that used `~/.local/src/whisper.cpp/`: check first that no other tool
    or personal files/models live there before removing anything from it.
 5. If you added it for an older version: the `ctrl+alt+v` entry in `~/.claude/keybindings.json`.
-6. If you loaded `bwrap-userns-restrict` on Ubuntu 24.04 via the installer: `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict && sudo rm /etc/apparmor.d/bwrap-userns-restrict`.
+6. Ubuntu 24.04, only if the installer created `/etc/apparmor.d/bwrap-userns-restrict` (it then showed an `Undo later`
+   line): `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict && sudo rm /etc/apparmor.d/bwrap-userns-restrict`.
+   If it only offered to reload a file that was already there, leave that file: there is nothing to undo.
+   Run the same undo before you upgrade to a newer Ubuntu release, even if you keep Whisptastic, because newer releases
+   ship their own file at that path. If the installer also installed the package `apparmor-profiles` (it showed that
+   command), the package added further profile files to `/etc/apparmor.d/`; `sudo apt purge apparmor-profiles` removes
+   them, if nothing else needs the package.
 7. `/reload` in Pi, restart OMP and the agents you started with a `*-voice` launcher.
 
 Messages you already sent stay in the agents' normal session history.
