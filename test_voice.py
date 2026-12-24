@@ -1031,6 +1031,25 @@ class KeyStateTests(unittest.TestCase):
             self.assertEqual('--raw' in cmd, want_raw)
             self.assertEqual('--sample-count=14432000' in cmd, want_count)
 
+    def test_pw_record_help_lookup_gets_no_environment_and_survives_odd_bytes(self):
+        """The lookup runs like its neighbours and undecodable output does not break it."""
+        self.addCleanup(setattr, backend, '_pw_record_flags', None)
+        backend._pw_record_flags = None
+        real = subprocess.check_output
+        with tempfile.TemporaryDirectory() as folder:
+            stand_in = Path(folder) / 'pw-record'
+            stand_in.write_text(f'#!/usr/bin/bash\n/usr/bin/env > "{folder}/env"\npwd > "{folder}/cwd"\n'
+                                "printf '  -a, --raw\\n  \\xff\\n'\n", encoding='utf-8')
+            stand_in.chmod(0o755)
+            with patch.dict(os.environ, {'PRIVATE_MARKER': 'x'}), \
+                    patch('backend.subprocess.check_output',
+                          side_effect=lambda argv, **kw: real([str(stand_in), *argv[1:]], **kw)):
+                self.assertEqual(backend.pw_record_flags(), ('--raw',))
+            seen = (Path(folder) / 'env').read_text(encoding='utf-8')
+            self.assertNotIn('PRIVATE_MARKER', seen)
+            self.assertNotIn('HOME=', seen)
+            self.assertEqual((Path(folder) / 'cwd').read_text(encoding='utf-8'), '/\n')
+
     def test_backspace_asks_before_discarding_long_recordings(self):
         self.w.runtime = Path('/run/test')
         self.w.audio.size = 32000 * 45  # 45 s

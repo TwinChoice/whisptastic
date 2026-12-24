@@ -709,7 +709,8 @@ def pw_record_flags():
         return _pw_record_flags
     fallback = ('--raw', f'--sample-count={RATE * (HOLD_SECONDS + 2)}')
     try:
-        help_text = subprocess.check_output(['/usr/bin/pw-record', '--help'], stderr=subprocess.STDOUT, text=True, timeout=2)
+        help_text = subprocess.check_output(['/usr/bin/pw-record', '--help'], env={}, cwd='/', stderr=subprocess.STDOUT,
+                                            text=True, errors='replace', timeout=2)
     except (OSError, subprocess.SubprocessError):
         return fallback
     flags = []
