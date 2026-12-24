@@ -905,19 +905,19 @@ def _notify(text):
         pass
 
 
-def locked(path, *, open_error_is_locked=False):
-    """A missing editor lock is free; an unreadable live lock must not make its relay appear dead."""
+def locked(path, *, error_is_locked=False):
+    """A missing editor lock is free; a failed live-lock check must not make its relay appear dead."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except OSError:
-        return open_error_is_locked
+        return error_is_locked
     try:
         fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
         return False
     except BlockingIOError:
         return True
     except OSError:
-        return False
+        return error_is_locked
     finally:
         os.close(fd)
 
@@ -929,7 +929,7 @@ def remove_stale():
         entries = list(os.scandir(pending_dir()))
         dead = {entry.name[:-len('.live')]: entry.path for entry in entries
                 if entry.name.endswith('.live') and RELAY_ID.fullmatch(entry.name[:-len('.live')])
-                and not locked(entry.path, open_error_is_locked=True)}
+                and not locked(entry.path, error_is_locked=True)}
         for entry in entries:
             name = entry.name
             temp = name.startswith('.') and RELAY_ID.fullmatch(name[1:].split('.', 1)[0])  # crash in write_pending

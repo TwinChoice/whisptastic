@@ -43,6 +43,7 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ### Fixed
 
+- Relay cleanup keeps waiting text when the system cannot check whether its relay is still running.
 - **Skipped quiet parts are no longer silent.** The window warns when it skips a very quiet part of a long recording;
   when the text goes to an agent, a desktop notification warns too.
 - **Show text responds to Enter** when its button has the focus on a covered preview.

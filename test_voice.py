@@ -4016,7 +4016,24 @@ class RelayGuardTests(unittest.TestCase):
         self.assertTrue(live.exists())
         missing = self.runtime / 'missing'
         self.assertFalse(self.relay.locked(missing))
-        self.assertTrue(self.relay.locked(missing, open_error_is_locked=True))
+        self.assertTrue(self.relay.locked(missing, error_is_locked=True))
+
+    def test_live_lock_probe_failure_defers_pending_cleanup(self):
+        """Running out of kernel locks is not evidence that the relay died."""
+        import bridge
+        path = bridge.pending_path(self.r.relay_id, create=True)
+        bridge.write_pending(path, b'Please update the release notes.')
+        live = bridge.live_lock(self.r.relay_id)
+        live.touch(mode=0o600)
+        pending = path.read_bytes()
+        with patch.object(self.relay.fcntl, 'flock', side_effect=OSError(errno.ENOLCK, os.strerror(errno.ENOLCK))):
+            self.relay.remove_stale()
+        self.assertTrue(path.exists(), 'Cleanup deleted pending text when flock failed')
+        self.assertEqual(path.read_bytes(), pending)
+        self.assertTrue(live.exists())
+        self.relay.remove_stale()
+        self.assertFalse(path.exists())
+        self.assertFalse(live.exists())
 
     def test_stale_cleanup_keeps_a_held_lock(self):
         import bridge
