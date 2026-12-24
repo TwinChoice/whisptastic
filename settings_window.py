@@ -206,10 +206,10 @@ def fill_info(card, title, note=None, facts=(), foot=None, key_text=False, keys=
                 name = voice.KeyText(key, 'voice-info-key')
             else:
                 name = voice.label(key, 'voice-info-key')
-            # a key in its frame stands beside one line, which a framed key inside makes taller
-            name.set_valign(Gtk.Align.CENTER if keys else Gtk.Align.START)
-            grid.attach(name, 0, index, 1, 1)
             text = voice.KeyText(value, 'voice-info-value') if key_text or keytest.KEY_NAMES.search(value) else voice.label(value, 'voice-info-value', wrap=True)
+            # a KeyText line sits low in its box: a key beside it lines up at the bottom
+            name.set_valign(Gtk.Align.END if keys and isinstance(text, voice.KeyText) else Gtk.Align.START)
+            grid.attach(name, 0, index, 1, 1)
             text.set_max_width_chars(28)
             text.set_hexpand(True)
             grid.attach(text, 1, index, 1, 1)
