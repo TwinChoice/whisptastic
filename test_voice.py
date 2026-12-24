@@ -7556,6 +7556,19 @@ class RelayRightCtrlTests(unittest.TestCase):
             self.key(b'', 50)
             self.assertEqual(self.opened(), ['hold'], batched)
 
+    def test_a_hold_that_repeats_while_the_window_records_ends_with_its_release(self):
+        """Asked for: terminals that repeat modifier keys keep working, so their repeats leave the running hold alone."""
+        self.start()
+        self.key(KITTY_PRESS)
+        self.key(b'', 250)
+        window = self.r.dictation
+        for _ in range(5):
+            self.key(KITTY_REPEAT, 33)
+        self.key(KITTY_RELEASE, 33)
+        self.key(b'', 50)
+        self.assertEqual(window.early, [('rctrl_release', None)])
+        self.assertEqual(self.opened(), ['hold'])
+
     def test_the_f25_from_herdr_is_right_ctrl(self):
         self.start()
         press, release = RIGHT_CTRL_FROM_HERDR
