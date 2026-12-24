@@ -54,9 +54,8 @@ done
 "$@"
 IN
 # nothing of the real session gets in: empty environment, own /home, /run and /tmp, no network, no sound devices.
-# From the real home only the installed engine and models (and the node program) are visible, read-only.
+# From the real home only the installed engine and models are visible, read-only.
 share=.local/share/whisptastic
-node=$(command -v node) && node=$(readlink -f "$node")
 bwrap --unshare-all --die-with-parent --new-session --clearenv \
   --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
   --ro-bind /etc /etc --ro-bind /sys /sys --proc /proc --dev /dev \
@@ -64,9 +63,8 @@ bwrap --unshare-all --die-with-parent --new-session --clearenv \
   --tmpfs /tmp --tmpfs /run --tmpfs /home --dir /tmp/home --perms 700 --dir /tmp/run \
   --ro-bind-try "$HOME/$share/engine" "/tmp/home/$share/engine" \
   --ro-bind-try "$HOME/$share/models" "/tmp/home/$share/models" \
-  ${node:+--ro-bind "$node" /tmp/bin/node} \
   --ro-bind "$PWD" /tmp/work --chdir /tmp/work --bind "$out" /out \
-  --setenv HOME /tmp/home --setenv XDG_RUNTIME_DIR /tmp/run --setenv PATH /usr/bin:/tmp/bin --setenv LANG C.UTF-8 \
+  --setenv HOME /tmp/home --setenv XDG_RUNTIME_DIR /tmp/run --setenv PATH /usr/bin --setenv LANG C.UTF-8 \
   --setenv GDK_DEBUG no-portals --setenv KWIN_SCREENSHOT_NO_PERMISSION_CHECKS 1 \
   dbus-run-session -- bash /out/in.sh "$@"
 status=$?
