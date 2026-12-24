@@ -3,7 +3,13 @@ __pycache__/
 *.pyc
 
 # Local state, never published
-.claude/
+!.claude/
+.claude/*
+!.claude/skills/
+.claude/skills/*
+!.claude/skills/verify/
+.claude/skills/verify/*
+!.claude/skills/verify/SKILL.md
 .codex/
 .vscode/
 .idea/
