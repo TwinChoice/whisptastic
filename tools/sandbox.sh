@@ -34,6 +34,8 @@ wireplumber.profiles = { main = { hardware.audio = disabled hardware.bluetooth =
   hardware.video-capture = disabled support.logind = disabled } }
 WP
 pipewire </dev/null >/out/pipewire.log 2>&1 &
+# wireplumber ends for good when it is up before PipeWire answers
+for _ in $(seq 100); do pw-cli info 0 >/dev/null 2>&1 && break; sleep 0.1; done
 wireplumber </dev/null >/out/wireplumber.log 2>&1 &
 for _ in $(seq 100); do  # ready once mic_a and silent are the defaults
   [ "$(pw-metadata -n default 2>/dev/null | grep -cE "default\.audio\.(source|sink)'.*\"(mic_a|silent)\"")" = 2 ] &&
