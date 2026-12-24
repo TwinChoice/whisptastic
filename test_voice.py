@@ -7312,14 +7312,14 @@ class TerminalKeyTranslationTests(unittest.TestCase):
             for agent in (0, 1, 5, 7):
                 keys = wide_keys(agent)
                 self.assertEqual(keys.feed(press + release), (b'', 0), (terminal, agent))
-                self.assertEqual(keys.gestures, [relay.PRESS, relay.RELEASE], (terminal, agent))
+                self.assertEqual(keys.gestures, [relay.PRESS, relay.LET_GO], (terminal, agent))
 
     def test_right_ctrl_with_another_key_reaches_the_agent_as_a_shortcut(self):
         relay = load_relay()
         for terminal, agent, wide, direct in RIGHT_CTRL_C:
             keys = wide_keys(agent)
             self.assertEqual(keys.feed(wide), (direct, 0), (terminal, agent))
-            self.assertEqual(keys.gestures, [relay.PRESS, relay.KEY, relay.RELEASE], (terminal, agent))
+            self.assertEqual(keys.gestures, [relay.PRESS, relay.KEY, relay.LET_GO], (terminal, agent))
 
     def test_a_paste_passes_untouched(self):
         relay = load_relay()
@@ -7333,7 +7333,7 @@ class TerminalKeyTranslationTests(unittest.TestCase):
         keys = wide_keys(5)
         press, release = RIGHT_CTRL_ALONE['konsole']
         self.assertEqual(keys.feed(press + b'\x1b[O' + release), (b'\x1b[O', 0))
-        self.assertEqual(keys.gestures, [relay.PRESS, relay.BLUR, relay.RELEASE])
+        self.assertEqual(keys.gestures, [relay.PRESS, relay.BLUR, relay.LET_GO])
 
     def test_mouse_reports_and_answers_during_a_tap_leave_it_a_tap(self):
         relay = load_relay()
@@ -7341,7 +7341,7 @@ class TerminalKeyTranslationTests(unittest.TestCase):
         press, release = RIGHT_CTRL_ALONE['konsole']
         other = b'\x1b[<0;10;5M\x1b[?62;1;4c'  # a mouse click, Konsole's DA1 answer
         self.assertEqual(keys.feed(press + other + release), (other, 0))
-        self.assertEqual(keys.gestures, [relay.PRESS, relay.RELEASE])
+        self.assertEqual(keys.gestures, [relay.PRESS, relay.LET_GO])
 
     def test_the_agent_hears_its_own_flags_and_never_the_relays_question(self):
         relay = load_relay()
@@ -7520,6 +7520,28 @@ class RelayRightCtrlTests(unittest.TestCase):
             self.assertEqual((window.early, self.r.rctrl_due()), ([], self.now + self.relay.BLUR_WAIT))
             self.key(after, ms=10 if after else 50)
             self.assertEqual(window.early, [('rctrl_release', None)], after)
+
+    def test_a_hold_in_ghostty_outlives_the_window_taking_the_focus(self):
+        """Holding Right Ctrl in Ghostty records until the key is let go. Ghostty 1.4.0 reports the keys still down as
+        let go right before it reports the focus lost to the dictation window."""
+        press, release, lost = b'\x1b[57448;5u', b'\x1b[57448;5:3u\x1b[57442;1:3u', b'\x1b[O'
+        for reads in ((release + lost,), (release, lost)):
+            self.r = self.make()
+            self.agent(CLAUDE_START.replace(b'\x1b[?1004h', b''))  # an agent that wants no focus reports itself
+            self.r.user_input(KONSOLE_ANSWERS)
+            self.r.user_input(b'\x1b[?31u')
+            self.r.follow_service()
+            self.assertIn(self.relay.FOCUS_ON, bytes(self.terminal))  # without them Ghostty says nothing about it
+            self.r.to_agent.clear()
+            self.key(press)
+            self.key(b'', ms=250)
+            self.assertEqual(self.opened()[-1], 'hold')
+            window = self.r.dictation
+            for n, read in enumerate(reads):
+                self.key(read, ms=2 if n else 22)
+            self.key(b'', ms=200)
+            self.assertEqual(window.early, [], reads)
+            self.assertNotIn(lost, bytes(self.r.to_agent))
 
     def test_the_f25_herdr_gives_a_program_without_the_protocol_never_reaches_it(self):
         self.agent(b'\x1b[?2004h')  # Aider asks for no protocol
@@ -8525,13 +8547,71 @@ class RelayServiceTests(unittest.TestCase):
         self.press((RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 0))
         self.assertEqual(self.opened(), ['tap'])
 
+    def x_server(self, focus, extension=True):
+        """libX11 on a display whose input focus is focus: under XWayland, unless it lacks that extension."""
+        def get_focus(_display, window, _revert):
+            window.value = focus[0]
+
+        def open_display(_name):
+            return 1
+
+        def query(*_args):
+            return int(extension)
+
+        def close(_display):
+            return 0
+        library = SimpleNamespace(XOpenDisplay=open_display, XQueryExtension=query, XGetInputFocus=get_focus,
+                                        XCloseDisplay=close)
+        env = patch.dict(os.environ, {'DISPLAY': ':0'})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop('SSH_CONNECTION', None)
+        cdll = patch.object(self.relay.ctypes, 'CDLL', return_value=library)
+        cdll.start()
+        self.addCleanup(cdll.stop)
+
+    def tap_after(self, *reads):
+        """Right Ctrl tapped after these focus reports, each 1 ms after the one before: what opened."""
+        self.r = self.make()
+        self.thread.reset_mock()
+        self.start()
+        for data in reads:
+            self.now += 0.001
+            self.r.user_input(data)
+        self.loop()
+        self.press((RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 0))
+        return self.opened()
+
+    def test_xterm_under_sway_never_hears_right_ctrl_pressed_in_another_window(self):
+        """xterm 411 with the pointer over it, sway and XWayland: leaving for a Wayland window and coming back both
+        send focus lost, focus gained. Only the X server knows which it was."""
+        focus = [1]  # PointerRoot: a Wayland window has the keyboard
+        self.x_server(focus)
+        for reads in ((b'\x1b[O\x1b[I',), (b'\x1b[O', b'\x1b[I')):
+            self.assertEqual(self.tap_after(*reads), [], reads)
+            self.assertIsNone(self.r.service.sock, reads)
+            focus[0] = 0x40000c  # xterm's own window
+            self.assertEqual(self.tap_after(*reads), ['tap'], reads)
+            focus[0] = 1
+
+    def test_a_quick_focus_change_on_a_real_x_server_is_believed(self):
+        """Without XWayland, PointerRoot is a way to focus, and the terminal under the pointer does have it."""
+        self.x_server([1], extension=False)
+        self.assertEqual(self.tap_after(b'\x1b[O\x1b[I'), ['tap'])
+
+    def test_zellij_never_hears_right_ctrl_pressed_elsewhere(self):
+        """zellij 0.46.1 sends focus lost, focus gained to a pane that loses the focus: its reports open nothing."""
+        with patch.dict(os.environ, {'ZELLIJ': '0'}):
+            for reads in ((b'\x1b[O\x1b[I',), (b'\x1b[O', b'\x1b[I'), (b'\x1b[I',)):
+                self.assertEqual(self.tap_after(*reads), [], reads)
+                self.assertIsNone(self.r.service.sock, reads)
+
     def test_a_terminal_that_reports_right_ctrl_itself_never_uses_the_service(self):
         self.start(answers=KONSOLE_ANSWERS)
         self.r.user_input(b'\x1b[?31u')
         self.now += 10
         self.loop()
         self.assertIsNone(self.r.service.sock)
-        self.assertNotIn(b'?1004$p', bytes(self.terminal))
         press, release = RIGHT_CTRL_ALONE['konsole']
         self.key(press + release)
         self.press((RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 0))

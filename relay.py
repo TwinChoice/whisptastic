@@ -22,6 +22,7 @@ Usage: relay.py --agent NAME -- PROGRAM [ARGS...]   (NAME from bridge.AGENTS, e.
        relay.py HOST -- PROGRAM [ARGS...]           (before 1.11.0: HOST is the name shown, the key is Ctrl+G)
 """
 from collections import namedtuple
+import ctypes
 import errno
 import fcntl
 import functools
@@ -158,10 +159,14 @@ FOCUS_ANSWER = re.compile(rb'\x1b\[\?1004;([0-9])\$y')
 PRIVATE_CSI = re.compile(rb'\x1b\[[<=>?][0-9:;]*[ -/]*[\x40-\x7e]')  # answers (DA1, DECRQM ...) and SGR mouse reports
 SERVICE_AFTER = 3.0  # s for the agent to ask its terminal for the kitty keyboard protocol (Aider never does)
 KEY, BLUR = 'key', 'blur'  # KeyFilter.gestures besides Right Ctrl's PRESS, REPEAT and RELEASE
-# A release that came through Herdr. When its terminal loses the focus, Herdr 0.9.5 reports every key still down as let
-# go, right before the focus report; the dictation window a hold opens takes the focus. Both may come in separate reads.
-HERDR_LET_GO = 'let go'
+# A release the terminal reported (RELEASE is the service's, read from the keyboard). Ghostty and Herdr report every key
+# still down as let go right before they report the lost focus, which the dictation window a hold opens takes from them.
+# Both may come in separate reads.
+LET_GO = 'let go'
 BLUR_WAIT = 0.05  # s to wait for that focus report
+# s. XWayland under sway reports the lost focus and then at once a focus that is not there (xterm with the pointer over
+# it): a focus gained this soon after a lost one is checked against the X server.
+BOUNCE_WAIT = 0.1
 SERVICE_EVENTS = {keyservice.PRESS: PRESS, keyservice.OTHER: KEY, keyservice.RELEASE: RELEASE}
 
 
@@ -315,8 +320,9 @@ class AgentFlags:
 
 
 class Focus:
-    """Does the user's terminal have the focus? Asked only while the relay listens to the Right Ctrl service, which
-    knows keys but no windows. The agent sees the reports only when it asked for them itself."""
+    """Does the user's terminal have the focus? Asked while the relay listens for Right Ctrl: the Right Ctrl service
+    knows keys but no windows, and a terminal's own release may come from losing the focus (LET_GO). The agent sees the
+    reports only when it asked for them itself."""
 
     def __init__(self):
         self.wanted = False  # by the relay
@@ -324,6 +330,7 @@ class Focus:
         self.on = False  # what the terminal was told last
         self.here = None  # None: not known
         self.asked = 0  # FOCUS_QUERY without an answer so far
+        self.lost_at = None  # when the last FOCUS_OUT came
         self.reports = False  # the terminal knows focus reports, so it would say that it lost the focus
         self.tail = b''
 
@@ -357,7 +364,13 @@ class Focus:
 
     def report(self, sequence):
         """FOCUS_IN or FOCUS_OUT from the terminal. Returns what the agent gets."""
-        self.here = sequence == FOCUS_IN
+        now = time.monotonic()
+        if sequence == FOCUS_OUT:
+            self.lost_at, self.here = now, False
+        else:
+            bounced = self.lost_at is not None and now - self.lost_at < BOUNCE_WAIT
+            # zellij 0.46.1 says a pane got the focus right after it lost it, and nothing when it really gets it
+            self.here = 'zellij' not in keytest.detect()[1] and not (bounced and xwayland_focus_elsewhere())
         return b'' if self.on and not self.agent else sequence
 
     def answer(self, state):
@@ -374,6 +387,36 @@ class Focus:
         if (self.here is None and self.reports and len(data) <= 4 and b'\x1b' not in data
                 and multiplexer_reports_focus()):
             self.here = True
+
+
+def xwayland_focus_elsewhere():
+    """True when the display is XWayland and no X window has the keyboard: wlroots (sway) then leaves the X focus on
+    None (0) or PointerRoot (1), and a terminal under the pointer takes PointerRoot for its own focus. On a real X server
+    PointerRoot is a focus mode of its own, so only XWayland counts."""
+    if not os.environ.get('DISPLAY') or keyservice.remote():
+        return False
+    try:
+        x11 = ctypes.CDLL('libX11.so.6')
+    except OSError:
+        return False
+    pointer, int_pointer = ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)
+    x11.XOpenDisplay.argtypes, x11.XOpenDisplay.restype = [ctypes.c_char_p], pointer
+    x11.XQueryExtension.argtypes = [pointer, ctypes.c_char_p, int_pointer, int_pointer, int_pointer]
+    x11.XGetInputFocus.argtypes = [pointer, ctypes.POINTER(ctypes.c_ulong), int_pointer]
+    x11.XCloseDisplay.argtypes = [pointer]
+    # opened for this one question: Xlib ends the whole process when a connection it holds breaks
+    display = x11.XOpenDisplay(None)
+    if not display:
+        return False
+    try:
+        unused = ctypes.c_int()
+        if not x11.XQueryExtension(display, b'XWAYLAND', unused, unused, unused):
+            return False
+        window = ctypes.c_ulong()
+        x11.XGetInputFocus(display, window, unused)
+        return window.value <= 1
+    finally:
+        x11.XCloseDisplay(display)
 
 
 @functools.lru_cache(maxsize=None)
@@ -584,10 +627,9 @@ class KeyFilter:
         if event is None:
             return False
         if event.code in RIGHT_CTRL_CODES and final == b'u':
-            release = HERDR_LET_GO if event.code == HERDR_RIGHT_CTRL else RELEASE
             event = event._replace(code=RIGHT_CTRL, keys=b'%d' % RIGHT_CTRL, number=RIGHT_CTRL)
             if event.event == RELEASE:
-                self.gestures.append(release)
+                self.gestures.append(LET_GO)
             elif (event.mods - 1) & ~(CTRL | LOCKS):
                 self.gestures.append(KEY)  # another modifier is held (Shift/Alt+Right Ctrl): not a solo press
             else:
@@ -1032,7 +1074,7 @@ class Relay:
         self.service_at = time.monotonic() + SERVICE_AFTER
         self.rctrl_at = None  # when a Right Ctrl press alone began (a tap or a hold), None without one
         self.rctrl_hold = False  # a hold opened the window and its release is still to come
-        self.let_go_at = None  # when a HERDR_LET_GO counts as that release
+        self.let_go_at = None  # when a LET_GO counts as that release
         self.keys.paste_allowed = False  # until the agent turns bracketed paste on
         self.modes_tail = b''
         self.to_agent = bytearray()
@@ -1386,9 +1428,10 @@ class Relay:
 
     def follow_service(self):
         """Connected only while the terminal has the focus, and until a Right Ctrl pressed there is let go: a hold opens
-        the window, which takes the focus."""
+        the window, which takes the focus. Focus reports are also on while the terminal reports Right Ctrl itself
+        (LET_GO)."""
         wanted = self.service_wanted()
-        self.write_out(self.keys.focus.request(wanted))
+        self.write_out(self.keys.focus.request(wanted or self.flags.wide))
         if wanted and (self.keys.focus.here or self.rctrl_down()):
             self.service.connect()
             return
@@ -1431,8 +1474,8 @@ class Relay:
         return self.rctrl_at + hotkey.RIGHT_CTRL_HOLD_MS / 1000 if self.rctrl_at is not None else None
 
     def check_hold(self):
-        """Right Ctrl still down alone after RIGHT_CTRL_HOLD_MS: a hold. Let go in Herdr and the focus still here after
-        BLUR_WAIT: the end of one."""
+        """Right Ctrl still down alone after RIGHT_CTRL_HOLD_MS: a hold. Let go in the terminal and the focus still here
+        after BLUR_WAIT: the end of one."""
         due = self.rctrl_due()
         if due is None or time.monotonic() < due:
             return
@@ -1463,11 +1506,11 @@ class Relay:
             elif gesture == REPEAT and self.rctrl_at is not None:
                 self.rctrl_at = None  # it is down long enough already (HerdrKeys)
                 self.right_ctrl(hold=True)
-            elif gesture in (RELEASE, HERDR_LET_GO):
+            elif gesture in (RELEASE, LET_GO):
                 if self.rctrl_at is not None:
                     self.rctrl_at = None
                     self.right_ctrl(hold=False)
-                elif self.rctrl_hold and gesture == HERDR_LET_GO:
+                elif self.rctrl_hold and gesture == LET_GO:
                     self.let_go_at = time.monotonic() + BLUR_WAIT
                 elif self.rctrl_hold:
                     self.let_go()
