@@ -298,7 +298,7 @@ class KeyText(Gtk.TextView):
         buffer = self.get_buffer()
         buffer.set_text('')
         pos = 0
-        for match in re.finditer(rf'{keytest.KEY_NAMES.pattern}|(?<!\S)×(?=\s)', text):
+        for match in re.finditer(rf'{keytest.KEY_NAMES.pattern}|(?<!\S)[×⌫](?!\S)', text):
             end = buffer.get_end_iter()
             buffer.insert(end, text[pos:match.start()])
             anchor = buffer.create_child_anchor(buffer.get_end_iter())
