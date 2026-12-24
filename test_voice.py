@@ -7536,6 +7536,38 @@ class RelayRightCtrlTests(unittest.TestCase):
             self.key(b'', 50)
             self.assertEqual(self.opened(), ['hold', 'tap'], report)
 
+    def test_in_kitty_the_first_hold_or_tap_opens_when_another_agent_missed_the_release(self):
+        """Asked for: in kitty the first Right Ctrl hold or tap of a newly started agent opens the dictation window, even
+        when an earlier agent in the same kitty window never got a release. The new relay sees only the repeat."""
+        for keys, kind in ((((b'', 250),), 'hold'), (((KITTY_RELEASE, 80), (b'', 50)), 'tap')):
+            for used in (False, True):  # used: this agent, in another split, had a complete tap of its own before
+                self.r = self.make()
+                self.thread.reset_mock()
+                self.start()
+                if used:
+                    self.key(KITTY_PRESS)
+                    self.key(KITTY_RELEASE, 80)
+                    self.key(b'', 50)
+                    self.close_dictation()
+                self.key(KITTY_REPEAT, 1300)
+                for data, ms in keys:
+                    self.key(data, ms)
+                self.assertEqual(self.opened(), ['tap', kind] if used else [kind], (kind, used))
+
+    def test_an_agent_started_while_a_repeating_key_is_held_does_not_open(self):
+        """Asked for: in a terminal that repeats modifier keys, a held Right Ctrl opens nothing anew, also in an agent
+        that starts, or gets the focus, while the key is down."""
+        self.start()
+        for _ in range(20):
+            self.key(KITTY_REPEAT, 33)
+        self.key(b'', 300)
+        self.key(KITTY_RELEASE, 33)
+        self.key(b'', 50)
+        self.assertEqual(self.opened(), [])
+        self.key(KITTY_PRESS, 500)
+        self.key(b'', 250)
+        self.assertEqual(self.opened(), ['hold'])
+
     def test_a_key_still_held_when_the_window_closes_does_not_reopen_it(self):
         """Asked for: in a terminal that repeats modifier keys, a held Right Ctrl opens the window only once."""
         for batched in (False, True):
@@ -7904,6 +7936,18 @@ raise SystemExit(7)
         self.assertEqual(keys.flush(), hold)
         keys.feed(b'\x1b[O')
         keys.feed(b'\x1b[I')
+        self.assertEqual(keys.feed(KITTY_REPEAT), b'')
+        self.now += 0.08
+        self.assertEqual(keys.feed(KITTY_RELEASE), self.relay.HERDR_PRESS + self.relay.HERDR_RELEASE)
+
+    def test_in_kitty_a_new_herdr_gets_the_first_hold_or_tap_after_a_missed_release(self):
+        """Asked for: the first Right Ctrl hold or tap opens the dictation window even when an earlier program in the same
+        kitty window never got a release; here Herdr is what was started anew."""
+        keys = self.bridge()
+        self.assertEqual(keys.feed(KITTY_REPEAT), b'')
+        self.now += 0.25
+        self.assertEqual(keys.flush(), self.relay.HERDR_PRESS + self.relay.HERDR_REPEAT)
+        keys = self.relay.HerdrKeys()
         self.assertEqual(keys.feed(KITTY_REPEAT), b'')
         self.now += 0.08
         self.assertEqual(keys.feed(KITTY_RELEASE), self.relay.HERDR_PRESS + self.relay.HERDR_RELEASE)
