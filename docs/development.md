@@ -13,6 +13,11 @@ VOICE_INTEGRATION=1 /usr/bin/python3 -B -m unittest -v  # plus real recognition 
 
 The tests are not installed with the program.
 
+`test_install.py` runs the real installer again and again and takes more than 90 % of the processor time. While you work
+on the dictation window, the settings window or the relay, `/usr/bin/python3 -B -m unittest -v test_voice` is enough.
+Run both files after any other change to the program, such as the installer, `backend.py`, the launchers or the shell
+integration, and once on the final commit.
+
 Some settings and voice window tests wait for real frames. To run them away from your desktop on a virtual KWin
 (`kwin_wayland --virtual`, on a session bus and `XDG_RUNTIME_DIR` of its own), the sandbox must expose a GPU render node,
 for Mesa drivers `--dev-bind /dev/dri/renderD128 /dev/dri/renderD128` in bubblewrap, and must not set `KWIN_COMPOSE=Q`.

@@ -91,6 +91,21 @@ Without the installed engine the GPU test skips, and the others fail unless a mi
 The sandbox has no network or git history, so the tests that need them are skipped, as are zsh, fish and node tests
 where those programs are missing.
 
+### Which tests a change needs
+
+`test_install.py` takes more than 90 % of the processor time of the whole suite, because it runs the real installer
+more than a hundred times. While you work, run what the change can break. The first row that names the file counts:
+
+| Changed | Run |
+| --- | --- |
+| `voice.py`, `settings_window.py`, `relay.py`, `bridge.py`, `dictionary.py`, `sound.py`, `voice.css`, `harness.mjs` | `test_voice`; if the window or the relay starts differently, also `test_install.InstallerOpeningCheckTests` |
+| `README.md`, `README.de.md` | `test_install.ReleaseWorkflowTests`, which runs their download commands |
+| Only `docs/`, `CONTRIBUTING.md`, `.claude/` or the issue templates | none |
+| Anything else, such as `install.sh`, a Python file it runs (`backend.py`, `hotkey.py`, `keytest.py`, `opencheck.py`) or an installed Markdown file (`CHANGELOG.md`, `SECURITY.md`, `THIRD_PARTY.md`) | both files |
+
+Run the whole suite once on the final commit, and again only if that commit changes. Someone who checks the same commit
+reads its log and repeats only what they doubt.
+
 ## Silent start
 
 Does the window open? It reports its first frame and closes, without opening a microphone:

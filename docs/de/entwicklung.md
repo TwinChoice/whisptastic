@@ -13,6 +13,11 @@ VOICE_INTEGRATION=1 /usr/bin/python3 -B -m unittest -v  # plus echte Erkennung m
 
 Die Tests werden nicht mit dem Programm installiert.
 
+`test_install.py` startet immer wieder den echten Installer und braucht mehr als 90 % der Rechenzeit. Bei der Arbeit
+am Diktatfenster, am Einstellungsfenster oder am Relay reicht `/usr/bin/python3 -B -m unittest -v test_voice`. Nach
+jeder anderen Änderung am Programm, etwa am Installer, an `backend.py`, an den Startern oder an der Shell-Integration,
+und einmal auf dem fertigen Commit laufen beide Dateien.
+
 Manche Tests des Einstellungs- und des Diktatfensters warten auf echte Frames. Sollen sie abseits des eigenen Desktops auf einem
 virtuellen KWin laufen (`kwin_wayland --virtual`, mit eigenem Session-Bus und eigenem `XDG_RUNTIME_DIR`), muss die
 Sandbox einen Render-Node der Grafikkarte freigeben, bei Mesa-Treibern in Bubblewrap mit
