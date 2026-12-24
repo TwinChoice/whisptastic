@@ -422,7 +422,8 @@ def xwayland_focus_elsewhere():
 @functools.lru_cache(maxsize=None)
 def multiplexer_reports_focus():
     """tmux claims to know focus reports even while its option focus-events, off by default, keeps them away: taken for
-    focused once, its pane would hear Right Ctrl pressed in every other window. Of zellij and screen nobody knows."""
+    focused once, its pane would hear Right Ctrl pressed in every other window. zellij 0.46.1 reports them wrongly
+    (Focus.report), and of screen nobody knows."""
     multiplexers = set(keytest.detect()[1]) - {'herdr'}
     if multiplexers != {'tmux'}:
         return not multiplexers
@@ -571,7 +572,8 @@ class KeyFilter:
         self.block_enter = False  # while Whisptastic is open: Enter must not send the agent's draft
         self.escapes = 0  # plain Esc presses passed to the agent, counted for the relay (Relay.escaped)
         self.flags = None  # the relay's AgentFlags: while wide, keys go to the agent through narrow()
-        self.gestures = []  # while wide, in order: Right Ctrl (PRESS, REPEAT, RELEASE), KEY (any other key), BLUR
+        self.gestures = []  # while wide, in order: Right Ctrl, KEY (any other key), BLUR
+        # Right Ctrl is PRESS, REPEAT or LET_GO from the terminal, PRESS, REPEAT or RELEASE from the service
         self.checked = []  # the terminal's answers to the relay's own CSI ? u (AgentFlags.widen)
         self.focus = Focus()
 

@@ -7433,6 +7433,12 @@ class RelayRightCtrlTests(unittest.TestCase):
         self.runtime.chmod(0o700)
         self.addCleanup(shutil.rmtree, self.runtime)
         self.now = 100.0
+        # the relay asks the X server and reacts to zellij: neither may come from the session that runs the tests
+        session = patch.dict(os.environ)
+        session.start()
+        self.addCleanup(session.stop)
+        os.environ.pop('DISPLAY', None)
+        os.environ.pop('ZELLIJ', None)
         for p in (patch.object(bridge, 'runtime_dir', return_value=self.runtime),
                   patch.object(self.relay, 'notify'),
                   patch.object(self.relay.time, 'monotonic', side_effect=lambda: self.now)):
