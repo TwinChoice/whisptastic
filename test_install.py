@@ -1079,7 +1079,7 @@ class InstallerStatusAndUxTests(unittest.TestCase):
         self.assertIn('Builds the speech engine and downloads ', header)
         self.assertIn('Takes several minutes.\nProgram folder: ~/.local/share/whisptastic\n', header)
         # Home-relative launcher path shown when ~/.local/bin not on PATH (without leaking $HOME)
-        self.assertIn('Start with: ~/.local/bin/whisptastic, or ~/.local/bin/whisptastic-agent claude\n', out)
+        self.assertIn('Start with: ~/.local/bin/whisptastic, or ~/.local/bin/pi-voice\n', out)
         self.assertIn('  info  Pi, OMP: start once, then run ./install.sh again\n', out)
 
     def test_spaces_in_home_path_install_and_desktop_quoting(self):
@@ -1614,6 +1614,23 @@ if survivors:
                                      'Start with: whisptastic, or whisptastic-agent claude\n'
                                      'Whisptastic ' + out.split()[1] + ' is installed but was not opened: '
                                      'this shell has no desktop.\n'), out)
+
+    def test_a_passing_install_still_says_that_it_moved_the_old_settings(self):
+        """The clean-interface plan: a change to the user's own files is said, also in a passed stage."""
+        old = self.sb.home / '.config/herdr-voice'
+        old.mkdir(parents=True)
+        (old / 'settings.json').write_text('{"ui_language": "de"}', encoding='utf-8')
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertRegex(res.stdout, r'Settings moved to \S+\.config/whisptastic\n')
+        self.assertTrue((self.sb.home / '.config/whisptastic/settings.json').is_file())
+
+    def test_the_start_line_names_an_agent_that_is_there(self):
+        """The clean-interface plan's "Next" line must not name a command that cannot run here."""
+        _write_exec(self.sb.fakebin / 'codex', '#!/usr/bin/bash\nexit 0\n')
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn('\nStart with: whisptastic, or codex-voice\n', res.stdout)
 
     def test_installer_highlights_keys_on_a_coloured_terminal(self):
         """The approved key highlight requires terminal-aware installer output."""

@@ -1445,7 +1445,10 @@ class VoiceWindow:
         if self.state != WindowState.PAUSE:
             return {}  # the text is out or shown: no key of the recorder works any more
         if self.audio is not None and self.audio.segments:
-            return {'space': t('hint.continue'), 'enter': t('hint.done'), 'esc': t('key.discard')}
+            keys = {'enter': t('hint.done'), 'esc': t('key.discard')}
+            if self.total_seconds() < HOLD_SECONDS - 0.5:  # at the limit tick() pauses again at once
+                keys = {'space': t('hint.continue'), **keys}
+            return keys
         return {'space': t(SPACE_HINT[self.space_mode])}
 
     def update_footer(self):
@@ -1469,17 +1472,10 @@ class VoiceWindow:
             wave.update_property([Gtk.AccessibleProperty.LABEL], [t('a11y.level')])
         for button, key in ((self.compact_button, 'tip.compact'), (self.settings_button, 'tip.settings'),
                             (self.done_button, 'tip.done'), (self.pill_done, 'tip.done'),
+                            (self.studio_record, 'tip.record'), (self.record_button, 'tip.record'),
                             (self.studio_button, 'tip.studio'), (self.close_button, 'tip.close')):
             button.set_tooltip_text(t(key))
             button.update_property([Gtk.AccessibleProperty.LABEL], [t(key).split(' (')[0]])
-        self.refresh_record_tips()
-
-    def refresh_record_tips(self):
-        record_tip = t('tip.record_rctrl' if self.right_ctrl_enabled else 'tip.record')
-        for button in (getattr(self, 'studio_record', None), getattr(self, 'record_button', None)):
-            if button is not None:
-                button.set_tooltip_text(record_tip)
-                button.update_property([Gtk.AccessibleProperty.LABEL], [record_tip.split(' (')[0]])
 
     def set_right_ctrl_enabled(self, enabled):
         self.right_ctrl_enabled = bool(enabled)
@@ -1487,7 +1483,6 @@ class VoiceWindow:
             self._cancel_right_ctrl_press(pause_hold=False)
             self.right_ctrl.tapped_recording = False
             self.right_ctrl.limit_stopped = False
-        self.refresh_record_tips()
 
     def set_language(self, code):
         """Settings changed the interface language: switch now, without restarting."""
@@ -2020,7 +2015,7 @@ class VoiceWindow:
                     self.warn(t('warn.quiet_piece'), 'quiet_piece')
                     if self.args.host:
                         from relay import notify
-                        notify(t('warn.quiet_piece'))
+                        notify(t('notify.quiet_piece'))
             except Exception as exc:  # noqa: BLE001 - keep the recording on any failure
                 self.recover(exc)
             finally:

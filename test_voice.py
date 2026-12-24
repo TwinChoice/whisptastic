@@ -1377,7 +1377,7 @@ class UiTests(unittest.TestCase):
                 patch('relay.notify') as notify:
             self.w.transcribe()
         self.assertEqual(self.w.detail.get_text(), i18n.t('warn.quiet_piece'))
-        notify.assert_called_once_with(i18n.t('warn.quiet_piece'))
+        notify.assert_called_once_with('Leiser Teil übersprungen\nText prüfen.')
 
     def test_preview_warns_when_a_quiet_piece_was_skipped(self):
         """a possibly lost quiet part must not be skipped without a visible hint."""
@@ -4997,7 +4997,7 @@ class RelayHandoverTests(unittest.TestCase):
         never = Mock(child=None)  # whisptastic could not even start
         self.r.results.put((None, True, never))
         self.r.handle_results()
-        self.notify.assert_called_once_with(i18n.t('relay.failed'))
+        self.notify.assert_called_once_with('Diktat fehlgeschlagen\nNichts eingefügt. Neu diktieren.')
 
     def test_new_dictation_closes_an_error_window_and_offers_again_into_it(self):
         path = self.pending()
@@ -5506,7 +5506,7 @@ class RelayProtocolTests(unittest.TestCase):
             self.assertIn('dann Strg+Alt+V drücken', voice.relay_view('not_taken', None, 'Codex').detail)
         self.assertNotEqual(aider.detail, refused.detail.replace('OpenCode', 'Aider'))  # Aider has no dialogs
         self.assertEqual((failed.style, failed.sound, failed.title), ('alert', True, 'Diktat fehlgeschlagen'))
-        self.assertEqual(failed.detail, 'Nichts eingefügt.')
+        self.assertEqual(failed.detail, 'Nichts eingefügt. Neu diktieren.')
         for view in (delivering, late, busy, editor, refused, aider, failed):
             self.assertNotIn('{', view.title + view.detail)
 
@@ -7272,8 +7272,9 @@ class CleanWindowTests(unittest.TestCase):
         self.w.audio = Mock()
         self.w.audio.segments = 0
 
-    def footer(self, state, mode='pause', segments=0, runtime=True):
+    def footer(self, state, mode='pause', segments=0, runtime=True, seconds=45):
         self.w.state, self.w.space_mode, self.w.audio.segments = state, mode, segments
+        self.w.audio.size = seconds * voice.RATE * 2 * segments
         self.w.runtime = Path('/run/test') if runtime else None
         self.w.update_footer()
         if not self.w.controls.get_visible():
@@ -7289,6 +7290,7 @@ class CleanWindowTests(unittest.TestCase):
                 ((state.RECORD, 'pause'), {'space': 'Pause', **full}),
                 ((state.RECORD, 'tap'), {'space': 'Done', 'esc': 'Discard'}),
                 ((state.PAUSE, 'pause', 1), {'space': 'Continue', **full}),
+                ((state.PAUSE, 'pause', 1, True, 15 * 60), full),  # stopped at the limit: Space cannot go on
                 ((state.TRANSCRIBE, 'pause', 1), {'esc': 'Discard'}),
                 ((state.ERROR, 'pause'), {'restart': 'Start over', 'esc': 'Close'}),
                 ((state.ERROR, 'pause', 0, False), {'esc': 'Close'}),
@@ -7336,8 +7338,8 @@ class RightCtrlUiTests(unittest.TestCase):
 
     def test_standard_mini_hints_and_de_en_toggle_in_settings(self):
         import settings_window
-        self.assertEqual(self.w.record_button.get_tooltip_text(), 'Aufnehmen / Pause (Space)')
-        self.assertEqual(self.w.studio_record.get_tooltip_text(), 'Aufnehmen / Pause (Space)')
+        self.assertEqual(self.w.record_button.get_tooltip_text(), 'Aufnahme / Pause (Space)')
+        self.assertEqual(self.w.studio_record.get_tooltip_text(), 'Aufnahme / Pause (Space)')
 
         # Language switch updates the tooltips in both Standard and Mini.
         self.w.set_language('en')

@@ -2273,7 +2273,7 @@ NEW_CONFIG="$HOME/.config/whisptastic"
 if [[ -d $OLD_CONFIG && ! -L $OLD_CONFIG ]]; then
   if [[ -e $NEW_CONFIG || -L $NEW_CONFIG ]]; then todo "Old settings $OLD_CONFIG next to $NEW_CONFIG: check the old folder and delete it"
   elif ((CHECK)); then todo "Settings $OLD_CONFIG will move to $NEW_CONFIG"
-  else MOVED_FROM=$OLD_CONFIG MOVED_TO=$NEW_CONFIG; mv -- "$OLD_CONFIG" "$NEW_CONFIG"; ok "Settings moved to $NEW_CONFIG"; fi
+  else MOVED_FROM=$OLD_CONFIG MOVED_TO=$NEW_CONFIG; mv -- "$OLD_CONFIG" "$NEW_CONFIG"; changed "Settings moved to $NEW_CONFIG"; fi
 fi
 old="$HOME/.local/bin/herdr-voice"
 if [[ -e $old || -L $old ]]; then
@@ -2562,32 +2562,38 @@ agent_row() {
 }
 found_agents=0
 missing_agents=()
+FIRST_AGENT=
 if command -v claude >/dev/null 2>&1 || [[ -x $HOME/.local/bin/claude ]]; then
   agent_row "Claude Code" "$(start claude 'whisptastic-agent claude')"
+  FIRST_AGENT=${FIRST_AGENT:-claude}
   found_agents=$((found_agents + 1))
 else
   missing_agents+=("Claude Code")
 fi
 if command -v codex >/dev/null 2>&1; then
   agent_row "Codex" "$(start codex codex-voice)"
+  FIRST_AGENT=${FIRST_AGENT:-codex}
   found_agents=$((found_agents + 1))
 else
   missing_agents+=("Codex")
 fi
 if command -v opencode >/dev/null 2>&1; then
   agent_row "OpenCode" "$(start opencode opencode-voice)"
+  FIRST_AGENT=${FIRST_AGENT:-opencode}
   found_agents=$((found_agents + 1))
 else
   missing_agents+=("OpenCode")
 fi
 if command -v aider >/dev/null 2>&1; then
   agent_row "Aider" "$(start aider aider-voice)"
+  FIRST_AGENT=${FIRST_AGENT:-aider}
   found_agents=$((found_agents + 1))
 else
   missing_agents+=("Aider")
 fi
 if command -v agy >/dev/null 2>&1 || [[ -x $HOME/.local/bin/agy ]]; then
   agent_row "Antigravity" "$(start agy agy-voice)"
+  FIRST_AGENT=${FIRST_AGENT:-agy}
   found_agents=$((found_agents + 1))
 else
   missing_agents+=("Antigravity")
@@ -2602,6 +2608,7 @@ if ((pi_bin)) || [[ $pi_ext_state != absent ]]; then
   else _pi_cmd="pi-voice"
   fi
   agent_row "Pi" "$_pi_cmd"
+  ((!pi_bin)) || FIRST_AGENT=${FIRST_AGENT:-pi}
   found_agents=$((found_agents + 1))
 else
   missing_agents+=("Pi")
@@ -2610,6 +2617,7 @@ if [[ $omp_ext_state != absent ]]; then
   _omp_cmd="extension"
   [[ $omp_ext_state == written ]] && _omp_cmd="extension updated"
   agent_row "OMP" "$_omp_cmd"
+  ! command -v omp >/dev/null 2>&1 || FIRST_AGENT=${FIRST_AGENT:-omp}
   found_agents=$((found_agents + 1))
 else
   missing_agents+=("OMP")
@@ -2866,11 +2874,18 @@ if ((TODOS)); then
   printf '%d open items (see TODO above).\n' "$TODOS"
 fi
 if ! ((CHECK)); then
-  LAUNCHER_CMD="whisptastic" AGENT_CMD="whisptastic-agent claude"
+  # the first agent found, so the line never names one that is not there; OMP has no launcher of its own
+  case ${FIRST_AGENT:-claude} in
+    claude) AGENT_CMD="whisptastic-agent claude" ;;
+    omp) AGENT_CMD=omp ;;
+    *) AGENT_CMD="$FIRST_AGENT-voice" ;;
+  esac
+  LAUNCHER_CMD="whisptastic"
   if ((!ON_PATH)); then
-    LAUNCHER_CMD="~/.local/bin/whisptastic" AGENT_CMD="~/.local/bin/whisptastic-agent claude"
-  elif ((SHELL_ACTIVE)); then
-    AGENT_CMD="claude in a new terminal"
+    LAUNCHER_CMD="~/.local/bin/whisptastic"
+    [[ $AGENT_CMD == omp ]] || AGENT_CMD="~/.local/bin/$AGENT_CMD"
+  elif ((SHELL_ACTIVE)) && [[ ${FIRST_AGENT:-claude} != @(pi|omp) ]]; then
+    AGENT_CMD="${FIRST_AGENT:-claude} in a new terminal"
   fi
   printf '\nRestart agents that are already running.\n'
   printf 'Start with: %s, or %s\n' "$LAUNCHER_CMD" "$AGENT_CMD"
