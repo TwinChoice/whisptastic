@@ -66,7 +66,7 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - A held key waits instead of ending the dictation, invisible characters are removed instead of discarding the text,
   and a full memory folder is named as the cause.
 - The waiting text of a killed terminal relay is removed by the next dictation key in a relay terminal or the next
-  relay start, and a crash of the recognizer leaves no report behind.
+  relay start. A recognizer crash leaves no report unless the hard core dump limit is 0.
 - **Dictionary words are no longer on a command line.** While Whisper ran, other users of the computer could read them
   in the process list, and with a hard core dump limit of 0 a crash of the recognizer still wrote them to the system
   journal. Such a report no longer contains them.

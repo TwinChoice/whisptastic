@@ -109,8 +109,8 @@ Was es macht:
    Datei Byte für Byte zurück, und der Lauf endet mit Exit-Code 1, Grund und Protokoll
    `~/.local/state/whisptastic/open.log`; Strg+C ab Stufe 5 tut dasselbe. Eine Erstinstallation behält ihre Dateien und
    sagt, dass sie nicht funktioniert. Über SSH oder ohne Desktop sagt es, dass nicht geöffnet wurde. Ein offenes
-   Whisptastic-Fenster muss zuerst geschlossen werden, außer einer Vorschau mit fertigem Text: Sie bleibt offen und
-   läuft mit der alten Version weiter.
+   Whisptastic-Fenster muss zuerst geschlossen werden, außer einem Fenster mit fertigem Text, etwa der Vorschau: Es
+   bleibt offen und läuft mit der alten Version weiter.
    Im Terminal bittet es danach, die rechte Strg zu drücken (Enter überspringt). Kommt die Taste nicht an, bleibt die
    neue Version, und die letzte Zeile nennt Strg+Alt+V. Einmal fragt es, ob auch einfaches `claude` und `codex` mit
    Diktat starten sollen ([Shell-Integration](#shell-integration)).

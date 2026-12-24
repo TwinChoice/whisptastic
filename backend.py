@@ -642,9 +642,11 @@ def transcriber_command(language, options):
     return whisper_command(language, options['threads'], model, gpu, options.get('prompt'))
 
 
-class NamelessFile(bytes):
-    """Command argument whose content stays off the command line, which every program of the computer can read and
-    systemd-coredump copies into the journal: spawn() passes the number of an open nameless file instead."""
+class NamelessFile:
+    """A command argument that spawn() passes through an open nameless file, never as command-line bytes."""
+
+    def __init__(self, data):
+        self.data = data
 
 
 def whisper_command(language, threads=4, model=None, gpu=None, prompt=None):
@@ -763,7 +765,8 @@ def spawn(args, *, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=s
         for arg in args:
             if isinstance(arg, NamelessFile):
                 files.append(os.memfd_create('voice'))
-                os.write(files[-1], arg)
+                if os.write(files[-1], arg.data) != len(arg.data):
+                    raise OSError('Incomplete nameless file write')
                 os.lseek(files[-1], 0, os.SEEK_SET)
                 arg = str(files[-1])
             command.append(arg)
@@ -877,12 +880,14 @@ def only_noise(fd, start, end):
         if window_rms(block) >= QUIET_RMS:
             return False
         samples, energy = pcm(block), 0.0
+        if not samples:
+            continue
         for i in range(0, len(samples), NOISE_BLOCK):
             part = samples[i:i + NOISE_BLOCK]
             energy += math.sumprod(part, part) - sum(part) ** 2 / len(part)
         levels.append(math.sqrt(max(energy, 0.0) / len(samples)))
     levels.sort()
-    return levels[-1] <= max(SILENT_RMS, levels[len(levels) // 10] * STEADY_RATIO)
+    return not levels or levels[-1] <= max(SILENT_RMS, levels[len(levels) // 10] * STEADY_RATIO)
 
 
 def annotation_only(raw):
@@ -1102,10 +1107,20 @@ class Audio:
         self.words = words
         self.attempt = (language, options)
         pieces = split_at_pauses(self.wav.fileno(), self.size)
-        if len(pieces) > 1 and ENGINES.get(options['model']) == 'whisper':
-            # Whisper alone with noise invents words ("Thank you."). Parakeet writes nothing for it, so it hears
-            # every piece and no judgement of ours can cost a word.
-            pieces = [p for p in pieces if not only_noise(self.wav.fileno(), *p)] or pieces
+        self.quiet_skipped = False
+        if len(pieces) > 1:
+            kept, non_silent, quiet_skipped = [], [], False
+            for start, end in pieces:
+                silent = not any(any(os.pread(self.wav.fileno(), min(WINDOW_BYTES, end - at), 44 + at))
+                                 for at in range(start, end, WINDOW_BYTES))
+                if silent:
+                    continue
+                non_silent.append((start, end))
+                if ENGINES.get(options['model']) == 'whisper' and only_noise(self.wav.fileno(), start, end):
+                    quiet_skipped = True
+                    continue
+                kept.append((start, end))
+            pieces, self.quiet_skipped = (kept, quiet_skipped) if kept else (non_silent, False)
         self.pieces, self.piece, self.texts = pieces, 0, []
         self.run_engine()
 

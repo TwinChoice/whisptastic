@@ -103,8 +103,8 @@ What it does:
    Ctrl. It opens no microphone and writes no text. If it does not open, every file this run replaced is put back byte
    for byte, and the run exits 1 with the reason and the log `~/.local/state/whisptastic/open.log`; Ctrl+C from stage 5
    on does the same. A first install keeps its files and says it is not working. Over SSH or without a desktop it says
-   that it was not opened. An open Whisptastic window has to be closed first, except a preview with a finished text: it
-   stays open and keeps running the old version.
+   that it was not opened. An open Whisptastic window has to be closed first, except a window whose text is finished,
+   such as the preview: it stays open and keeps running the old version.
    On a terminal it then asks you to press Right Ctrl (Enter skips). If the key does not arrive, the new version stays
    and the last line names Ctrl+Alt+V. Once, it asks whether plain `claude` and `codex` should start with dictation
    ([Shell integration](#shell-integration)).

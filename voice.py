@@ -1764,6 +1764,8 @@ class VoiceWindow:
             self.request_close()
             return True
         if self.state == 'preview':
+            if key in ENTER and self.window.get_focus() is getattr(self, 'show_button', None):
+                return False
             return code in self.held or key in ENTER  # selection and Ctrl+C stay available
         if code in self.held:
             return True  # autorepeat never starts/stops another segment
@@ -1999,13 +2001,41 @@ class VoiceWindow:
             self.warn(t('warn.short'), 'short')
 
     def transcribe(self):
-        self.audio.transcribe(self.args.language, engine_options(load_settings()), dictation_words())
+        audio = self.audio
+        language, options, words = self.args.language, engine_options(load_settings()), dictation_words()
         self.close_guard.disarm()
         self._transition(WindowState.TRANSCRIBE)
+        self.preparing = True
+        self.quiet_skipped = False
         self.present_state(t('state.processing'), t('status.transcribing'), t('detail.local'), 'processing',
                            seconds=self.total_seconds())
         self.progress.set_fraction(0)
         self.progress.pulse()
+
+        def start():
+            if self.state != WindowState.TRANSCRIBE or self.audio is not audio:
+                return False
+            try:
+                audio.transcribe(language, options, words)
+                self.quiet_skipped = getattr(audio, 'quiet_skipped', False) is True
+                if self.quiet_skipped:
+                    self.warn(t('warn.quiet_piece'), 'quiet_piece')
+                    if self.args.host:
+                        from relay import notify
+                        notify(t('warn.quiet_piece'))
+            except Exception as exc:  # noqa: BLE001 - keep the recording on any failure
+                self.recover(exc)
+            finally:
+                self.preparing = False
+            return False
+
+        self.after_processing_frame(start)
+
+    def after_processing_frame(self, callback):
+        def frame(*_):
+            GLib.idle_add(callback)
+            return False
+        self.window.add_tick_callback(frame)
 
     def update_progress(self):
         value = self.audio.progress()
@@ -2017,7 +2047,7 @@ class VoiceWindow:
         elif value != self.last_progress:
             self.last_progress = value
             self.progress.set_fraction(value / 100)
-            if not self.close_pending():
+            if not self.close_pending() and not getattr(self, 'quiet_skipped', False):
                 self.detail.set_text(t('detail.percent', value=value))
 
     def parent_alive(self):
@@ -2173,6 +2203,8 @@ class VoiceWindow:
                         self.check_muted(peak)
                     self.wave.queue_draw()
             elif self.state == 'transcribe':
+                if getattr(self, 'preparing', False):
+                    return True
                 if self.payload is None:
                     self.update_progress()
                     self.payload = self.audio.transcript()
@@ -2214,7 +2246,7 @@ class VoiceWindow:
         self.wave_stack.set_visible(False)
         for widget in (self.mic_chip, self.settings_button, self.compact_button):
             widget.set_visible(False)
-        self.detail.set_text(t('detail.copy_hint'))
+        self.detail.set_text(t('warn.quiet_piece') if getattr(self, 'quiet_skipped', False) else t('detail.copy_hint'))
         scroll = Gtk.ScrolledWindow(min_content_height=160, max_content_height=260,
                                     propagate_natural_height=True, css_classes=['voice-preview'])
         scroll.set_size_request(440, -1)
@@ -2270,7 +2302,7 @@ class VoiceWindow:
     def show_text(self):
         self.preview.set_visible_child_name('text')
         if self.deadline is None:  # after copying the whole text the window still closes on time
-            self.detail.set_text(t('detail.copy_hint'))
+            self.detail.set_text(t('warn.quiet_piece') if getattr(self, 'quiet_skipped', False) else t('detail.copy_hint'))
             self.deadline = time.monotonic() + PREVIEW_SECONDS
         self.preview_text.grab_focus()
 

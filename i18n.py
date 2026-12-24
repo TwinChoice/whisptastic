@@ -93,6 +93,8 @@ STRINGS = {
     'preview.hidden': {'en': 'Text hidden after {minutes} minutes', 'de': 'Text nach {minutes} Minuten verdeckt'},
     'button.show_text': {'en': 'Show text', 'de': 'Text zeigen'},
     'button.copy': {'en': 'Copy all', 'de': 'Alles kopieren'},
+    'warn.quiet_piece': {'en': 'A very quiet part was skipped · check the text',
+                         'de': 'Ein sehr leiser Teil wurde übersprungen · Text prüfen'},
     'warn.muted': {'en': 'Hardly any signal · microphone muted or gain at zero?',
                    'de': 'Kaum Signal · Mikrofon stummgeschaltet oder Gain auf null?'},
     'warn.reset': {'en': 'Discard {length} of audio? Press ⌫ again.', 'de': '{length} Aufnahme verwerfen? ⌫ noch einmal drücken.'},

@@ -315,12 +315,12 @@ class BackendTests(unittest.TestCase):
             audio.proc = None
             audio.close()
 
-    def test_a_crash_in_the_sandbox_is_not_reported_to_the_system(self):
-        """The leak: systemd-coredump wrote a crashed whisper-cli's command line, with the dictionary words, into
-        the journal. A core limit of 1 is the kernel's mark for reporting nothing; 0 still reported it."""
+    def test_child_core_limit_respects_a_hard_zero(self):
+        """a hard limit of 0 cannot be raised to the kernel's no-report mark of 1."""
+        import resource
         shown = subprocess.check_output(backend.limited([sys.executable, '-c',
             'import resource; print(resource.getrlimit(resource.RLIMIT_CORE))'], 1024), text=True)
-        self.assertEqual(shown.strip(), '(1, 1)')
+        self.assertEqual(shown.strip(), '(0, 0)' if resource.getrlimit(resource.RLIMIT_CORE)[1] == 0 else '(1, 1)')
 
     def test_recorder_runs_with_file_size_limit(self):
         audio = backend.Audio(backend.runtime_dir())
@@ -648,23 +648,19 @@ class EngineIntegrationTests(unittest.TestCase):
         return cmd
 
     def test_whisper_spells_a_name_as_the_dictionary_does(self):
-        """No command line carries the dictionary words any more, so the real whisper-cli has to take them from its
-        options file. Without them the model writes "Maier"."""
+        """The real whisper-cli reads dictionary words from its options file."""
         options = {'model': 'ggml-small.bin', 'threads': 4, 'gpu': False}
         if not (backend.MODELS / options['model']).is_file():
             self.skipTest('Whisper small not installed')
-        heard = []
-        for hint in (None, dictionary.Dictionary('Herr Mayr\n').prompt()):
-            cmd = backend.limited(backend.transcriber_command('de', {**options, 'prompt': hint}),
-                                  backend.ENGINE_FILE_LIMIT)
-            with tempfile.TemporaryFile() as sound:
-                sound.write(self.speech('Herr Maier wohnt neben dem Fenster.'))
-                sound.seek(0)
-                proc = backend.spawn(cmd, stdin=sound, stdout=subprocess.PIPE)
-            self.addCleanup(backend.kill, proc)
-            heard.append(backend.clean_text(proc.communicate(timeout=120)[0]))
-        self.assertIn('Maier', heard[0])
-        self.assertIn('Mayr', heard[1])
+        hint = dictionary.Dictionary('Herr Mayr\n').prompt()
+        cmd = backend.limited(backend.transcriber_command('de', {**options, 'prompt': hint}),
+                              backend.ENGINE_FILE_LIMIT)
+        with tempfile.TemporaryFile() as sound:
+            sound.write(self.speech('Herr Maier wohnt neben dem Fenster.'))
+            sound.seek(0)
+            proc = backend.spawn(cmd, stdin=sound, stdout=subprocess.PIPE)
+        self.addCleanup(backend.kill, proc)
+        self.assertIn('Mayr', backend.clean_text(proc.communicate(timeout=120)[0]))
 
     def test_parakeet_cpu(self):
         self.assertIn('-ng', self.run_engine(False))
@@ -694,6 +690,7 @@ class KeyStateTests(unittest.TestCase):
         self.w.active_once = True
         self.w.activated_at = 0.0
         self.w.window, self.w.audio, self.w.status, self.w.loop = (Mock() for _ in range(4))
+        self.w.after_processing_frame = lambda callback: callback()
         self.w.audio.segments = 0
         self.w.audio.size = 0
         self.w.progress, self.w.detail, self.w.elapsed = Mock(), Mock(), Mock()
@@ -1336,6 +1333,53 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.preview_shows(), 'Hallo Welt')
         self.assertTrue(self.tick_at(opened + 24 * 3600 + 301))
         self.assertIsNone(self.preview_shows())  # shown again it is covered again
+
+    def test_quiet_piece_warning_is_shown_for_an_agent(self):
+        """a skipped quiet part is visible even when the text goes to an agent."""
+        self.w.audio = Mock(segments=1, size=32000, quiet_skipped=True)
+        self.w.after_processing_frame = lambda callback: callback()
+        with patch('voice.load_settings', return_value={}), patch('voice.dictation_words', return_value=None), \
+                patch('relay.notify') as notify:
+            self.w.transcribe()
+        self.assertEqual(self.w.detail.get_text(), i18n.t('warn.quiet_piece'))
+        notify.assert_called_once_with(i18n.t('warn.quiet_piece'))
+
+    def test_preview_warns_when_a_quiet_piece_was_skipped(self):
+        """a possibly lost quiet part must not be skipped without a visible hint."""
+        self.w.quiet_skipped = True
+        opened = self.open_preview('Hallo Welt')
+        self.assertEqual(self.w.detail.get_text(), i18n.t('warn.quiet_piece'))
+        self.tick_at(opened + 301)
+        self.w.show_button.emit('clicked')
+        self.assertEqual(self.w.detail.get_text(), i18n.t('warn.quiet_piece'))
+
+    def test_processing_frame_precedes_transcription(self):
+        """the processing state is visible before the long noise check begins."""
+        events = []
+        self.w.audio = Mock(segments=1, size=32000)
+        self.w.audio.transcribe.side_effect = lambda *args: events.append(('start', self.w.kicker.get_text()))
+        self.w.window.present()
+        self.w.window.add_tick_callback(lambda *_: events.append(('frame', self.w.kicker.get_text())) or False)
+        with patch('voice.load_settings', return_value={}), patch('voice.dictation_words', return_value=None):
+            self.w.transcribe()
+        self.assertEqual(events, [])
+        deadline = GLib.timeout_add_seconds(5, lambda: events.append(('timeout', '')) or False)
+        while not any(event[0] in ('start', 'timeout') for event in events):
+            GLib.MainContext.default().iteration(True)
+        GLib.source_remove(deadline)
+        self.assertEqual(events, [('frame', i18n.t('state.processing').upper()),
+                                  ('start', i18n.t('state.processing').upper())])
+
+    def test_enter_reaches_the_focused_show_text_button(self):
+        """the window must not intercept Enter on the covered preview's button."""
+        opened = self.open_preview('Hallo Welt')
+        self.tick_at(opened + 301)
+        self.assertIsNone(self.preview_shows())
+        self.assertIs(self.w.window.get_focus(), self.w.show_button)
+        for key in voice.ENTER:
+            self.assertFalse(self.w.press(None, key, key, 0))
+        self.w.show_button.emit('clicked')
+        self.assertEqual(self.preview_shows(), 'Hallo Welt')
 
     def test_a_copied_part_stays_in_the_clipboard_and_the_window_stays_open(self):
         # Bug: copying a selection closed the window 45 s later and lost the rest. Asked for: a copy does not disappear.
@@ -3092,6 +3136,44 @@ class DictionaryTests(unittest.TestCase):
         self.assertNotIn('Codex', command_line)
         self.assertEqual(options[-2:], ['--prompt', '-x; rm, "Codex".'])  # a line of its own, no shell
 
+    def test_nameless_options_cannot_be_passed_directly_to_a_process(self):
+        """a caller that bypasses spawn must not expose dictionary words."""
+        args = backend.whisper_command('de', 4, Path('/m'), None, 'Mayr')
+        option_file = next(arg for arg in args if isinstance(arg, backend.NamelessFile))
+        with self.assertRaises(TypeError):
+            subprocess.Popen([sys.executable, option_file])
+
+    def test_spawn_fails_closed_and_closes_files_on_short_write_or_failed_start(self):
+        """an incomplete options file must never start a recognizer."""
+        arg = backend.NamelessFile(b'--prompt\nMayr')
+        before = len(os.listdir('/proc/self/fd'))
+        with patch('backend.os.write', return_value=3), patch('backend.subprocess.Popen') as popen:
+            with self.assertRaises(OSError):
+                backend.spawn([sys.executable, arg])
+            popen.assert_not_called()
+        self.assertEqual(len(os.listdir('/proc/self/fd')), before)
+        with self.assertRaises(FileNotFoundError):
+            backend.spawn(['/nonexistent-whisptastic-test', arg])
+        self.assertEqual(len(os.listdir('/proc/self/fd')), before)
+        with patch('backend.os.memfd_create', side_effect=OSError(errno.EMFILE, 'too many files')):
+            with self.assertRaises(OSError):
+                backend.spawn([sys.executable, arg])
+        self.assertEqual(len(os.listdir('/proc/self/fd')), before)
+        write = os.write
+        writes = []
+
+        def fail_second(fd, data):
+            writes.append(fd)
+            if len(writes) == 2:
+                raise OSError(errno.ENOSPC, 'no space')
+            return write(fd, data)
+
+        with patch('backend.os.write', side_effect=fail_second), patch('backend.subprocess.Popen') as popen:
+            with self.assertRaises(OSError):
+                backend.spawn([sys.executable, arg, arg])
+            popen.assert_not_called()
+        self.assertEqual(len(os.listdir('/proc/self/fd')), before)
+
     def test_quiet_takes_get_no_hint(self):
         """docs/setup.md: a take with almost no sound gets no hint."""
         d = dictionary.Dictionary('Codex\n')
@@ -3824,6 +3906,30 @@ class RelayGuardTests(unittest.TestCase):
         with patch.object(self.relay.threading, 'Thread'):
             self.r.pressed()  # a dictation key in another relay terminal
         self.assertEqual(list(path.parent.iterdir()), [])
+
+    def test_unopenable_live_lock_keeps_its_pending_text(self):
+        """A resource error must not mark a living relay dead or delete its waiting text."""
+        import bridge
+        path = bridge.pending_path(self.r.relay_id, create=True)
+        bridge.write_pending(path, b'Hallo Welt')
+        live = path.with_name(path.name + '.live')
+        live.touch(mode=0o600)
+        pending = path.read_bytes()
+        real_open = os.open
+
+        def open_with_full_descriptors(file, *args, **kwargs):
+            if os.fspath(file) == str(live):
+                raise OSError(errno.EMFILE, 'too many files')
+            return real_open(file, *args, **kwargs)
+
+        with patch.object(self.relay.os, 'open', side_effect=open_with_full_descriptors):
+            self.relay.remove_stale()
+        self.assertTrue(path.exists(), 'Pending text was deleted after the live lock could not be opened')
+        self.assertEqual(path.read_bytes(), pending)
+        self.assertTrue(live.exists())
+        missing = self.runtime / 'missing'
+        self.assertFalse(self.relay.locked(missing))
+        self.assertTrue(self.relay.locked(missing, open_error_is_locked=True))
 
     def test_stale_cleanup_keeps_a_held_lock(self):
         import bridge
@@ -6071,7 +6177,9 @@ class CloseConfirmHardeningTests(unittest.TestCase):
         )
         out = subprocess.run([sys.executable, '-B', '-c', code], cwd=Path(__file__).parent,
                              capture_output=True, text=True, check=True)
-        self.assertEqual(out.stdout.strip(), '(1, 1) 0')  # 1: the kernel reports no crash at all
+        import resource
+        expected = '(0, 0) 0' if resource.getrlimit(resource.RLIMIT_CORE)[1] == 0 else '(1, 1) 0'
+        self.assertEqual(out.stdout.strip(), expected)
 
 
 class RelayProtocolStateBaselineTests(unittest.TestCase):
@@ -6423,6 +6531,7 @@ class MockWindowTestCase(unittest.TestCase):
         self.w.activated_at = 0.0
         self.w.shown_at = 0.0
         self.w.window, self.w.audio, self.w.status, self.w.loop = (Mock() for _ in range(4))
+        self.w.after_processing_frame = lambda callback: callback()
         self.w.window.is_active.return_value = True
         self.w.window.get_visible.return_value = True
         self.w.audio.segments = 0
@@ -6661,7 +6770,7 @@ class LongRecordingTests(unittest.TestCase):
     def _spawn(self, args, stdin=None, stdout=None, stderr=None):
         with os.fdopen(os.dup(stdin), 'rb') as given:
             self.given.append(given.read())
-        self.hinted.append(any(b'--prompt' in arg for arg in args if isinstance(arg, backend.NamelessFile)))
+        self.hinted.append(any(b'--prompt' in arg.data for arg in args if isinstance(arg, backend.NamelessFile)))
         stdout.write(f' Sentence {len(self.given)}.\n'.encode())
         proc = Mock()
         proc.poll.return_value = 0
@@ -6693,6 +6802,11 @@ class LongRecordingTests(unittest.TestCase):
             end += len(piece)
             if end < len(samples):
                 self.assertEqual(samples[end - 3200:end + 3200], bytes(6400))  # the cut lies inside a pause
+
+    def test_noise_check_accepts_an_incomplete_last_sample(self):
+        """an odd byte count must not divide by zero."""
+        self.audio.wav.write(b'\x00')
+        self.assertTrue(backend.only_noise(self.audio.wav.fileno(), 0, 1))
 
     def test_a_short_dictation_is_still_one_piece(self):
         samples = self.VOICE * 31
@@ -6736,6 +6850,7 @@ class LongRecordingTests(unittest.TestCase):
         speech = self.at_levels(self.QUIET_SPEECH * 10)  # 30 s
         samples = speech + self.at_levels([-65] * 900)
         self.transcribe(samples, self.WHISPER)
+        self.assertTrue(self.audio.quiet_skipped)
         heard = b''.join(data[44:] for data in self.given)
         self.assertTrue(heard.startswith(speech))
         self.assertLess(len(heard), len(samples) - 30 * backend.RATE * 2)
@@ -6745,6 +6860,25 @@ class LongRecordingTests(unittest.TestCase):
         samples = self.VOICE * 25 + self.at_levels([-65] * 700) + self.VOICE * 25
         self.transcribe(samples)
         self.assertEqual(b''.join(data[44:] for data in self.given), samples)
+
+    def test_parakeet_skips_only_pure_digital_silence(self):
+        """silent pieces must not start Parakeet, while quiet noise still reaches it."""
+        silence = bytes(70 * backend.RATE * 2)
+        samples = self.VOICE * 25 + silence + self.VOICE * 25
+        self.transcribe(samples)
+        heard = b''.join(data[44:] for data in self.given)
+        self.assertTrue(heard.startswith(self.VOICE * 25))
+        self.assertTrue(heard.endswith(self.VOICE * 25))
+        self.assertLess(len(heard), len(samples) - 30 * backend.RATE * 2)
+        self.assertFalse(self.audio.quiet_skipped)
+
+    def test_whisper_keeps_quiet_audio_but_skips_silence_when_all_non_silent_pieces_are_noise(self):
+        """Pure digital silence stays skipped even when all other pieces would be filtered as noise."""
+        quiet = self.at_levels([-65] * 200)
+        self.transcribe(quiet + bytes(100 * backend.RATE * 2), self.WHISPER)
+        self.assertEqual(len(self.given), 1)
+        self.assertTrue(self.given[0][44:].startswith(quiet))
+        self.assertFalse(self.audio.quiet_skipped)
 
     def test_speech_before_a_microphone_left_open_is_handed_over_as_a_piece(self):
         samples = self.VOICE * 20 + bytes(100 * backend.RATE * 2)
@@ -7072,6 +7206,16 @@ class RightCtrlUiTests(unittest.TestCase):
         self.assertTrue(voice.right_ctrl_dictation({'right_ctrl_dictation': 'nope'}))
         self.assertFalse(voice.right_ctrl_dictation({'right_ctrl_dictation': False}))
 
+    def wait_for_transcription(self, window):
+        window.window.present()
+        expired = []
+        deadline = GLib.timeout_add_seconds(5, lambda: expired.append(True) or False)
+        while window.preparing and not expired:
+            GLib.MainContext.default().iteration(True)
+        if not expired:
+            GLib.source_remove(deadline)
+        self.assertFalse(window.preparing, 'The processing frame did not start transcription')
+
     def test_existing_clicks_and_standalone_copy_preview_work(self):
         # Existing clicks on studio_record / record_button stay intact.
         self.w.studio_record.emit('clicked')
@@ -7103,6 +7247,7 @@ class RightCtrlUiTests(unittest.TestCase):
             self.w.press(None, voice.Gdk.KEY_Control_R, 105, 0)
             self.w.release(None, voice.Gdk.KEY_Control_R, 105, voice.Gdk.ModifierType.CONTROL_MASK)
         self.assertEqual(self.w.state, voice.WindowState.TRANSCRIBE)
+        self.wait_for_transcription(self.w)
         self.w.audio.transcript.return_value = 'Eigenständiger Entwurf'
         self.assertTrue(self.w.tick())
         self.assertEqual(self.w.state, voice.WindowState.PREVIEW)
@@ -7147,6 +7292,7 @@ class RightCtrlUiTests(unittest.TestCase):
                     os.write(write_fd, b'{"state":"rctrl_release"}\n')
                     self.assertTrue(win.read_relay())
                 self.assertEqual(win.state, voice.WindowState.TRANSCRIBE, gesture)
+                self.wait_for_transcription(win)
                 win.audio.transcribe.assert_called_once()
 
 

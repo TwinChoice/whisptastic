@@ -14,7 +14,7 @@ Found a vulnerability? See [SECURITY.md](../SECURITY.md).
 
 - Own network, PID and user namespace, `--new-session`.
 - No home folder, no Wayland, no D-Bus, no PipeWire.
-- Readable: only the program, its libraries and the model. Whisper also gets bash and cat, which copy its result out.
+- Readable: only the program, its libraries and the model. Whisper also gets its options file, bash and cat, which copy its result out.
 - The recording comes in read-only: the engine cannot change the audio a CPU retry transcribes again.
 - With GPU: only the render node (`/dev/dri/renderD*`, never `card*`), the system library folder, the Radeon driver
   and the matching sysfs branch, all read-only. Shader cache off. No writable path on disk.
@@ -51,6 +51,8 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   key (Ctrl+G, in OpenCode Ctrl+Alt+G, in Aider Ctrl+X Ctrl+E). After that your own editor key opens your normal editor, and only the next dictation key offers the text again, for up to 10 minutes. It is deleted when it is
   delivered and when the relay ends. The text of a relay that was killed goes at the next dictation key in a relay
   terminal or at the next relay start.
+- **Pi and OMP.** Their extension keeps a text it could not insert in the agent's memory until the next use of dictation.
+  Like other process memory it can end up in swap or a hibernation image.
 - **Last dictation again.** Besides that file, the relay keeps the last finished text in its own process memory so the
   window can offer it once more (key R). It is never written by Whisptastic (no file, no log, no notification, not in
   any state line to the window), only handed to the agent like a new dictation, and dropped when the relay ends. Like
@@ -112,7 +114,8 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   their memory or files through `/proc` and a crash does not write process memory to disk. The relay does this after
   starting the agent, so the agent itself is not affected. The sandboxed recorder and recognizer are marked so that the
   system writes no crash report about them either. With a hard core dump limit of 0 that mark cannot be set: the system
-  journal then names a crashed program's command line, which holds no dictionary words and no spoken text.
+  journal can record command lines, environment, open file names and mounts, none of which hold dictionary words or
+  spoken text.
 - Live level and mic test read the same recording. There is no second mic access.
 - **Window state** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice): the relay tells the window when a last
   dictation is available (`{"state":"again"}`), forwards terminal Right Ctrl and Esc events before handover

@@ -14,8 +14,8 @@ Sicherheitslücke gefunden? Siehe [SECURITY.md](../../SECURITY.md).
 
 - Eigener Netzwerk-, PID- und Benutzer-Namespace, `--new-session`.
 - Kein Home-Ordner, kein Wayland, kein D-Bus, kein PipeWire.
-- Lesbar: nur das Programm, seine Bibliotheken und das Modell. Whisper bekommt dazu bash und cat, die sein Ergebnis
-  herauskopieren.
+- Lesbar: nur das Programm, seine Bibliotheken und das Modell. Whisper bekommt auch seine Optionsdatei sowie bash und
+  cat, die sein Ergebnis herauskopieren.
 - Die Aufnahme kommt schreibgeschützt an: Die Engine kann den Ton, den ein zweiter Versuch auf dem Prozessor erneut
   erkennt, nicht verändern.
 - Mit Grafikkarte: nur der Render-Knoten (`/dev/dri/renderD*`, nie `card*`), der Ordner der Systembibliotheken, der
@@ -55,6 +55,8 @@ nur lesbar.
   normalen Editor, und nur die nächste Diktiertaste bietet den Text erneut an, bis zu 10 Minuten lang. Gelöscht
   wird er bei der Übergabe und wenn das Relay endet. Den Text eines hart beendeten Relays entfernt die nächste
   Diktiertaste in einem Relay-Terminal oder der nächste Start eines Relays.
+- **Pi und OMP.** Ihre Erweiterung behält einen Text, den sie nicht einfügen konnte, bis zur nächsten Nutzung des
+  Diktats im Speicher des Agenten. Wie anderer Prozessspeicher kann er im Swap oder Ruhezustandsabbild landen.
 - **Letztes Diktat erneut.** Neben dieser Datei hält das Relay den zuletzt fertigen Text im eigenen Prozessspeicher, damit
   das Fenster ihn noch einmal anbieten kann (Taste R). Whisptastic schreibt ihn nie (keine Datei, kein Log, keine
   Benachrichtigung, auch nicht in einer Zustandszeile ans Fenster), reicht ihn nur wie ein neues Diktat an den Agenten
@@ -119,8 +121,8 @@ nur lesbar.
   können ihren Speicher und ihre Dateien nicht über `/proc` lesen, und ein Absturz schreibt keinen Prozessspeicher auf
   die Platte. Das Relay tut dies erst nach dem Start des Agenten, sodass der Agent selbst unberührt bleibt. Auch über
   Aufnahme und Erkennung in ihrer Sandbox schreibt das System keinen Absturzbericht. Bei einem harten Core-Dump-Limit
-  von 0 lässt sich das nicht einstellen: Das System-Journal nennt dann die Befehlszeile des abgestürzten Programms, in
-  der weder Wörter aus dem Wörterbuch noch gesprochener Text stehen.
+  von 0 lässt sich das nicht einstellen: Das System-Journal kann dann Befehlszeilen, Umgebung, offene Dateinamen und
+  Einhängepunkte erfassen. Darin stehen weder Wörter aus dem Wörterbuch noch gesprochener Text.
 - Live-Pegel und Mikrotest lesen dieselbe Aufnahme. Es gibt keinen zweiten Mikrofonzugriff.
 - **Fensterzustand** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice): Das Relay meldet dem Fenster, wenn ein
   letztes Diktat bereitliegt (`{"state":"again"}`), reicht vor der Übergabe Terminal-Ereignisse für die rechte Strg und

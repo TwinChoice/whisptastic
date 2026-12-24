@@ -728,7 +728,7 @@ exec /usr/bin/mv "$@"
         """The fault: with no space left the installer told the user to move a sound engine folder aside."""
         # df -Pk of a home file system with 200 KiB left
         _write_exec(self.sb.fakebin / 'df', """#!/usr/bin/bash
-printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/nvme0n1p3 498426880 498426680 200 100%% /home\n'
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 498426880 498426680 200 100%% /home\n'
 """)
 
         res = self.sb.run_install()
