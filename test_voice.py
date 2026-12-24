@@ -7234,6 +7234,7 @@ RIGHT_CTRL_ALONE = {'konsole': (b'\x1b[57448;5u', b'\x1b[57448;1:3u'), 'wezterm'
 # Right Ctrl from kitty 0.47.1 on KDE Plasma when the dictation window took the focus before the key was let go: that
 # release never reaches the terminal, and the next press arrives as a repeat.
 KITTY_PRESS, KITTY_REPEAT, KITTY_RELEASE = b'\x1b[57448;5u', b'\x1b[57448;5:2u', b'\x1b[57448;1:3u'
+HELD_REPEATS = 21  # odd: a relay that takes every other repeat for a press ends with one pending
 # What a Herdr 0.9.5 pane gets when the bridge around Herdr renamed Right Ctrl to F25 (read in a pane of Herdr).
 RIGHT_CTRL_FROM_HERDR = (b'\x1b[57388;5u', b'\x1b[57388;5:3u')
 HERDR_TAP = b''.join(RIGHT_CTRL_FROM_HERDR)  # what the bridge gives Herdr once Right Ctrl was let go
@@ -7558,7 +7559,7 @@ class RelayRightCtrlTests(unittest.TestCase):
         """Asked for: in a terminal that repeats modifier keys, a held Right Ctrl opens nothing anew, also in an agent
         that starts, or gets the focus, while the key is down."""
         self.start()
-        for _ in range(20):
+        for _ in range(HELD_REPEATS):
             self.key(KITTY_REPEAT, 33)
         self.key(b'', 300)
         self.key(KITTY_RELEASE, 33)
@@ -7579,9 +7580,9 @@ class RelayRightCtrlTests(unittest.TestCase):
             self.key(KITTY_REPEAT, 350)  # the dictation still runs
             self.close_dictation()
             if batched:
-                self.key(KITTY_REPEAT * 20, 100)
+                self.key(KITTY_REPEAT * HELD_REPEATS, 100)
             else:
-                for _ in range(20):
+                for _ in range(HELD_REPEATS):
                     self.key(KITTY_REPEAT, 33)
             self.key(b'', 300)
             self.key(KITTY_RELEASE, 33)
@@ -7958,7 +7959,7 @@ raise SystemExit(7)
         keys.feed(KITTY_PRESS)
         self.now += 0.25
         self.assertEqual(keys.flush(), self.relay.HERDR_PRESS + self.relay.HERDR_REPEAT)
-        for _ in range(20):
+        for _ in range(HELD_REPEATS):
             self.now += 0.033
             self.assertEqual(keys.feed(KITTY_REPEAT) + keys.flush(), b'')
         self.assertEqual(keys.feed(KITTY_RELEASE), self.relay.HERDR_RELEASE)
