@@ -1076,7 +1076,7 @@ class Relay:
         self.service_at = time.monotonic() + SERVICE_AFTER
         self.rctrl_at = None  # when a Right Ctrl press alone began (a tap or a hold), None without one
         self.rctrl_hold = False  # a hold opened the window and its release is still to come
-        self.let_go_at = None  # when a LET_GO counts as that release
+        self.let_go_at = None  # when a LET_GO counts, as a tap or the end of a hold, unless the focus is lost first
         self.keys.paste_allowed = False  # until the agent turns bracketed paste on
         self.modes_tail = b''
         self.to_agent = bytearray()
@@ -1503,7 +1503,7 @@ class Relay:
         gestures, self.keys.gestures = self.keys.gestures, []
         for gesture in gestures:
             if self.let_go_at is not None and gesture == BLUR:
-                self.let_go_at = None  # maybe still down: the window has the keyboard now and sees the real release
+                self.let_go_at = None  # no tap; a hold goes on, and the window that took the focus sees its release
             elif self.let_go_at is not None:
                 self.let_go()
             if gesture == PRESS:
