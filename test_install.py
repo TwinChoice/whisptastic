@@ -1979,6 +1979,9 @@ class InstallerReleaseTests(unittest.TestCase):
     def setUpClass(cls):
         cls.sb = InstallerSandbox()
         shutil.copytree(REPO / 'tools', cls.sb.src / 'tools')
+        for rel in ('docs/assets/banner.png', 'docs/screenshots/studio.png', '.claude/settings.json', 'docs/usage.md'):
+            (cls.sb.src / rel).parent.mkdir(parents=True, exist_ok=True)
+            (cls.sb.src / rel).write_bytes(b'x')
         cls.dist = cls.sb.root / 'dist'
         git = ['/usr/bin/git', '-C', str(cls.sb.src), '-c', 'user.name=test', '-c', 'user.email=test@example.invalid']
         for args in (['init', '-q'], ['add', '-A'], ['commit', '-qm', 'release']):
@@ -2028,6 +2031,13 @@ class InstallerReleaseTests(unittest.TestCase):
         self.assertIn(f'Whisptastic {self.version} (commit {self.commit}) is installed', out.splitlines()[-1])
         self.assertFalse((self.home / '.cache/whisptastic').exists())
         self.assertFalse((self.home / '.local/share/whisptastic/test_voice.py').exists())
+
+    def test_archive_leaves_out_pictures_and_agent_files(self):
+        """Every install downloads the archive (request of the maintainer: no huge payloads)."""
+        with tarfile.open(self.dist / f'whisptastic-{self.version}.tar.gz') as archive:
+            names = {name.partition('/')[2] for name in archive.getnames()}
+        self.assertLessEqual({'install.sh', 'docs/usage.md'}, names)
+        self.assertEqual([n for n in names if n.startswith(('docs/assets', 'docs/screenshots', '.claude'))], [])
 
     def test_changed_archive_changes_nothing(self):
         """The archive's size and SHA-256 are checked before anything from it runs."""

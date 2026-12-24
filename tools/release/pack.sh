@@ -2,7 +2,8 @@
 # Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 # pack.sh VERSION OUTDIR: the three files of a release, made from the committed HEAD: the archive (with VERSION and
-# COMMIT written for this release, without tests), its checksum file and get-whisptastic.sh naming both.
+# COMMIT written for this release, without tests, tools, .github, .claude and the pictures of the documents), its
+# checksum file and get-whisptastic.sh naming both.
 # VERSION must be the VERSION file of HEAD without its -dev suffix.
 set -euo pipefail
 
@@ -27,6 +28,7 @@ git update-index --add --cacheinfo "100644,$(printf '%s\n' "$commit" | git hash-
 tree=$(git write-tree)
 git archive --format=tar --prefix="whisptastic-$version/" --mtime="$(git log -1 --format=%cI)" \
   "$tree" -- . ':(exclude)test_*.py' ':(exclude)tests' ':(exclude)tools' ':(exclude).github' \
+  ':(exclude).claude' ':(exclude)docs/assets' ':(exclude)docs/screenshots' \
   | gzip -n -9 > "$out/$archive"
 
 size=$(stat -c %s -- "$out/$archive")
