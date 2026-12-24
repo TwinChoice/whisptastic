@@ -927,6 +927,41 @@ printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 498
         chk = self.sb.run_install('--check')
         self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
 
+    def _wrap_sha256sum(self, after=''):
+        """Notes the number of files of each hash call; the preflight's one call for all files has more than ten."""
+        _write_exec(self.sb.fakebin / 'sha256sum', f"""#!/usr/bin/bash
+echo "$#" >> "{self.sb.root}/hashes"
+/usr/bin/sha256sum "$@" || exit
+{after}
+""")
+
+    def test_a_check_starts_fewer_than_two_hash_processes_per_file(self):
+        """Less compute: starting a process for each hash would take most of the installer's processor time."""
+        self.assertEqual(self.sb.run_install().returncode, 0)
+        self._wrap_sha256sum()
+
+        res = self.sb.run_install('--check')
+
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        manifest = self.sb.home / '.local/share/whisptastic/.install-manifest.sha256'
+        files = len(manifest.read_text(encoding='utf-8').splitlines())
+        hashes = (self.sb.root / 'hashes').read_text(encoding='utf-8').splitlines()
+        self.assertLess(len(hashes), 2 * files, f'{len(hashes)} hash processes for {files} files')
+
+    def test_a_file_changed_after_the_preflight_is_not_overwritten(self):
+        """The preflight hashes all files at once; the user's edit made after that must still stop the update."""
+        self.assertEqual(self.sb.run_install().returncode, 0)
+        installed = self.sb.home / '.local/share/whisptastic/voice.css'
+        source = self.sb.src / 'voice.css'
+        source.write_text(source.read_text(encoding='utf-8') + '/* next release */\n', encoding='utf-8')
+        self._wrap_sha256sum(f"""((${{#}} <= 10)) || echo '/* mine */' >> '{installed}'""")
+
+        res = self.sb.run_install()
+
+        self.assertNotEqual(res.returncode, 0, res.stdout)
+        self.assertIn('voice.css does not match any known Whisptastic file', res.stdout + res.stderr)
+        self.assertTrue(installed.read_text(encoding='utf-8').endswith('/* mine */\n'))
+
 
 class InstallerEngineAndDownloadTests(unittest.TestCase):
     """Shared ~/.local/src/whisper.cpp is never touched; engine builds into a versioned own dir with atomic switch."""
