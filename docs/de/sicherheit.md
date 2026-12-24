@@ -175,8 +175,9 @@ nur lesbar.
   nur der Text.
 - Grafikzugriff vergrößert die Angriffsfläche um den amdgpu-Kerneltreiber. Kernel und Mesa aktuell halten.
 - Ohne Agent: Text in der Vorschau markieren setzt die Wayland-Primärauswahl. Der Zwischenablage-Verlauf von Plasma
-  speichert sie nur, wenn in seinen Einstellungen das Speichern der Auswahl an ist (**Save the selection**), ab Werk ist
-  es aus. Ist es an, nimm den Kopieren-Knopf, ohne etwas zu markieren.
+  speichert sie nur, wenn das in seinen Einstellungen an ist, ab Werk ist es aus. In Plasma 6.8 heißt die Einstellung
+  **Im Verlauf speichern: Mit dem Mauszeiger oder der Tastatur ausgewählter Text**, in Versionen wie 6.2 auf Englisch
+  **Text selection: Always save in history**. Ist sie an, nimm den Kopieren-Knopf, ohne etwas zu markieren.
 - Ohne Agent: Eine Kopie bleibt in der Zwischenablage, bis etwas anderes kopiert wird oder du dich abmeldest, auch nachdem
   sich das Fenster geschlossen hat. So lange kann jedes Programm sie lesen, das die Zwischenablage lesen kann, und der
   Text bleibt im Arbeitsspeicher von Whisptastic, das dafür ohne Fenster, Mikrofon und Sperre weiterläuft.

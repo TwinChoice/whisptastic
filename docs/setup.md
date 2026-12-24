@@ -281,7 +281,8 @@ After a copied part the window stays open with the whole text. After everything 
 The copy stays in the clipboard until you copy something else or log out, also when you close the window yourself. For
 that Whisptastic keeps running without a window and without the microphone, and ends by itself as soon as something else
 is copied. If you started it in a terminal, the command ends only then. Ctrl+C there or closing the terminal removes the
-copy.
+copy. Plasma before 6.2 and other clipboard managers can still keep the text in their history and on disk; the
+[security notes](security.md#accepted-residual-risks) say how to remove it.
 
 After 5 minutes without a copy the window hides the text, in case nobody is at the screen. **Show text** brings it back.
 The text is kept in memory only and is gone when you close the window (Esc or ×) or log out. You can start another

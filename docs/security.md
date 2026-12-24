@@ -162,8 +162,9 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   encryption if that matters to you. Audio never goes there, only the text.
 - GPU access adds the amdgpu kernel driver to the attack surface. Keep kernel and Mesa up to date.
 - Standalone mode: selecting text in the preview sets the Wayland primary selection. Plasma's clipboard history stores it
-  only when **Save the selection** is on in its settings; it is off by default. When it is on, use the copy button without
-  selecting anything.
+  only when its settings say so, which they do not by default: **Include in history: Text selected with the pointer or
+  keyboard** in Plasma 6.8, **Text selection: Always save in history** in versions such as 6.2. When that is on, use the
+  copy button without selecting anything.
 - Standalone mode: a copy stays in the clipboard until something else is copied or you log out, also after the window has
   closed. Until then every program that can read the clipboard can read it, and the text stays in the memory of
   Whisptastic, which keeps running without a window, microphone or lock for it.

@@ -294,7 +294,8 @@ schließt es sich wie beim Knopf.
 Die Kopie bleibt in der Zwischenablage, bis du etwas anderes kopierst oder dich abmeldest, auch wenn du das Fenster selbst
 schließt. Dafür läuft Whisptastic ohne Fenster und ohne Mikrofon weiter und beendet sich von selbst, sobald etwas anderes
 kopiert wird. Hast du es im Terminal gestartet, endet der Befehl erst dann. Strg+C dort oder das Schließen des Terminals
-entfernt die Kopie.
+entfernt die Kopie. Plasma vor 6.2 und andere Zwischenablage-Manager können den Text trotzdem in ihrem Verlauf und auf der
+Festplatte behalten. Wie du ihn entfernst, steht in den [Sicherheitshinweisen](sicherheit.md#akzeptierte-restrisiken).
 
 Nach 5 Minuten ohne Kopieren verdeckt das Fenster den Text, falls niemand am Bildschirm ist. **Text zeigen** holt ihn
 zurück. Der Text liegt nur im Arbeitsspeicher und ist weg, wenn du das Fenster schließt (Esc oder ×) oder dich
