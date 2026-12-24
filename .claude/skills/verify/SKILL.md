@@ -11,22 +11,27 @@ and say so.
 
 ## Sandbox
 
-Needs `bwrap`, `kwin_wayland`, `dbus-run-session`, `spectacle`, `pipewire`, `wireplumber` and a GPU render node
-(change `renderD128` if yours has another number); the sound checks also need `espeak-ng` and `ffmpeg`.
+Needs `bwrap`, `kwin_wayland`, `dbus-run-session`, `spectacle`, `pipewire` and `wireplumber`; the sound checks also
+need `espeak-ng` and `ffmpeg`. Without a GPU render node, KWin draws in software and the GPU test skips.
 [`tools/sandbox.sh`](../../../tools/sandbox.sh) runs a command in it; start it from the repository root. It refuses
 to run when a real screen or sound server is in reach, and names the folder with the files written to `/out`.
 
 ## Tests
 
 ```sh
-tools/sandbox.sh python3 -B -m unittest -v               # whole suite, about 10 minutes
-tools/sandbox.sh python3 -B -m unittest -v test_voice    # one file (or test_install)
+tools/run_tests.py                      # whole suite, in several sandboxes at once
+tools/run_tests.py test_voice           # one file, class or test, named as for unittest
+tools/run_tests.py --repeat 10 NAME     # a new or changed test ten times
 tools/sandbox.sh env VOICE_INTEGRATION=1 python3 -B -m unittest -v test_voice.EngineIntegrationTests \
   test_voice.BackendTests.test_offline_whisper      # the four recognition tests
 tools/sandbox.sh python3 -B -c 'import backend; backend.load_catalog(strict=True)'   # after changing models.json
 tools/sandbox.sh bash -c 'for f in install.sh right-ctrl-service bin/* shell-init.sh tools/*.sh tools/release/*.sh; do
   bash -n "$f" || exit; done; node --check harness.mjs'                         # parse checks
 ```
+
+`tools/run_tests.py` starts the sandboxes itself (`-j` sets how many) and prints every test's result, the failures in
+full and the slowest tests. Save its output once and read that file again instead of running the suite again. Do not
+wait with a fixed `sleep` for a run to end: start it in the foreground, or in the background and wait for its process.
 
 The recognition tests use the engine and models installed in `~/.local/share/whisptastic`; an engine kept elsewhere is
 not visible. A missing model skips its tests, except `test_offline_whisper`, which fails without `ggml-small.bin`.

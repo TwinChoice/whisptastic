@@ -7,6 +7,7 @@
 ```sh
 /usr/bin/python3 -B -m unittest -v                      # unit tests, no mic, no model needed
 VOICE_INTEGRATION=1 /usr/bin/python3 -B -m unittest -v  # plus real recognition with eSpeak (Whisper, Parakeet CPU and GPU)
+tools/run_tests.py                                      # unit tests in several private sandboxes at once (needs KWin)
 ./install.sh --check                                    # check the installation
 ./install.sh --self-test                                # the same unit tests, through the installer
 ```
@@ -69,6 +70,7 @@ number with `-dev`.
 | `install.sh` | setup and checks |
 | `opencheck.py` | the installer's last stage: opens the window from the menu entry and through the relay |
 | `tools/sandbox.sh` | runs a command on a private virtual screen, session bus and sound server, for trying a change away from your desktop |
+| `tools/run_tests.py` | runs the unit tests in several of these sandboxes at once |
 | `tools/release/` | the one-command script and what packs and tries a release |
 | `test_voice.py` | unit and integration tests |
 | `test_install.py` | installer data-safety, manifest, engine and lifecycle tests |
