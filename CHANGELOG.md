@@ -43,6 +43,10 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ### Fixed
 
+- **Skipped quiet parts are no longer silent.** The window warns when it skips a very quiet part of a long recording;
+  when the text goes to an agent, a desktop notification warns too.
+- **Show text responds to Enter** when its button has the focus on a covered preview.
+- **Whisper works on Ubuntu 26.04.** The sandbox no longer depends on the system copy tool's libraries.
 - Recording failed on PipeWire versions older than `--sample-count` (such as Ubuntu 24.04 with PipeWire 1.0.5 and
   Debian 13 with PipeWire 1.4.2): `pw-record` now receives `--raw` and `--sample-count` only when `pw-record --help`
   supports them.

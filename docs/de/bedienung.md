@@ -62,6 +62,8 @@ Oben im Fenster, werden gespeichert.
   Sätzen. Mit einem Whisper-Modell kann eine längere Pause mit lautem oder ungleichmäßigem Geräusch wie Tippen Wörter
   einfügen, die niemand gesagt hat, etwa „Thank you.“ Ein kaum hörbares kurzes letztes Stück kann übersprungen werden.
   Lies ein langes Diktat deshalb durch, bevor du es abschickst.
+  Wird ein sehr leiser Teil übersprungen, sagt das Fenster Bescheid; geht der Text an einen Agenten, auch eine
+  Desktop-Benachrichtigung.
 - Fällt das Mikrofon aus (Gerät abgezogen, PipeWire neu gestartet, Signal weg) oder schlägt die Erkennung fehl,
   pausiert das Fenster und behält das Aufgenommene. Enter verarbeitet es, nach einem Fehlschlag auch erneut; Esc oder
   ⌫ verwirft es.

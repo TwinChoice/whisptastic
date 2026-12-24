@@ -2032,10 +2032,30 @@ class VoiceWindow:
         self.after_processing_frame(start)
 
     def after_processing_frame(self, callback):
-        def frame(*_):
-            GLib.idle_add(callback)
+        started = False
+        tick_id = None
+
+        def start(from_timeout=False):
+            nonlocal started
+            if started:
+                return False
+            started = True
+            if from_timeout:
+                if tick_id is not None:
+                    self.window.remove_tick_callback(tick_id)
+            else:
+                GLib.source_remove(timeout_id)
+            callback()
             return False
-        self.window.add_tick_callback(frame)
+
+        def frame(*_):
+            nonlocal tick_id
+            tick_id = None
+            GLib.idle_add(start)
+            return False
+
+        tick_id = self.window.add_tick_callback(frame)
+        timeout_id = GLib.timeout_add(200, lambda: start(True))
 
     def update_progress(self):
         value = self.audio.progress()

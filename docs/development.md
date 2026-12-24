@@ -13,7 +13,7 @@ VOICE_INTEGRATION=1 /usr/bin/python3 -B -m unittest -v  # plus real recognition 
 
 The tests are not installed with the program.
 
-Some settings window tests wait for real frames. To run them away from your desktop on a virtual KWin
+Some settings and voice window tests wait for real frames. To run them away from your desktop on a virtual KWin
 (`kwin_wayland --virtual`, on a session bus and `XDG_RUNTIME_DIR` of its own), the sandbox must expose a GPU render node,
 for Mesa drivers `--dev-bind /dev/dri/renderD128 /dev/dri/renderD128` in bubblewrap, and must not set `KWIN_COMPOSE=Q`.
 Without both, KWin 6.8 cannot start compositing, every window gets a single frame, and the tests fail with "Runner

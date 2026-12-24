@@ -1401,8 +1401,61 @@ class UiTests(unittest.TestCase):
         while not any(event[0] in ('start', 'timeout') for event in events):
             GLib.MainContext.default().iteration(True)
         GLib.source_remove(deadline)
+        if not any(event[0] == 'frame' for event in events):
+            require_frames(self, self.w.window, 2, 'Voice window')
         self.assertEqual(events, [('frame', i18n.t('state.processing').upper()),
                                   ('start', i18n.t('state.processing').upper())])
+
+    def test_transcription_starts_once_when_no_frame_arrives(self):
+        """The processing-frame fix must not leave a hidden window waiting forever."""
+        window = Mock()
+        window.add_tick_callback.return_value = 17
+        receiver = SimpleNamespace(window=window)
+        loop, calls = GLib.MainLoop(), []
+        deadline = GLib.timeout_add(1000, lambda: loop.quit() or False)
+        voice.VoiceWindow.after_processing_frame(receiver, lambda: (calls.append('start'), loop.quit()))
+        loop.run()
+        if calls:
+            GLib.source_remove(deadline)
+        self.assertEqual(calls, ['start'])
+        window.remove_tick_callback.assert_called_once_with(17)
+        frame = window.add_tick_callback.call_args.args[0]
+        frame(None, None)
+        while GLib.MainContext.default().pending():
+            GLib.MainContext.default().iteration(False)
+        self.assertEqual(calls, ['start'])
+
+    def test_hidden_window_starts_transcription_without_a_frame(self):
+        """A recording finished while its window is hidden still reaches the recognizer."""
+        self.w.args.host = None
+        self.w.audio = Mock(segments=1, size=32000, quiet_skipped=False)
+        self.assertFalse(self.w.window.get_mapped())
+        loop = GLib.MainLoop()
+        self.w.audio.transcribe.side_effect = lambda *args: loop.quit()
+        deadline = GLib.timeout_add(1000, lambda: loop.quit() or False)
+        with patch('voice.load_settings', return_value={}), patch('voice.dictation_words', return_value=None):
+            self.w.transcribe()
+            self.w.audio.transcribe.assert_not_called()
+            loop.run()
+        if self.w.audio.transcribe.called:
+            GLib.source_remove(deadline)
+        self.w.audio.transcribe.assert_called_once()
+        self.assertFalse(self.w.preparing)
+
+    def test_transcription_starts_once_when_frame_arrives_first(self):
+        """The processing frame and its fallback must not start two recognizers."""
+        window, calls = Mock(), []
+        receiver = SimpleNamespace(window=window)
+        with patch('voice.GLib.timeout_add', return_value=23) as timeout, \
+             patch('voice.GLib.source_remove') as remove:
+            voice.VoiceWindow.after_processing_frame(receiver, lambda: calls.append('start'))
+            window.add_tick_callback.call_args.args[0](None, None)
+            while GLib.MainContext.default().pending():
+                GLib.MainContext.default().iteration(False)
+            self.assertTrue(timeout.called, 'The frame fallback was not scheduled')
+            timeout.call_args.args[1]()
+        self.assertEqual(calls, ['start'])
+        remove.assert_called_once_with(23)
 
     def test_enter_reaches_the_focused_show_text_button(self):
         """the window must not intercept Enter on the covered preview's button."""
@@ -1817,7 +1870,7 @@ def frames_seen(window, wanted):
     return len(frames)
 
 
-def require_frames(test, window, wanted):
+def require_frames(test, window, wanted, label='Settings'):
     """Fail unless `window` draws `wanted` frames, and say whether the window or the display is at fault."""
     seen = frames_seen(window, wanted)
     if seen == wanted:
@@ -1831,7 +1884,7 @@ def require_frames(test, window, wanted):
     if control < wanted:
         test.fail(f'Runner limitation: the display gave an empty window only {control} of {wanted} frames. A virtual '
                   'KWin needs a GPU render node (/dev/dri/renderD*) for this, see docs/development.md.')
-    test.fail(f'Settings drew {seen} of {wanted} frames while an empty window drew all of them')
+    test.fail(f'{label} drew {seen} of {wanted} frames while an empty window drew all of them')
 
 
 class SettingsWindowTests(unittest.TestCase):
@@ -7240,6 +7293,11 @@ class RightCtrlUiTests(unittest.TestCase):
         self.assertTrue(voice.right_ctrl_dictation({'right_ctrl_dictation': 'nope'}))
         self.assertFalse(voice.right_ctrl_dictation({'right_ctrl_dictation': False}))
 
+    def recording_timers(self):
+        real_timeout = GLib.timeout_add
+        return patch('voice.GLib.timeout_add', side_effect=lambda ms, callback, *args:
+                     real_timeout(ms, callback, *args) if ms == 200 else 1)
+
     def wait_for_transcription(self, window):
         window.window.present()
         expired = []
@@ -7248,6 +7306,8 @@ class RightCtrlUiTests(unittest.TestCase):
             GLib.MainContext.default().iteration(True)
         if not expired:
             GLib.source_remove(deadline)
+        elif window.preparing:
+            require_frames(self, window.window, 2, 'Voice window')
         self.assertFalse(window.preparing, 'The processing frame did not start transcription')
 
     def test_existing_clicks_and_standalone_copy_preview_work(self):
@@ -7269,7 +7329,7 @@ class RightCtrlUiTests(unittest.TestCase):
         self.w.window.get_visible = Mock(return_value=True)
         now = [10.0]
         with patch('voice.time.monotonic', side_effect=lambda: now[0]), \
-                patch('voice.GLib.timeout_add', return_value=1), \
+                self.recording_timers(), \
                 patch('voice.GLib.source_remove', return_value=True), \
                 patch('voice.load_settings', return_value={}), \
                 patch('voice.dictation_words', return_value=()):
@@ -7307,7 +7367,7 @@ class RightCtrlUiTests(unittest.TestCase):
             win.microphone = Mock(return_value='test-mic')
             win.window.is_active = Mock(return_value=True)
             win.window.get_visible = Mock(return_value=True)
-            with patch('voice.GLib.timeout_add', return_value=1), \
+            with self.recording_timers(), \
                     patch('voice.load_settings', return_value={}), \
                     patch('voice.dictation_words', return_value=()):
                 win.show_now()
