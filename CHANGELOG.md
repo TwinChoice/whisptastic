@@ -72,6 +72,9 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - **A copied text no longer disappears from the clipboard.** It was cleared after 45 s, together with the window. The
   window still closes 45 s after you copied everything, but the copy now stays until you copy something else or log out.
   Until then other programs can read it, and Whisptastic keeps running without a window for it.
+- **A copied text no longer lands in Plasma's clipboard history and its file on disk** (Plasma 6.2 and newer, tested with
+  6.8.4). The KDE password hint had no effect, because GTK hands it over empty. Texts copied with earlier versions are
+  still in that history; [security.md](docs/security.md) says how to remove them.
 - The installer names a full disk, a failed download leaves no folder behind, and one user's terminals cannot keep
   another user from the Right Ctrl service.
 

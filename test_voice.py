@@ -1332,6 +1332,19 @@ class UiTests(unittest.TestCase):
         self.assertEqual((self.preview_shows(), self.pasted()), (None, 'Hallo'))
         self.assertFalse(buffer.get_has_selection())  # a selection could still be pasted with a middle click
 
+    def test_a_copy_offers_the_type_that_keeps_it_out_of_the_kde_clipboard_history(self):
+        # Bug: Klipper kept every copied dictation in its history and on disk. It skips a copy that offers this type.
+        self.open_preview('Hallo Welt')
+        self.addCleanup(self.w.window.get_clipboard().set_content, None)
+        buffer = self.w.preview_text.get_buffer()
+        for start, end, copied in ((0, 0, 'Hallo Welt'), (0, 5, 'Hallo')):
+            with self.subTest(copied=copied):
+                buffer.select_range(buffer.get_iter_at_offset(start), buffer.get_iter_at_offset(end))
+                self.w.preview_text.emit('copy-clipboard')
+                offered = self.w.window.get_clipboard().get_formats().get_mime_types()
+                self.assertIn('application/x-kde-syncselection', offered)
+                self.assertEqual(self.pasted(), copied)
+
     def test_copying_everything_from_the_covered_preview_still_ends_after_45_seconds(self):
         # The docs say the window closes 45 s after everything was copied; showing the text again must not stretch that.
         opened = self.open_preview('Hallo Welt')

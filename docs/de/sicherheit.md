@@ -174,15 +174,22 @@ nur lesbar.
   bleiben, bis sie überschrieben werden. Wenn dir das wichtig ist: Festplattenverschlüsselung. Audio landet nie dort,
   nur der Text.
 - Grafikzugriff vergrößert die Angriffsfläche um den amdgpu-Kerneltreiber. Kernel und Mesa aktuell halten.
-- Ohne Agent: Text in der Vorschau markieren setzt die Wayland-Primärauswahl. Ob Klipper sie speichert, ist nicht
-  geprüft.
+- Ohne Agent: Text in der Vorschau markieren setzt die Wayland-Primärauswahl. Der Zwischenablage-Verlauf von Plasma
+  speichert sie nur, wenn in seinen Einstellungen das Speichern der Auswahl an ist (**Save the selection**), ab Werk ist
+  es aus. Ist es an, nimm den Kopieren-Knopf, ohne etwas zu markieren.
 - Ohne Agent: Eine Kopie bleibt in der Zwischenablage, bis etwas anderes kopiert wird oder du dich abmeldest, auch nachdem
   sich das Fenster geschlossen hat. So lange kann jedes Programm sie lesen, das die Zwischenablage lesen kann, und der
   Text bleibt im Arbeitsspeicher von Whisptastic, das dafür ohne Fenster, Mikrofon und Sperre weiterläuft.
-- Ohne Agent: Ein Zwischenablage-Manager mit Verlauf, etwa der von Plasma, kann den kopierten Text in seinem Verlauf und
-  auf der Festplatte behalten, auch nachdem du etwas anderes kopiert hast. Der Passwort-Hinweis, den Whisptastic der
-  Kopie mitgibt, verhindert das derzeit nicht. Nach einem geheimen Diktat kopiere etwas anderes und entferne den Eintrag
-  auch aus diesem Verlauf.
+- Ohne Agent: Der Zwischenablage-Verlauf von Plasma (Klipper) überspringt eine Kopie aus Whisptastic ab Plasma 6.2, der
+  Text kommt also weder in den Verlauf noch in dessen Datei auf der Festplatte. Getestet ist das mit Plasma 6.8.4, für die
+  anderen Versionen folgt es aus ihrem Quellcode. Es läuft über eine Markierung, die Klipper für seine eigenen Kopien
+  nutzt, ein späteres Plasma könnte das ändern.
+- Ohne Agent: Plasma vor 6.2 (etwa 5.27 in Ubuntu 24.04) und andere Zwischenablage-Manager können den kopierten Text in
+  ihrem Verlauf und auf der Festplatte behalten, auch nachdem du etwas anderes kopiert hast. Dasselbe gilt auf jedem
+  Plasma für Texte, die du mit Whisptastic 1.17.0 oder älter kopiert hast. Der Passwort-Hinweis von KDE hilft dort nicht,
+  weil GTK ihn leer übergibt. So entfernst du einen solchen Text unter Plasma: Öffne den Zwischenablage-Verlauf (Meta+V
+  oder das Symbol in der Leiste), leere den ganzen Verlauf und melde dich ab. Bis dahin kann der Text noch in
+  `~/.local/share/klipper/` liegen. Einträge mit Stern bleiben beim Leeren stehen, entferne sie vorher einzeln.
 - Ohne Agent: Ein fertiger Text bleibt im Arbeitsspeicher des Vorschaufensters, bis du es schließt. Whisptastic selbst
   schreibt ihn nie auf die Festplatte, aber wie jeder Speicher kann er im Swap oder im Speicherabbild des Ruhezustands
   landen, und nach dem Kopieren kann ihn ein Zwischenablage-Manager auf die Festplatte schreiben. Nach 5 Minuten ohne

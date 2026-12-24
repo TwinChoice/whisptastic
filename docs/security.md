@@ -161,14 +161,21 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   a copy-on-write or journaling file system deleted data can survive on the disk until it is overwritten. Use full-disk
   encryption if that matters to you. Audio never goes there, only the text.
 - GPU access adds the amdgpu kernel driver to the attack surface. Keep kernel and Mesa up to date.
-- Standalone mode: selecting text in the preview sets the Wayland primary selection. Whether Klipper stores it is not
-  verified.
+- Standalone mode: selecting text in the preview sets the Wayland primary selection. Plasma's clipboard history stores it
+  only when **Save the selection** is on in its settings; it is off by default. When it is on, use the copy button without
+  selecting anything.
 - Standalone mode: a copy stays in the clipboard until something else is copied or you log out, also after the window has
   closed. Until then every program that can read the clipboard can read it, and the text stays in the memory of
   Whisptastic, which keeps running without a window, microphone or lock for it.
-- Standalone mode: a clipboard manager with a history, such as Plasma's, can keep the copied text in its history and on
-  disk, also after you copied something else. The password hint Whisptastic gives with the copy does not prevent this at
-  present. After dictating something secret, copy something else and also remove the entry from that history.
+- Standalone mode: Plasma's clipboard history (Klipper) skips a copy from Whisptastic from Plasma 6.2 on, so the text
+  reaches neither the history nor its file on disk. This is tested with Plasma 6.8.4; for the other versions it follows
+  from their source code. It works through a marker Klipper uses for its own copies, so a later Plasma could change it.
+- Standalone mode: Plasma before 6.2 (such as 5.27 in Ubuntu 24.04) and other clipboard managers can keep the copied text
+  in their history and on disk, also after you copied something else. The same goes for texts copied with Whisptastic
+  1.17.0 or older on any Plasma. The KDE password hint does not help there, because GTK hands it over empty. To remove such
+  a text on Plasma, open the clipboard history (Meta+V or the clipboard icon in the panel), clear the whole history and
+  log out: until then the text can remain in `~/.local/share/klipper/`. Entries marked with a star stay when you clear the
+  history, so remove those one by one first.
 - Standalone mode: a finished text stays in the memory of the preview window until you close it. Whisptastic itself
   never writes it to disk, but like any memory it can end up in swap or in a hibernation image, and after a copy a
   clipboard manager can write it to disk. After 5 minutes without a copy the window covers the text and drops its

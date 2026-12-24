@@ -2282,8 +2282,12 @@ class VoiceWindow:
 
     def copy(self, text):
         utf8 = text.encode('utf-8')
+        # GTK offers a type without a slash but serves it empty, so Klipper, which reads the hint's content, stores the
+        # text. Klipper of Plasma 6.2 and newer also skips every copy that offers its own sync marker, whatever is in
+        # it. The hint stays for programs that only look at the offered types, such as wl-paste --watch.
         providers = [Gdk.ContentProvider.new_for_bytes(mime, GLib.Bytes.new(data)) for mime, data in (
-            ('text/plain;charset=utf-8', utf8), ('text/plain', utf8), ('x-kde-passwordManagerHint', b'secret'))]
+            ('text/plain;charset=utf-8', utf8), ('text/plain', utf8), ('x-kde-passwordManagerHint', b'secret'),
+            ('application/x-kde-syncselection', b'1'))]
         provider = Gdk.ContentProvider.new_union(providers)
         clipboard = self.window.get_clipboard()
         if clipboard.set_content(provider):
