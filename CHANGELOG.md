@@ -106,6 +106,7 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   still in that history; [security.md](docs/security.md) says how to remove them.
 - The installer names a full disk, a failed download leaves no folder behind, and one user's terminals cannot keep
   another user from the Right Ctrl service.
+- Starting Whisptastic no longer prints the `GLib.unix_signal_add is deprecated` warning.
 
 ## [1.17.0] - 2026-12-21
 

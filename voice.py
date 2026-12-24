@@ -41,7 +41,7 @@ gi.require_version('Pango', '1.0')
 gi.require_version('GdkPixbuf', '2.0')
 from gi.repository import Gdk, GdkPixbuf, GLib, GLibUnix, GObject, Gtk, Pango
 
-add_unix_signal = getattr(GLibUnix, 'signal_add', GLib.unix_signal_add)
+add_unix_signal = GLibUnix.signal_add if hasattr(GLibUnix, 'signal_add') else GLib.unix_signal_add
 
 LayerShell = None
 if LAYER_PRELOADED:

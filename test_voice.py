@@ -6339,6 +6339,17 @@ class CloseConfirmHardeningTests(unittest.TestCase):
             self.assertTrue(registered[sig]())
             self.assertEqual(self.w.state, 'closed')
 
+    def test_start_does_not_use_the_deprecated_signal_function(self):
+        """docs/troubleshooting.md: Whisptastic already calls `GLibUnix.signal_add`. Only touching the old function
+        prints a warning at every start."""
+        if not hasattr(voice.GLibUnix, 'signal_add'):
+            self.skipTest('this PyGObject has no GLibUnix.signal_add')
+        # -W: Python hides these warnings in imported modules and shows them only in the started script
+        result = subprocess.run([sys.executable, '-W', 'always::DeprecationWarning', '-B', '-c', 'import voice'],
+                                cwd=Path(__file__).parent, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('GLib.unix_signal_add is deprecated', result.stderr)
+
     def test_relay_disables_core_dumps_after_spawn(self):
         """Core dumps go off only after the agent started, which keeps its own setting. docs/security.md: a relay
         start deletes the waiting text of a killed relay."""
