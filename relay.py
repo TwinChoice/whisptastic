@@ -160,8 +160,8 @@ PRIVATE_CSI = re.compile(rb'\x1b\[[<=>?][0-9:;]*[ -/]*[\x40-\x7e]')  # answers (
 SERVICE_AFTER = 3.0  # s for the agent to ask its terminal for the kitty keyboard protocol (Aider never does)
 KEY, BLUR = 'key', 'blur'  # KeyFilter.gestures besides Right Ctrl's PRESS, REPEAT and RELEASE
 # A release the terminal reported (RELEASE is the service's, read from the keyboard). Ghostty and Herdr report every key
-# still down as let go right before they report the lost focus, which the dictation window a hold opens takes from them.
-# Both may come in separate reads.
+# still down as let go right before they report the lost focus, whether the dictation window a hold opens took it or the
+# user went elsewhere with the key down. Both may come in separate reads.
 LET_GO = 'let go'
 BLUR_WAIT = 0.05  # s to wait for that focus report
 # s. XWayland under sway reports the lost focus and then at once a focus that is not there (xterm with the pointer over
@@ -1477,7 +1477,7 @@ class Relay:
 
     def check_hold(self):
         """Right Ctrl still down alone after RIGHT_CTRL_HOLD_MS: a hold. Let go in the terminal and the focus still here
-        after BLUR_WAIT: the end of one."""
+        after BLUR_WAIT: a tap, or the end of a hold."""
         due = self.rctrl_due()
         if due is None or time.monotonic() < due:
             return
@@ -1488,8 +1488,13 @@ class Relay:
             self.right_ctrl(hold=True)
 
     def let_go(self):
-        self.rctrl_hold, self.let_go_at = False, None
-        self.tell_window(RelayState.RCTRL_RELEASE)
+        self.let_go_at = None
+        if self.rctrl_at is not None:
+            self.rctrl_at = None
+            self.right_ctrl(hold=False)
+        else:
+            self.rctrl_hold = False
+            self.tell_window(RelayState.RCTRL_RELEASE)
 
     def gestures(self):
         """Right Ctrl alone: a tap opens Whisptastic recording hands-free, a hold records until it is let go (see
@@ -1508,13 +1513,10 @@ class Relay:
             elif gesture == REPEAT and self.rctrl_at is not None:
                 self.rctrl_at = None  # it is down long enough already (HerdrKeys)
                 self.right_ctrl(hold=True)
-            elif gesture in (RELEASE, LET_GO):
-                if self.rctrl_at is not None:
-                    self.rctrl_at = None
-                    self.right_ctrl(hold=False)
-                elif self.rctrl_hold and gesture == LET_GO:
+            elif gesture in (RELEASE, LET_GO) and (self.rctrl_at is not None or self.rctrl_hold):
+                if gesture == LET_GO:
                     self.let_go_at = time.monotonic() + BLUR_WAIT
-                elif self.rctrl_hold:
+                else:
                     self.let_go()
             elif gesture in (KEY, BLUR):
                 self.rctrl_at = None

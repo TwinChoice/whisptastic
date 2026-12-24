@@ -52,7 +52,7 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - **Holding Right Ctrl in Herdr records until you let go.** Herdr reports the keys still down as let go when its
   terminal loses the focus, which the Whisptastic window takes: every hold ended at once with "Too short".
 - **Holding Right Ctrl in Ghostty records until you let go.** Like Herdr, Ghostty reports the key as let go when the
-  Whisptastic window takes the focus.
+  Whisptastic window takes the focus. Leaving Ghostty with the key just pressed no longer counts as a tap either.
 - **Right Ctrl pressed in another window no longer opens Whisptastic from xterm under sway or from zellij.** Both report
   a focus they do not have. With the Right Ctrl service, zellij therefore never listens: use Ctrl+Alt+V there.
 - **Right Ctrl with another key no longer types `;5~` into a shell in Herdr.** Herdr now gets F25 only for a tap or a

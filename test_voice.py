@@ -7490,6 +7490,7 @@ class RelayRightCtrlTests(unittest.TestCase):
         press, release = RIGHT_CTRL_FROM_HERDR
         self.key(press)
         self.key(release, ms=80)
+        self.key(b'', 50)
         self.assertEqual(self.opened(), ['tap'])
         self.assertEqual(bytes(self.r.to_agent), b'')  # the agent asked for flags 5: no bare modifier for it
         self.r = self.make()
@@ -7526,6 +7527,24 @@ class RelayRightCtrlTests(unittest.TestCase):
             self.assertEqual((window.early, self.r.rctrl_due()), ([], self.now + self.relay.BLUR_WAIT))
             self.key(after, ms=10 if after else 50)
             self.assertEqual(window.early, [('rctrl_release', None)], after)
+
+    def test_a_lost_focus_is_no_tap_in_ghostty(self):
+        """Losing the focus before a hold begins opens nothing, as in Konsole. Ghostty 1.4.0 reports the keys still down
+        as let go right before the lost focus, which looks like a tap until that report arrives."""
+        press, release, lost = b'\x1b[57448;5u', b'\x1b[57448;5:3u\x1b[57442;1:3u', b'\x1b[O'
+        for reads in ((release + lost,), (release, lost)):
+            self.r = self.make()
+            self.thread.reset_mock()
+            self.start()
+            self.key(press)
+            for n, read in enumerate(reads):
+                self.key(read, ms=2 if n else 100)
+            self.key(b'', ms=300)
+            self.assertEqual(self.opened(), [], reads)
+        self.key(press)
+        self.key(release, ms=100)
+        self.key(b'', ms=50)
+        self.assertEqual(self.opened(), ['tap'])
 
     def test_a_hold_in_ghostty_outlives_the_window_taking_the_focus(self):
         """Holding Right Ctrl in Ghostty records until the key is let go. Ghostty 1.4.0 reports the keys still down as
@@ -7568,6 +7587,7 @@ class RelayRightCtrlTests(unittest.TestCase):
             self.start()
             self.key(press)
             self.key(release, 120)
+            self.key(b'', 50)
             self.assertEqual(self.opened(), ['tap'], terminal)
             self.assertEqual(bytes(self.r.to_agent), b'', terminal)
 
@@ -7615,6 +7635,7 @@ class RelayRightCtrlTests(unittest.TestCase):
         self.r.handle_results()
         self.key(press, 200)
         self.key(release, 80)
+        self.key(b'', 50)
         self.assertEqual(self.opened(), ['hold', 'tap'])
 
     def test_another_key_during_a_hold_pauses_without_transcribing(self):
@@ -7633,10 +7654,12 @@ class RelayRightCtrlTests(unittest.TestCase):
         self.start()
         self.key(press)
         self.key(release, 80)
+        self.key(b'', 50)
         window = self.r.dictation
         self.key(b'\x1b[27u\x1b[27;1:3u', 500)  # Konsole's Esc: pause
         self.key(press, 500)
         self.key(release, 90)  # a tap: as in the window, start or finish hands-free
+        self.key(b'', 50)
         self.assertEqual(self.opened(), ['tap'])
         self.assertEqual(window.early, [('rctrl_pause', None), ('rctrl_tap', None)])
         self.assertEqual(bytes(self.r.to_agent), b'\x1b[27u')  # Esc also reaches the agent, in the form of its flag 1
@@ -8620,6 +8643,7 @@ class RelayServiceTests(unittest.TestCase):
         self.assertIsNone(self.r.service.sock)
         press, release = RIGHT_CTRL_ALONE['konsole']
         self.key(press + release)
+        self.key(b'', 50)
         self.press((RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 0))
         self.assertEqual(self.opened(), ['tap'])  # once
 
