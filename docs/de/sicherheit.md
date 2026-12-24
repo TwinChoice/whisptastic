@@ -14,8 +14,8 @@ Sicherheitslücke gefunden? Siehe [SECURITY.md](../../SECURITY.md).
 
 - Eigener Netzwerk-, PID- und Benutzer-Namespace, `--new-session`.
 - Kein Home-Ordner, kein Wayland, kein D-Bus, kein PipeWire.
-- Lesbar: nur das Programm, seine Bibliotheken und das Modell. Whisper bekommt auch seine Optionsdatei sowie bash und
-  cat, die sein Ergebnis herauskopieren.
+- Lesbar: nur das Programm, seine Bibliotheken und das Modell. Whisper bekommt auch seine Optionsdatei sowie bash,
+  das sein Ergebnis herauskopiert.
 - Die Aufnahme kommt schreibgeschützt an: Die Engine kann den Ton, den ein zweiter Versuch auf dem Prozessor erneut
   erkennt, nicht verändern.
 - Mit Grafikkarte: nur der Render-Knoten (`/dev/dri/renderD*`, nie `card*`), der Ordner der Systembibliotheken, der

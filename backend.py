@@ -608,7 +608,7 @@ def engine_base(libs, gpu=None):
         for lib in SHELL_LIBS:
             if (LIB_DIR / lib).is_file():
                 args += readonly(LIB_DIR / lib, '/lib64/' + lib)
-        # Programs started without the loader's --library-path (bash, cat) look here too. /lib64 is not in the
+        # Bash starts without the loader's --library-path and looks here too. /lib64 is not in the
         # default search path of every distribution's loader (Debian, Ubuntu: /lib/x86_64-linux-gnu).
         args += ['--setenv', 'LD_LIBRARY_PATH', '/lib64']
     build = GPU_BUILD if gpu else BUILD
@@ -653,7 +653,7 @@ def whisper_command(language, threads=4, model=None, gpu=None, prompt=None):
     args, build = engine_base(WHISPER_LIBS, gpu)
     args += readonly(build / 'whisper-cli', '/whisper/whisper-cli')
     args += readonly(model, '/whisper/model.bin')
-    args += readonly(tool('bash'), '/bin/bash') + readonly(tool('cat'), '/bin/cat')
+    args += readonly(tool('bash'), '/bin/bash')
     options = ['-m', '/whisper/model.bin', '-f', '-', '-l', language, *device_flags(gpu),
                '-t', threads_for(threads), '-np', '-sns', '-pp', '-otxt', '-of', '/result/text']
     if prompt:
@@ -662,10 +662,12 @@ def whisper_command(language, threads=4, model=None, gpu=None, prompt=None):
         content = '\n'.join([*options, '--prompt', prompt]).encode()
         args += ['--ro-bind-data', NamelessFile(content), '/whisper/options']
         options = ['@/whisper/options']
-    # whisper-cli 1.9.5 disables -pp for -of -. Keep the result in sandbox tmpfs,
-    # discard its realtime stdout and copy out only the validated process result.
+    # whisper-cli 1.9.5 disables -pp for -of -. Bash avoids cat's distribution-specific libraries. Limit the
+    # read even if the engine made a symlink, and reject NUL rather than silently dropping it in a shell variable.
+    copy_result = ('"$@" >/dev/null && { exec 3</result/text.txt || exit; '
+                   f'IFS= read -r -d "" -n {MAX_TEXT + 1} text <&3 && exit 1; printf "%s" "$text"; }}')
     args += ['--size', str(256 * 1024), '--tmpfs', '/result', *SEAL, '--',
-             '/bin/bash', '-c', '"$@" >/dev/null && exec /bin/cat /result/text.txt', 'voice-whisper',
+             '/bin/bash', '-c', copy_result, 'voice-whisper',
              LOADER, '--library-path', library_path(), '/whisper/whisper-cli', *options]
     return args
 

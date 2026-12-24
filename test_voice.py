@@ -399,6 +399,40 @@ class BackendTests(unittest.TestCase):
         self.assertIn('-ng', cmd)
         self.assertNotIn('--dev-bind', cmd)
 
+    def test_whisper_copies_its_result_without_an_external_cat(self):
+        """Ubuntu 26.04: a cat whose libraries are unavailable must not break Whisper's result handoff."""
+        args = backend.whisper_command('de', 4, Path('/unused-model'))
+        filtered = []
+        i = 0
+        while i < len(args):
+            if args[i] == '--ro-bind' and (args[i + 2].startswith('/whisper/') or args[i + 2] == '/bin/cat'):
+                i += 3
+            else:
+                filtered.append(args[i])
+                i += 1
+        tail = filtered.index('voice-whisper') + 1
+
+        def run(producer):
+            cmd = filtered[:tail] + ['/bin/bash', '-c', producer]
+            return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={}, timeout=10)
+
+        text = 'Die blaue Lampe steht neben dem Fenster.\nGrüße aus Köln.\n\n'.encode()
+        result = run("printf 'Die blaue Lampe steht neben dem Fenster.\\nGrüße aus Köln.\\n\\n' > /result/text.txt")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, text)
+        nul = run("printf 'Hallo\\0Welt' > /result/text.txt")
+        self.assertNotEqual(nul.returncode, 0)
+        self.assertEqual(nul.stdout, b'')
+        boundary = run(f"printf '%*s' {backend.MAX_TEXT} '' > /result/text.txt")
+        self.assertEqual(boundary.returncode, 0, boundary.stderr)
+        self.assertEqual(boundary.stdout, b' ' * backend.MAX_TEXT)
+        oversized = run(f"printf '%*s' {backend.MAX_TEXT + 1} '' > /result/text.txt")
+        self.assertNotEqual(oversized.returncode, 0)
+        self.assertEqual(oversized.stdout, b'')
+        missing = run('true')
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertEqual(missing.stdout, b'')
+
     def test_whisper_failure(self):
         audio = backend.Audio(backend.runtime_dir())
         audio.proc = Mock()

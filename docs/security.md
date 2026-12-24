@@ -14,7 +14,7 @@ Found a vulnerability? See [SECURITY.md](../SECURITY.md).
 
 - Own network, PID and user namespace, `--new-session`.
 - No home folder, no Wayland, no D-Bus, no PipeWire.
-- Readable: only the program, its libraries and the model. Whisper also gets its options file, bash and cat, which copy its result out.
+- Readable: only the program, its libraries and the model. Whisper also gets its options file and bash, which copies its result out.
 - The recording comes in read-only: the engine cannot change the audio a CPU retry transcribes again.
 - With GPU: only the render node (`/dev/dri/renderD*`, never `card*`), the system library folder, the Radeon driver
   and the matching sysfs branch, all read-only. Shader cache off. No writable path on disk.
