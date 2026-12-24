@@ -370,7 +370,7 @@ die Flags des Agenten zurück.
 | getestet | Konsole 26.12 und WezTerm mit `config.enable_kitty_keyboard = true`, jeweils allein und mit Herdr 0.9.5, wenn Whisptastic Herdr startet (unten) |
 | getestet mit dem [Dienst für die rechte Strg](#dienst-für-die-rechte-strg) | GNOME Terminal 3.60, allein, mit Herdr 0.9.5 und mit tmux 3.8 |
 | braucht den Dienst | Terminals ohne Kitty-Tastaturprotokoll (GNOME Terminal und andere VTE-Terminals, xterm), tmux in jedem Terminal und Aider in jedem Terminal, weil es nie nach dem Protokoll fragt |
-| geht nicht | Herdr 0.9.5, wenn es für sich allein gestartet wird (es verwirft eine einzeln gedrückte Modifikatortaste, die rechte Strg erreicht seine Bereiche also nie); Terminals und Multiplexer, die ihren Fokus nicht melden (GNU screen); die Terminals der zweiten und dritten Zeile über SSH |
+| geht nicht | Herdr 0.9.5, wenn es für sich allein gestartet wird (es verwirft eine einzeln gedrückte Modifikatortaste, die rechte Strg erreicht seine Bereiche also nie); Terminals und Multiplexer, die ihren Fokus nicht melden (GNU screen) oder falsch melden (zellij); die Terminals der zweiten und dritten Zeile über SSH |
 
 **In Herdr** lässt du Whisptastic Herdr starten: `herdr` mit der [Shell-Integration](#shell-integration) oder
 `whisptastic-agent herdr` (Argumente werden durchgereicht). Ein kleines Relay um Herdr macht aus der rechten Strg F25,

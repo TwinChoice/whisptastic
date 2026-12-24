@@ -355,7 +355,7 @@ agent as before. On exit and on Ctrl+Z the terminal gets the agent's own flags b
 | tested | Konsole 26.12 and WezTerm with `config.enable_kitty_keyboard = true`, each alone and with Herdr 0.9.5 when Whisptastic starts Herdr (below) |
 | tested with the [Right Ctrl service](#right-ctrl-service) | GNOME Terminal 3.60, alone, with Herdr 0.9.5 and with tmux 3.8 |
 | needs the service | terminals without the kitty keyboard protocol (GNOME Terminal and other VTE terminals, xterm), tmux in any terminal, and Aider in any terminal, because it never asks for the protocol |
-| does not work | Herdr 0.9.5 started on its own (it drops a modifier key pressed alone, so Right Ctrl never reaches its panes); terminals and multiplexers that do not report their focus (GNU screen); the terminals of the second and third row over SSH |
+| does not work | Herdr 0.9.5 started on its own (it drops a modifier key pressed alone, so Right Ctrl never reaches its panes); terminals and multiplexers that do not report their focus (GNU screen) or report it wrongly (zellij); the terminals of the second and third row over SSH |
 
 **In Herdr**, let Whisptastic start it: `herdr` with the [shell integration](#shell-integration), or `whisptastic-agent
 herdr` (arguments pass through). A small relay around Herdr turns Right Ctrl into F25, which Herdr passes on, and the
