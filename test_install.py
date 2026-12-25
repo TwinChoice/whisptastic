@@ -1114,6 +1114,56 @@ class InstallerCompiledModulesTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn('Python files not compiled', res.stdout)
 
+    def update_around(self, *said):
+        """A newer version must arrive although something in __pycache__ is in the way, and --check must agree."""
+        with open(self.sb.src / 'sound.py', 'a', encoding='utf-8') as source:
+            source.write('\n# newer\n')
+
+        res = self.sb.run_install()
+
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertTrue((self.target / 'sound.py').read_text(encoding='utf-8').endswith('# newer\n'))
+        check = self.sb.run_install('--check')
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        for line in said:
+            self.assertIn(line, res.stdout)
+            self.assertIn(line, check.stdout)
+
+    def test_files_in_the_way_of_bytecode_do_not_stop_an_update(self):
+        linked, folder, unreadable = map(self.compiled, ('relay', 'bridge', 'keytest'))
+        old_python = self.target / '__pycache__/relay.cpython-39.pyc'
+        for path in (linked, folder, unreadable):
+            path.unlink()
+        linked.symlink_to('/nowhere')
+        folder.mkdir()
+        old_python.mkdir()
+        unreadable.write_bytes(b'bytecode')  # written by root with a strict umask
+        unreadable.chmod(0)
+        sound = self.compiled('sound').read_bytes()
+
+        self.update_around(*(f'__pycache__/{path.name} (not a readable file)'
+                             for path in (linked, folder, unreadable, old_python)))
+
+        self.assertEqual(os.readlink(linked), '/nowhere')
+        self.assertTrue(folder.is_dir() and old_python.is_dir())
+        self.assertEqual(unreadable.stat().st_mode & 0o777, 0)
+        self.assertNotEqual(self.compiled('sound').read_bytes(), sound)
+
+    def test_a_bytecode_folder_of_root_does_not_stop_an_update(self):
+        """Running a module as root without -B leaves one that the user can neither write to nor chmod."""
+        _write_exec(self.sb.fakebin / 'chmod', """#!/usr/bin/bash
+[[ ${!#} == */__pycache__ ]] && { echo 'chmod: Operation not permitted' >&2; exit 1; }
+exec /usr/bin/chmod "$@"
+""")
+        cache = self.target / '__pycache__'
+        cache.chmod(0o500)
+        self.addCleanup(cache.chmod, 0o700)
+        before = _home_state(cache)
+
+        self.update_around('__pycache__ (no permission to change it); Python compiles at every start')
+
+        self.assertEqual(_home_state(cache), before)
+
 
 class InstallerEngineAndDownloadTests(unittest.TestCase):
     """Shared ~/.local/src/whisper.cpp is never touched; engine builds into a versioned own dir with atomic switch."""

@@ -1374,8 +1374,11 @@ put() {  # put <role> <mode> <path> [hash of the content]  (content on stdin)
   fi
 }
 
+pyc_blocked() { [[ -L $1 || (-e $1 && ! (-f $1 && -r $1)) ]]; }
+
 # Without bytecode every start compiles the modules again. Checked hashes make Python compare the source itself, so a
-# module replaced or put back without its bytecode never runs old code.
+# module replaced or put back without its bytecode never runs old code. The program runs without bytecode too, so
+# whatever is in the way inside __pycache__ is kept and never stops an update.
 compile_modules() {
   local cache="$TARGET/__pycache__" out built path f stem changed=0
   local -a modules=()
@@ -1383,6 +1386,13 @@ compile_modules() {
   if [[ -L $cache || (-e $cache && ! -d $cache) ]]; then
     info "kept $cache (not a folder); Python compiles at every start"
     return 0
+  fi
+  if [[ -d $cache ]]; then
+    ((CHECK)) || chmod 700 -- "$cache" 2>/dev/null || true  # fails on a folder root left behind
+    if [[ ! -r $cache || ! -w $cache || ! -x $cache ]]; then
+      info "kept $cache (no permission to change it); Python compiles at every start"
+      return 0
+    fi
   fi
   for f in "${PROGRAM_FILES[@]}"; do  # a start_*.py runs as the main script, which Python never caches
     [[ $f == *.py && $f != start_* ]] && modules+=("$f")
@@ -1405,6 +1415,10 @@ for name in names:
   PUT_GROUP_ACTIVE=2
   while IFS= read -r path; do
     wanted[$path]=1
+    if pyc_blocked "$path"; then
+      info "kept $path (not a readable file); Python compiles this module at every start"
+      continue
+    fi
     put pyc 600 "$path" < "$out/${path##*/}"
     [[ $PUT_LAST_STATE == same ]] || changed=$((changed + 1))
   done <<< "$built"
@@ -1415,6 +1429,10 @@ for name in names:
     stem=${path##*/}
     [[ -n ${MANIFEST_MAP[$path]:-} || (-e $path && " ${modules[*]%.py} " == *" ${stem%%.*} "*) ]] || continue
     wanted[$path]=1
+    if pyc_blocked "$path"; then
+      info "kept $path (not a readable file)"
+      continue
+    fi
     [[ -e $path || -L $path ]] && changed=$((changed + 1))
     ((CHECK)) && continue
     drop "$path"
@@ -2189,7 +2207,7 @@ else
 fi
 compile_modules
 if ! ((CHECK)); then  # sounds/ and LICENSES/ are created by put with the umask
-  for d in "$TARGET" "$TARGET/sounds" "$TARGET/LICENSES" "$TARGET/icons" "$TARGET/bin" "$TARGET/__pycache__"; do
+  for d in "$TARGET" "$TARGET/sounds" "$TARGET/LICENSES" "$TARGET/icons" "$TARGET/bin"; do
     [[ -d $d && ! -L $d ]] && chmod 700 -- "$d"
   done
 fi
