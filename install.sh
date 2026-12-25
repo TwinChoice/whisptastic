@@ -420,9 +420,16 @@ while read -r id file sha bytes default url; do
   [[ $default == 1 ]] && REQUIRED_MODEL=$id
 done <<< "$catalog"
 fi
-for id in "${WANTED[@]}"; do
+declare -A _seen_wanted=()
+_dedup_wanted=()
+for id in "${WANTED[@]+"${WANTED[@]}"}"; do
   [[ -n $id && -n ${MODEL_FILE[$id]:-} ]] || { printf 'Unknown model: %s (see %s --list-models)\n' "$id" "$BASE_RERUN" >&2; exit 2; }
+  if [[ -z ${_seen_wanted[$id]:-} ]]; then
+    _seen_wanted[$id]=1
+    _dedup_wanted+=("$id")
+  fi
 done
+WANTED=("${_dedup_wanted[@]+"${_dedup_wanted[@]}"}")
 if ((LIST_MODELS)); then
   for id in "${MODEL_IDS[@]}"; do
     state="not installed"
@@ -904,6 +911,8 @@ init_build_log() {
   mkdir -p -- "$ENGINE_ROOT"
   if [[ -L $BUILD_LOG ]]; then
     fail "$(disp "$BUILD_LOG") is a symlink; refusing to write to it. Remove the link, then run $RERUN again"
+  elif [[ -e $BUILD_LOG && ! -f $BUILD_LOG ]]; then
+    fail "$(disp "$BUILD_LOG") is not a regular file; refusing to write to it. Remove or rename it, then run $RERUN again"
   fi
   : > "$BUILD_LOG"
   chmod 600 -- "$BUILD_LOG"
@@ -2551,8 +2560,16 @@ done
 # On a full disk the engine check below cannot write and would call the engine modified.
 if ((! CHECK)); then
   free_kb=$(df -Pk -- "$HOME" 2>/dev/null | { read -r _; read -r _ _ _ free _; printf '%s' "${free:-}"; }) || free_kb=
-  if [[ $free_kb =~ ^[0-9]+$ ]] && ((free_kb < 2048)); then
-    fail "less than 2 MB free in your home folder; free some space and run $RERUN again. Nothing was modified."
+  if [[ $free_kb =~ ^[0-9]+$ ]]; then
+    if ((free_kb < 2048)); then
+      fail "less than 2 MB free in your home folder; free some space and run $RERUN again. Nothing was modified."
+    fi
+    if ((_bytes > 0)); then
+      need_kb=$(((_bytes + 1023) / 1024 + 2048))
+      if ((free_kb < need_kb)); then
+        fail "not enough free space in your home folder: need at least $(((need_kb + 1023) / 1024)) MB for the model download, only $((free_kb / 1024)) MB free. Free some space and run $RERUN again. Nothing was modified."
+      fi
+    fi
   fi
   acquire_install_lock
 fi
