@@ -9646,6 +9646,7 @@ class EarlyPiecesWindowTests(KeptRecordingTests):
         self.assertIn(call(self.engine), backend.kill.mock_calls)
 
     def stop_while_the_engine_works(self):
+        self.now += voice.ACTIVATION_GRACE  # well past a double click
         self.key(voice.Gdk.KEY_Return)
         for _ in range(3):
             self.w.tick()
@@ -9921,8 +9922,8 @@ class JoinedPieceTests(unittest.TestCase):
         self.addCleanup(audio.close)
         audio.segments = 1
         audio.start_early('de', options)
-        audio.step_early()
-        if options['gpu']:
+        if options['gpu']:  # it starts only once those of the part before have ended
+            wait_until(self, lambda: audio.step_early() or audio.warm_proc, 'the engine never started')
             wait_until(self, audio.warm_ready, 'the engine never got ready')
         audio.wav.write(samples)
         self.sizes = [end - start + 44 for start, end in backend.split_at_pauses(audio.wav.fileno(), audio.size)]
@@ -10014,8 +10015,9 @@ class JoinedPieceTests(unittest.TestCase):
         self.script = self.READY + 'exit 1'
         audio = self.at_work(script='exec sleep 60')
         self.new_scripts = ['exit 1'] * 20
-        os.killpg(self.engine.pid, signal.SIGKILL)
         audio.transcribe('de', self.OPTIONS)
+        self.assertIs(audio.proc, self.engine)
+        os.killpg(self.engine.pid, signal.SIGKILL)
         with self.assertRaises(backend.VoiceError):
             wait_for_text(self, audio)
         self.assertLessEqual(len(self.started), 5)
