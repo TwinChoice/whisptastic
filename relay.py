@@ -344,8 +344,11 @@ class Focus:
                 continue
             if match.group(0) == b'\x1bc':
                 self.agent = self.on = False
+                self.here = None
             elif match.group(3) is not None and b'1004' in match.group(3).split(b';'):
                 self.agent = self.on = match.group(4) == b'h'
+                if not self.on:
+                    self.here = None
         self.tail = keytest.tail(seen)
 
     def request(self, wanted, now=False):
