@@ -7564,6 +7564,7 @@ class RelayWindowTests(unittest.TestCase):
         self.assertEqual(self.w.state, 'preview')
         buffer = self.w.preview_text.get_buffer()
         self.assertEqual(buffer.get_text(*buffer.get_bounds(), False), 'Hallo Welt')
+        self.assertEqual(self.w.detail.get_text(), 'OpenCode ist beendet · nicht eingefügt')
 
     def test_an_esc_from_the_pi_terminal_asks_before_a_long_recording_goes(self):
         """Audit finding 7: from 30 s of audio a second Esc within 2.5 s discards, in the terminal as in the window."""

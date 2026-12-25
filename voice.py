@@ -2340,7 +2340,8 @@ class VoiceWindow:
         self.present_state(t('status.ready'), '', 'finished', self.total_seconds() or self.recorded)
         self.toggle_view('studio')
         self.wave_stack.set_visible(False)
-        self.detail.set_text(t('warn.quiet_piece') if getattr(self, 'quiet_skipped', False) else '')
+        gone = t('detail.agent_gone_text', agent=self.ended_agent) if self.ended_agent else ''
+        self.detail.set_text(t('warn.quiet_piece') if getattr(self, 'quiet_skipped', False) else gone)
         scroll = Gtk.ScrolledWindow(min_content_height=160, max_content_height=260,
                                     propagate_natural_height=True, css_classes=['voice-preview'])
         scroll.set_size_request(440, -1)
