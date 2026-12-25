@@ -3005,8 +3005,8 @@ class WindowProcessTests(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout), (1, ''), result.stderr)
 
     def test_the_window_floats_and_measures_the_height_between_panels(self):
-        # README.md: on a floating Wayland layer (gtk4-layer-shell). The virtual screen has no panels, so the free
-        # height the probe reports is the screen's.
+        # README.md: on a floating Wayland layer (gtk4-layer-shell). voice.py measure_free_height: the height between
+        # the panels. The desktop may have panels of its own, so the test adds one and compares.
         loader = Path(os.path.realpath('/lib64/ld-linux-x86-64.so.2'))
         layer = loader.parent / 'libgtk4-layer-shell.so.0'
         if not layer.is_file():
@@ -3015,20 +3015,35 @@ class WindowProcessTests(unittest.TestCase):
             'import json\n'
             'if voice.LayerShell is None or not voice.LayerShell.is_supported():\n'
             "    print('unsupported'); sys.exit()\n"
-            'def done():\n'
+            'shell, seen = voice.LayerShell, []\n'
+            'panel = voice.Gtk.Window(decorated=False)\n'
+            'def add_panel():\n'
+            '    shell.init_for_window(panel)\n'
+            '    shell.set_layer(panel, shell.Layer.TOP)\n'
+            '    for side in (shell.Edge.TOP, shell.Edge.LEFT, shell.Edge.RIGHT):\n'
+            '        shell.set_anchor(panel, side, True)\n'
+            '    shell.set_exclusive_zone(panel, 40)\n'
+            '    panel.set_child(voice.Gtk.Box(height_request=40))\n'
+            '    panel.present()\n'
+            'def step():\n'
             '    probes = [x for x in voice.Gtk.Window.list_toplevels() if x.has_css_class("voice-probe")]\n'
             '    if w.free_height is None or probes: return True\n'
-            '    screen = w.window.get_display().get_monitors().get_item(0).get_geometry().height\n'
-            '    print(json.dumps([w.layered, voice.LayerShell.is_layer_window(w.window),\n'
-            '                      int(voice.LayerShell.get_layer(w.window)) == int(voice.LayerShell.Layer.OVERLAY),\n'
-            '                      w.free_height == screen]))\n'
+            '    if not seen:\n'
+            '        seen.append(w.free_height)\n'
+            '        w.free_height = None\n'
+            '        add_panel()\n'
+            '        panel.connect("map", lambda *_: voice.GLib.timeout_add(100, w.measure_free_height))\n'
+            '        if panel.get_mapped(): voice.GLib.timeout_add(100, w.measure_free_height)\n'
+            '        return True\n'
+            '    print(json.dumps([w.layered, shell.is_layer_window(w.window),\n'
+            '                      int(shell.get_layer(w.window)) == int(shell.Layer.OVERLAY), seen[0] - w.free_height]))\n'
             '    w.loop.quit()\n'
-            'voice.GLib.timeout_add(20, done)\n'
+            'voice.GLib.timeout_add(20, step)\n'
             'voice.GLib.timeout_add_seconds(10, w.loop.quit)\n'
             'w.loop.run()\n', LD_PRELOAD=str(layer))
         if result.stdout == 'unsupported\n':
             self.skipTest('this compositor has no layer shell')
-        self.assertEqual(result.stdout, '[true, true, true, true]\n', result.stderr)
+        self.assertEqual(result.stdout, '[true, true, true, 40]\n', result.stderr)
 
 
 class LauncherKeyTestTests(unittest.TestCase):
@@ -4390,8 +4405,15 @@ class HotkeyTests(unittest.TestCase):
             real.desktop_owner = lambda name: None
 
     def test_gnome_owner_reads_the_shortcuts_from_gsettings(self):
-        # docs/setup.md, dictation key: GNOME switches the input source with Super+Space by default. Real gsettings.
+        # docs/setup.md, dictation key: GNOME switches the input source with Super+Space by default. Real gsettings,
+        # with an empty HOME so that the user's own shortcuts do not count.
         import hotkey
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        environment = patch.dict(os.environ, {'HOME': home.name})
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop('DBUS_SESSION_BUS_ADDRESS', None)  # without the session's dconf the files in HOME count
         probe = ['gsettings', 'list-recursively', 'org.gnome.desktop.wm.keybindings']
         if not shutil.which('gsettings') or subprocess.run(probe, capture_output=True, timeout=10).returncode:
             self.skipTest('GNOME shortcut schemas not installed')
