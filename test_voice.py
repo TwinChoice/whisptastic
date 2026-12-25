@@ -2088,7 +2088,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.w.state, 'error')
         os.close(other)
         self.w.reset()
-        self.addCleanup(lambda: self.w.release_recorder())
+        self.addCleanup(self.w.release_recorder)
         self.assertEqual(self.w.state, 'pause')
         with self.assertRaises(backend.AlreadyOpen):
             backend.lock_runtime(folder)
@@ -2643,7 +2643,6 @@ class SettingsWindowTests(unittest.TestCase):
         self.assertEqual(s.hardware_sub.get_text(), i18n.t('sub.hardware_cpu', threads=3))
 
     def test_threads_spinner_caps_saved_high_value_without_rewriting_settings(self):
-        import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             settings_path = Path(tmp) / 'settings.json'
             saved = {'gpu': False, 'threads': 16}
@@ -7569,7 +7568,6 @@ sys.exit(r.run())'''
 
     def test_closing_a_dictation_during_spare_handoff_kills_spare_before_returning(self):
         # Relay.suspend() calls close() before SIGTSTP stops the relay; the spare must be dead before close() returns.
-        import threading
         spare = self.spare('os.read(0, 16); time.sleep(60)')
         window = self.bridge.Dictation()
         window.spare = spare
@@ -7599,7 +7597,7 @@ class SpareWaitTests(unittest.TestCase):
     def setUp(self):
         line_r, self.line = os.pipe()
         self.answer, answer_w = os.pipe()
-        self.shell = patch.object(voice, 'LayerShell').start()
+        patch.object(voice, 'LayerShell').start()
         self.probe = patch.object(voice.VoiceWindow, 'measure_free_height').start()
         self.lock = patch.object(voice, 'lock_runtime').start()
         self.devices = patch.object(voice, 'audio_inventory').start()
