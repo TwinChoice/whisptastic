@@ -48,7 +48,7 @@ IN
 # nothing of the real session gets in: empty environment, own /home, /run and /tmp, no network, no sound devices.
 # From the real home only the installed engine and models are visible, read-only.
 share=.local/share/whisptastic
-gpus=()  # the number differs between computers; without one, KWin draws in software
+gpus=()  # the number differs between computers; without one, windows get a single frame
 for node in /dev/dri/renderD*; do [ -e "$node" ] && gpus+=(--dev-bind "$node" "$node"); done
 status=0
 bwrap --unshare-all --die-with-parent --new-session --clearenv \

@@ -117,15 +117,18 @@ def worker(wanted):
 
 
 class Box:
-    started = []
+    started, stopping, lock = [], False, threading.Lock()
 
     def __init__(self, folder, wanted=()):
         self.noise, self.out = [], Path(tempfile.mkdtemp(dir=folder))
-        self.process = subprocess.Popen(
-            [REPO / 'tools/sandbox.sh', '/usr/bin/python3', '-B', 'tools/run_tests.py', '--worker', *wanted],
-            cwd=REPO, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            errors='replace', env={**os.environ, 'SANDBOX_OUT': str(self.out)})
-        Box.started.append(self.process)
+        with Box.lock:
+            if Box.stopping:
+                raise RuntimeError('the run is being stopped')
+            self.process = subprocess.Popen(
+                [REPO / 'tools/sandbox.sh', '/usr/bin/python3', '-B', 'tools/run_tests.py', '--worker', *wanted],
+                cwd=REPO, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                errors='replace', env={**os.environ, 'SANDBOX_OUT': str(self.out)})
+            Box.started.append(self.process)
 
     def ask(self, message):
         """The worker's answer, or None once it has died."""
@@ -145,6 +148,21 @@ class Box:
 
     def close(self):
         self.process.communicate()
+
+    @classmethod
+    def stop_all(cls):
+        """After Ctrl+C or a kill: end what still runs, and return once nothing can write to the folder any more."""
+        with cls.lock:  # first, or a thread that sees its sandbox die starts the next one
+            cls.stopping = True
+        for process in cls.started:
+            if process.poll() is None:
+                process.terminate()
+        for thread in threading.enumerate():
+            if thread is not threading.main_thread():
+                thread.join()
+        for process in cls.started:
+            if not process.stdout.closed:
+                process.communicate()  # the output ends only when everything in the sandbox has
 
 
 def units_of(tests):
@@ -168,9 +186,7 @@ def main():
         try:
             return run(args, folder)
         finally:
-            for process in Box.started:  # after Ctrl+C or a kill they would go on to the end of their class
-                if process.poll() is None:
-                    process.terminate()
+            Box.stop_all()
 
 
 def run(args, folder):

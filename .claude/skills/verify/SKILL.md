@@ -12,7 +12,8 @@ and say so.
 ## Sandbox
 
 Needs `bwrap`, `kwin_wayland`, `dbus-run-session`, `spectacle`, `pipewire` and `wireplumber`; the sound checks also
-need `espeak-ng` and `ffmpeg`. Without a GPU render node, KWin draws in software and the GPU test skips.
+need `espeak-ng` and `ffmpeg`. Without a GPU render node the sandbox starts, but the window tests that wait for frames
+fail with "Runner limitation".
 [`tools/sandbox.sh`](../../../tools/sandbox.sh) runs a command in it; start it from the repository root. It refuses
 to run when a real screen or sound server is in reach, and names the folder with the files written to `/out`.
 
