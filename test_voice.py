@@ -20,6 +20,7 @@ import sys
 import tempfile
 import threading
 import time
+import tty
 from types import SimpleNamespace
 import unittest
 from unittest.mock import ANY, MagicMock, Mock, patch
@@ -4413,6 +4414,30 @@ open({str(log)!r}, 'wb').write(seen)
         os.close(fd)
         self.assertEqual(log.read_bytes(), b'a\x18\x0bb\x07[Hallo Meta]\x18@s ')
 
+    def test_a_program_that_keeps_printing_after_the_agent_exited_does_not_keep_the_relay(self):
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base)
+        agent = base / 'agent.py'
+        agent.write_text('import os, signal\nsignal.signal(signal.SIGHUP, signal.SIG_IGN)\n'
+                         'if os.fork():\n    os._exit(3)\n'
+                         'while True:\n    os.write(1, b"x" * 1024)\n')
+        fd, slave = os.openpty()
+        self.addCleanup(os.close, fd)
+        proc = subprocess.Popen(['/usr/bin/python3', '-EsB', str(Path(__file__).resolve().parent / 'relay.py'),
+                                 'Test', '--', '/usr/bin/python3', str(agent)], env=private_env(self, base),
+                                stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
+        os.close(slave)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        deadline = time.monotonic() + 10
+        while proc.poll() is None and time.monotonic() < deadline:
+            if select.select([fd], [], [], 0.1)[0]:
+                try:
+                    os.read(fd, 65536)
+                except OSError:
+                    break
+        self.assertEqual(proc.wait(timeout=10), 3)
+
 
 def load_codex_editor():
     from importlib.machinery import SourceFileLoader
@@ -6618,6 +6643,38 @@ class RelayProtocolStateBaselineTests(unittest.TestCase):
         for (state, reason), (style, has_sound) in expected.items():
             view = voice.relay_view(state, reason, 'Claude Code')
             self.assertEqual((view.style, view.sound), (style, has_sound), (state, reason))
+
+
+class RelayDrainTests(unittest.TestCase):
+    """Relay.drain(): what the agent printed before it exited, on a terminal that takes it slowly."""
+
+    def test_writes_slower_than_the_time_limit_lose_nothing(self):
+        import bridge
+        relay = load_relay()
+        r = relay.Relay('Claude Code', ['/bin/true'], bridge.AGENTS['claude'].key)
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        tty.setraw(slave)
+        output = b''.join(b'%07d ' % n for n in range(1500)) + b'\x1b[?25h<<end>>'  # several reads of the master
+        def agent():  # exits once the terminal holds all it printed
+            view = memoryview(output)
+            while view:
+                view = view[os.write(slave, view):]
+            os.close(slave)
+        writer = threading.Thread(target=agent, daemon=True)
+        writer.start()
+        self.assertTrue(select.select([master], [], [], 5)[0])
+        os.set_blocking(master, False)
+        r.master, r.status = master, 0
+        written = bytearray()
+
+        def slow_terminal(data):
+            if data:
+                time.sleep(relay.DRAIN_SECONDS + 0.1)
+                written.extend(data)
+        with patch.object(r, 'write_out', slow_terminal):
+            r.drain()
+        self.assertEqual(bytes(written), output)
 
 
 class RelayLifecycleBaselineTests(unittest.TestCase):

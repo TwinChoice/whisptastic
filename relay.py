@@ -50,6 +50,8 @@ from i18n import t
 
 CTRL_G = AGENTS['claude'].key  # editor key of launchers that still pass a host name instead of --agent
 ESCAPE_WAIT = 0.03  # a lone ESC at the end of a read waits this long for the rest of a key sequence
+DRAIN_SECONDS = 0.5  # how long the relay reads on after the agent exited, at least (Relay.drain)
+DRAIN_BYTES = 256 * 1024  # and how much it reads at least, however long writing it takes
 PASTE_START, PASTE_END = b'\x1b[200~', b'\x1b[201~'
 CSI = re.compile(rb'\x1b\[([0-9:;]*)([\x40-\x7e])')
 PRIVATE_MODE = re.compile(rb'\x1b\[\?([0-9;]*)([hl])')
@@ -1137,6 +1139,7 @@ class Relay:
         self.attrs = None
         self.master = None  # the agent's pseudo terminal, once started
         self.status = None
+        self.received = 0  # bytes read from the agent's pseudo terminal
 
     @property
     def phase(self):
@@ -1275,9 +1278,14 @@ class Relay:
                 pass
 
     def drain(self):
-        """Last output of the agent (its goodbye, terminal resets) after it exited."""
-        deadline = time.monotonic() + 0.5
-        while time.monotonic() < deadline:
+        """Last output of the agent (its goodbye, terminal resets) after it exited.
+
+        A slow terminal can use up DRAIN_SECONDS in one write, so the time ends the drain only once DRAIN_BYTES are
+        read: far more than a pseudo terminal holds, hence all the agent had left. Both limits are there for a program
+        that outlives the agent and keeps printing."""
+        deadline = time.monotonic() + DRAIN_SECONDS
+        enough = self.received + DRAIN_BYTES
+        while self.received < enough or time.monotonic() < deadline:
             if not select.select([self.master], [], [], 0.05)[0] or not self.from_agent():
                 return
 
@@ -1292,6 +1300,7 @@ class Relay:
             raise
         if not data:
             return False
+        self.received += len(data)
         self.protocol.agent_output(data)
         self.keys.focus.agent_output(data)
         self.follow_paste_mode(data)
