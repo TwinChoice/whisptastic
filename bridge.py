@@ -134,9 +134,9 @@ def window_files():
     """State of every file a window reads while it is built: the program, the settings and the user's GTK style."""
     home, app = Path.home(), Path(__file__).parent
     paths = [SETTINGS, home / '.local/bin/whisptastic']
-    for folder in (app, app / 'icons', home / '.config/gtk-4.0'):
+    for folder, files in ((app, '*'), (app / 'icons', '*'), (home / '.config/gtk-4.0', '**/*')):
         try:
-            paths += folder.iterdir()
+            paths += folder.glob(files)
         except OSError:
             pass
     found = {}

@@ -80,6 +80,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - **A killed GPU engine build no longer blocks the next installer run.** Leftover temporary GPU build and stamp files
   inside the engine folder are removed on the next run instead of stopping with a conflict. The engine and the models
   are now written to disk before the installer counts them as complete, so a power cut cannot leave broken ones behind.
+- **A dictation window that hangs no longer records on after <kbd>Ctrl+Z</kbd> or the end of the agent.** The terminal relay
+  waits until the window is gone, and kills one that does not close within 1.2 s, before it stops or ends itself.
 - **Nothing records while the dictation window is hidden.** With Settings open in its place, a tap of Right Ctrl in the
   terminal started the microphone unseen.
 - **A typing mistake in `settings.json` no longer costs all settings.** The next change in the app replaced a file it

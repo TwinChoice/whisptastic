@@ -136,13 +136,17 @@ nur lesbar.
   Den Agentennamen, den es zeigt, kennt es aus seinem eigenen `--host`, nie aus diesen Zeilen. Das Relay schreibt, ohne
   zu blockieren: Ein Fenster, das nicht liest, gilt als geschlossen, dann übernimmt eine Desktop-Meldung. Das Fenster
   läuft in eigener Sitzung, <kbd>Strg+Z</kbd> im Agenten kann es also nicht mit gehaltener Mikrofon-Sperre anhalten; Sperre und
-  Mikrofon gibt es ab, sobald der Text draußen ist.
+  Mikrofon gibt es ab, sobald der Text draußen ist. Bevor das Relay anhält (<kbd>Strg+Z</kbd>) oder endet, schließt es das
+  Fenster, wartet, bis es weg ist, und beendet eines, das 1,2 s lang hängt, hart. Nur ein Fenster, das hängt, während das
+  Relay selbst hart beendet wird, kann weiter aufnehmen, höchstens 15 Minuten lang.
 - **Bereites Fenster:** Nach einem Diktat startet das Relay einen Fensterprozess für das nächste (`voice.py --spare`). Bis
   zur Diktiertaste zeigt er nichts auf dem Bildschirm, öffnet kein Mikrofon und hält keine Sperre, kein Audio und keinen
   Text. Der Tastendruck schickt ihm eine Zeile (`open`, `tap` oder `hold`), er antwortet mit einem Byte, bevor er die
-  Diktat-Sperre nimmt. Antwortet er nicht innerhalb von 0,2 s oder haben sich seit seinem Start eine Programmdatei, die
-  Einstellungen oder die Sprache geändert, beendet ihn das Relay hart und startet ein neues Fenster. Er dient einem
-  Diktat und endet mit dem Relay (auch wenn dieses hart beendet wird) oder nach 10 Minuten.
+  Diktat-Sperre nimmt. Haben sich seit seinem Start eine Programmdatei, die Einstellungen oder eine Datei in
+  `~/.config/gtk-4.0` geändert, beendet ihn das Relay hart, ohne ihm die Zeile zu schicken. Hat sich die Sprache des
+  Desktops geändert, endet er von selbst ohne Antwort. In beiden Fällen, und wenn innerhalb von 0,2 s keine Antwort kommt,
+  ist er weg, bevor das Relay ein neues Fenster startet. Er dient einem Diktat und endet mit dem Relay (auch wenn dieses
+  hart beendet wird) oder nach 10 Minuten.
 - **Fehlerton:** `/usr/bin/pw-play` spielt eine von drei mitgelieferten `.oga`-Dateien, außerhalb von bubblewrap. Es
   bekommt einen festen Pfad, gebildet nur aus den drei bekannten Auswahlen (nie aus Text in `settings.json`), keine
   Shell, `/` als Arbeitsordner, aus der Umgebung nur `XDG_RUNTIME_DIR` und `PIPEWIRE_RUNTIME_DIR`, kein Netz, keine

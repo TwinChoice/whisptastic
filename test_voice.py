@@ -4873,7 +4873,7 @@ for line in sys.stdin:
         self.bridge = bridge
         self.base = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.base)
-        for folder in ('.local/bin', '.local/share/whisptastic/icons', '.config/whisptastic'):
+        for folder in ('.local/bin', '.local/share/whisptastic/icons', '.config/whisptastic', '.config/gtk-4.0/theme'):
             (self.base / folder).mkdir(parents=True)
         self.app = self.base / '.local/share/whisptastic'
         self.settings = self.base / '.config/whisptastic/settings.json'
@@ -4940,6 +4940,7 @@ for line in sys.stdin:
             os.replace(part, path)
         for change in (lambda: replace(self.settings), lambda: replace(self.app / 'voice.css'),
                        lambda: (self.app / 'icons/new.svg').write_text('<svg/>'),
+                       lambda: (self.base / '.config/gtk-4.0/theme/colors.css').write_text('* {}'),  # @import in gtk.css
                        lambda: replace(self.base / '.local/bin/whisptastic')):
             spare = self.spare(self.ANSWERS)
             change()
@@ -4993,6 +4994,44 @@ for line in sys.stdin:
             self.addCleanup(os.close, gone)
             term.proc.send_signal(signal.SIGKILL if killed else signal.SIGTERM)
             self.assertTrue(select.select([gone], [], [], 10)[0], killed)
+
+    def test_a_window_that_hangs_is_gone_before_the_relay_stops_or_ends(self):
+        # Its recorder would go on, and no running relay could end it.
+        source, relay = Path(__file__).resolve().parent, load_relay()
+        pid = self.base / 'window-pid'
+        launcher = self.base / '.local/bin/whisptastic'
+        launcher.write_text(f"#!/bin/sh\ntrap '' TERM\necho $$ > {pid}.part\nmv {pid}.part {pid}\nexec sleep 60\n")
+        launcher.chmod(0o755)
+
+        def hanging():
+            while not pid.exists():
+                time.sleep(0.01)
+            process = Path('/proc', pid.read_text().strip())
+            pid.unlink()
+            return process
+
+        r = relay.Relay('Codex', ['/bin/true'])
+        r.pid, r.master, running = 999999999, os.open('/dev/null', os.O_WRONLY), []
+        self.addCleanup(os.close, r.master)
+        r.dictation = self.bridge.Dictation()
+        r.dictation.start('Codex')
+        self.addCleanup(DictationTests.end, r.dictation)
+        window = hanging()
+        with patch.object(relay.os, 'killpg', side_effect=lambda *_: running.append(window.exists())), \
+                patch.object(relay.termios, 'tcgetattr'), patch.object(r, 'raw'), patch.object(r, 'restore'), \
+                patch.object(relay.select, 'select', return_value=([], [], [])), \
+                patch.object(relay, 'window_size', return_value=None), patch.object(r, 'follow_right_ctrl'):
+            r.suspend()
+        self.assertEqual(running, [False])
+
+        script = (f'import sys; sys.path.insert(0, {str(source)!r}); import relay; r = relay.Relay("Codex", '
+                  '["/usr/bin/sleep", "60"]); r.tend_spare = lambda: r.dictation or r.pressed("tap"); sys.exit(r.run())')
+        term = PtyTerminal(self, ['/usr/bin/python3', '-B', '-c', script], private_env(self, self.base))
+        window = hanging()
+        term.proc.send_signal(signal.SIGTERM)
+        term.read(seconds=10)  # until the relay closed its terminal
+        term.proc.wait(timeout=10)
+        self.assertFalse(window.exists())
 
     def test_closing_a_dictation_before_start_ends_its_spare_and_starts_nothing(self):
         spare = self.spare(self.ANSWERS)
@@ -5766,6 +5805,7 @@ class RelayHandoverTests(unittest.TestCase):
 
     def test_ctrl_z_closes_the_window(self):
         dictation = self.r.dictation = self.fake_window()
+        self.window.poll.return_value = dictation.poll.return_value = False
         self.r.pid, self.r.master = 999999999, -1
         with patch.object(self.relay.os, 'killpg'), patch.object(self.relay.termios, 'tcgetattr'), \
                 patch.object(self.r, 'raw'), patch.object(self.r, 'restore'), patch.object(self.r, 'send'), \

@@ -1203,9 +1203,7 @@ class Relay:
                 self.leave_service()
                 self.restore()
                 self.drop_pending()
-                self.close_window()
-                if self.dictation is not None:
-                    self.dictation.close()
+                self.end_windows()
                 if self.spare is not None:
                     self.spare.end()
         finally:
@@ -1411,9 +1409,7 @@ class Relay:
     def suspend(self):
         """The agent stopped itself (Ctrl+Z): give the terminal back to the shell, resume on fg. The dictation window
         runs in its own session and would stay on screen: it closes, a text not yet taken is offered again."""
-        self.close_window()
-        if self.dictation is not None:
-            self.dictation.close()
+        self.end_windows()
         # The agent's last output (leave alt screen, key modes) goes out before the shell prompt. The pty already holds it,
         # ahead of anything printed later, so the limit only cuts off a program that keeps printing: that waits until fg.
         enough = self.received + SUSPEND_BYTES
@@ -1705,6 +1701,18 @@ class Relay:
             self.window.close()
             self.closing.append(self.window)
             self.window = None
+
+    def end_windows(self):
+        """Before this relay stops or ends: close every window and wait until it is gone (about 60 ms). Afterwards nobody
+        could kill one that hangs with the microphone on."""
+        self.close_window()
+        windows = list(self.closing)
+        if self.dictation is not None:
+            self.dictation.close()
+            windows.append(self.dictation)
+        deadline = time.monotonic() + Dictation.KILL_AFTER + 0.5  # not for ever: a killed one can be stuck in the kernel
+        while any([window.poll() for window in windows]) and time.monotonic() < deadline:
+            time.sleep(0.005)
 
     def tend_windows(self):
         """Reap ended windows without waiting, kill closed ones that outlive their grace time."""

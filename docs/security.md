@@ -130,13 +130,16 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   name it shows comes from its own `--host`, never from these lines. The relay writes without blocking: a window that
   does not read counts as closed, then a desktop notification takes over. The window runs in its own session, so
   <kbd>Ctrl+Z</kbd> in the agent cannot stop it with the microphone lock held; it gives up the lock and the microphone as soon
-  as the text is out.
+  as the text is out. Before the relay stops (<kbd>Ctrl+Z</kbd>) or ends, it closes the window, waits until it is gone and
+  kills one that hangs for 1.2 s. Only a window that hangs while the relay itself is killed can record on, for at most
+  15 minutes.
 - **Ready window:** after a dictation the relay starts one window process for the next one (`voice.py --spare`). Until
   the dictation key it shows nothing on the screen, opens no microphone and holds no lock, audio or text. The key press
-  sends it one line (`open`, `tap` or `hold`); it answers with one byte before it takes the dictation lock. If it does
-  not answer within 0.2 s, or if a program file, the settings or the language changed since it started, the relay kills
-  it and starts a fresh window. It serves one dictation, and ends with the relay (also when that is killed) or after
-  10 minutes.
+  sends it one line (`open`, `tap` or `hold`); it answers with one byte before it takes the dictation lock. If a program
+  file, the settings or a file in `~/.config/gtk-4.0` changed since it started, the relay kills it without sending the
+  line. If the desktop language changed, it ends by itself without an answer. In both cases, and if no answer comes
+  within 0.2 s, it is gone before the relay starts a fresh window. It serves one dictation, and ends with the relay (also
+  when that is killed) or after 10 minutes.
 - **Error sound:** `/usr/bin/pw-play` plays one of three bundled `.oga` files, outside bubblewrap. It gets a fixed path
   built only from the three known choices (never from text in `settings.json`), no shell, `/` as working folder,
   only `XDG_RUNTIME_DIR` and `PIPEWIRE_RUNTIME_DIR` from the environment, no network and no user data.
