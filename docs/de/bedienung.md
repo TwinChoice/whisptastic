@@ -92,7 +92,9 @@ In den Einstellungen (S) oder mit **M** gewählt und gespeichert. Die Fußzeile 
 ## Einstellungen
 
 Öffnen mit **S** oder dem Zahnrad. Änderungen gelten sofort und landen in `~/.config/whisptastic/settings.json`
-(Rechte 600). Ungültige Werte werden ignoriert, dann gilt der Standard.
+(Rechte 600). Ungültige Werte werden ignoriert, dann gilt der Standard. Lässt sich die Datei selbst nicht lesen, etwa
+nach einem Tippfehler von Hand, gelten die Standardwerte. Die nächste Änderung in der App hebt deine Datei daneben als
+`settings.json.broken` auf und beginnt eine neue.
 
 <p align="center">
   <picture>

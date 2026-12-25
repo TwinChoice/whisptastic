@@ -87,7 +87,9 @@ beside the Space setting lists all keys of the window.
 ## Settings
 
 Open with **S** or the gear. Changes apply at once and are saved to `~/.config/whisptastic/settings.json` (mode 600).
-Invalid values are ignored, the default applies.
+Invalid values are ignored, the default applies. If the file itself cannot be read, for example after a typing mistake
+by hand, the defaults apply; the next change in the app keeps your file beside it as `settings.json.broken` and starts
+a new one.
 
 <p align="center">
   <picture>

@@ -44,8 +44,7 @@ curl -fsSL https://github.com/LabHali/whisptastic/releases/latest/download/get-w
   > $work/install.log 2>&1 || status=\$?
 cat $work/install.log
 if ((status)); then cat "\$HOME/.local/state/whisptastic/open.log" 2>/dev/null || true; exit "\$status"; fi
-grep -q 'opened from the menu entry' $work/install.log
-grep -q 'opened through the right Ctrl path' $work/install.log
+# The installer says so only after the window opened from the menu entry and through the right Ctrl path.
 grep -q ' is installed and has opened' $work/install.log
 "\$HOME/.local/bin/whisptastic" --version
 RUN

@@ -469,15 +469,19 @@ def read_small(path, limit):
     return raw if len(raw) <= limit else None
 
 
-def read_settings(path):
-    """settings.json as a dict, {} for anything else: what read_small refuses, not JSON, nested too deep. A preference
-    must never stop dictation or the terminal relay."""
+def parse_settings(path):
+    """settings.json as a dict, None for anything else: what read_small refuses, not JSON, nested too deep."""
     raw = read_small(path, MAX_SETTINGS)
     try:
-        data = json.loads(raw.decode('utf-8')) if raw is not None else {}
+        data = json.loads(raw.decode('utf-8')) if raw is not None else None
     except (ValueError, RecursionError):
-        return {}
-    return data if isinstance(data, dict) else {}
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def read_settings(path):
+    """parse_settings with {} instead of None: a preference must never stop dictation or the terminal relay."""
+    return parse_settings(path) or {}
 
 
 def configured():

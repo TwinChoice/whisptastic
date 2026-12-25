@@ -26,6 +26,15 @@ for dir in "${dirs[@]}" "$HOME/.local/bin"; do
   break
 done
 [[ -n $program ]] || { printf '%s not found in PATH.\n' "$name" >&2; exit 127; }
+# The program may be a wrapper of the user's that calls this launcher: it would start itself forever. Counted per
+# program instead of refused at once, because a real Claude may start another one from its own shell.
+starts=0
+[[ ${WHISPTASTIC_AGENT_STARTS:-} =~ ^([1-3]):(.*)$ && ${BASH_REMATCH[2]} == "$program" ]] && starts=${BASH_REMATCH[1]}
+if ((starts == 3)); then
+  printf 'whisptastic-agent would call itself: %s starts it again. Rename that file, or put the real %s before it in PATH.\n' "$program" "$name" >&2
+  exit 1
+fi
+export WHISPTASTIC_AGENT_STARTS="$((starts + 1)):$program"
 if [[ $name == herdr ]]; then
   exec /usr/bin/python3 -EsB "$HOME/.local/share/whisptastic/relay.py" --herdr -- "$program" "$@"
 fi

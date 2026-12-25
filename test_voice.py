@@ -3018,6 +3018,55 @@ class SettingsFileTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual([p.name for p in path.parent.iterdir()], ['settings.json'])  # no temporary file left
 
+    HAND_WRITTEN = ('{\n  "model": "ggml-large-v3-turbo-q5_0.bin",\n  "gpu": false,\n  "threads": 8,\n'
+                    '  "dictation_key": "ctrl+alt+d",\n  "ui_language": "de"\n}\n')
+
+    def hand_written(self, text):
+        base = Path(tempfile.mkdtemp(prefix='settings'))
+        self.addCleanup(shutil.rmtree, base)
+        path = base / 'whisptastic/settings.json'
+        path.parent.mkdir(mode=0o700)
+        path.write_text(text)
+        for module in (voice, i18n):
+            patcher = patch.object(module, 'SETTINGS', path)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return path
+
+    def test_a_file_with_a_typing_mistake_is_kept_and_a_second_one_too(self):
+        """A trailing comma, then any change in the app, erased every setting."""
+        first = self.HAND_WRITTEN.replace('"de"\n', '"de",\n')
+        second = '{"threads": 4,}'
+        path = self.hand_written(first)
+        voice.save_settings(space_mode='tap')
+        self.assertEqual(json.loads(path.read_text()), {'space_mode': 'tap'})
+        path.write_text(second)
+        voice.save_settings(space_mode='hold')
+        self.assertEqual({p.name: p.read_text() for p in path.parent.iterdir() if p != path},
+                         {'settings.json.broken': first, 'settings.json.broken-2': second})
+
+    @unittest.skipIf(os.geteuid() == 0, 'root reads every file')
+    def test_a_file_that_cannot_be_read_is_kept(self):
+        """The same loss without a typing mistake."""
+        path = self.hand_written(self.HAND_WRITTEN)
+        path.chmod(0)
+        voice.save_settings(space_mode='tap')
+        backup = path.with_name('settings.json.broken')
+        backup.chmod(0o600)
+        self.assertEqual(backup.read_text(), self.HAND_WRITTEN)
+
+    def test_a_linked_file_stays_a_link_and_gets_the_change(self):
+        """A settings.json linked into a dotfiles folder was replaced by a plain file."""
+        path = self.hand_written(self.HAND_WRITTEN)
+        real = path.parent.parent / 'dotfiles.json'
+        path.rename(real)
+        path.symlink_to(real)
+        voice.save_settings(threads=4)
+        self.assertTrue(path.is_symlink())
+        self.assertEqual(json.loads(real.read_text()), {
+            'model': 'ggml-large-v3-turbo-q5_0.bin', 'gpu': False, 'threads': 4, 'dictation_key': 'ctrl+alt+d',
+            'ui_language': 'de'})
+
 
 class DictionaryTests(unittest.TestCase):
     """Personal dictionary: hints for Whisper, whole-word replacements, a file that is read and written safely."""
@@ -5201,7 +5250,8 @@ def time_now():
 class ClaudeVoiceLauncherTests(unittest.TestCase):
     """bin/whisptastic-agent: its own folders stay private, Claude and its tools keep the user's umask."""
 
-    def test_claude_keeps_the_users_umask_and_gets_a_private_draft_folder(self):
+    def home(self):
+        """A throwaway home with the launcher installed: (home, program folder, folder first in PATH, environment)."""
         base = Path(tempfile.mkdtemp(prefix='home'))
         self.addCleanup(shutil.rmtree, base)
         here = Path(__file__).resolve().parent
@@ -5213,14 +5263,18 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
         (share / 'bin/whisptastic-agent').symlink_to(here / 'bin/whisptastic-agent')
         fakes = base / 'bin'
         fakes.mkdir()
+        env = private_env(self, base)
+        env['PATH'] = f'{fakes}:/usr/bin'
+        return base, share, fakes, env
+
+    def test_claude_keeps_the_users_umask_and_gets_a_private_draft_folder(self):
+        base, share, fakes, env = self.home()
         out = base / 'seen.json'
         claude = fakes / 'claude'
         claude.write_text('#!/usr/bin/python3\nimport json, os\n'
                           f'json.dump({{"umask": oct(os.umask(0)), "tmp": os.environ["TMPDIR"], '
                           f'"tmp_mode": oct(os.stat(os.environ["TMPDIR"]).st_mode & 0o777)}}, open({str(out)!r}, "w"))\n')
         claude.chmod(0o755)
-        env = private_env(self, base)
-        env['PATH'] = f'{fakes}:/usr/bin'
         result = subprocess.run([str(share / 'bin/whisptastic-agent'), 'claude'], env=env, stdin=subprocess.DEVNULL,
                                 capture_output=True, text=True, timeout=20, preexec_fn=lambda: os.umask(0o022))
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -5229,6 +5283,32 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
         self.assertEqual(seen['tmp_mode'], '0o700')
         self.assertRegex(Path(seen['tmp']).name, r'^whisptastic-claude\.[A-Za-z0-9]{8}$')
         self.assertFalse(Path(seen['tmp']).exists())
+
+    def test_a_wrapper_that_starts_the_launcher_stops_with_a_message(self):
+        """~/bin/claude with `exec whisptastic-agent claude "$@"` started itself without end."""
+        for name in ('claude', 'herdr'):
+            with self.subTest(name):
+                base, share, fakes, env = self.home()
+                starts, wrapper = base / 'starts', fakes / name
+                wrapper.write_text(f'#!/usr/bin/bash\necho >> {starts}\n[[ $(wc -l < {starts}) -lt 9 ]] || exit 99\n'
+                                   f'exec {share}/bin/whisptastic-agent {name} "$@"\n')
+                wrapper.chmod(0o755)
+                result = subprocess.run([str(wrapper), '--resume'], env=env, stdin=subprocess.DEVNULL,
+                                        capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(f'whisptastic-agent would call itself: {wrapper} starts it again.', result.stderr)
+
+    def test_claude_started_from_a_claude_session_still_starts(self):
+        """The guard against such a wrapper must not refuse a real Claude that starts another from its own shell."""
+        base, share, fakes, env = self.home()
+        starts, claude = base / 'starts', fakes / 'claude'
+        claude.write_text(f'#!/usr/bin/bash\necho "${{1-}}" >> {starts}\n'
+                          f'[[ ${{1-}} == inner ]] || {share}/bin/whisptastic-agent claude inner\n')
+        claude.chmod(0o755)
+        result = subprocess.run([str(share / 'bin/whisptastic-agent'), 'claude', 'outer'], env=env,
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(starts.read_text().split(), ['outer', 'inner'])
 
 
 SHELL_PROGRAMS = {'bash': ['bash', '-i', '-c'], 'zsh': ['zsh', '-i', '-c'], 'fish': ['fish', '-i', '-c']}
@@ -8583,6 +8663,18 @@ class TerminalRightCtrlWindowTests(MockWindowTestCase):
         self.relay('rctrl_tap')
         self.w.audio.transcribe.assert_called_once_with('de', voice.engine_options({}), ())
         self.assertEqual(self.w.state, voice.WindowState.TRANSCRIBE)
+
+    def test_a_tap_in_the_terminal_never_records_while_the_window_is_hidden(self):
+        """With Settings open instead of the dictation window the microphone recorded unseen."""
+        self.w.show_now()
+        self.w.shown_at -= voice.ACTIVATION_GRACE
+        self.w.window.get_visible.return_value = False
+        self.relay('rctrl_tap')
+        self.w.audio.start.assert_not_called()
+        self.assertEqual(self.w.state, voice.WindowState.PAUSE)
+        self.w.window.get_visible.return_value = True  # Settings closed
+        self.relay('rctrl_tap')
+        self.w.audio.start.assert_called_once()
 
     def test_a_tap_records_at_once_and_the_next_tap_in_the_window_transcribes(self):
         self.opened('tap')

@@ -2107,6 +2107,21 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         voice.write_text(source.replace(after, after + line, 1), encoding='utf-8')
         (self.sb.src / 'VERSION').write_text('1.99.0\n', encoding='utf-8')
 
+    def test_the_release_check_passes_a_good_install_and_only_that(self):
+        """The check in ci-install.sh looked for words the installer no longer prints, so no release could be
+        published. Its own checks run here on the output of an install that opened and of one that did not."""
+        checks = [line for line in (REPO / 'tools/release/ci-install.sh').read_text(encoding='utf-8').splitlines()
+                  if line.startswith('grep ')]
+        self.assertTrue(checks)
+        for display, passes in ((self.env, True), ({'WAYLAND_DISPLAY': ''}, False)):
+            with self.subTest(display=display):
+                res = self.sb.run_install(extra_env=display)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                (self.sb.root / 'install.log').write_text(res.stdout + res.stderr, encoding='utf-8')
+                run = subprocess.run(['/usr/bin/bash', '-euo', 'pipefail', '-c', '\n'.join(checks)],
+                                     env={'PATH': '/usr/bin', 'work': str(self.sb.root)}, timeout=10)
+                self.assertEqual(run.returncode == 0, passes, res.stdout)
+
     def test_a_window_that_does_not_open_puts_the_earlier_version_back(self):
         """An update whose window does not open puts the earlier version back byte for byte."""
         breaks = {'a module that is missing': ('import opencheck\n', 'import sound_that_is_missing\n'),

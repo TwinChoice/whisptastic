@@ -209,17 +209,23 @@ def dictation_words():
 
 
 def save_settings(**changes):
-    data = load_settings()
-    data.update(changes)
+    path = SETTINGS
     try:
-        SETTINGS.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if path.is_symlink() and path.is_file():
+            path = path.resolve()  # settings.json kept elsewhere, such as in a dotfiles folder: the link stays
+        saved = i18n.parse_settings(path)
+        broken = saved is None and os.path.lexists(path)
+        data = {**(saved or {}), **changes}
         # a fresh private file under an unused name: never through a planted file or link, never readable by others
-        tmp = SETTINGS.with_name(f'.{SETTINGS.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp')
+        tmp = path.with_name(f'.{path.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp')
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
         try:
             with os.fdopen(fd, 'w', encoding='utf-8') as f:
                 json.dump(data, f, indent=2)
-            os.replace(tmp, SETTINGS)
+            if broken:  # only now: a full disk must leave the hand-written file where it is
+                os.rename(path, unused_backup(path))
+            os.replace(tmp, path)
         except BaseException:
             try:
                 os.unlink(tmp)
@@ -228,6 +234,14 @@ def save_settings(**changes):
             raise
     except OSError:
         pass  # a preference must never break dictation
+
+
+def unused_backup(path):
+    """settings.json.broken, then .broken-2 and so on: a second typing mistake never replaces the first backup."""
+    backup, n = path.with_name(f'{path.name}.broken'), 2
+    while os.path.lexists(backup):
+        backup, n = path.with_name(f'{path.name}.broken-{n}'), n + 1
+    return backup
 
 
 def label(text='', style='', wrap=False):
@@ -1253,8 +1267,8 @@ class VoiceWindow:
                     self.pause()
                     if self.state == WindowState.PAUSE and self.audio.segments:
                         self.transcribe()
-                elif (self.input_ready() and self.state == WindowState.PAUSE and self.audio is not None
-                      and self.audio.segments == 0):
+                elif (self.input_ready() and self.window.get_visible()  # hidden while the settings are open
+                      and self.state == WindowState.PAUSE and self.audio is not None and self.audio.segments == 0):
                     self.start_recording(None, Gdk.KEY_Control_R)
                     self.right_ctrl.tapped_recording = True
         except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
