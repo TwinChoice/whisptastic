@@ -13,6 +13,11 @@ VOICE_INTEGRATION=1 /usr/bin/python3 -B -m unittest -v  # plus echte Erkennung m
 
 Die Tests werden nicht mit dem Programm installiert.
 
+`test_install.py` startet immer wieder den echten Installer und braucht mehr als 90 % der Rechenzeit. Bei der Arbeit
+am Diktatfenster, am Einstellungsfenster oder am Relay reicht `/usr/bin/python3 -B -m unittest -v test_voice`. Nach
+jeder anderen Änderung am Programm, etwa am Installer, an `backend.py`, an den Startern oder an der Shell-Integration,
+und einmal auf dem fertigen Commit laufen beide Dateien.
+
 Manche Tests des Einstellungs- und des Diktatfensters warten auf echte Frames. Sollen sie abseits des eigenen Desktops auf einem
 virtuellen KWin laufen (`kwin_wayland --virtual`, mit eigenem Session-Bus und eigenem `XDG_RUNTIME_DIR`), muss die
 Sandbox einen Render-Node der Grafikkarte freigeben, bei Mesa-Treibern in Bubblewrap mit
@@ -21,7 +26,8 @@ KWin 6.8 das Compositing nicht starten, jedes Fenster bekommt nur ein einziges F
 „Runner limitation“ fehl. Der Render-Node zeichnet nur im Hintergrund. Die `card*`-Geräte, die die Monitore steuern,
 bleiben verborgen.
 
-GitHub lässt die Unit-Tests nur bei einem Push laufen ([tests.yml](../../.github/workflows/tests.yml)): Fedora 44,
+GitHub lässt die Unit-Tests nur bei einem Push laufen, der mehr als `docs/`, `CONTRIBUTING.md`, die Issue-Vorlagen und
+`.claude/` ändert ([tests.yml](../../.github/workflows/tests.yml)): Fedora 44,
 Debian 13, Ubuntu 24.04 und Arch Linux, jeweils im Container, GTK auf einem Wayland-Compositor ohne Bildschirm (weston),
 ohne Mikro, ohne Modelle, ohne Netzwerk aus den Tests, mit bash, zsh und fish für die Tests der Shell-Integration.
 Derselbe Job prüft `install.sh`, `right-ctrl-service`, alle acht Starter in `bin/`, `shell-init.sh` mit bash und zsh,

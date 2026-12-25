@@ -37,6 +37,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   text and about the microphone stay visible, with the way out.
 - **Shorter notifications, key test and installer.** A notification's title says what happened. The installer prints
   one line per passed stage; the full output and summary appear on a fault, an open step or with `--check`.
+- `install.sh` and `./install.sh --check` start far fewer processes and need about half the processor time when little or
+  nothing has changed.
 - The installer now probes `bwrap` with the exact sandbox flags from `backend.py`, counts a failure as open, and on
   Ubuntu 24.04 offers to install a copy of Ubuntu's `bwrap-userns-restrict` AppArmor profile with `mediate_deleted`
   added (LP #2072811, so Flatpak apps can still save files and settings, with notice and undo command) without

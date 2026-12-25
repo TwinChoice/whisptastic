@@ -13,13 +13,19 @@ VOICE_INTEGRATION=1 /usr/bin/python3 -B -m unittest -v  # plus real recognition 
 
 The tests are not installed with the program.
 
+`test_install.py` runs the real installer again and again and takes more than 90 % of the processor time. While you work
+on the dictation window, the settings window or the relay, `/usr/bin/python3 -B -m unittest -v test_voice` is enough.
+Run both files after any other change to the program, such as the installer, `backend.py`, the launchers or the shell
+integration, and once on the final commit.
+
 Some settings and voice window tests wait for real frames. To run them away from your desktop on a virtual KWin
 (`kwin_wayland --virtual`, on a session bus and `XDG_RUNTIME_DIR` of its own), the sandbox must expose a GPU render node,
 for Mesa drivers `--dev-bind /dev/dri/renderD128 /dev/dri/renderD128` in bubblewrap, and must not set `KWIN_COMPOSE=Q`.
 Without both, KWin 6.8 cannot start compositing, every window gets a single frame, and the tests fail with "Runner
 limitation". The render node draws off screen; the `card*` nodes, which drive the monitors, stay hidden.
 
-GitHub runs the unit tests only on pushes ([tests.yml](../.github/workflows/tests.yml)): Fedora 44, Debian 13, Ubuntu
+GitHub runs the unit tests only on pushes that change more than `docs/`, `CONTRIBUTING.md`, the issue templates and
+`.claude/` ([tests.yml](../.github/workflows/tests.yml)): Fedora 44, Debian 13, Ubuntu
 24.04 and Arch Linux, each in a container, GTK on a headless Wayland compositor (weston), no mic, no models, no network
 from the tests, with bash, zsh and fish installed for the shell integration tests. The same job runs `bash -n` on
 `install.sh`, `right-ctrl-service` and all eight launchers in `bin/`, parses `shell-init.sh` with bash and zsh and

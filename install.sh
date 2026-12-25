@@ -836,8 +836,34 @@ ENGINE_VULKAN_FILES=(
   build-vulkan/bin/parakeet-cli build-vulkan/bin/whisper-cli
 )
 
-file_sha256() { sha256sum -- "$1" | cut -d' ' -f1; }
-same_file() { [[ $(file_sha256 "$1") == "$(file_sha256 "$2")" ]]; }
+# Hash of stdin in REPLY, without the two more processes that $(...) with cut would cost for each file.
+# Files come through stdin because sha256sum puts a backslash before the hash of a name that holds one.
+read_sha256() {
+  REPLY=$(sha256sum) || return 1
+  REPLY=${REPLY%% *}
+}
+file_sha256() {
+  local REPLY
+  read_sha256 < "$1" && printf '%s\n' "$REPLY"
+}
+
+# One sha256sum for many files: hash_files <path>... fills FILE_SHA, for files that nothing changes until they are used.
+# A file that is missing here is hashed on its own later.
+declare -A FILE_SHA=()
+hash_files() {
+  local path i
+  local -a files=() lines=()
+  for path in "$@"; do
+    if [[ -f $path && -r $path ]]; then files+=("$path"); fi
+  done
+  ((${#files[@]})) || return 0
+  mapfile -t lines < <(sha256sum -- "${files[@]}")
+  ((${#lines[@]} == ${#files[@]})) || return 0  # one could not be read: the lines no longer match the files
+  for i in "${!files[@]}"; do
+    lines[i]=${lines[i]#\\}  # sha256sum marks a name with a backslash or line break this way
+    FILE_SHA[${files[i]}]=${lines[i]%% *}
+  done
+}
 
 declare -A MANIFEST_MAP=()
 MANIFEST_DIRTY=0
@@ -849,11 +875,14 @@ if [[ -f $MANIFEST && ! -L $MANIFEST ]]; then
   done < "$MANIFEST"
 fi
 
-manifest_matches() {
-  local path=$1 sha
+manifest_matches() {  # manifest_matches <path> [its hash, if already known]
+  local path=$1 sha=${2:-} REPLY
   [[ -f $path && ! -L $path ]] || return 1
   [[ -n ${MANIFEST_MAP[$path]:-} ]] || return 1
-  sha=$(file_sha256 "$path")
+  if [[ -z $sha ]]; then
+    read_sha256 < "$path" || return 1
+    sha=$REPLY
+  fi
   [[ " ${MANIFEST_MAP[$path]} " == *" $sha "* ]]
 }
 
@@ -1218,9 +1247,9 @@ if [[ ! -e $MANIFEST && -d $TARGET && ! -L $TARGET \
 fi
 
 is_owned_put_target() {
-  local role=$1 path=$2
+  local role=$1 path=$2 sha=$3
   [[ -f $path && ! -L $path ]] || return 1
-  manifest_matches "$path" && return 0
+  manifest_matches "$path" "$sha" && return 0
   case $role in
     target)    ((PRE_MANIFEST_TARGET)) && return 0 ;;
     launcher)  is_known_launcher_hash "${path##*/}" "$(file_sha256 "$path")" && return 0 ;;
@@ -1234,56 +1263,48 @@ is_owned_put_target() {
   return 1
 }
 
-# Read-only preflight check for one put target (content on stdin).
+# Read-only preflight check for one put target: check_put_target <role> <path> [hash of the content]  (content on stdin)
 check_put_target() {
-  local role=$1 path=$2 tmp
-  tmp=$(mktemp)
-  TMP_PATHS+=("$tmp")
-  cat > "$tmp"
+  local role=$1 path=$2 new=${3:-} sha=${FILE_SHA[$2]:-} REPLY
   if [[ -L $path ]]; then
     conflict "$path is a symlink; refusing to overwrite or follow it (inspect or remove it manually)"
-    rm -f -- "$tmp"
     return 1
   fi
   if [[ -e $path && ! -f $path ]]; then
     conflict "$path exists and is not a regular file; refusing to overwrite it"
-    rm -f -- "$tmp"
     return 1
   fi
-  if [[ ! -e $path ]]; then
-    rm -f -- "$tmp"
-    return 0
-  fi
-  if same_file "$tmp" "$path"; then
-    rm -f -- "$tmp"
-    return 0
-  fi
-  if is_owned_put_target "$role" "$path"; then
-    rm -f -- "$tmp"
-    return 0
-  fi
+  [[ -e $path ]] || return 0
+  if [[ -z $sha ]] && read_sha256 < "$path"; then sha=$REPLY; fi
+  if [[ -z $new ]] && read_sha256; then new=$REPLY; fi
+  if [[ -n $sha && $new == "$sha" ]]; then return 0; fi
+  is_owned_put_target "$role" "$path" "$sha" && return 0
   conflict "$path already exists and does not match any known Whisptastic file or install manifest; left untouched. Move or back it up manually, then run $RERUN again"
-  rm -f -- "$tmp"
   return 1
 }
 
 # Write a file only if its content differs AND ownership is proven (defense in depth after preflight).
-put() {  # put <role> <mode> <path>  (content on stdin)
-  local role=$1 mode=$2 path=$3 tmp dir stage sha rel backup_dest grp_name
+put() {  # put <role> <mode> <path> [hash of the content]  (content on stdin)
+  local role=$1 mode=$2 path=$3 new=${4:-} tmp= dir stage sha= rel backup_dest grp_name REPLY
   PUT_LAST_STATE=
-  tmp=$(mktemp)
-  TMP_PATHS+=("$tmp")
-  cat > "$tmp"
   if [[ -L $path ]]; then
-    rm -f -- "$tmp"
     fail "$path is a symlink; refusing to overwrite it"
   fi
   if [[ -e $path && ! -f $path ]]; then
-    rm -f -- "$tmp"
     fail "$path exists and is not a regular file; refusing to overwrite it"
   fi
-  if [[ -f $path ]] && same_file "$tmp" "$path"; then
-    sha=$(file_sha256 "$path")
+  if [[ -f $path ]]; then
+    # Hashed now, not taken from FILE_SHA: the file may have changed since the preflight.
+    if read_sha256 < "$path"; then sha=$REPLY; fi
+    if [[ -z $new ]]; then
+      tmp=$(mktemp)
+      TMP_PATHS+=("$tmp")
+      cat > "$tmp"
+      read_sha256 < "$tmp"
+      new=$REPLY
+    fi
+  fi
+  if [[ -n $sha && $new == "$sha" ]]; then
     record_manifest "$path" "$sha"
     PUT_LAST_STATE=same
     if ((PUT_GROUP_ACTIVE == 1)); then
@@ -1292,11 +1313,9 @@ put() {  # put <role> <mode> <path>  (content on stdin)
     elif ((PUT_GROUP_ACTIVE == 0)); then
       ok "$path"
     fi
-    rm -f -- "$tmp"
     return 0
   fi
-  if [[ -f $path ]] && ! is_owned_put_target "$role" "$path"; then
-    rm -f -- "$tmp"
+  if [[ -f $path ]] && ! is_owned_put_target "$role" "$path" "$sha"; then
     fail "$path does not match any known Whisptastic file or install manifest; left untouched"
   fi
   if ((CHECK)); then
@@ -1307,10 +1326,9 @@ put() {  # put <role> <mode> <path>  (content on stdin)
     elif ((PUT_GROUP_ACTIVE == 0)); then
       todo "$path missing or different"
     fi
-    rm -f -- "$tmp"
     return 0
   fi
-  if [[ -f $path && $role == target && $PRE_MANIFEST_TARGET == 1 ]] && ! manifest_matches "$path"; then
+  if [[ -f $path && $role == target && $PRE_MANIFEST_TARGET == 1 ]] && ! manifest_matches "$path" "$sha"; then
     if [[ -z $BACKUP_DIR ]]; then
       BACKUP_DIR="$TARGET/.bak.$(date +%Y%m%d%H%M%S)"
       mkdir -p -- "$BACKUP_DIR"
@@ -1322,11 +1340,11 @@ put() {  # put <role> <mode> <path>  (content on stdin)
     info "Backed up pre-manifest $path to $backup_dest"
   fi
   keep "$path"
-  dir=$(dirname -- "$path")
-  mkdir -p -- "$dir"
+  dir=${path%/*}
+  [[ -d $dir ]] || mkdir -p -- "$dir"
   stage=$(mktemp "$dir/.whisptastic-put.XXXXXX")
   TMP_PATHS+=("$stage")
-  cp -- "$tmp" "$stage"
+  if [[ -n $tmp ]]; then cat -- "$tmp" > "$stage"; else cat > "$stage"; fi
   chmod "$mode" -- "$stage"
   sha=$(file_sha256 "$stage")
   sync -- "$stage"  # or a power cut can leave an empty file under the listed name
@@ -1334,7 +1352,6 @@ put() {  # put <role> <mode> <path>  (content on stdin)
   mv -f -- "$stage" "$path"
   SWITCHED_ANY=1
   record_manifest "$path" "$sha"
-  rm -f -- "$tmp"
   PUT_LAST_STATE=written
   if ((PUT_GROUP_ACTIVE == 1)); then
     grp_name=${path#"$PUT_GROUP_BASE/"}
@@ -1708,19 +1725,21 @@ if [[ -e $WHISPER_DIR || -L $WHISPER_DIR ]]; then
     conflict "$WHISPER_DIR exists with unexpected or modified contents and was left untouched. Inspect or move it aside before rerunning $RERUN"
   fi
 fi
+hash_files "${PROGRAM_FILES[@]/#/"$HERE/"}" "${PROGRAM_BINS[@]/#/"$HERE/bin/"}" "${LAUNCHERS[@]/#/"$HERE/bin/"}" \
+  "${PROGRAM_FILES[@]/#/"$TARGET/"}" "${PROGRAM_BINS[@]/#/"$TARGET/bin/"}" "${LAUNCHERS[@]/#/"$HOME/.local/bin/"}"
 if [[ "$HERE" != "$TARGET" ]]; then
   for f in "${PROGRAM_FILES[@]}"; do
     [[ -f "$HERE/$f" ]] || fail "Missing source file in $HERE: $f"
-    check_put_target target "$TARGET/$f" < "$HERE/$f" || true
+    check_put_target target "$TARGET/$f" "${FILE_SHA["$HERE/$f"]:-}" < "$HERE/$f" || true
   done
   for f in "${PROGRAM_BINS[@]}"; do
     [[ -f "$HERE/bin/$f" ]] || fail "Missing source file in $HERE: bin/$f"
-    check_put_target target "$TARGET/bin/$f" < "$HERE/bin/$f" || true
+    check_put_target target "$TARGET/bin/$f" "${FILE_SHA["$HERE/bin/$f"]:-}" < "$HERE/bin/$f" || true
   done
   [[ -z $THIS_COMMIT ]] || check_put_target target "$TARGET/COMMIT" < <(printf '%s\n' "$THIS_COMMIT") || true
 fi
 for f in "${LAUNCHERS[@]}"; do
-  check_put_target launcher "$HOME/.local/bin/$f" < "$HERE/bin/$f" || true
+  check_put_target launcher "$HOME/.local/bin/$f" "${FILE_SHA["$HERE/bin/$f"]:-}" < "$HERE/bin/$f" || true
 done
 check_put_target icon "$HOME/.local/share/icons/hicolor/scalable/apps/whisptastic.svg" < "$HERE/whisptastic.svg" || true
 check_put_target desktop "$HOME/.local/share/applications/whisptastic.desktop" < <(emit_desktop_entry) || true
@@ -1981,9 +2000,9 @@ if [[ "$HERE" != "$TARGET" ]]; then
   put_group_begin "$TARGET"
   for f in "${PROGRAM_FILES[@]}"; do
     mode=600; [[ $f == *-editor || $f == right-ctrl-service || $f == install.sh ]] && mode=700
-    put target "$mode" "$TARGET/$f" < "$HERE/$f"
+    put target "$mode" "$TARGET/$f" "${FILE_SHA["$HERE/$f"]:-}" < "$HERE/$f"
   done
-  for f in "${PROGRAM_BINS[@]}"; do put target 700 "$TARGET/bin/$f" < "$HERE/bin/$f"; done
+  for f in "${PROGRAM_BINS[@]}"; do put target 700 "$TARGET/bin/$f" "${FILE_SHA["$HERE/bin/$f"]:-}" < "$HERE/bin/$f"; done
   [[ -z $THIS_COMMIT ]] || put target 600 "$TARGET/COMMIT" < <(printf '%s\n' "$THIS_COMMIT")
   put_group_end
   p_changed=${#PUT_GROUP_CHANGED[@]}
@@ -2039,7 +2058,7 @@ fi
 step
 put_group_begin "$HOME/.local/bin"
 for f in "${LAUNCHERS[@]}"; do
-  put launcher 755 "$HOME/.local/bin/$f" < "$HERE/bin/$f"
+  put launcher 755 "$HOME/.local/bin/$f" "${FILE_SHA["$HERE/bin/$f"]:-}" < "$HERE/bin/$f"
 done
 put_group_end
 l_changed=("${PUT_GROUP_CHANGED[@]+"${PUT_GROUP_CHANGED[@]}"}")
