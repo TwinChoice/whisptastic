@@ -40,8 +40,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   a one-line notice on updates without a saved key, and highlights keys as bold reversed blocks (or `[square brackets]`
   without colour). In the app, keys inside sentences use the `.voice-key` look, and `whisptastic --key-test` names
   input methods such as Fcitx 5 when <kbd>Ctrl+Space</kbd> does not arrive.
-- **Lower CPU use while recording.** The live dot and level meter now redraw from one shared 30 Hz timer instead of
-  every screen frame, cutting window and compositor CPU while recording (especially on high-refresh screens).
+- **Lower CPU use while recording.** The window redraws 20 times a second, when new sound levels reach the meter, not
+  with every screen frame. The level bars also move evenly in the small view.
 - **Cleaner windows with far less text.** One line says what is going on, the footer shows only the keys that work at
   that moment, and Space modes are chosen in Settings or with <kbd>M</kbd>. Settings shows a second line only when there is
   something to say, help cards are short and a new one lists all keys of the window. Warnings about losing audio or
