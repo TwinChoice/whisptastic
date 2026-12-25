@@ -2046,7 +2046,9 @@ def _drive(argv, env, answers, timeout=90):
                 queries += 1
                 os.write(fd, b'\x1b[?0u\x1b[?62c' if queries % 2 else b'\x1b[?31u')
             if waiting and due is None and waiting[0][0] in unread:
-                due = (time.monotonic() + 1.0, waiting.pop(0)[1])  # once the relay listens
+                prompt, answer = waiting.pop(0)
+                pause = 1.0 if prompt.startswith(b'Press [') else 0  # a key counts only once the relay listens
+                due = (time.monotonic() + pause, answer)
                 unread = b''
         else:
             os.killpg(pid, signal.SIGKILL)
@@ -2247,6 +2249,15 @@ class InstallerOpeningCheckTests(unittest.TestCase):
                'XDG_RUNTIME_DIR': str(self.sb.runtime), 'DESTDIR': str(self.sb.root / 'system'), **self.env}
         argv = ['/usr/bin/bash', str(self.sb.src / 'install.sh')]
         ctrl_alt_v = b'\x1b[118;7u'
+        # Ctrl+Alt+V at the first question does not count, so the relay hands it on to the program behind it. This copy
+        # then ends the question a second later instead of on its time limit; every other limit stays.
+        check = self.sb.src / 'opencheck.py'
+        source = check.read_text(encoding='utf-8')
+        read = '                seen = (seen + data)[-32:]\n'
+        self.assertEqual(source.count(read), 1)
+        check.write_text(source.replace(read, f'''{read}                if {ctrl_alt_v!r} in seen:
+                    deadline = time.monotonic() + 1
+'''), encoding='utf-8')
 
         fish = self.sb.home / '.config/fish/conf.d/whisptastic.fish'
         fish.parent.mkdir(parents=True)

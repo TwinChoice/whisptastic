@@ -7,6 +7,7 @@
 ```sh
 /usr/bin/python3 -B -m unittest -v                      # Unit-Tests, ohne Mikro, ohne Modell
 VOICE_INTEGRATION=1 /usr/bin/python3 -B -m unittest -v  # plus echte Erkennung mit eSpeak (Whisper, Parakeet CPU und GPU)
+tools/run_tests.py                                      # Unit-Tests in mehreren privaten Sandboxes zugleich (braucht KWin)
 ./install.sh --check                                    # Installation prüfen
 ./install.sh --self-test                                # dieselben Unit-Tests über den Installer
 ```
@@ -77,6 +78,8 @@ Release `VERSION` auf die nächste Nummer mit `-dev` setzen.
 | `voice.css`, `whisptastic.svg`, `whisptastic-mark.svg`, `icons/` | Aussehen (hell und dunkel), App-Icon, Zeichen, symbolische Icons |
 | `install.sh` | Einrichtung und Prüfung |
 | `opencheck.py` | die letzte Stufe des Installers: öffnet das Fenster über den Menüeintrag und über das Relay |
+| `tools/sandbox.sh` | führt einen Befehl auf eigenem virtuellen Bildschirm, Session-Bus und Tonserver aus, um eine Änderung abseits des Desktops zu testen |
+| `tools/run_tests.py` | führt die Unit-Tests in mehreren dieser Sandboxes zugleich aus |
 | `tools/release/` | das Ein-Befehl-Skript und was ein Release packt und ausprobiert |
 | `test_voice.py` | Unit- und Integrationstests |
 | `test_install.py` | Installer-Datensicherheit, Manifest, Engine- und Lebenszyklustests |

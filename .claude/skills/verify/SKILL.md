@@ -11,78 +11,28 @@ and say so.
 
 ## Sandbox
 
-Needs `bwrap`, `kwin_wayland`, `dbus-run-session`, `spectacle`, `pipewire`, `wireplumber` and a GPU render node
-(change `renderD128` if yours has another number); the sound checks also need `espeak-ng` and `ffmpeg`. Save this
-outside the repository as `box.sh` and run it from the repository root:
-
-```bash
-out=$(mktemp -d)
-cat > "$out/in.sh" <<'IN'
-kwin_wayland --virtual --socket=wayland-verify --no-lockscreen </dev/null >/out/kwin.log 2>&1 &
-for _ in $(seq 100); do [ -S "$XDG_RUNTIME_DIR/wayland-verify" ] && break; sleep 0.1; done
-export WAYLAND_DISPLAY=wayland-verify
-# refuse to run next to a real screen or sound server; the private sound server starts only after this check
-[ "$XDG_RUNTIME_DIR" = /tmp/run ] && [ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ] && [ -z "${DISPLAY-}" ] && [ ! -e /dev/snd ] &&
-  [ ! -e "$XDG_RUNTIME_DIR/pipewire-0" ] && [ ! -e "$XDG_RUNTIME_DIR/pulse" ] &&
-  [ -z "${PIPEWIRE_REMOTE-}${PIPEWIRE_RUNTIME_DIR-}${PULSE_SERVER-}" ] &&
-  [[ $DBUS_SESSION_BUS_ADDRESS == unix:path=/tmp/* ]] || { echo 'sandbox incomplete, not running' >&2; exit 1; }
-# PipeWire without hardware: what is played into feed_a or feed_b arrives at mic_a or mic_b, the output is silent
-mkdir -p "$HOME/.config/pipewire/pipewire.conf.d" "$HOME/.config/wireplumber/wireplumber.conf.d"
-mic() {
-  echo "{ name = libpipewire-module-loopback args = { audio.position = [ MONO ]
-    capture.props = { node.name = feed_$1 media.class = Audio/Sink priority.session = 100 }
-    playback.props = { node.name = mic_$1 node.description = \"Virtual microphone ${1^^}\"
-      media.class = Audio/Source priority.session = $2 } } }"
-}
-cat >"$HOME/.config/pipewire/pipewire.conf.d/verify.conf" <<PW
-context.objects = [ { factory = adapter args = { factory.name = support.null-audio-sink node.name = silent
-  node.description = "Silent output" media.class = Audio/Sink audio.position = [ FL FR ] priority.session = 2000 } } ]
-context.modules = [ $(mic a 2000) $(mic b 1000) ]
-PW
-cat >"$HOME/.config/wireplumber/wireplumber.conf.d/verify.conf" <<'WP'
-wireplumber.profiles = { main = { hardware.audio = disabled hardware.bluetooth = disabled
-  hardware.video-capture = disabled support.logind = disabled } }
-WP
-pipewire </dev/null >/out/pipewire.log 2>&1 &
-wireplumber </dev/null >/out/wireplumber.log 2>&1 &
-for _ in $(seq 100); do  # ready once mic_a and silent are the defaults
-  [ "$(pw-metadata -n default 2>/dev/null | grep -cE "default\.audio\.(source|sink)'.*\"(mic_a|silent)\"")" = 2 ] &&
-    ready=1 && break
-  sleep 0.1
-done
-[ "${ready-}" = 1 ] || { echo 'sandbox incomplete, not running: no private sound server' >&2; exit 1; }
-"$@"
-IN
-# nothing of the real session gets in: empty environment, own /home, /run and /tmp, no network, no sound devices.
-# From the real home only the installed engine and models are visible, read-only.
-share=.local/share/whisptastic
-bwrap --unshare-all --die-with-parent --new-session --clearenv \
-  --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
-  --ro-bind /etc /etc --ro-bind /sys /sys --proc /proc --dev /dev \
-  --dev-bind /dev/dri/renderD128 /dev/dri/renderD128 \
-  --tmpfs /tmp --tmpfs /run --tmpfs /home --dir /tmp/home --perms 700 --dir /tmp/run \
-  --ro-bind-try "$HOME/$share/engine" "/tmp/home/$share/engine" \
-  --ro-bind-try "$HOME/$share/models" "/tmp/home/$share/models" \
-  --ro-bind "$PWD" /tmp/work --chdir /tmp/work --bind "$out" /out \
-  --setenv HOME /tmp/home --setenv XDG_RUNTIME_DIR /tmp/run --setenv PATH /usr/bin --setenv LANG C.UTF-8 \
-  --setenv GDK_DEBUG no-portals --setenv KWIN_SCREENSHOT_NO_PERMISSION_CHECKS 1 \
-  dbus-run-session -- bash /out/in.sh "$@"
-status=$?
-echo "output folder: $out"
-exit $status
-```
+Needs `bwrap`, `kwin_wayland`, `dbus-run-session`, `spectacle`, `pipewire` and `wireplumber`; the sound checks also
+need `espeak-ng` and `ffmpeg`. Without a GPU render node the sandbox starts, but the window tests that wait for frames
+fail with "Runner limitation".
+[`tools/sandbox.sh`](../../../tools/sandbox.sh) runs a command in it; start it from the repository root. It refuses
+to run when a real screen or sound server is in reach, and names the folder with the files written to `/out`.
 
 ## Tests
 
 ```sh
-bash box.sh python3 -B -m unittest -v               # whole suite, about 10 minutes
-bash box.sh python3 -B -m unittest -v test_voice    # one file (or test_install)
-bash box.sh env VOICE_INTEGRATION=1 python3 -B -m unittest -v test_voice.EngineIntegrationTests \
+tools/run_tests.py                      # whole suite, in several sandboxes at once
+tools/run_tests.py test_voice           # one file, class or test, named as for unittest
+tools/run_tests.py --repeat 10 NAME     # a new or changed test ten times
+tools/sandbox.sh env VOICE_INTEGRATION=1 python3 -B -m unittest -v test_voice.EngineIntegrationTests \
   test_voice.BackendTests.test_offline_whisper      # the four recognition tests
-bash box.sh python3 -B -c 'import backend; backend.load_catalog(strict=True)'   # after changing models.json
-bash box.sh bash -c 'for f in install.sh right-ctrl-service bin/* shell-init.sh tools/release/*.sh; do
+tools/sandbox.sh python3 -B -c 'import backend; backend.load_catalog(strict=True)'   # after changing models.json
+tools/sandbox.sh bash -c 'for f in install.sh right-ctrl-service bin/* shell-init.sh tools/*.sh tools/release/*.sh; do
   bash -n "$f" || exit; done; node --check harness.mjs'                         # parse checks
 ```
+
+`tools/run_tests.py` starts the sandboxes itself (`-j` sets how many) and prints every test's result, the failures in
+full and the slowest tests. Save its output once and read that file again instead of running the suite again. Do not
+wait with a fixed `sleep` for a run to end: start it in the foreground, or in the background and wait for its process.
 
 The recognition tests use the engine and models installed in `~/.local/share/whisptastic`; an engine kept elsewhere is
 not visible. A missing model skips its tests, except `test_offline_whisper`, which fails without `ggml-small.bin`.
@@ -111,7 +61,7 @@ reads its log and repeats only what they doubt.
 Does the window open? It reports its first frame and closes, without opening a microphone:
 
 ```sh
-bash box.sh bash -c 'LD_PRELOAD=/usr/lib64/libgtk4-layer-shell.so.0 timeout 40 python3 -B voice.py --open-check'
+tools/sandbox.sh bash -c 'LD_PRELOAD=/usr/lib64/libgtk4-layer-shell.so.0 timeout 40 python3 -B voice.py --open-check'
 ```
 
 Success is the line `whisptastic-open-check: shown` and exit status 0.
@@ -119,7 +69,7 @@ Success is the line `whisptastic-open-check: shown` and exit status 0.
 A picture of the window (saved as `window.png` in the output folder):
 
 ```sh
-bash box.sh bash -c 'LD_PRELOAD=/usr/lib64/libgtk4-layer-shell.so.0 python3 -B voice.py >/out/app.log 2>&1 &
+tools/sandbox.sh bash -c 'LD_PRELOAD=/usr/lib64/libgtk4-layer-shell.so.0 python3 -B voice.py >/out/app.log 2>&1 &
   sleep 4; spectacle -b -n -f -o /out/window.png'
 ```
 
@@ -133,7 +83,7 @@ The window names `Virtual microphone A`, the one of the private sound server. An
 Recording and recognition through the app's recorder, without the window (saved as `recording.wav`):
 
 ```sh
-bash box.sh python3 -B - <<'PY'
+tools/sandbox.sh python3 -B - <<'PY'
 import subprocess, time, backend
 subprocess.run(['espeak-ng', '-v', 'de', '-w', '/tmp/a.wav', 'Die blaue Lampe steht neben dem Fenster.'], check=True)
 audio = backend.Audio(backend.runtime_dir())
@@ -152,7 +102,7 @@ The window: level display, device switching and the error cue. This calls what a
 step and records what the silent output receives, first without and then with the cue:
 
 ```sh
-bash box.sh env LD_PRELOAD=/usr/lib64/libgtk4-layer-shell.so.0 timeout 90 python3 -B - <<'PY'
+tools/sandbox.sh env LD_PRELOAD=/usr/lib64/libgtk4-layer-shell.so.0 timeout 90 python3 -B - <<'PY'
 import argparse, array, subprocess, wave, voice
 from voice import GLib
 subprocess.run(['espeak-ng', '-v', 'de', '-w', '/tmp/a.wav', 'Die blaue Lampe steht neben dem Fenster.'], check=True)
