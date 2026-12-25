@@ -2673,9 +2673,11 @@ fetch_sleep() {  # interruptible backoff so SIGTERM/SIGHUP stops prefetch immedi
   fi
 }
 
+FETCH_SAVABLE=0
 fetch_model() {  # fetch_model ID FILE: resumes drops/stalls, retries transient outages, falls back if Range fails
-  local id=$1 file=$2 expect=${MODEL_BYTES[$1]} have=0 size rc try=0 transient=0 range_fallback=0
+  local id=$1 file=$2 expect=${MODEL_BYTES[$1]} have=0 size rc try=0 transient=0 range_fallback=0 http_code=""
   local -a cmd
+  FETCH_SAVABLE=0
   if [[ -f $file && ! -L $file ]]; then
     have=$(stat -c %s -- "$file" 2>/dev/null || echo 0)
     if ((have == expect)) && model_intact "$id" "$file"; then return 0; fi
@@ -2684,20 +2686,25 @@ fetch_model() {  # fetch_model ID FILE: resumes drops/stalls, retries transient 
   while ((try < 5)); do
     try=$((try + 1))
     rc=0
+    http_code=
     # -q must come first so ~/.curlrc cannot alter flags or write headers; --max-filesize counts per connection.
+    # Omit curl --retry because curl < 8.17 discards already-downloaded bytes on stall retries; this loop retries instead.
     cmd=(curl -q -sSL --fail --proto '=https' --proto-redir '=https'
       --connect-timeout 15 --speed-limit 1024 --speed-time 20
-      --retry 3 --retry-delay 2 --retry-connrefused
-      --max-filesize $((expect - have)))
+      -w '%{http_code}' --max-filesize $((expect - have)))
     ((range_fallback)) || cmd+=(-C -)
     cmd+=(-o "$file" "${MODEL_URL[$id]}")
     if ((BASHPID == $$)); then
       # Only curl writes to the log: a redirected function would send the Ctrl+C message there too.
-      "${cmd[@]}" >> "$BUILD_LOG" 2>&1 || rc=$?
+      "${cmd[@]}" > "$file.http" 2>> "$BUILD_LOG" || rc=$?
     else
       # In the job of start_prefetch curl is a job of its own, so that a signal ends it at once.
-      "${cmd[@]}" &
+      "${cmd[@]}" > "$file.http" 2>/dev/null &
       wait $! || rc=$?
+    fi
+    if [[ -f $file.http ]]; then
+      read -r http_code < "$file.http" || true
+      rm -f -- "$file.http"
     fi
     ((INTERRUPTED)) && return "$rc"
     size=$(stat -c %s -- "$file" 2>/dev/null || echo 0)
@@ -2711,17 +2718,27 @@ fetch_model() {  # fetch_model ID FILE: resumes drops/stalls, retries transient 
       continue
     fi
     if [[ $rc == @(18|28|56|92) ]] && ((size > have && size < expect)); then
-      have=$size
+      if ((range_fallback)); then
+        # Without -C -, curl always fetches from byte 0, so --max-filesize must stay the full size.
+        rm -f -- "$file"
+        have=0
+      else
+        have=$size
+      fi
       transient=0
       continue
     fi
-    if [[ $rc == @(6|7|28|35|52) ]] && ((transient < 2 && try < 5)); then
+    if { [[ $rc == @(6|7|28|35|52) ]] || [[ $rc == 22 && $http_code == @(408|429|500|502|503|504) ]]; } \
+       && ((transient < 2 && try < 5)); then
       transient=$((transient + 1))
       fetch_sleep "$transient" || return "$rc"
       continue
     fi
     break
   done
+  if ((rc != 0)) && { [[ $rc == @(6|7|18|28|35|52|56|92) ]] || [[ $rc == 22 && $http_code == @(408|429|500|502|503|504) ]]; }; then
+    FETCH_SAVABLE=1
+  fi
   return "$rc"
 }
 
@@ -2812,7 +2829,7 @@ start_prefetch() {
       rm -rf -- "$dir"  # now, not at the end of the build, which may need the space
       exit 1
     fi
-    if [[ $rc == @(6|7|18|28|35|52|56|92) ]]; then
+    if ((FETCH_SAVABLE)); then
       save_partial "$id" "$PREFETCH_FILE"
     fi
     rm -rf -- "$dir"
@@ -3018,7 +3035,7 @@ for id in "${MODEL_IDS[@]}"; do
     ACTIVE_DOWNLOAD_ID=
     ACTIVE_DOWNLOAD_FILE=
     if ((dl_rc != 0)); then
-      if [[ $dl_rc == @(6|7|18|28|35|52|56|92) ]]; then
+      if ((FETCH_SAVABLE)); then
         save_partial "$id" "$dir/$model"
       fi
       run_logged false || true  # shows the end of the log
@@ -3035,7 +3052,7 @@ for id in "${MODEL_IDS[@]}"; do
         ACTIVE_DOWNLOAD_ID=
         ACTIVE_DOWNLOAD_FILE=
         if ((dl_rc != 0)); then
-          if [[ $dl_rc == @(6|7|18|28|35|52|56|92) ]]; then
+          if ((FETCH_SAVABLE)); then
             save_partial "$id" "$dir/$model"
           fi
           run_logged false || true

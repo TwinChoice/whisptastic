@@ -5514,7 +5514,8 @@ has_connect_timeout = '--connect-timeout' in args
 has_speed_limit = '--speed-limit' in args or '-Y' in args
 has_speed_time = '--speed-time' in args or '-y' in args
 has_retry = '--retry' in args
-has_retry_connrefused = '--retry-connrefused' in args
+has_retry_all_errors = '--retry-all-errors' in args
+has_write_out = '-w' in args
 max_filesize = int(args[args.index('--max-filesize') + 1]) if '--max-filesize' in args else None
 curlrc = pathlib.Path(os.environ['HOME']) / '.curlrc'
 curlrc_corrupt = curlrc.is_file() and '-i' in curlrc.read_text(encoding='utf-8') and not has_q_first
@@ -5531,12 +5532,13 @@ rec = {{
     'has_q_first': has_q_first, 'has_continue': has_continue,
     'has_connect_timeout': has_connect_timeout, 'has_speed_limit': has_speed_limit,
     'has_speed_time': has_speed_time, 'has_retry': has_retry,
-    'has_retry_connrefused': has_retry_connrefused,
+    'has_retry_all_errors': has_retry_all_errors, 'has_write_out': has_write_out,
 }}
 with log_path.open('a', encoding='utf-8') as f:
     f.write(repr(rec) + '\\n')
 data = b''
 code = 0
+http_status = '200'
 mode = 'ab' if have else 'wb'
 {behavior_code}
 if curlrc_corrupt and code == 0:
@@ -5544,6 +5546,8 @@ if curlrc_corrupt and code == 0:
 if data or mode == 'wb':
     with out.open(mode) as f:
         f.write(data)
+if has_write_out:
+    sys.stdout.write(http_status)
 sys.exit(code)
 '''
         _write_exec(sb.fakebin / 'curl', script)
@@ -5668,22 +5672,28 @@ os.execv({str(self.sb.fakebin / 'cmake-real')!r}, sys.argv)
     def test_model_download_survives_stalls_outages_5xx_tail_drops_and_curlrc(self):
         (self.sb.home / '.curlrc').write_text('-i\n', encoding='utf-8')
         log = self.sb.root / 'curl-log'
+        # fetch_model must NOT pass curl --retry (curl < 8.17 discards partial bytes on stall retries) and must
+        # retry stalls (28), transient network outages (6/7), and HTTP 503/429 (22) in its own loop.
         self._use_smart_curl(self.sb, '''
-if not (has_q_first and has_connect_timeout and has_speed_limit and has_speed_time and has_retry and has_retry_connrefused):
-    sys.stderr.write('missing required resilience flags\\n')
+if has_retry or not (has_q_first and has_connect_timeout and has_speed_limit and has_speed_time and has_write_out):
+    sys.stderr.write('wrong curl resilience flags\\n')
     sys.exit(99)
 if nth == 1:
     data = good[:15]
     code = 28
+    http_status = '200'
 elif nth == 2:
     data = b''
     code = 6
+    http_status = '000'
 elif nth == 3:
     data = b''
-    code = 7
+    code = 22
+    http_status = '503'
 else:
     data = good[have:]
     code = 56
+    http_status = '206'
 ''', log)
         res = self.sb.run_install()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
@@ -5691,6 +5701,15 @@ else:
         self.assertEqual([r['have'] for r in recs], [0, 15, 15, 15])
         self.assertEqual((self.sb.home / '.local/share/whisptastic/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin').read_bytes(),
                          self.sb.default_model_bytes)
+
+        # Permanent HTTP 404 must fail immediately without retrying.
+        model = self.sb.home / '.local/share/whisptastic/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+        model.unlink()
+        log404 = self.sb.root / 'curl-404'
+        self._use_smart_curl(self.sb, "code = 22\nhttp_status = '404'", log404)
+        res404 = self.sb.run_install()
+        self.assertNotEqual(res404.returncode, 0)
+        self.assertEqual(len(self._read_records(log404)), 1)
 
     def test_model_download_falls_back_to_byte_zero_when_range_fails(self):
         for range_rc in (33, 63):
@@ -5702,21 +5721,34 @@ else:
                 model = sb.home / '.local/share/whisptastic/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
                 model.unlink()
 
+                # Drop once -> Range fails -> enter fallback -> drop a SECOND time mid-fallback -> must keep
+                # offset 0 and full --max-filesize so the next attempt finishes without exit 63.
                 log = sb.root / f'curl-range-{range_rc}'
                 self._use_smart_curl(sb, f'''
 if nth == 1:
     data = good[:20]
     code = 56
-elif have > 0:
+elif nth == 2 and have > 0:
     code = {range_rc}
+elif nth == 3:
+    data = good[:10]
+    code = 56
 else:
-    data = good
-    code = 0
+    if max_filesize < len(good):
+        code = 63
+    else:
+        data = good
+        code = 0
 ''', log)
                 res = sb.run_install()
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
                 recs = self._read_records(log)
-                self.assertEqual([r['have'] for r in recs], [0, 20, 0])
+                self.assertEqual([(r['have'], r['max_filesize']) for r in recs], [
+                    (0, len(sb.default_model_bytes)),
+                    (20, len(sb.default_model_bytes) - 20),
+                    (0, len(sb.default_model_bytes)),
+                    (0, len(sb.default_model_bytes)),
+                ])
                 self.assertEqual(model.read_bytes(), sb.default_model_bytes)
 
     def test_model_download_resumes_across_failed_run_and_self_heals_corrupt_partial(self):
@@ -5948,18 +5980,18 @@ time.sleep(30)
             self.assertFalse((self.sb.home / '.cache/whisptastic').exists())
             (self.sb.fakebin / 'curl-orig').rename(self.sb.fakebin / 'curl')
 
-        with self.subTest('resumes dropped archive download with stall guard'):
+        with self.subTest('fetches archive with timeouts and retry-all-errors and allows symlinked ~/.cache'):
+            real_cache = self.sb.root / 'real-cache'
+            real_cache.mkdir()
+            (self.sb.home / '.cache').rmdir()
+            (self.sb.home / '.cache').symlink_to(real_cache)
             log = self.sb.root / 'get-curl-log'
             self._use_smart_curl(self.sb, '''
 if url.startswith('https://github.com/TwinChoice/whisptastic/releases/'):
-    if not (has_connect_timeout and has_speed_limit and has_speed_time and has_retry):
+    if not (has_q_first and has_connect_timeout and has_speed_limit and has_speed_time and has_retry and has_retry_all_errors):
         sys.exit(99)
-    if nth == 1:
-        data = good[:100]
-        code = 56
-    else:
-        data = good[have:]
-        code = 0
+    data = good
+    code = 0
 else:
     data = good[have:]
     code = 0
@@ -5968,7 +6000,9 @@ else:
                                  start_new_session=True)
             self.assertEqual(res.returncode, 0, (res.stdout + res.stderr).decode())
             recs = [r for r in self._read_records(log) if 'releases/' in r['url']]
-            self.assertEqual([r['have'] for r in recs], [0, 100])
+            self.assertEqual(len(recs), 1)
+            self.assertTrue(recs[0]['has_retry_all_errors'] and recs[0]['has_speed_time'])
+            self.assertFalse((real_cache / 'whisptastic').exists())
 
     def test_disk_space_preflight_blocks_insufficient_space_and_counts_saved_partial(self):
         cat_path = self.sb.src / 'models.json'

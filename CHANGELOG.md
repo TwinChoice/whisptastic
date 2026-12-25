@@ -72,8 +72,16 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   disabling system-wide protection. When recording fails because `bwrap` cannot set up user namespaces, the window
   names the sandbox and the fix in English and German.
 - The installer builds the GPU engine only on a computer with an AMD graphics card, the only kind Whisptastic uses.
-- **A first install waits less.** The model downloads while the speech engine builds instead of after it. If the build
-  fails, a finished model is kept; an unfinished one is removed, and the data already loaded is lost.
+- **A first install waits less and survives bad Wi-Fi.** The model downloads while the speech engine builds instead of
+  after it. If a connection drops or stalls, the build fails or you press <kbd>Ctrl+C</kbd>, valid partial bytes are
+  kept outside `models/` (`~/.local/state/whisptastic/partial/`) so the next run resumes where it stopped (automatically
+  retrying fresh from byte 0 if a saved partial fails SHA-256). Model downloads, `git clone` and `get-whisptastic.sh`
+  guard against stalled connections and retry transient network or HTTP 429/5xx errors, `install.sh` ignores
+  `~/.curlrc`, falls back to byte 0 if a server refuses byte ranges, checks free space for requested models before
+  building (counting saved partials), deduplicates `--model` flags, refuses a non-regular `engine/build.log`, and takes
+  a non-blocking lock (`~/.local/state/whisptastic/.install.lock`) so a second concurrent run cannot overwrite an active
+  install. `get-whisptastic.sh` also removes its temporary folder on `SIGHUP`/`SIGINT`/`SIGTERM` and refuses a symlink
+  at `~/.cache/whisptastic`.
 - The unit tests are no longer installed with the program. They run when a release is built, and as
   `./install.sh --self-test` from a source folder.
 - The last lines say what was proven, which commands were removed and what replaces them, and that running agents need
