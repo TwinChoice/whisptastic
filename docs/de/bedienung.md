@@ -69,8 +69,9 @@ In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeiche
   erkannt, nach einer langen Aufnahme wartest du also nur noch auf das letzte. Ein Stück, das beim Stopp gerade erkannt
   wird, wird erst fertig erkannt; scheitert das oder dauert es zu lange (mehr als 2 Minuten mit Whisper, 15 Sekunden mit
   Parakeet auf der Grafikkarte oder eine Minute auf dem Prozessor, und länger als jedes frühere Stück), wird es noch
-  einmal erkannt. Scheitert ein Stück während der Aufnahme oder ändern sich inzwischen Einstellungen, wird die ganze
-  Aufnahme ohne Meldung nach dem Stopp erkannt; kommt es nicht nach, nur der Rest.
+  einmal erkannt, bei Whisper nach den 2 Minuten auf dem Prozessor. Scheitert ein Stück während der Aufnahme oder ändern
+  sich inzwischen Einstellungen, wird die ganze Aufnahme ohne Meldung nach dem Stopp erkannt; kommt es nicht nach, nur
+  der Rest.
 - Auf dem Prozessor beginnen Whisper-Modelle erst nach dem Stopp, weil sie langsamer sein können, als du sprichst. Auf der
   Grafikkarte belegen Whisper Small und Turbo beim Erkennen 850 bis 1000 MB Grafikspeicher, den eine integrierte Grafik
   vom selben Arbeitsspeicher nimmt. Sind weniger als 2 GB Arbeitsspeicher verfügbar, beginnt kein Stück vorzeitig; unter

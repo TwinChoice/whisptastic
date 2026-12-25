@@ -12028,6 +12028,17 @@ class EarlyPiecesTests(unittest.TestCase):
         self.assertEqual(self.given, pieces[:4])
         self.assertEqual(self.finish(), (text, pieces[4:]))
 
+    def test_noise_is_treated_as_after_the_stop(self):
+        samples = self.VOICE * 25 + self.at_levels([-65] * 700) + self.VOICE * 25
+        text, pieces = self.after_the_stop(samples)
+        self.given.clear()
+        self.audio.start_early('en', self.OPTIONS)
+        self.record(samples)
+        early = len(self.given)
+        self.assertGreaterEqual(early, 2)
+        self.assertEqual(self.given, pieces[:early])
+        self.assertEqual(self.finish(), (text, pieces[early:]))
+
     def test_early_texts_do_not_count_once_a_setting_changed(self):
         words = dictionary.Dictionary('Codex\n')
         for changed in ({'language': 'de'}, {'options': {**self.OPTIONS, 'model': 'ggml-base.bin'}},
@@ -12180,7 +12191,7 @@ class EarlyWhisperPiecesTests(EarlyPiecesTests):
 
     OPTIONS = {'model': LongRecordingTests.WHISPER, 'threads': 4, 'gpu': True}
 
-    def test_noise_is_left_out_as_after_the_stop(self):
+    def test_noise_is_treated_as_after_the_stop(self):
         hiss = self.at_levels([-65] * 700)
         for name, samples, early in (('beside speech', self.VOICE * 25 + hiss + self.VOICE * 25, 2), ('alone', hiss, 0)):
             with self.subTest(name):
@@ -12253,6 +12264,8 @@ class EarlyWhisperPiecesTests(EarlyPiecesTests):
                 if started == 4:
                     audio.early_proc.poll.return_value = 0
                     audio.step_early()
+                    meminfo.write_text(f'MemAvailable: {int(first * 2 ** 20)} kB\n')
+                elif name == 'during a piece':
                     meminfo.write_text(f'MemAvailable: {int(first * 2 ** 20)} kB\n')
                 self.record(self.TALK[at:], audio)
                 self.assertEqual(self.given, pieces[:started])
@@ -12724,10 +12737,11 @@ class JoinedPieceTests(unittest.TestCase):
                                  self.text(('First engine', 0), ('Joined engine', 1), ('New GPU engine', 2)))
 
     def test_whisper_on_the_card_is_finished_too_and_gets_longer_as_it_is_slower(self):
+        """A card that hangs even then gets no second piece: the processor does the rest."""
         whisper = {**self.OPTIONS, 'model': 'ggml-small.bin'}
         command = backend.parakeet_command
         self.enterContext(patch('backend.whisper_command', lambda language, *args: command(*args[:3])))
-        for waits, engine in ((119, 'Joined engine'), (120, 'New GPU engine')):
+        for waits, engine, last in ((119, 'Joined engine', 'New GPU engine'), (120, 'New CPU engine', 'New CPU engine')):
             with self.subTest(waits=waits):
                 self.go.unlink(missing_ok=True)
                 audio = self.at_work(whisper)
@@ -12737,7 +12751,7 @@ class JoinedPieceTests(unittest.TestCase):
                 self.assertIsNone(audio.transcript())
                 self.go.touch()
                 self.assertEqual(wait_for_text(self, audio),
-                                 self.text(('First engine', 0), (engine, 1), ('New GPU engine', 2)))
+                                 self.text(('First engine', 0), (engine, 1), (last, 2)))
                 self.assertEqual((self.most_at_once, self.running()), (1, []))
 
     def test_an_engine_that_cannot_be_ended_does_not_cost_the_text(self):

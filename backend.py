@@ -1420,7 +1420,7 @@ class Audio:
         """Let step_early() recognize finished pieces while recording, with what transcribe() will get."""
         attempt = self.engine_attempt(language, options, words)
         engine, gpu = ENGINES.get(attempt[1].get('model')), bool(attempt[1].get('gpu'))
-        if engine != 'parakeet' and not (engine == 'whisper' and gpu and gpu_device() is not None):
+        if engine != 'parakeet' and not (engine == 'whisper' and gpu):
             self.drop_early()
             return
         if attempt != self.early:
@@ -1731,6 +1731,8 @@ class Audio:
         if self.joined and (code is not None or time.monotonic() - self.started >= self.join_seconds):
             heard = self.early_text(self.out) if code == 0 else None
             if heard is None:
+                if code is None and self.early_whisper:
+                    self.attempt = (self.attempt[0], {**self.attempt[1], 'gpu': False})  # the card hangs
                 with suppress(VoiceError):
                     self.close_process()  # it only reads its own copy
                 self.next_engine()
