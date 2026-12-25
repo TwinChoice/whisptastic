@@ -12727,7 +12727,7 @@ class JoinedPieceTests(unittest.TestCase):
         whisper = {**self.OPTIONS, 'model': 'ggml-small.bin'}
         command = backend.parakeet_command
         self.enterContext(patch('backend.whisper_command', lambda language, *args: command(*args[:3])))
-        for waits, engine in ((59, 'Joined engine'), (60, 'New GPU engine')):
+        for waits, engine in ((119, 'Joined engine'), (120, 'New GPU engine')):
             with self.subTest(waits=waits):
                 self.go.unlink(missing_ok=True)
                 audio = self.at_work(whisper)

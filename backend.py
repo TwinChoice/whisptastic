@@ -46,6 +46,8 @@ WARM_ANSWER_SECONDS = 60
 # competing for it: 3 and 12 s with the graphics card, 12 and over 23 s without. Only a graphics driver is known to hang.
 JOIN_GPU_SECONDS = 15
 JOIN_CPU_SECONDS = 60
+# Whisper is several times slower, and ending it too soon on a slow card costs more than waiting for a stuck one.
+JOIN_WHISPER_SECONDS = 120
 # Of the memory programs can still get. With the precise model on integrated graphics the engine takes about 950 MiB.
 WARM_START_MEMORY = 2 * 1024 ** 3
 WARM_KEEP_MEMORY = 1024 ** 3
@@ -1644,8 +1646,9 @@ class Audio:
         self.early_proc = self.early_out = self.early_piece = None
         self.warm_run = False
         self.progress_reader = ProgressReader()
-        on_gpu = self.attempt[1].get('gpu') and gpu_device() is not None and not self.early_whisper
-        self.join_seconds = max(JOIN_GPU_SECONDS if on_gpu else JOIN_CPU_SECONDS, self.early_seconds)
+        on_gpu = self.attempt[1].get('gpu') and gpu_device() is not None
+        limit = JOIN_WHISPER_SECONDS if self.early_whisper else JOIN_GPU_SECONDS if on_gpu else JOIN_CPU_SECONDS
+        self.join_seconds = max(limit, self.early_seconds)
         self.started = time.monotonic()
         return True
 

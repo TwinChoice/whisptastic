@@ -64,13 +64,13 @@ beside the Space setting lists all keys of the window.
   When a very quiet part is skipped, the window says so; if the text goes to an agent, a desktop notification says so too.
 - With the Parakeet models, and with Whisper models on the graphics card, finished pieces are recognized while you still
   record, so after a long recording only the last one is left to wait for. A piece still being recognized at the stop is
-  finished first; if that fails or takes longer than a minute (15 seconds with Parakeet on the graphics card), and longer
-  than any earlier piece, it is recognized again. If a piece fails while you record or settings change meanwhile, the
+  finished first; if that fails or takes too long (more than 2 minutes with Whisper, 15 seconds with Parakeet on the
+  graphics card or a minute on the processor, and longer than any earlier piece), it is recognized again. If a piece fails while you record or settings change meanwhile, the
   whole recording is recognized after the stop, without a message; if it falls behind, only the rest is.
 - On the processor, Whisper models start after the stop, because they can be slower than you speak. On the graphics card
-  Whisper Small and Turbo take 800 to 900 MB of graphics memory while they work, which integrated graphics take from the
-  same memory. No
-  piece starts early with less than 2 GB of memory available, and below 1 GB the rest waits for the stop.
+  Whisper Small and Turbo take 800 to 900 MB of graphics memory while they work, which integrated graphics take from
+  the same memory. No piece starts early with less than 2 GB of memory available, and below 1 GB the rest waits for the
+  stop.
 - With a Parakeet model on the graphics card, a speech engine loads when the recording starts and waits for the stop, so
   short dictations are ready sooner. It holds about 120 MB of memory and 500 to 900 MB of graphics memory, which integrated
   graphics take from the same memory. It ends after a pause of one minute, does not start with less than 2 GB of memory
