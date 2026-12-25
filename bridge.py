@@ -444,11 +444,17 @@ def fill_draft(draft, produce):
         draft.seek(0)
         if draft.read(LIMIT + 1) != initial:
             raise VoiceError('Draft changed meanwhile.')
-        extra = (b'\n\n' if initial and initial.strip() else b'') + text
+        kept = initial.rstrip()  # exactly one blank line, however many line ends the agent puts after its draft
+        extra = memoryview((b'\n\n' if kept else b'') + text)
+        end = len(kept) + len(extra)
         try:
-            if draft.write(extra) != len(extra):
-                raise OSError('short write')
+            draft.seek(len(kept))
+            while extra:  # unbuffered: one write may take only a part
+                extra = extra[draft.write(extra):]
+            draft.truncate(end)
         except OSError:
+            draft.seek(len(kept))
+            draft.write(initial[len(kept):])  # over bytes that were there before, so a full disk cannot refuse it
             draft.truncate(len(initial))
             raise
         return True
