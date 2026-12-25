@@ -902,6 +902,7 @@ STEP_START_SEC=0
 STEP_LABEL=
 
 progress_printer() {
+  [[ -z ${LOCK_FD:-} ]] || exec {LOCK_FD}<&-  # drop lock fd so a SIGKILLed run's spinner cannot block reruns
   local label=$1 mode=$2 watch_file=$3 expected_bytes=$4 read_pos=$5 start_sec=$6
   local idx=0 nframes=${#SPINNER_FRAMES[@]} max_pct=-1 hide_pct=0 pct_str=""
   local spid="" elapsed cur_size line cur_pct n m frame left pad
@@ -2780,6 +2781,7 @@ start_prefetch() {
   PREFETCH_FILE="$dir/$model"
   PREFETCH_TARGET=$path
   (
+    [[ -z ${LOCK_FD:-} ]] || exec {LOCK_FD}<&-  # drop lock fd so an orphaned prefetch cannot block reruns after SIGKILL
     # Ctrl+C reaches no background command, so on_int ends this job with SIGTERM
     trap 'kill $(jobs -p) 2>/dev/null; wait; save_partial "$id" "$PREFETCH_FILE"; rm -rf -- "$dir"; exit 1' TERM HUP
     resumed=0

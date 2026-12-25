@@ -5605,12 +5605,31 @@ os.execv({str(self.sb.fakebin / 'cmake-real')!r}, sys.argv)
 
     def test_lock_and_stale_engine_link_recover_after_sigkill(self):
         (self.sb.fakebin / 'flock').unlink()
-        started = self.sb.root / 'kill-started'
+        prefetch_started = self.sb.root / 'prefetch-started'
+        prefetch_pid_file = self.sb.root / 'prefetch-curl-pid'
+        release_prefetch = self.sb.root / 'prefetch-release'
+        build_started = self.sb.root / 'kill-started'
+        cmake_pid_file = self.sb.root / 'cmake-pid'
+
+        (self.sb.fakebin / 'curl').rename(self.sb.fakebin / 'curl-real')
+        _write_exec(self.sb.fakebin / 'curl', f'''#!/usr/bin/python3
+import os, pathlib, sys, time
+pathlib.Path({str(prefetch_pid_file)!r}).write_text(str(os.getpid()), encoding='utf-8')
+pathlib.Path({str(prefetch_started)!r}).touch()
+deadline = time.monotonic() + 20
+while not pathlib.Path({str(release_prefetch)!r}).exists() and time.monotonic() < deadline:
+    time.sleep(0.05)
+sys.exit(1)
+''')
         (self.sb.fakebin / 'cmake').rename(self.sb.fakebin / 'cmake-real')
         _write_exec(self.sb.fakebin / 'cmake', f'''#!/usr/bin/python3
-import pathlib, sys, time
+import os, pathlib, sys, time
 if '--build' in sys.argv:
-    pathlib.Path({str(started)!r}).touch()
+    deadline = time.monotonic() + 10
+    while not pathlib.Path({str(prefetch_started)!r}).exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    pathlib.Path({str(cmake_pid_file)!r}).write_text(str(os.getpid()), encoding='utf-8')
+    pathlib.Path({str(build_started)!r}).touch()
     time.sleep(30)
 sys.exit(0)
 ''')
@@ -5619,22 +5638,36 @@ sys.exit(0)
                               start_new_session=True)
         try:
             deadline = time.monotonic() + 10
-            while not started.exists() and time.monotonic() < deadline:
+            while not build_started.exists() and time.monotonic() < deadline:
                 time.sleep(0.05)
-            self.assertTrue(started.exists())
-        finally:
-            os.killpg(p1.pid, signal.SIGKILL)
+            self.assertTrue(prefetch_started.exists())
+            self.assertTrue(build_started.exists())
+
+            # Kill install.sh and the foreground build, leaving start_prefetch's curl still running.
+            os.kill(p1.pid, signal.SIGKILL)
+            os.kill(int(cmake_pid_file.read_text(encoding='utf-8').strip()), signal.SIGKILL)
             p1.wait(timeout=10)
+            curl_pid = int(prefetch_pid_file.read_text(encoding='utf-8').strip())
+            os.kill(curl_pid, 0)  # orphaned prefetch is still alive while the rerun begins
 
-        engine_root = self.sb.home / '.local/share/whisptastic/engine'
-        stale_link = engine_root / '.current.tmp.99999'
-        stale_link.symlink_to('old-target')
+            engine_root = self.sb.home / '.local/share/whisptastic/engine'
+            stale_link = engine_root / '.current.tmp.99999'
+            stale_link.symlink_to('old-target')
 
-        (self.sb.fakebin / 'cmake-real').rename(self.sb.fakebin / 'cmake')
-        res = self.sb.run_install()
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertFalse(stale_link.exists() or stale_link.is_symlink())
-        self.assertFalse(list(engine_root.glob('.staging-*')))
+            (self.sb.fakebin / 'cmake-real').rename(self.sb.fakebin / 'cmake')
+            (self.sb.fakebin / 'curl-real').rename(self.sb.fakebin / 'curl')
+            res = self.sb.run_install()
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertFalse(stale_link.exists() or stale_link.is_symlink())
+            self.assertFalse(list(engine_root.glob('.staging-*')))
+        finally:
+            release_prefetch.touch()
+            try:
+                os.killpg(p1.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            if p1.poll() is None:
+                p1.wait(timeout=10)
 
     def test_concurrent_get_whisptastic_leaves_no_cache_leftovers(self):
         (self.sb.fakebin / 'flock').unlink()
