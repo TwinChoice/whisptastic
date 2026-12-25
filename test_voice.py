@@ -745,7 +745,7 @@ class KeyStateTests(unittest.TestCase):
         self.w.layered, self.w.margin, self.w.drag_offset = False, None, None
         self.w.studio_record = Mock()
         self.w.shown_at = 0.0
-        self.w.view, self.w.warned, self.w.dot_ticks = 'studio', set(), set()
+        self.w.view, self.w.warned = 'studio', set()
 
     def down(self, key):
         self.w.press(None, key, key, 0)
@@ -1625,10 +1625,142 @@ class UiTests(unittest.TestCase):
 
     def test_ready_state_runs_no_frame_clock_callbacks(self):
         self.w.present_state('Bereit', '')
-        self.assertEqual(self.w.meter.drawn, {})
-        self.assertEqual(self.w.dot_ticks, set())
+        self.assertIsNone(self.w.redraw_timer)
         self.w.meter.push(-20.0)
-        self.assertEqual(set(self.w.meter.drawn), {self.w.wave, self.w.pill_wave})
+        self.assertIsNotNone(self.w.redraw_timer)
+        self.assertTrue(self.w.meter.dirty)
+        self.w.stop_redraw()
+
+    def test_recording_uses_one_shared_30hz_redraw_timer_without_frame_callbacks(self):
+        timers = {}
+        next_id = [100]
+
+        def add_timer(interval_ms, callback, *args):
+            tid = next_id[0]
+            next_id[0] += 1
+            timers[tid] = (interval_ms, callback, args)
+            return tid
+
+        def remove_timer(tid):
+            timers.pop(tid, None)
+            return True
+
+        w = self.w
+        w.audio = SimpleNamespace(
+            segments=1,
+            size=32000,
+            started=time.monotonic() - 1.0,
+            size_since_start=3200,
+            check_capture=lambda: None,
+            frames=lambda: [(-48.0, -52.0), (-32.0, -36.0), (-18.0, -22.0), (-24.0, -28.0)],
+        )
+        w.parent_alive = lambda: True
+        w.state = voice.WindowState.RECORD
+        w.capture_live = True
+
+        widgets = [*w.dots, w.wave, w.pill_wave]
+        tick_mocks = [patch.object(widget, 'add_tick_callback') for widget in widgets]
+        draw_mocks = [patch.object(widget, 'queue_draw') for widget in widgets]
+        with patch('voice.GLib.timeout_add', side_effect=add_timer), \
+                patch('voice.GLib.source_remove', side_effect=remove_timer):
+            entered_ticks = [p.start() for p in tick_mocks]
+            entered_draws = [p.start() for p in draw_mocks]
+            try:
+                w.present_state('Aufnahme', '', 'recording')
+                for mock_cb in entered_ticks:
+                    mock_cb.assert_not_called()
+                self.assertEqual(len(timers), 1)
+                tid, (interval_ms, callback, args) = next(iter(timers.items()))
+                self.assertEqual(interval_ms, round(1000 / 30))
+
+                # Reset draw counts, then run tick() with realistic speech frames: tick must not
+                # call wave.queue_draw() directly and must keep using the single shared timer.
+                for mock_draw in entered_draws:
+                    mock_draw.reset_mock()
+                now = time.monotonic()
+                for step in (0.0, 0.05, 0.10):
+                    with patch('voice.time.monotonic', return_value=now + step):
+                        self.assertTrue(w.tick())
+                for mock_cb in entered_ticks:
+                    mock_cb.assert_not_called()
+                self.assertEqual(list(timers), [tid])
+                entered_draws[len(w.dots)].assert_not_called()  # wave.queue_draw not called in tick()
+                self.assertGreater(max(w.meter.levels), 0.0)
+
+                # One shared timer firing draws both dots and both meter areas.
+                self.assertTrue(callback(*args))
+                for mock_draw in entered_draws:
+                    mock_draw.assert_called_once()
+
+                # Next firing with no new levels redraws dots but skips redundant meter redraws.
+                for mock_draw in entered_draws:
+                    mock_draw.reset_mock()
+                self.assertTrue(callback(*args))
+                for mock_draw in entered_draws[:len(w.dots)]:
+                    mock_draw.assert_called_once()
+                for mock_draw in entered_draws[len(w.dots):]:
+                    mock_draw.assert_not_called()
+            finally:
+                for p in (*tick_mocks, *draw_mocks):
+                    p.stop()
+
+    def test_idle_and_closed_states_stop_shared_redraw_timer(self):
+        timers = {}
+        next_id = [200]
+
+        def add_timer(interval_ms, callback, *args):
+            tid = next_id[0]
+            next_id[0] += 1
+            timers[tid] = (interval_ms, callback, args)
+            return tid
+
+        def remove_timer(tid):
+            timers.pop(tid, None)
+            return True
+
+        w = self.w
+        with patch('voice.GLib.timeout_add', side_effect=add_timer), \
+                patch('voice.GLib.source_remove', side_effect=remove_timer):
+            # Idle ready state runs no timer.
+            w.present_state('Bereit', '')
+            self.assertEqual(timers, {})
+
+            # Live recording starts one shared timer; pausing, transcribing, and failing stop it.
+            for target_state, style in (
+                (voice.WindowState.PAUSE, None),
+                (voice.WindowState.TRANSCRIBE, 'processing'),
+                (voice.WindowState.ERROR, 'failed'),
+            ):
+                w.state = voice.WindowState.RECORD
+                w.capture_live = True
+                w.present_state('Aufnahme', '', 'recording')
+                self.assertEqual(len(timers), 1)
+                w.state = target_state
+                w.present_state('Status', '', style)
+                self.assertEqual(timers, {})
+
+            # Pushing a level outside live mode schedules one flush and stops without waking up again.
+            w.state = voice.WindowState.PAUSE
+            w.present_state('Pausiert', '')
+            w.meter.push(-22.0)
+            self.assertEqual(len(timers), 1)
+            tid, (interval_ms, callback, args) = next(iter(timers.items()))
+            self.assertEqual(interval_ms, round(1000 / 30))
+            with patch.object(w.wave, 'queue_draw') as wave_draw, \
+                    patch.object(w.pill_wave, 'queue_draw') as pill_draw:
+                self.assertFalse(callback(*args))
+            wave_draw.assert_called_once()
+            pill_draw.assert_called_once()
+            timers.pop(tid, None)
+            self.assertIsNone(w.redraw_timer)
+
+            # Closing directly from recording stops the shared timer immediately.
+            w.state = voice.WindowState.RECORD
+            w.capture_live = True
+            w.present_state('Aufnahme', '', 'recording')
+            self.assertEqual(len(timers), 1)
+            w.finish(0)
+            self.assertEqual(timers, {})
 
     def test_state_matrix(self):
         w = self.w
@@ -7005,7 +7137,7 @@ class MockWindowTestCase(unittest.TestCase):
         self.w.dots, self.w.dot_mode = [], voice.DotMode.IDLE
         self.w.layered, self.w.margin, self.w.drag_offset = False, None, None
         self.w.studio_record = Mock()
-        self.w.view, self.w.warned, self.w.dot_ticks = 'studio', set(), set()
+        self.w.view, self.w.warned = 'studio', set()
         self.w.handed = False
         self.w.exit_code = 1
         self.w.right_ctrl_enabled = True

@@ -97,7 +97,8 @@ DEFAULT_POSITION = 0.5  # horizontal centre of the layer as a share of the monit
 # the layer shows where it is, and the next enter-monitor event places it.
 HIDDEN_OPACITY = 0.01
 WAVE_BARS = 128  # 25 ms per point: the last ~3 s of speech
-WAVE_FRAME = 0.02  # s between redraws (~50 fps cap)
+DRAW_FPS = 30  # shared dot and meter redraw rate; avoids chasing 60/144 Hz screen refresh
+DRAW_INTERVAL_MS = round(1000 / DRAW_FPS)
 WAVE_NOISE = -55.0  # dBFS start guess; typical USB condenser mics: about -50 (low gain) to -38 (high gain)
 NOISE_WINDOW = 120  # 3 s of 25 ms frames; quietest 10 % = room noise, loudest 10 % = full height
 WAVE_GATE = 4.0  # dB above the tracked noise that still shows as flat
@@ -598,11 +599,11 @@ class FramePacer:
 class LevelMeter:
     """Rolling microphone level: room noise is tracked and hidden, the recent speech peak fills the bar."""
 
-    def __init__(self):
+    def __init__(self, on_change=None):
         self.levels = deque([0.0] * WAVE_BARS, maxlen=WAVE_BARS)
-        self.pushed_at = 0.0
         self.areas = []
-        self.drawn = {}  # area -> last redraw; an area is in here only while its tick callback runs
+        self.dirty = False
+        self.on_change = on_change
         self.reset()
 
     def reset(self):
@@ -610,6 +611,9 @@ class LevelMeter:
         self.noise = WAVE_NOISE
         self.history = deque(maxlen=NOISE_WINDOW)
         self.peak = WAVE_NOISE + WAVE_GATE + WAVE_MIN_SPAN
+        self.dirty = False
+        for area in self.areas:
+            area.queue_draw()
 
     def push(self, db):
         """Add one 25 ms peak (dBFS) and return the displayed height 0..1."""
@@ -630,8 +634,9 @@ class LevelMeter:
         previous = self.levels[-1]
         value = value if value >= previous else previous * 0.35 + value * 0.65  # quick, soft fall
         self.levels.append(value)
-        self.pushed_at = time.monotonic()
-        self.animate()
+        self.dirty = True
+        if self.on_change is not None:
+            self.on_change()
         return value
 
     def draw(self, _area, cr, width, height):
@@ -687,24 +692,13 @@ class LevelMeter:
         self.areas.append(area)
         return area
 
-    def animate(self):
-        """Run a frame-clock callback only while sound arrives, so an idle window never wakes up."""
+    def flush(self):
+        if not self.dirty:
+            return False
+        self.dirty = False
         for area in self.areas:
-            if area not in self.drawn:
-                self.drawn[area] = 0.0
-                area.add_tick_callback(self.frame)
-
-    def frame(self, area, _clock):
-        # Redraw at most ~50 times per second (also on 144 Hz screens); stop 0.5 s after the last sample.
-        now = time.monotonic()
-        if now - self.pushed_at >= 0.5:
-            del self.drawn[area]
             area.queue_draw()
-            return GLib.SOURCE_REMOVE
-        if now - self.drawn[area] >= WAVE_FRAME:
-            self.drawn[area] = now
-            area.queue_draw()
-        return GLib.SOURCE_CONTINUE
+        return True
 
 
 class ConfirmState(TextEnum):
@@ -817,6 +811,8 @@ class VoiceWindow:
     start_gesture = None  # --start-right-ctrl until the window has shown and started recording
     open_check = False  # --open-check: the installer's window, which closes after its first frame
     mode_note_until = None  # until then the footer names the Space mode
+    meter = None
+    redraw_timer = None
 
     @property
     def right_ctrl(self):
@@ -866,6 +862,7 @@ class VoiceWindow:
         install_style(self.window.get_display())
         self.window.connect('close-request', self.close_request)
         self.window.connect('notify::is-active', self.focus_changed)
+        self.window.connect('destroy', lambda *_: self.stop_redraw())
         self.active_once = False
         self.activated_at = 0.0
         self._close_guard = ConfirmGuard()
@@ -899,7 +896,7 @@ class VoiceWindow:
         self.deadline = None  # ready can wait with the microphone off
         self.dot_mode = DotMode.IDLE
         self.dots = []
-        self.dot_ticks = set()
+        self.redraw_timer = None
         self.warned = set()  # warnings that already pulled the pill back to the studio
         self.view = 'studio'
         self.layered = False
@@ -999,20 +996,44 @@ class VoiceWindow:
         cr.arc(cx, cy, 4.5, 0, 2 * math.pi)
         cr.fill()
 
+    def schedule_redraw(self):
+        if self.redraw_timer is None and self.state != WindowState.CLOSED:
+            self.redraw_timer = GLib.timeout_add(DRAW_INTERVAL_MS, self.redraw_live)
+
+    def stop_redraw(self):
+        timer_id = self.redraw_timer
+        if timer_id is not None:
+            self.redraw_timer = None
+            try:
+                GLib.source_remove(timer_id)
+            except (ValueError, GLib.Error):
+                pass
+
+    def redraw_live(self):
+        if self.state == WindowState.CLOSED:
+            self.redraw_timer = None
+            return False
+        live = self.dot_mode == 'live'
+        if live:
+            for dot in self.dots:
+                dot.queue_draw()
+        if self.meter is not None:
+            self.meter.flush()
+        if not live:
+            self.redraw_timer = None
+            return False
+        return True
+
     def set_dot(self, mode):
         self.dot_mode = mode
         for dot in self.dots:
             dot.queue_draw()
-            if mode == 'live' and dot not in self.dot_ticks:
-                self.dot_ticks.add(dot)  # the pulse needs frames only while live
-                dot.add_tick_callback(self.pulse)
-
-    def pulse(self, dot, _clock):
-        if self.dot_mode != 'live':
-            self.dot_ticks.discard(dot)
-            return GLib.SOURCE_REMOVE
-        dot.queue_draw()
-        return GLib.SOURCE_CONTINUE
+        if mode == 'live':
+            self.schedule_redraw()
+        else:
+            if self.meter is not None:
+                self.meter.flush()
+            self.stop_redraw()
 
     def build_studio(self):
         studio = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -1082,7 +1103,7 @@ class VoiceWindow:
         timer_row.append(self.detail)
         self.box.append(timer_row)
 
-        self.meter = LevelMeter()
+        self.meter = LevelMeter(self.schedule_redraw)
         self.pacer = FramePacer()
         self.wave = self.meter.widget(64)
         self.progress = Gtk.ProgressBar(hexpand=True, pulse_step=0.14, valign=Gtk.Align.CENTER)
@@ -1620,6 +1641,7 @@ class VoiceWindow:
             audio.close()
 
     def finish(self, code=1):
+        self.stop_redraw()
         self.right_ctrl.reset_all()
         self.exit_code = code
         self.deadline = None  # else the pending tick finds it due and finishes again, which ends the wait in keep_copy()
@@ -2251,7 +2273,6 @@ class VoiceWindow:
                     for peak, _voice in self.pacer.take(now):
                         self.meter.push(peak)
                         self.check_muted(peak)
-                    self.wave.queue_draw()
             elif self.state == 'transcribe':
                 if getattr(self, 'preparing', False):
                     return True
