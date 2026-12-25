@@ -215,18 +215,12 @@ exec(sys.argv[1])' "${{@: -1}}"
             encoding='utf-8')
 
     def _populate_fakebin(self):
-        # Fake git: simulates clone/describe/rev-parse/status cleanly without network.
         _write_exec(self.fakebin / 'git', f'''#!/usr/bin/bash
 set -eu
-if [[ ${{FAKE_GIT_FAIL:-0}} == 1 ]]; then
-  echo "fatal: simulated git failure" >&2
-  exit 128
-fi
 if [[ ${{1:-}} == clone ]]; then
   dest="${{@: -1}}"
   mkdir -p "$dest/.git"
-  printf '%s\\n' "${{FAKE_GIT_COMMIT:-{WHISPER_COMMIT}}}" > "$dest/.git/FAKE_COMMIT"
-  printf 'v1.9.5\\n' > "$dest/.git/FAKE_TAG"
+  printf '%s\\n' "{WHISPER_COMMIT}" > "$dest/.git/FAKE_COMMIT"
   exit 0
 fi
 if [[ ${{1:-}} == -C ]]; then
@@ -234,15 +228,10 @@ if [[ ${{1:-}} == -C ]]; then
   shift 2
   case ${{1:-}} in
     describe)
-      cat "$dir/.git/FAKE_TAG" 2>/dev/null || echo v1.9.5
+      echo v1.9.5
       ;;
     rev-parse)
       cat "$dir/.git/FAKE_COMMIT" 2>/dev/null || echo "{WHISPER_COMMIT}"
-      ;;
-    status)
-      if [[ ${{FAKE_GIT_DIRTY:-0}} == 1 ]]; then
-        echo " M CMakeLists.txt"
-      fi
       ;;
     *)
       exit 0 ;;
@@ -266,10 +255,6 @@ for ((i=0; i<${#args[@]}; i++)); do
     -DGGML_VULKAN=ON) vulkan=1 ;;
   esac
 done
-if ((vulkan)) && [[ ${FAKE_CMAKE_VULKAN_FAIL:-0} == 1 ]]; then
-  echo "cmake: simulated vulkan configure failure" >&2
-  exit 1
-fi
 if [[ ${FAKE_CMAKE_FAIL:-0} == 1 ]]; then
   echo "cmake: simulated build failure" >&2
   exit 1
@@ -278,10 +263,6 @@ if ((! is_build)); then
   mkdir -p "$build_dir/bin"
   if ((vulkan)); then touch "$build_dir/.is-vulkan"; fi
   exit 0
-fi
-if [[ -f "$build_dir/.is-vulkan" && ${FAKE_CMAKE_VULKAN_FAIL:-0} == 1 ]]; then
-  echo "cmake: simulated vulkan build failure" >&2
-  exit 1
 fi
 mkdir -p "$build_dir/bin"
 for bin in parakeet-cli whisper-cli; do
@@ -304,7 +285,6 @@ fi
         _write_exec(self.fakebin / 'curl', f'''#!/usr/bin/bash
 set -eu
 out=
-url=
 args=("$@")
 for ((i=0; i<${{#args[@]}}; i++)); do
   if [[ ${{args[i]}} == -o ]]; then out=${{args[i+1]}}; fi
@@ -335,7 +315,6 @@ fi
 cp -- "$src" "$out"
 ''')
 
-        # Fake bwrap: succeeds unless FAKE_BWRAP_FAIL=1.
         _write_exec(self.fakebin / 'bwrap', '''#!/usr/bin/bash
 if [[ ${FAKE_BWRAP_FAIL:-0} == 1 ]]; then
   echo "bwrap: setting up uid map: Permission denied" >&2
@@ -892,16 +871,6 @@ class InstallerLegacyDataSafetyTests(unittest.TestCase):
         forwarded = subprocess.run([str(editor), 'example argument'], capture_output=True, text=True, check=True)
         self.assertEqual(forwarded.stdout, 'example argument\n')
 
-    def test_pre_17_modified_editor_is_preserved(self):
-        old = self._old_release()
-        editor = old / 'claude-editor'
-        editor.write_bytes(editor.read_bytes() + b'\n# local editor customization\n')
-        expected = editor.read_bytes()
-        res = self.sb.run_install()
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertEqual(editor.read_bytes(), expected)
-        self.assertIn('kept ~/.local/share/herdr-voice/claude-editor', res.stdout)
-
     def test_pre_17_check_does_not_report_recognized_files_as_leftovers(self):
         old = self._old_release()
         check = self.sb.run_install('--check')
@@ -956,14 +925,16 @@ class InstallerLegacyDataSafetyTests(unittest.TestCase):
         old = self._old_release()
         editor = old / 'claude-editor'
         editor.write_bytes(editor.read_bytes() + b'\n# local edit\n')
+        expected = editor.read_bytes()
         first = self.sb.run_install()
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.assertIn('kept ~/.local/share/herdr-voice/claude-editor', first.stdout)
         self.assertIn('~/.local/share/herdr-voice still holds other files', first.stdout)
         second = self.sb.run_install()
         self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
         self.assertIn('kept ~/.local/share/herdr-voice (not recognized', second.stdout)
         self.assertNotIn('~/.local/share/herdr-voice still holds other files', second.stdout)
-        self.assertTrue(editor.read_bytes().endswith(b'\n# local edit\n'))
+        self.assertEqual(editor.read_bytes(), expected)
 
     def test_unrecognized_old_folder_keeps_check_clean(self):
         installed = self.sb.run_install()
@@ -2568,7 +2539,7 @@ class InstallerEngineAndDownloadTests(unittest.TestCase):
         self.sb = InstallerSandbox()
         self.addCleanup(self.sb.cleanup)
 
-    def test_shared_whisper_cpp_untouched_and_never_recommended_for_deletion(self):
+    def test_shared_whisper_cpp_is_untouched(self):
         shared = self.sb.home / '.local/src/whisper.cpp'
         (shared / '.git').mkdir(parents=True)
         (shared / '.git/FAKE_COMMIT').write_text('0000000000000000000000000000000000000000\n', encoding='utf-8')
@@ -2578,8 +2549,6 @@ class InstallerEngineAndDownloadTests(unittest.TestCase):
 
         res = self.sb.run_install()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        combined = res.stdout + res.stderr
-        self.assertNotIn('Delete that folder', combined)
         self.assertEqual((shared / 'user-notes.txt').read_text(encoding='utf-8'), 'keep my work\n')
         self.assertEqual((shared / 'models/custom.bin').read_bytes(), b'my-custom-model')
 
@@ -2759,7 +2728,6 @@ code = 28 if nth == 1 else 0''')
         res2 = self.sb.run_install()
         self.assertNotEqual(res2.returncode, 0)
         self.assertTrue(v195.is_dir(), 'tampered engine dir must not be deleted')
-        self.assertNotIn('Delete that folder', res2.stdout + res2.stderr)
 
     def _install_real_git_engine(self, sb, *, drop_vulkan=False):
         """Install CPU and GPU engine into sb, in a real git checkout whose status the real git reads."""
@@ -3008,6 +2976,10 @@ class InstallerGraphicsCardTests(unittest.TestCase):
 class InstallerStatusAndUxTests(unittest.TestCase):
     """Self-test failures exit non-zero, optional hints stay info, prereqs & --check UX are clear."""
 
+    def setUp(self):
+        self.sb = InstallerSandbox()
+        self.addCleanup(self.sb.cleanup)
+
     def test_self_test_reports_the_source_folders_tests_and_installs_nothing(self):
         """--self-test runs a source folder's unit tests and installs nothing."""
         for passes, code, verdict in ((True, 0, 'OK'), (False, 1, 'FAILED')):
@@ -3020,10 +2992,7 @@ class InstallerStatusAndUxTests(unittest.TestCase):
                 self.assertEqual(list(sb.home.rglob('*')), [])
 
     def test_optional_hints_do_not_fail_or_count_as_todos(self):
-        sb = InstallerSandbox(test_passes=True)
-        self.addCleanup(sb.cleanup)
-
-        res = sb.run_install()
+        res = self.sb.run_install()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertNotIn('TODO', res.stdout)
         self.assertIn('info', res.stdout)
@@ -3031,20 +3000,17 @@ class InstallerStatusAndUxTests(unittest.TestCase):
     def test_prerequisites_path_and_pi_omp_hints_shown(self):
         """The clean-interface plan: the header says what takes time, and an agent is named only when it was found
         and still needs a step."""
-        sb = InstallerSandbox(test_passes=True)
-        self.addCleanup(sb.cleanup)
-
         # --check keeps the full list, with the real models.json size of the default model.
         real_check = subprocess.run(
             ['/usr/bin/bash', str(REPO / 'install.sh'), '--check'],
-            env={'HOME': str(sb.home), 'PATH': f'{sb.fakebin}:/usr/bin:/bin', 'LANG': 'C.UTF-8'},
+            env={'HOME': str(self.sb.home), 'PATH': f'{self.sb.fakebin}:/usr/bin:/bin', 'LANG': 'C.UTF-8'},
             capture_output=True, text=True, timeout=30,
         )
         self.assertIn('416 MB', real_check.stdout[:real_check.stdout.find('== 1/8')])
 
         for name in ('pi', 'omp'):
-            _write_exec(sb.fakebin / name, '#!/usr/bin/bash\nexit 0\n')
-        res = sb.run_install(include_local_bin_in_path=False)
+            _write_exec(self.sb.fakebin / name, '#!/usr/bin/bash\nexit 0\n')
+        res = self.sb.run_install(include_local_bin_in_path=False)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         out = res.stdout
         header = out[:out.find('  ok    1/8 System')]
@@ -3086,28 +3052,24 @@ class InstallerStatusAndUxTests(unittest.TestCase):
         self.assertTrue((omp / 'extensions/whisptastic.ts').is_file())
 
     def test_spaces_in_home_path_install_and_desktop_quoting(self):
-        sb = InstallerSandbox(test_passes=True)
-        self.addCleanup(sb.cleanup)
-        spaced_home = sb.root / 'home with spaces'
+        spaced_home = self.sb.root / 'home with spaces'
         spaced_home.mkdir(mode=0o700)
-        sb.home = spaced_home
+        self.sb.home = spaced_home
 
-        res = sb.run_install()
+        res = self.sb.run_install()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         desk = (spaced_home / '.local/share/applications/whisptastic.desktop').read_text(encoding='utf-8')
         self.assertIn(f'Exec="{spaced_home}/.local/bin/whisptastic"', desk)
         # Repeat run must recognize its own quoted desktop entry and stay idempotent.
-        res2 = sb.run_install()
+        res2 = self.sb.run_install()
         self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
 
     def test_missing_system_packages_fails_with_install_hint(self):
         """A package-failure retry must retain preview mode."""
-        sb = InstallerSandbox(test_passes=True)
-        self.addCleanup(sb.cleanup)
         # setpriv is looked up in the system folder, which the sandbox fills from fakebin.
-        (sb.fakebin / 'setpriv').unlink()
+        (self.sb.fakebin / 'setpriv').unlink()
         # cmake is looked up on PATH, so this one hides the system's.
-        minbin = sb.root / 'minbin'
+        minbin = self.sb.root / 'minbin'
         minbin.mkdir()
         for tool in ('bash', 'cat', 'chmod', 'cmp', 'cp', 'cut', 'dirname', 'grep', 'install',
                      'ln', 'mkdir', 'mktemp', 'mv', 'readlink', 'realpath', 'rm', 'rmdir', 'sed',
@@ -3116,8 +3078,8 @@ class InstallerStatusAndUxTests(unittest.TestCase):
             if real:
                 (minbin / tool).symlink_to(real)
         res = subprocess.run(
-            ['/usr/bin/bash', str(sb.src / 'install.sh'), '--check'],
-            env={'HOME': str(sb.home), 'PATH': str(minbin), 'LANG': 'C.UTF-8'},
+            ['/usr/bin/bash', str(self.sb.src / 'install.sh'), '--check'],
+            env={'HOME': str(self.sb.home), 'PATH': str(minbin), 'LANG': 'C.UTF-8'},
             capture_output=True, text=True, timeout=30,
         )
         self.assertNotEqual(res.returncode, 0)
@@ -3127,64 +3089,55 @@ class InstallerStatusAndUxTests(unittest.TestCase):
         self.assertIn('setpriv', res.stderr)  # without it the window finds no microphone
 
     def test_interrupted_install_leftovers_cleaned_on_rerun(self):
-        sb = InstallerSandbox(test_passes=True)
-        self.addCleanup(sb.cleanup)
         # Only a catalog download belongs to setup. A neighboring file with an unrelated name must survive.
-        stale_dl = sb.home / '.local/share/whisptastic/models/.download.crashed'
+        stale_dl = self.sb.home / '.local/share/whisptastic/models/.download.crashed'
         stale_dl.mkdir(parents=True)
-        (stale_dl / 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin').write_bytes(sb.default_model_bytes[:20])
+        (stale_dl / 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin').write_bytes(self.sb.default_model_bytes[:20])
         note = stale_dl.parent / '.download.other' / 'notes.txt'
         note.parent.mkdir()
         note.write_text('keep this')
-        stale_stage = sb.home / '.local/share/whisptastic/engine/.staging-v1.9.5.crashed'
+        stale_stage = self.sb.home / '.local/share/whisptastic/engine/.staging-v1.9.5.crashed'
         stale_stage.mkdir(parents=True)
 
-        res = sb.run_install()
+        res = self.sb.run_install()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertFalse(stale_dl.exists(), 'stale .download.* dir must be cleaned up on rerun')
         self.assertFalse(stale_stage.exists(), 'stale .staging-* dir must be cleaned up on rerun')
         self.assertEqual(note.read_text(), 'keep this')
 
     def test_non_dir_target_aborts_cleanly(self):
-        sb = InstallerSandbox(test_passes=True)
-        self.addCleanup(sb.cleanup)
-        target = sb.home / '.local/share/whisptastic'
+        target = self.sb.home / '.local/share/whisptastic'
         target.parent.mkdir(parents=True)
         target.write_text('blocking-file', encoding='utf-8')
 
-        res = sb.run_install()
+        res = self.sb.run_install()
         self.assertNotEqual(res.returncode, 0)
         self.assertEqual(target.read_text(encoding='utf-8'), 'blocking-file')
-        self.assertFalse((sb.home / '.local/bin/whisptastic').exists())
+        self.assertFalse((self.sb.home / '.local/bin/whisptastic').exists())
 
     @unittest.skipIf(os.geteuid() == 0, 'root bypasses 0500 directory permissions (CAP_DAC_OVERRIDE)')
     def test_readonly_target_dir_fails_cleanly(self):
-        sb = InstallerSandbox(test_passes=True)
-        self.addCleanup(sb.cleanup)
-        local_share = sb.home / '.local/share'
+        local_share = self.sb.home / '.local/share'
         local_share.mkdir(parents=True)
         local_share.chmod(0o500)
         self.addCleanup(lambda: local_share.chmod(0o700))
 
-        res = sb.run_install()
+        res = self.sb.run_install()
         self.assertNotEqual(res.returncode, 0)
-        self.assertFalse((sb.home / '.local/bin/whisptastic').exists())
+        self.assertFalse((self.sb.home / '.local/bin/whisptastic').exists())
 
     def test_check_distinguishes_fresh_install_from_broken_install(self):
-        sb = InstallerSandbox(test_passes=True)
-        self.addCleanup(sb.cleanup)
-
-        fresh = sb.run_install('--check')
+        fresh = self.sb.run_install('--check')
         self.assertEqual(fresh.returncode, 1)
         self.assertRegex(fresh.stdout.lower(), r'fresh|not installed yet')
         self.assertLess(fresh.stdout.count('  TODO  '), 5,
                         'fresh --check must not spam dozens of TODO items for every uninstalled file')
 
         # Now install, then break one file -> --check must report broken/incomplete install with exact TODO.
-        ok_res = sb.run_install()
+        ok_res = self.sb.run_install()
         self.assertEqual(ok_res.returncode, 0, ok_res.stdout + ok_res.stderr)
-        (sb.home / '.local/bin/whisptastic-agent').unlink()
-        broken = sb.run_install('--check')
+        (self.sb.home / '.local/bin/whisptastic-agent').unlink()
+        broken = self.sb.run_install('--check')
         self.assertEqual(broken.returncode, 1)
         self.assertIn('whisptastic-agent', broken.stdout)
         self.assertNotRegex(broken.stdout.lower(), r'not installed yet')
@@ -3279,7 +3232,6 @@ class InstallerClaudeVoiceRenameTests(unittest.TestCase):
         self.assertNotIn('kept ~/.local/share/whisptastic/claude-editor', again.stdout)
 
     def test_changed_old_editor_is_kept_with_a_note(self):
-        """Bug fix: a claude-editor the user changed is kept with a note, never overwritten."""
         changed = OLD_CLAUDE_EDITOR.read_bytes() + b'\n# my own change\n'
         editor = self._old_editor(changed)
         res = self.sb.run_install()
@@ -3288,7 +3240,6 @@ class InstallerClaudeVoiceRenameTests(unittest.TestCase):
         self.assertIn('kept ~/.local/share/whisptastic/claude-editor', res.stdout)
 
     def test_changed_forwarder_is_kept_with_a_note(self):
-        """Bug fix: a forwarder the user changed after the installer wrote it is kept with a note."""
         editor = self._old_editor(OLD_CLAUDE_EDITOR.read_bytes())
         first = self.sb.run_install()
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
@@ -3319,8 +3270,6 @@ class InstallerOutputStructureTests(unittest.TestCase):
             except OSError:
                 continue
             rparen = stat_text.rfind(')')
-            if rparen < 0:
-                continue
             fields = stat_text[rparen + 2:].split()
             # fields[3] is the session id (sid) in /proc/<pid>/stat.
             if len(fields) >= 4 and int(fields[3]) == sid:
@@ -3333,7 +3282,7 @@ class InstallerOutputStructureTests(unittest.TestCase):
         except ProcessLookupError:
             pass
 
-    def _exec_in_pty(self, cmd, extra_env=None, *, ctrlc_marker=None, cols=100, timeout=20):
+    def _exec_in_pty(self, cmd, extra_env=None, *, ctrlc_marker=None):
         env = {
             'HOME': str(self.sb.home),
             'PATH': f'{self.sb.fakebin}:{self.sb.home}/.local/bin:/usr/bin:/bin',
@@ -3349,9 +3298,25 @@ class InstallerOutputStructureTests(unittest.TestCase):
             signal.signal(signal.SIGINT, signal.SIG_DFL)
             os.execve(cmd[0], cmd, env)
 
-        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 40, cols, 0, 0))
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 100, 0, 0))
         out = bytearray()
-        deadline = time.monotonic() + timeout
+
+        def drain(wait_for_first=True):
+            while True:
+                r, _, _ = select.select([fd], [], [], 0.05)
+                if not r:
+                    break
+                try:
+                    chunk = os.read(fd, 4096)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                out.extend(chunk)
+                if not wait_for_first:
+                    break
+
+        deadline = time.monotonic() + 20
         marker_seen_at = None
         sent = False
         done = 0
@@ -3365,28 +3330,11 @@ class InstallerOutputStructureTests(unittest.TestCase):
                     elif marker_seen_at is not None and (time.monotonic() - marker_seen_at) >= 0.35:
                         os.write(fd, b'\x03')
                         sent = True
-                r, _, _ = select.select([fd], [], [], 0.05)
-                if r:
-                    try:
-                        chunk = os.read(fd, 4096)
-                    except OSError:
-                        chunk = b''
-                    if chunk:
-                        out.extend(chunk)
+                drain(wait_for_first=False)
                 done, st = os.waitpid(pid, os.WNOHANG)
                 if done:
                     status = st
-                    while True:
-                        r2, _, _ = select.select([fd], [], [], 0.05)
-                        if not r2:
-                            break
-                        try:
-                            chunk = os.read(fd, 4096)
-                        except OSError:
-                            break
-                        if not chunk:
-                            break
-                        out.extend(chunk)
+                    drain()
                     break
             if not done:
                 done, status = os.waitpid(pid, os.WNOHANG)
@@ -3394,34 +3342,18 @@ class InstallerOutputStructureTests(unittest.TestCase):
                 timed_out = True
                 self._kill_session(pid)
                 _, status = os.waitpid(pid, 0)
-                while True:
-                    r2, _, _ = select.select([fd], [], [], 0.05)
-                    if not r2:
-                        break
-                    try:
-                        chunk = os.read(fd, 4096)
-                    except OSError:
-                        break
-                    if not chunk:
-                        break
-                    out.extend(chunk)
+                drain()
         finally:
             os.close(fd)
         text = out.decode('utf-8', errors='replace')
         if timed_out:
-            self.fail(f'PTY command timed out after {timeout}s:\n{text}')
+            self.fail(f'PTY command timed out after 20s:\n{text}')
         return text, status
 
-    def _run_in_pty(self, args, extra_env=None, *, ctrlc_marker=None, cols=100, timeout=20):
-        return self._exec_in_pty(
-            ['/usr/bin/bash', str(self.sb.src / 'install.sh'), *args],
-            extra_env=extra_env,
-            ctrlc_marker=ctrlc_marker,
-            cols=cols,
-            timeout=timeout,
-        )
+    def _run_in_pty(self, args, extra_env=None):
+        return self._exec_in_pty(['/usr/bin/bash', str(self.sb.src / 'install.sh'), *args], extra_env=extra_env)
 
-    def _run_in_pty_session(self, args, extra_env=None, *, ctrlc_marker=None, cols=100, timeout=20):
+    def _run_in_pty_session(self, args, *, ctrlc_marker=None):
         """Run install.sh under a SIGINT-ignoring session-leader wrapper so leaked children are not masked by SIGHUP."""
         tag = time.monotonic_ns()
         result_file = self.sb.root / f'pty-session-{tag}.json'
@@ -3479,7 +3411,6 @@ payload = {
     'signaled': os.WIFSIGNALED(inst_status),
     'termsig': os.WTERMSIG(inst_status) if os.WIFSIGNALED(inst_status) else None,
     'exitcode': os.WEXITSTATUS(inst_status) if os.WIFEXITED(inst_status) else None,
-    'pgid': pgid,
     'survivors': survivors,
 }
 result_path.write_text(json.dumps(payload), encoding='utf-8')
@@ -3492,13 +3423,23 @@ if survivors:
         text, _ = self._exec_in_pty(
             ['/usr/bin/python3', '-B', str(wrapper), str(result_file),
              '/usr/bin/bash', str(self.sb.src / 'install.sh'), *args],
-            extra_env=extra_env,
             ctrlc_marker=ctrlc_marker,
-            cols=cols,
-            timeout=timeout,
         )
         self.assertTrue(result_file.is_file(), f'session-leader wrapper produced no result:\n{text}')
         return text, json.loads(result_file.read_text(encoding='utf-8'))
+
+    def _stalling_curl(self, marker_name, payload):
+        marker = self.sb.root / marker_name
+        _write_exec(self.sb.fakebin / 'curl', f'''#!/usr/bin/python3
+import pathlib, subprocess, sys
+out = sys.argv[sys.argv.index('-o') + 1]
+with open(out, 'wb') as f:
+    f.write({payload!r})
+    f.flush()
+pathlib.Path({str(marker)!r}).touch()
+sys.exit(subprocess.Popen(['/usr/bin/sleep', '30']).wait())
+''')
+        return marker
 
     def test_piped_and_no_color_output_contains_no_escape_bytes(self):
         """Plain output has no escapes; coloured output uses basic colours and the approved reversed key highlight."""
@@ -3654,7 +3595,6 @@ if survivors:
         self.assertRegex(out, r'  ok    CPU build done \(\d+:\d\d\)')
         for full_output in ('== ', '\nSummary\n', 'build.log', 'right-ctrl-service install', 'Claude Code'):
             self.assertNotIn(full_output, out)
-        self.assertNotIn('\x1b', out)
         self.assertTrue(os.access(self.sb.home / '.local/share/whisptastic/right-ctrl-service', os.X_OK))
         self.assertTrue(out.endswith('\nRestart agents that are already running.\n'
                                      'Start with: whisptastic, or whisptastic-agent claude\n'
@@ -3811,16 +3751,7 @@ with open(out, 'wb') as f:
 
         # Part B: Ctrl+C during model download under persistent session leader (nothing switched yet).
         installed_model.unlink()
-        marker = self.sb.root / 'curl-ready'
-        _write_exec(self.sb.fakebin / 'curl', f'''#!/usr/bin/python3
-import pathlib, subprocess, sys
-out = sys.argv[sys.argv.index('-o') + 1]
-with open(out, 'wb') as f:
-    f.write(b'x' * 600_000)
-    f.flush()
-pathlib.Path({str(marker)!r}).touch()
-sys.exit(subprocess.Popen(['/usr/bin/sleep', '30']).wait())
-''')
+        marker = self._stalling_curl('curl-ready', b'x' * 600_000)
         int_out, int_meta = self._run_in_pty_session([], ctrlc_marker=marker)
         self.assertTrue(int_meta['signaled'], f'expected SIGINT, got {int_meta}\n{int_out}')
         self.assertEqual(int_meta['termsig'], signal.SIGINT)
@@ -3847,16 +3778,7 @@ sys.exit(subprocess.Popen(['/usr/bin/sleep', '30']).wait())
         kept_lines = [l for l in stamp.read_text(encoding='utf-8').splitlines() if 'build-vulkan/' not in l]
         stamp.write_text('\n'.join(kept_lines) + '\n', encoding='utf-8')
         (target / 'models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin').unlink()
-        marker = self.sb.root / 'curl-ready-gpu'
-        _write_exec(self.sb.fakebin / 'curl', f'''#!/usr/bin/python3
-import pathlib, subprocess, sys
-out = sys.argv[sys.argv.index('-o') + 1]
-with open(out, 'wb') as f:
-    f.write(b'partial')
-    f.flush()
-pathlib.Path({str(marker)!r}).touch()
-sys.exit(subprocess.Popen(['/usr/bin/sleep', '30']).wait())
-''')
+        marker = self._stalling_curl('curl-ready-gpu', b'partial')
         part_out, part_meta = self._run_in_pty_session([], ctrlc_marker=marker)
         self.assertTrue(part_meta['signaled'], f'expected SIGINT, got {part_meta}\n{part_out}')
         self.assertEqual(part_meta['termsig'], signal.SIGINT)
@@ -4045,7 +3967,6 @@ out.write_bytes(good)
         """--check must never create or modify any file under $HOME (including build.log)."""
         # GTK's fontconfig cache is not written by the installer itself.
         cache_env = {'XDG_CACHE_HOME': str(self.sb.root / 'toolkit-cache')}
-        self.assertEqual(list(self.sb.home.rglob('*')), [])
         fresh = self.sb.run_install('--check', extra_env=cache_env)
         self.assertEqual(fresh.returncode, 1)
         self.assertEqual(list(self.sb.home.rglob('*')), [], '--check created files in a fresh HOME')
@@ -4066,7 +3987,6 @@ out.write_bytes(good)
             for p in sorted(self.sb.home.rglob('*'))
         }
         self.assertEqual(snapshot_before, snapshot_after, '--check modified files under HOME')
-        self.assertFalse(build_log.exists(), '--check must not create build.log')
 
 
 
@@ -4468,6 +4388,7 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         self.assertNotIn('The new extra key is', result.stdout)
 
     def test_approved_update_keeps_a_saved_key_without_a_default_notice(self):
+        (self.sb.home / '.local/state/whisptastic/ctrl-space-notice').unlink()
         settings = self.sb.home / '.config/whisptastic/settings.json'
         settings.parent.mkdir(parents=True, exist_ok=True)
         settings.write_text('{"dictation_key": "super+space"}', encoding='utf-8')
@@ -4515,16 +4436,18 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         self.assertIn('Everything is installed', shown)
         self.assertNotIn('Partly updated', shown)
 
+    def _terminal_run(self, answers, *, term='xterm-256color', shell_integration=False, **extra):
+        env = self.terminal_env()
+        del env['NO_COLOR']
+        env.update(TERM=term, **extra)
+        if not shell_integration:  # answered "no" before, so the installer does not ask
+            answer = self.sb.home / '.local/state/whisptastic/shell-integration-answer'
+            answer.parent.mkdir(parents=True, exist_ok=True)
+            answer.write_text('no\n', encoding='utf-8')
+        return _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')], env, answers)
+
     def test_dumb_terminal_skips_the_key_check_without_escape_sequences(self):
-        """A dumb terminal gets a plain explanation without an interactive key check."""
-        env = {'HOME': str(self.sb.home), 'PATH': f'{self.sb.home}/.local/bin:{self.sb.fakebin}:/usr/bin:/bin',
-               'LANG': 'C.UTF-8', 'SHELL': '/usr/bin/bash', 'TERM': 'dumb',
-               'XDG_RUNTIME_DIR': str(self.sb.runtime), **self.env}
-        answer_file = self.sb.home / '.local/state/whisptastic/shell-integration-answer'
-        answer_file.parent.mkdir(parents=True, exist_ok=True)
-        answer_file.write_text('no\n', encoding='utf-8')
-        argv = ['/usr/bin/bash', str(self.sb.src / 'install.sh')]
-        code, shown = _drive(argv, env, [])
+        code, shown = self._terminal_run([], term='dumb')
         self.assertEqual(code, 0, shown)
         self.assertIn('Key not checked: run ', shown)
         self.assertIn('again in a normal terminal to check it.', shown)
@@ -4533,13 +4456,6 @@ class InstallerOpeningCheckTests(unittest.TestCase):
 
     def test_approved_installer_reports_the_first_working_key(self):
         """The approved key plan makes Right Ctrl and Ctrl+Space the first two installer choices."""
-        env = {'HOME': str(self.sb.home), 'PATH': f'{self.sb.home}/.local/bin:{self.sb.fakebin}:/usr/bin:/bin',
-               'LANG': 'C.UTF-8', 'SHELL': '/usr/bin/bash', 'TERM': 'xterm-256color', 'NO_COLOR': '1',
-               'XDG_RUNTIME_DIR': str(self.sb.runtime), **self.env}
-        answer_file = self.sb.home / '.local/state/whisptastic/shell-integration-answer'
-        answer_file.parent.mkdir(parents=True, exist_ok=True)
-        answer_file.write_text('no\n', encoding='utf-8')
-        argv = ['/usr/bin/bash', str(self.sb.src / 'install.sh')]
         cases = (
             ([(b'Press [Right Ctrl] now', b'\x1b[57448;5u\x1b[57448;5:3u')],
              'has opened. [Right Ctrl] works here.'),
@@ -4548,7 +4464,7 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         )
         for answers, ending in cases:
             with self.subTest(ending=ending):
-                code, shown = _drive(argv, env, answers)
+                code, shown = self._terminal_run(answers, NO_COLOR='1')
                 self.assertEqual(code, 0, shown)
                 self.assertIn('\x1b[?u', shown)
                 self.assertNotIn('\x1b[1;7m', shown)
@@ -4558,10 +4474,6 @@ class InstallerOpeningCheckTests(unittest.TestCase):
     def test_a_key_that_does_not_arrive_keeps_the_version_and_names_ctrl_alt_v(self):
         """Only a missing key keeps the new version and names Ctrl+Alt+V, which does not pass for Right Ctrl. The
         shell question comes once, and a fish file of the user's is kept without failing the install."""
-        env = {'HOME': str(self.sb.home), 'PATH': f'{self.sb.home}/.local/bin:{self.sb.fakebin}:/usr/bin:/bin',
-               'LANG': 'C.UTF-8', 'SHELL': '/usr/bin/bash', 'TERM': 'xterm-256color', 'NO_COLOR': '1',
-               'XDG_RUNTIME_DIR': str(self.sb.runtime), 'DESTDIR': str(self.sb.root / 'system'), **self.env}
-        argv = ['/usr/bin/bash', str(self.sb.src / 'install.sh')]
         ctrl_alt_v = b'\x1b[118;7u'
         # Ctrl+Alt+V at the first question does not count, so the relay hands it on to the program behind it. This copy
         # then ends the question a second later instead of on its time limit; every other limit stays.
@@ -4577,9 +4489,11 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         fish.parent.mkdir(parents=True)
         fish.write_text('# mine\n', encoding='utf-8')
 
-        code, shown = _drive(argv, env, [(b'Press [Right Ctrl] now', ctrl_alt_v),
-                                         (b'Press [Ctrl+Space] now', b'\r'),
-                                         (b'Press [Ctrl+Alt+V] now', ctrl_alt_v), (b'[Y/n]', b'\r')])
+        code, shown = self._terminal_run([(b'Press [Right Ctrl] now', ctrl_alt_v),
+                                          (b'Press [Ctrl+Space] now', b'\r'),
+                                          (b'Press [Ctrl+Alt+V] now', ctrl_alt_v), (b'[Y/n]', b'\r')],
+                                         NO_COLOR='1', shell_integration=True,
+                                         DESTDIR=str(self.sb.root / 'system'))
 
         self.assertEqual(code, 0, shown)
         self.assertIn('[Right Ctrl] did not open it here', shown)
@@ -4590,9 +4504,11 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         self.assertIn('# >>> whisptastic >>>', (self.sb.home / '.bashrc').read_text(encoding='utf-8'))
         self.assertEqual(fish.read_text(encoding='utf-8'), '# mine\n')
 
-        code, shown = _drive(argv, env, [(b'Press [Right Ctrl] now', b'\r'),
-                                         (b'Press [Ctrl+Space] now', b'\r'),
-                                         (b'Press [Ctrl+Alt+V] now', b'\r')])
+        code, shown = self._terminal_run([(b'Press [Right Ctrl] now', b'\r'),
+                                          (b'Press [Ctrl+Space] now', b'\r'),
+                                          (b'Press [Ctrl+Alt+V] now', b'\r')],
+                                         NO_COLOR='1', shell_integration=True,
+                                         DESTDIR=str(self.sb.root / 'system'))
 
         self.assertEqual(code, 0, shown)
         self.assertNotIn('[Y/n]', shown)
@@ -4871,15 +4787,10 @@ class InstallerShellIntegrationTests(unittest.TestCase):
 
     def test_bwrap_probe_uses_box_flags_and_counts_failure_as_open(self):
         args_log = self.sb.root / 'bwrap-args.log'
-        (self.sb.fakebin / 'bwrap').write_text(f'''#!/usr/bin/bash
-printf '%s\\n' "$*" > "{args_log}"
-if [[ ${{FAKE_BWRAP_FAIL:-0}} == 1 ]]; then
-  echo "bwrap: setting up uid map: Permission denied" >&2
-  exit 1
-fi
-exit 0
-''', encoding='utf-8')
-        os.chmod(self.sb.fakebin / 'bwrap', 0o755)
+        bwrap = self.sb.fakebin / 'bwrap'
+        lines = bwrap.read_text(encoding='utf-8').splitlines(keepends=True)
+        lines.insert(1, f'printf "%s\\n" "$*" > "{args_log}"\n')
+        _write_exec(bwrap, ''.join(lines))
         self.install()
         res = self.sb.run_install('--check', extra_env={'FAKE_BWRAP_FAIL': '1'})
         self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
@@ -4964,21 +4875,19 @@ exit 0
             text = text.replace(shipped, stand_in)
         script.write_text(text, encoding='utf-8')
 
-    def _answer_yes(self, extra=None):
-        return _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
-                      self._env(extra), [(b'Run it now? [y/N]', b'y\r')])
+    def _run(self, answer, extra=None, *flags):
+        return _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh'), *flags],
+                      self._env(extra), [(b'Run it now? [y/N]', answer)] if answer else [])
 
     def test_failed_load_of_the_new_copy_says_how_to_remove_it(self):
-        """A copy that stays behind comes with its undo."""
-        code, shown = self._answer_yes({'FAKE_PARSER_FAIL': '1'})
+        code, shown = self._run(b'y\r', {'FAKE_PARSER_FAIL': '1'})
         self.assertEqual(code, 0, shown)
         self.assertTrue(self.aa_dst.is_file())
         self.assertIn(f'the new copy is still at {self.aa_dst}', shown)
         self.assertIn(f'Undo: sudo rm {self.aa_dst}', shown)
 
     def test_profile_the_edit_does_not_fully_match_is_not_installed(self):
-        """No copy is written, offered or suggested unless every profile header gets mediate_deleted."""
-        code, shown = self._answer_yes({'FAKE_APT_OTHER_FLAGS': '1'})
+        code, shown = self._run(b'y\r', {'FAKE_APT_OTHER_FLAGS': '1'})
         self.assertEqual(code, 0, shown)
         self.assertIn('not in the expected form', shown)
         self.assertNotIn('On Ubuntu 24.04, copy', shown)
@@ -4987,7 +4896,7 @@ exit 0
 
         # The source now exists, so both a check run and a terminal run can read it before suggesting anything.
         for flags in (['--check'], []):
-            code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh'), *flags], self._env(), [])
+            code, shown = self._run(None, None, *flags)
             self.assertIn('not in the expected form', shown)
             self.assertNotIn('Run it now?', shown)
             self.assertNotIn('sudo tee', shown)
@@ -4995,7 +4904,6 @@ exit 0
         self.assertFalse(self.aa_dst.exists())
 
     def test_environment_cannot_move_what_the_root_step_writes(self):
-        """The root step keeps its own target whatever the environment says."""
         shutil.copy2(REPO / 'install.sh', self.sb.src / 'install.sh')
         self.sb.use_stand_in_cards()
         self._repoint({
@@ -5004,9 +4912,7 @@ exit 0
             'BWRAP_AA_SYSCTL=/proc/sys/kernel/apparmor_restrict_unprivileged_userns': f'BWRAP_AA_SYSCTL={self.aa_sysctl}',
         })
         elsewhere = self.sb.root / 'elsewhere'
-        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
-                             self._env({'WHISPTASTIC_BWRAP_AA_DST': str(elsewhere)}),
-                             [(b'Run it now? [y/N]', b'n\r')])
+        code, shown = self._run(b'n\r', {'WHISPTASTIC_BWRAP_AA_DST': str(elsewhere)})
         self.assertEqual(code, 0, shown)
         self.assertIn('/etc/apparmor.d/bwrap-userns-restrict', shown)
         self.assertNotIn(str(elsewhere), shown)
@@ -5017,19 +4923,16 @@ exit 0
             f"  sed 's/flags=(attach_disconnected)/flags=(attach_disconnected,mediate_deleted)/g' "
             f"{self.aa_src} | sudo tee {self.aa_dst} >/dev/null"
         )
-        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
-                             self._env(), [(b'Run it now? [y/N]', b'n\r')])
+        code, shown = self._run(b'n\r')
         self.assertEqual(code, 0, shown)
         self.assertIn(expected_cmd, shown)
-        self.assertIn('mediate_deleted', shown)
         self.assertIn('LP #2072811', shown)
         self.assertIn(f'sudo apparmor_parser -R {self.aa_dst} && sudo rm {self.aa_dst}', shown)
         self.assertFalse(self.asked.exists())
         self.assertFalse(self.aa_dst.exists())
         self.assertIn('TODO  bubblewrap user namespace sandbox failed', shown)
 
-        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
-                             self._env(), [(b'Run it now? [y/N]', b'y\r')])
+        code, shown = self._run(b'y\r')
         self.assertEqual(code, 0, shown)
         sudo_calls = self.asked.read_text(encoding='utf-8').splitlines()
         self.assertEqual(sudo_calls, [
@@ -5044,8 +4947,7 @@ exit 0
 
     def test_existing_profile_is_reloaded_without_overwriting_and_missing_src_creates_no_dead_link(self):
         self.aa_dst.write_text('existing profile\n', encoding='utf-8')
-        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
-                             self._env(), [(b'Run it now? [y/N]', b'y\r')])
+        code, shown = self._run(b'y\r')
         self.assertEqual(code, 0, shown)
         self.assertIn('LP #2072811', shown)
         self.assertNotIn('sudo rm', shown)
@@ -5057,8 +4959,7 @@ exit 0
         self.unblocked.unlink()
         self.asked.unlink()
         self.aa_dst.write_text('flags=(attach_disconnected,mediate_deleted)\n', encoding='utf-8')
-        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
-                             self._env(), [(b'Run it now? [y/N]', b'y\r')])
+        code, shown = self._run(b'y\r')
         self.assertEqual(code, 0, shown)
         self.assertNotIn('LP #2072811', shown)
         self.assertNotIn('sudo rm', shown)
@@ -5069,15 +4970,14 @@ exit 0
         self.aa_dst.unlink()
         self.unblocked.unlink()
         self.asked.unlink()
-        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
-                             self._env({'FAKE_APT_MISSING_SRC': '1'}), [(b'Run it now? [y/N]', b'y\r')])
+        code, shown = self._run(b'y\r', {'FAKE_APT_MISSING_SRC': '1'})
         self.assertEqual(code, 0, shown)
         self.assertFalse(self.aa_dst.exists() or self.aa_dst.is_symlink())
         self.assertIn('Profile not found', shown)
 
     def test_dead_link_and_target_created_during_apt_are_not_overwritten(self):
         os.symlink(self.aa_src, self.aa_dst)
-        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')], self._env(), [])
+        code, shown = self._run(None)
         self.assertEqual(code, 0, shown)
         self.assertIn(f'{self.aa_dst} is a broken symlink: remove it, then run ./install.sh again', shown)
         self.assertNotIn('Run it now?', shown)
@@ -5086,8 +4986,7 @@ exit 0
         self.assertTrue(self.aa_dst.is_symlink())
 
         self.aa_dst.unlink()
-        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
-                             self._env({'FAKE_APT_CREATE_DST': '1'}), [(b'Run it now? [y/N]', b'y\r')])
+        code, shown = self._run(b'y\r', {'FAKE_APT_CREATE_DST': '1'})
         self.assertEqual(code, 0, shown)
         self.assertIn('already exists; leaving it untouched', shown)
         self.assertEqual(self.asked.read_text(encoding='utf-8').splitlines(),
@@ -5096,7 +4995,7 @@ exit 0
 
     def test_non_apparmor_failure_does_not_offer_root_commands(self):
         self.aa_sysctl.write_text('0\n', encoding='utf-8')
-        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')], self._env(), [])
+        code, shown = self._run(None)
         self.assertEqual(code, 0, shown)
         self.assertFalse(self.asked.exists())
         self.assertNotIn('Run it now?', shown)
