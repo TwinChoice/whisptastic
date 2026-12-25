@@ -9743,7 +9743,8 @@ class WarmEngineTests(unittest.TestCase):
         audio.segments = 1
         audio.start_early('de', options)
         audio.step_early()
-        if ready:
+        if ready:  # it starts only once those of the part before have ended
+            wait_until(self, lambda: audio.step_early() or audio.warm_proc, 'the engine never started')
             wait_until(self, audio.warm_ready, 'the engine never got ready')
         audio.wav.write(samples)
         return audio
