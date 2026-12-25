@@ -137,7 +137,8 @@ nur lesbar.
   zu blockieren: Ein Fenster, das nicht liest, gilt als geschlossen, dann übernimmt eine Desktop-Meldung. Das Fenster
   läuft in eigener Sitzung, <kbd>Strg+Z</kbd> im Agenten kann es also nicht mit gehaltener Mikrofon-Sperre anhalten; Sperre und
   Mikrofon gibt es ab, sobald der Text draußen ist. Bevor das Relay anhält (<kbd>Strg+Z</kbd>) oder endet, schließt es das
-  Fenster, wartet, bis es weg ist, und beendet eines, das 1,2 s lang hängt, hart. Ein Fenster, das hängt, während das Relay
+  Fenster, wartet, bis es weg ist, und beendet eines, das 1,2 s lang hängt, hart. Ein Fenster, das offen bleibt, weil der Agent
+  beendet ist, lässt es stehen. Ein Fenster, das hängt, während das Relay
   weiterläuft, kann bis dahin weiter aufnehmen, ebenso eines, dessen Relay in diesem Moment hart beendet wird, aber
   höchstens etwa 15 Minuten lang.
 - **Bereites Fenster:** Nach einem Diktat startet das Relay einen Fensterprozess für das nächste (`voice.py --spare`). Bis

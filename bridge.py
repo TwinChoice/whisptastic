@@ -369,9 +369,10 @@ class Dictation:
             self._drop_input_locked()
 
     def poll(self):
-        """True while the window runs. Reaps it without waiting; kills it once close() gave it KILL_AFTER."""
+        """True while the window runs and is the relay's to end. Reaps it without waiting; kills it once close() gave it
+        KILL_AFTER."""
         with self.lock:
-            if self.child is None:
+            if self.child is None or self.released:
                 return False
             if self.child.poll() is not None:
                 self._drop_input_locked()

@@ -5613,8 +5613,8 @@ class DictationTests(unittest.TestCase):
         self.assertTrue(self.wait_gone(d, 1))
 
     def test_a_window_outlives_the_ended_agent(self):
-        """Card answer: when the agent ends mid-dictation the window stays. It is told so, and closing the dictation
-        afterwards, as the ending relay does, leaves it running."""
+        """Card answer: when the agent ends mid-dictation the window stays. It is told so, closing the dictation
+        afterwards leaves it running, and the ending relay does not wait for it."""
         self.fake(f'signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))\n'
                   f'open({str(self.log)!r}, "wb").write(sys.stdin.buffer.read())\n'
                   'time.sleep(30)\n')
@@ -5628,7 +5628,8 @@ class DictationTests(unittest.TestCase):
             time.sleep(0.02)
         told = self.log.read_bytes() if self.log.exists() else b''
         self.assertEqual(told, b'{"state": "agent_gone"}\n')
-        self.assertTrue(d.poll())
+        self.assertFalse(d.poll())
+        self.assertIsNone(d.child.poll())
 
     def test_a_dictation_paused_overnight_still_arrives(self):
         """Audit finding 6, docs/usage.md: paused recordings do not expire."""
