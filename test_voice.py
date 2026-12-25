@@ -801,6 +801,14 @@ class HardwareTests(unittest.TestCase):
                 self.assertEqual(backend.threads_for(4), '2')
 
 
+def spoken_wave(text='Die blaue Lampe steht neben dem Fenster.'):
+    """`text` as the recorder delivers speech: a 16 kHz mono WAV from espeak-ng."""
+    source = subprocess.check_output(['/usr/bin/espeak-ng', '-v', 'de', '--stdout', text])
+    pcm = subprocess.check_output(['/usr/bin/ffmpeg', '-v', 'error', '-i', '-', '-f', 's16le', '-ar', '16000',
+                                   '-ac', '1', '-'], input=source)
+    return backend.wave_header(len(pcm)) + pcm
+
+
 def wait_until(test, reached, what):
     end = time.monotonic() + 60
     while not reached():
@@ -818,18 +826,12 @@ def wait_for_text(test, audio):
 class EngineIntegrationTests(unittest.TestCase):
     """The default path (Parakeet, GPU if available) through the real sandbox, prlimit and model."""
 
-    def speech(self, text='Die blaue Lampe steht neben dem Fenster.'):
-        source = subprocess.check_output(['/usr/bin/espeak-ng', '-v', 'de', '--stdout', text])
-        pcm = subprocess.check_output(['/usr/bin/ffmpeg', '-v', 'error', '-i', '-', '-f', 's16le', '-ar', '16000',
-                                       '-ac', '1', '-'], input=source)
-        return backend.wave_header(len(pcm)) + pcm
-
     def run_engine(self, gpu):
         options = {'model': 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin', 'threads': 4, 'gpu': gpu}
         if not (backend.MODELS / options['model']).is_file():
             self.skipTest('Parakeet q4_k not installed')
         cmd = backend.limited(backend.transcriber_command('de', options), backend.ENGINE_FILE_LIMIT)
-        result = subprocess.run(cmd, input=self.speech(), capture_output=True, env={}, timeout=120)
+        result = subprocess.run(cmd, input=spoken_wave(), capture_output=True, env={}, timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr[-400:])
         self.assertIn('Lampe', backend.clean_text(result.stdout))
         return cmd
@@ -843,7 +845,7 @@ class EngineIntegrationTests(unittest.TestCase):
         cmd = backend.limited(backend.transcriber_command('de', {**options, 'prompt': hint}),
                               backend.ENGINE_FILE_LIMIT)
         with tempfile.TemporaryFile() as sound:
-            sound.write(self.speech('Herr Maier wohnt neben dem Fenster.'))
+            sound.write(spoken_wave('Herr Maier wohnt neben dem Fenster.'))
             sound.seek(0)
             proc = backend.spawn(cmd, stdin=sound, stdout=subprocess.PIPE)
         self.addCleanup(backend.kill, proc)
@@ -876,7 +878,7 @@ class EngineIntegrationTests(unittest.TestCase):
                 audio.start_early('de', options)
                 audio.step_early()
                 wait_until(self, audio.warm_ready, 'the engine never got ready')
-            audio.wav.write(self.speech()[44:])
+            audio.wav.write(spoken_wave()[44:])
             audio.transcribe('de', options)
             self.assertEqual(audio.warm_run, early)
             texts.append(wait_for_text(self, audio))
@@ -2532,6 +2534,521 @@ class SettingsWindowTests(unittest.TestCase):
             i18n.set_language('de')
 
 
+class SettingsChoiceTests(unittest.TestCase):
+    """docs/usage.md, Settings: changes apply at once and are saved to settings.json."""
+
+    widgets = SettingsWindowTests.widgets
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        self.settings_path, self.words_path = base / 'settings.json', base / 'dictionary.txt'
+        example = backend.Hardware('Example CPU', 4, 8, 8, ['Example GPU'], 'Example GPU', True)
+        for patcher in (patch('voice.SETTINGS', self.settings_path), patch('i18n.SETTINGS', self.settings_path),
+                        patch('hotkey.SETTINGS', self.settings_path), patch('dictionary.PATH', self.words_path),
+                        patch('settings_window.audio_inventory', return_value=backend.AudioInventory()),
+                        patch('settings_window.hardware', return_value=example)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.addCleanup(i18n.set_language, 'de')
+        import settings_window
+        self.sw = settings_window
+        self.w = voice.VoiceWindow(SimpleNamespace(host='Pi', language='de'))
+        self.w.runtime = base  # as after start: Settings open only then
+        self.addCleanup(self.w.window.destroy)
+        self.opened = []
+        present = settings_window.SettingsWindow.present
+
+        def remember(window):
+            self.opened.append(window)
+            present(window)
+
+        patcher = patch.object(settings_window.SettingsWindow, 'present', remember)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(lambda: [s.close(show_main=False) for s in self.opened])
+
+    def settings_window(self):
+        self.w.open_settings()
+        return self.opened[-1]
+
+    def saved(self):
+        return json.loads(self.settings_path.read_text())
+
+    def test_space_mode_choice_changes_the_window_and_is_saved(self):
+        # docs/usage.md: the Space mode is chosen in Settings and saved for next time.
+        s = self.settings_window()
+        for mode in ('hold', 'tap', 'pause'):
+            with self.subTest(mode=mode):
+                s.mode.set_selected(s.mode_keys.index(mode))
+                self.assertEqual(self.w.space_mode, mode)
+                self.assertEqual(self.saved()['space_mode'], mode)
+
+    def test_spoken_symbols_switch_decides_what_slash_becomes(self):
+        # docs/usage.md: spoken_symbols turns words such as "slash" into "/".
+        s = self.settings_window()
+        self.assertEqual(voice.dictation_words().apply('src slash main'), 'src/main')
+        s.symbols.set_active(False)
+        self.assertFalse(self.saved()['spoken_symbols'])
+        self.assertEqual(voice.dictation_words().apply('src slash main'), 'src slash main')
+        s.symbols.set_active(True)
+        self.assertEqual(voice.dictation_words().apply('src slash main'), 'src/main')
+
+    def pump_until(self, reached):
+        deadline = time.monotonic() + 5
+        while not reached() and time.monotonic() < deadline:
+            GLib.MainContext.default().iteration(False)
+        self.assertTrue(reached())
+
+    def test_language_choice_rebuilds_settings_and_retranslates_the_main_window(self):
+        # README.md: the UI speaks German and English, following the system or Settings.
+        first = self.settings_window()
+        german = self.w.settings_button.get_tooltip_text()
+        first.language.set_selected(i18n.CHOICES.index('en'))
+        self.pump_until(lambda: len(self.opened) == 2)
+        second = self.opened[1]
+        self.assertEqual(self.saved()['ui_language'], 'en')
+        self.assertEqual(german, 'Einstellungen (S)')
+        self.assertEqual(self.w.settings_button.get_tooltip_text(), 'Settings (S)')
+        self.assertEqual(second.window.get_title(), 'Whisptastic · Settings')
+        self.assertFalse(first.window.get_visible())
+        self.assertTrue(second.window.get_visible())
+
+    def test_language_choice_during_a_take_keeps_the_main_window(self):
+        # docs/usage.md: Settings open only while the mic is off, so a rebuild must not happen during a take.
+        self.w.present_state = Mock()
+        first = self.settings_window()
+        self.w.state = voice.WindowState.RECORD
+        self.w.window.set_visible(False)
+        first.language.set_selected(i18n.CHOICES.index('en'))
+        self.pump_until(self.w.window.get_visible)
+        self.assertEqual(len(self.opened), 1)
+        self.assertFalse(first.window.get_visible())
+
+    def test_gear_menu_entry_and_s_key_open_settings(self):
+        # docs/usage.md: S or the gear opens Settings.
+        with patch.object(self.w.window, 'is_active', return_value=True):
+            self.w.audio, self.w.shown_at, self.w.activated_at = Mock(segments=0, size=0), 0.0, 0.0
+            for name, action in (('gear', lambda: self.w.settings_button.emit('clicked')),
+                                 ('microphone menu', self.w.mic_settings_clicked),
+                                 ('S', lambda: self.w.press(None, voice.Gdk.KEY_s, 39, 0))):
+                with self.subTest(name):
+                    before = len(self.opened)
+                    action()
+                    self.assertEqual(len(self.opened), before + 1)
+                    self.assertTrue(self.opened[-1].window.get_visible())
+                    self.opened[-1].close()
+                    self.w.held.clear()
+
+    def test_settings_do_not_open_while_the_mic_records(self):
+        # docs/usage.md: S opens Settings only while the mic is off.
+        self.w.state = voice.WindowState.RECORD
+        self.w.settings_button.emit('clicked')
+        self.assertEqual(self.opened, [])
+
+    def test_the_floating_window_steps_aside_for_settings_and_returns(self):
+        # voice.py open_settings: the overlay layer would cover the Settings window.
+        self.w.layered = True
+        self.w.window.present()
+        s = self.settings_window()
+        self.assertFalse(self.w.window.get_visible())
+        s.close()
+        self.assertTrue(self.w.window.get_visible())
+
+    def test_m_key_steps_through_the_space_modes(self):
+        # docs/usage.md: M selects the next Space mode, saved for next time.
+        self.w.audio, self.w.shown_at, self.w.activated_at = Mock(segments=0, size=0), 0.0, 0.0
+        seen = []
+        with patch.object(self.w.window, 'is_active', return_value=True):
+            for _ in range(3):
+                self.w.press(None, voice.Gdk.KEY_m, 58, 0)
+                self.w.held.clear()
+                seen.append((self.w.space_mode, self.saved()['space_mode']))
+        self.assertEqual(seen, [('tap', 'tap'), ('hold', 'hold'), ('pause', 'pause')])
+
+    def dictionary_window(self):
+        window = self.sw.DictionaryWindow(self.settings_window())
+        self.addCleanup(window.close)
+        return window
+
+    def test_open_file_creates_the_dictionary_and_hands_it_to_the_editor(self):
+        # README.md: the personal dictionary is a file that can be edited.
+        d = self.dictionary_window()
+        with patch.object(self.sw.Gtk, 'FileLauncher') as launcher:
+            d.open_file()
+        self.assertTrue(self.words_path.read_text().startswith('# Whisptastic dictionary.'))
+        self.assertEqual(launcher.new.call_args[0][0].get_path(), str(self.words_path))
+        launcher.new.return_value.launch.assert_called_once_with(d.window, None, d.opened)
+
+    def test_without_a_text_editor_the_dictionary_path_is_shown(self):
+        # settings_window.py opened(): without an editor the user needs the path to open the file by hand.
+        d = self.dictionary_window()
+        launcher = Mock()
+        launcher.launch_finish.side_effect = GLib.Error('no application')
+        d.opened(launcher, None)
+        self.assertEqual(d.status.get_text(), f'Kein Texteditor gefunden. Datei: {self.words_path}')
+
+    def test_an_unwritable_dictionary_is_reported_and_not_opened(self):
+        # settings_window.py open_file: an editor on a file that cannot exist would lose what is typed.
+        d = self.dictionary_window()
+        blocker = self.words_path.parent / 'plain-file'
+        blocker.write_text('')
+        with patch('dictionary.PATH', blocker / 'dictionary.txt'), patch.object(self.sw.Gtk, 'FileLauncher') as launcher:
+            d.open_file()
+        self.assertEqual(d.status.get_text(), 'Datei nicht schreibbar')
+        launcher.new.assert_not_called()
+
+
+class RecorderStandIn(backend.Audio):
+    """The real recording file and level analysis. No recorder process: the test writes what pw-record would."""
+
+    def start(self, target):
+        self.offset = self.level_end = self.seen_size = self.wav.tell()
+        self.hp_state = (None, 0.0)
+        self.started = self.grew_at = time.monotonic()
+        self.proc = Mock(**{'poll.return_value': None})
+
+    def close_process(self):
+        self.proc = None
+
+    def deliver(self, pcm):
+        self.wav.write(pcm)
+
+
+class MicrophoneTestLoopTests(unittest.TestCase):
+    """docs/usage.md, Settings: the mic test is a level meter in traffic light colours, green good, amber too quiet,
+    red no signal or clipping, and it stops after 30 s."""
+
+    BLOCK = 4096  # bytes pw-record writes at once, 128 ms
+    TICK = 0.025
+
+    def setUp(self):
+        self.now = 1000.0
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        microphone = backend.Microphone('mic1', 'Mic 1', 'usb', 0)
+        example = backend.Hardware('Example CPU', 4, 8, 8, ['Example GPU'], 'Example GPU', True)
+        for patcher in (patch('voice.load_settings', return_value={}),
+                        patch('settings_window.audio_inventory',
+                              return_value=backend.AudioInventory([microphone], 'mic1')),
+                        patch('settings_window.hardware', return_value=example),
+                        patch('settings_window.Audio', RecorderStandIn),
+                        patch('settings_window.time.monotonic', side_effect=lambda: self.now)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        import settings_window
+        self.w = voice.VoiceWindow(SimpleNamespace(host='Pi', language='de'))
+        self.w.runtime = Path(self.tmp.name)
+        self.addCleanup(self.w.window.destroy)
+        self.s = settings_window.SettingsWindow(self.w)
+        GLib.source_remove(self.s.timer)  # the test calls tick itself, on its own clock
+        GLib.source_remove(self.s.device_timer)
+        self.s.timer = self.s.device_timer = 0
+        self.addCleanup(lambda: self.s.close(show_main=False))
+        self.s.test_button.set_active(True)
+
+    def speak(self, gain):
+        if not all(map(shutil.which, ('espeak-ng', 'ffmpeg'))):
+            self.skipTest('espeak-ng and ffmpeg make the spoken audio')
+        samples = array.array('h', spoken_wave()[44:])
+        return array.array('h', (max(-32768, min(32767, round(v * gain))) for v in samples)).tobytes()
+
+    def play(self, pcm):
+        """Run the window over `pcm` at its real rate. Returns the (verdict, colour) pairs shown and the top level."""
+        shown, top, sent, start = set(), 0.0, 0, self.now
+        while sent < len(pcm) and self.s.audio is not None:
+            self.now += self.TICK
+            due = int((self.now - start) * backend.RATE * 2 // self.BLOCK) * self.BLOCK
+            if due > sent:
+                self.s.audio.deliver(pcm[sent:due])
+                sent = due
+            self.assertTrue(self.s.tick())
+            top = max(top, self.s.level)
+            if self.s.verdict.get_text():
+                shown.add((self.s.verdict.get_text(), self.s.light))
+        return shown, top
+
+    def test_normal_speech_reads_good_and_moves_the_meter(self):
+        shown, top = self.play(self.speak(0.5))
+        self.assertIn(('Gut', 'green'), shown)
+        self.assertEqual({colour for _text, colour in shown} - {'green', 'idle'}, set())
+        self.assertGreater(top, 0.3)
+
+    def test_faint_speech_reads_too_quiet(self):
+        shown, _top = self.play(self.speak(0.01))
+        self.assertIn(('Zu leise', 'amber'), shown)
+        self.assertNotIn(('Gut', 'green'), shown)
+
+    def test_overdriven_speech_reads_too_loud(self):
+        shown, _top = self.play(self.speak(20))
+        self.assertIn(('Zu laut', 'red'), shown)
+
+    def test_a_muted_microphone_reads_no_signal(self):
+        shown, top = self.play(bytes(backend.RATE * 2 * 2))  # 2 s of digital silence
+        self.assertEqual(shown - {('Sprich ein paar Worte …', 'idle')}, {('Kein Signal · stumm?', 'red')})
+        self.assertEqual(top, 0.0)
+
+    def test_the_test_stops_by_itself_after_thirty_seconds(self):
+        self.play(bytes(int(29.9 * backend.RATE) * 2))
+        self.assertTrue(self.s.test_button.get_active())
+        audio = self.s.audio
+        self.play(bytes(backend.RATE * 2))
+        self.assertIsNone(self.s.audio)
+        self.assertTrue(audio.wav.closed)  # the recording is gone
+        self.assertFalse(self.s.test_button.get_active())
+        self.assertEqual((self.s.test_button.get_label(), self.s.verdict.get_text(), self.s.light),
+                         ('Test', '', 'idle'))
+
+    def test_a_recorder_that_ends_stops_the_test_and_says_why(self):
+        audio = self.s.audio
+        audio.proc.poll.return_value = 1
+        self.assertTrue(self.s.tick())
+        self.assertIsNone(self.s.audio)
+        self.assertFalse(self.s.test_button.get_active())
+        self.assertEqual(self.s.verdict.get_text(), i18n.t('error.recorder_ended'))
+
+
+@unittest.skipUnless(shutil.which('node'), 'node not installed')
+class HarnessExtensionTests(unittest.TestCase):
+    """harness.mjs as Pi and OMP load it: a real child process stands in for ~/.local/bin/whisptastic, and only the
+    harness API is faked. README.md: the text lands in the input field and is never sent; docs/security.md."""
+
+    ANSWER = '{"version": 1, "text": "Verschiebe das Treffen auf Freitag."}\n'
+    DRIVER = """
+        import { existsSync } from 'node:fs';
+        const { registerVoice } = await import(process.argv[1]);
+        const [command, key, conflict] = process.argv.slice(2);
+        const notices = [], shortcuts = {};
+        let handler, description, editor = 'my draft', windows = 0;
+        const pi = { on() {}, getShortcutConflict: () => conflict === 'taken',
+          registerShortcut: (k, options) => { shortcuts[k] = options.handler; },
+          registerCommand: (_name, options) => { handler = options.handler; description = options.description; } };
+        const ctx = { mode: 'tui', isIdle: () => true, hasPendingMessages: () => false,
+          sessionManager: { getSessionId: () => 's1', getLeafId: () => 'a1' },
+          ui: { getEditorText: () => editor, setEditorText: (t) => { editor = t; },
+            notify: (text) => notices.push(text),
+            custom: (open) => new Promise((done) => {
+              windows += 1;
+              const view = open(null, null, null, done);
+              if (key === 'none') return;
+              const running = setInterval(() => {
+                if (!existsSync(process.env.HOME + '/started')) return;
+                clearInterval(running);
+                view.handleInput(key);
+              }, 10);
+            }) } };
+        registerVoice(pi, 'pi', (pressed, name) => pressed === name, (s) => s);
+        if (command === 'shortcut') await shortcuts['ctrl+space'](ctx);
+        else if (command !== 'describe') await handler(command, ctx);
+        console.log(JSON.stringify({ editor, notices, windows, description }));
+    """
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.env = {'HOME': str(self.home), 'PATH': '/usr/bin', 'LANG': 'en_GB.UTF-8'}
+
+    def whisptastic(self, answer='', code=0, stubborn=False):
+        """Install the stand-in: it notes how it was started, writes `answer` and ends, or waits if `code` is None."""
+        launcher = self.home / '.local/bin/whisptastic'
+        launcher.parent.mkdir(parents=True, exist_ok=True)
+        (self.home / 'answer').write_bytes(answer if isinstance(answer, bytes) else answer.encode())
+        ignore = 'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n' if stubborn else ''
+        end = 'signal.pause()' if code is None else f'sys.exit({code})'
+        launcher.write_text(
+            '#!/usr/bin/python3\nimport json, os, signal, sys\nfrom pathlib import Path\n'
+            f'home = Path({str(self.home)!r})\n{ignore}'
+            "names = [v.split(b'=')[0].decode() for v in Path('/proc/self/environ').read_bytes().split(b'\\0') if v]\n"
+            "(home / 'call').write_text(json.dumps({'argv': sys.argv[1:], 'env': names, 'pid': os.getpid(),\n"
+            "                                      'cwd': os.getcwd()}))\n"
+            "(home / 'started').touch()\n"
+            "os.write(1, (home / 'answer').read_bytes())\n"
+            f'{end}\n')
+        launcher.chmod(0o700)
+
+    def run_extension(self, command='', key='none', conflict='free', **extra):
+        out = subprocess.run(['node', '--input-type=module', '-e', self.DRIVER,
+                              str(Path(__file__).with_name('harness.mjs')), command, key, conflict],
+                             env={**self.env, **extra}, capture_output=True, text=True, timeout=30, check=True).stdout
+        return json.loads(out)
+
+    def child(self):
+        return json.loads((self.home / 'call').read_text())
+
+    def assert_refused(self, result, notice):
+        self.assertEqual((result['editor'], result['notices']), ('my draft', [notice]))
+
+    def test_the_answer_is_appended_to_the_draft_and_the_window_gets_only_what_it_needs(self):
+        self.whisptastic(self.ANSWER)
+        result = self.run_extension('de', XDG_RUNTIME_DIR='/run/user/1000', WAYLAND_DISPLAY='wayland-0',
+                                    XDG_ACTIVATION_TOKEN='token', API_TOKEN='secret', LD_PRELOAD='')
+        self.assertEqual(result['editor'], 'my draft\n\nVerschiebe das Treffen auf Freitag.')
+        self.assertEqual(result['notices'], ['Inserted, not sent.'])
+        child = self.child()
+        self.assertEqual(child['argv'], ['--host', 'pi', '--language', 'de'])
+        self.assertEqual(child['cwd'], '/')
+        self.assertEqual(sorted(child['env']), ['HOME', 'LANG', 'PATH', 'WAYLAND_DISPLAY', 'XDG_ACTIVATION_TOKEN',
+                                                'XDG_RUNTIME_DIR'])
+
+    def test_answers_that_could_act_as_keys_or_commands_are_not_inserted(self):
+        # A control or format character can rewrite the terminal; a leading !, / or # runs a command in Pi and OMP.
+        for text in ('erst das\x1b[201~', 'zwei\nZeilen', 'gedreht\u202e', '!rm -rf build', '  /quit', '#merken',
+                     '   ', ''):
+            with self.subTest(text=text):
+                self.whisptastic(json.dumps({'version': 1, 'text': text}))
+                self.assert_refused(self.run_extension(), 'Dictation was empty.')
+
+    def test_answers_of_another_shape_are_not_inserted(self):
+        for answer in (b'{"version": 2, "text": "Hallo"}', b'{"version": 1, "text": 7}', b'Hallo',
+                       b'{"version": 1, "text": "\xff"}', b''):
+            with self.subTest(answer=answer):
+                self.whisptastic(answer)
+                self.assert_refused(self.run_extension(), 'Dictation was empty.')
+
+    def test_an_answer_past_the_size_limit_is_not_inserted(self):
+        import bridge
+        padding = bridge.MAX_REPLY - len(self.ANSWER)
+        self.whisptastic(self.ANSWER + ' ' * padding)
+        self.assertEqual(self.run_extension()['notices'], ['Inserted, not sent.'])
+        self.whisptastic(self.ANSWER + ' ' * (padding + 1))
+        self.assert_refused(self.run_extension(), 'Dictation failed. Nothing inserted.')
+
+    def test_exit_status_decides_the_notice(self):
+        for code, notice in ((1, 'Dictation ended. Nothing inserted.'), (2, 'Dictation window failed.')):
+            with self.subTest(code=code):
+                self.whisptastic(self.ANSWER, code=code)
+                self.assert_refused(self.run_extension(), notice)
+
+    def test_a_missing_program_is_named(self):
+        self.assert_refused(self.run_extension(), 'Dictation window not available.')
+
+    def test_escape_and_ctrl_c_end_the_window(self):
+        for key, stubborn in (('escape', False), ('ctrl+c', False), ('escape', True)):
+            with self.subTest(key=key, ignores_sigterm=stubborn):
+                (self.home / 'started').unlink(missing_ok=True)
+                self.whisptastic(code=None, stubborn=stubborn)
+                self.assert_refused(self.run_extension(key=key), 'Dictation cancelled.')
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(self.child()['pid'], 0)
+
+    def test_a_taken_shortcut_says_to_use_the_command(self):
+        self.whisptastic(self.ANSWER)
+        result = self.run_extension('shortcut', conflict='taken')
+        self.assertEqual((result['notices'], result['windows']), (['Shortcut taken. Use /voice.'], 0))
+        result = self.run_extension('shortcut')
+        self.assertEqual((result['notices'], result['windows']), (['Inserted, not sent.'], 1))
+
+    def test_language_follows_the_setting_then_the_locale(self):
+        # i18n.system_language() reads the same sources in the same order.
+        plasma = self.home / '.config/plasma-localerc'
+        plasma.parent.mkdir(parents=True)
+        german, english = 'Lokales Diktat', 'Local dictation'
+        # The system locale files cannot be replaced: the Plasma file is tried in both languages, so that one of the
+        # two differs from the computer's own, whatever that is.
+        for name, saved, lang, in_plasma, want in (
+                ('environment', None, 'de_AT.UTF-8', 'en', german),
+                ('German Plasma file behind a C locale', None, 'C.UTF-8', 'de:en', german),
+                ('English Plasma file behind a C locale', None, 'C.UTF-8', 'en_GB:de', english),
+                ('setting before everything', 'en', 'de_DE.UTF-8', 'de', english),
+                ('German setting', 'de', 'en_GB.UTF-8', 'en', german)):
+            with self.subTest(name):
+                plasma.write_text(f'[Translations]\nLANGUAGE={in_plasma}\n')
+                settings = self.home / '.config/whisptastic/settings.json'
+                settings.parent.mkdir(parents=True, exist_ok=True)
+                settings.write_text(json.dumps({'ui_language': saved} if saved else {}))
+                self.assertTrue(self.run_extension('describe', LANG=lang)['description'].startswith(want))
+
+
+class WindowProcessTests(unittest.TestCase):
+    """voice.py as its own process with a real GTK main loop, as the launcher starts it."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+
+    def voice_process(self, script, **env):
+        """Run `script` with `w`, a VoiceWindow, in scope. HOME and the runtime files are its own."""
+        runtime = self.home / 'run'
+        runtime.mkdir(mode=0o700, exist_ok=True)
+        preamble = ('import sys\nfrom pathlib import Path\nfrom types import SimpleNamespace\n'
+                    f'sys.path.insert(0, {str(Path(__file__).parent)!r})\nimport voice\n'
+                    f'voice.SETTINGS = Path({str(self.home / "settings.json")!r})\n'
+                    f'voice.runtime_dir = lambda: Path({str(runtime)!r})\n'
+                    "w = voice.VoiceWindow(SimpleNamespace(host='Pi', language='de'))\n")
+        read, write = os.pipe()  # the harness keeps this open for as long as it waits
+        self.addCleanup(os.close, write)
+        try:
+            return subprocess.run([sys.executable, '-B', '-c', preamble + script], stdin=read, capture_output=True,
+                                  text=True, timeout=60, env={**os.environ, **env})
+        finally:
+            os.close(read)
+
+    def test_a_finished_text_is_printed_as_one_json_line_for_the_harness(self):
+        # harness.mjs reads {"version": 1, "text": ...} from stdout once the window ended with exit status 0.
+        result = self.voice_process(
+            'w.keep_copy = lambda: None\n'  # would wait for another program to take over the clipboard
+            "voice.GLib.idle_add(lambda: (setattr(w, 'payload', 'Schreib das für Jörg auf.'), w.finish(0)) and False)\n"
+            'sys.exit(w.run())\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, '{"version": 1, "text": "Schreib das für Jörg auf."}\n')
+
+    def test_a_terminated_window_prints_nothing(self):
+        # voice.py terminate(): SIGTERM means the session ends, so no text may go out.
+        result = self.voice_process(
+            'import os, signal\n'
+            "w.payload = 'Schreib das auf.'\n"
+            'voice.GLib.idle_add(lambda: os.kill(os.getpid(), signal.SIGTERM))\n'
+            'sys.exit(w.run())\n')
+        self.assertEqual((result.returncode, result.stdout), (1, ''), result.stderr)
+
+    def test_the_window_floats_and_measures_the_height_between_panels(self):
+        # README.md: on a floating Wayland layer (gtk4-layer-shell). The virtual screen has no panels, so the free
+        # height the probe reports is the screen's.
+        loader = Path(os.path.realpath('/lib64/ld-linux-x86-64.so.2'))
+        layer = loader.parent / 'libgtk4-layer-shell.so.0'
+        if not layer.is_file():
+            self.skipTest('gtk4-layer-shell not installed')
+        result = self.voice_process(
+            'import json\n'
+            'if voice.LayerShell is None or not voice.LayerShell.is_supported():\n'
+            "    print('unsupported'); sys.exit()\n"
+            'def done():\n'
+            '    probes = [x for x in voice.Gtk.Window.list_toplevels() if x.has_css_class("voice-probe")]\n'
+            '    if w.free_height is None or probes: return True\n'
+            '    screen = w.window.get_display().get_monitors().get_item(0).get_geometry().height\n'
+            '    print(json.dumps([w.layered, voice.LayerShell.is_layer_window(w.window),\n'
+            '                      int(voice.LayerShell.get_layer(w.window)) == int(voice.LayerShell.Layer.OVERLAY),\n'
+            '                      w.free_height == screen]))\n'
+            '    w.loop.quit()\n'
+            'voice.GLib.timeout_add(20, done)\n'
+            'voice.GLib.timeout_add_seconds(10, w.loop.quit)\n'
+            'w.loop.run()\n', LD_PRELOAD=str(layer))
+        if result.stdout == 'unsupported\n':
+            self.skipTest('this compositor has no layer shell')
+        self.assertEqual(result.stdout, '[true, true, true, true]\n', result.stderr)
+
+
+class LauncherKeyTestTests(unittest.TestCase):
+    """bin/whisptastic --key-test runs the installed keytest.py in the terminal (README.md)."""
+
+    def test_the_launcher_starts_the_key_test_in_the_terminal(self):
+        repo = Path(__file__).parent
+        with tempfile.TemporaryDirectory() as home:
+            installed = Path(home) / '.local/share/whisptastic'
+            installed.mkdir(parents=True)
+            for module in repo.glob('*.py'):
+                shutil.copy(module, installed)
+            result = subprocess.run(['/usr/bin/bash', str(repo / 'bin/whisptastic'), '--key-test'],
+                                    env={'HOME': home, 'PATH': '/usr/bin', 'LANG': 'en_GB.UTF-8'},
+                                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        # Without a terminal the key test says so; the window would have said nothing of the kind.
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (2, '', i18n.STRINGS['keytest.no_tty']['en'] + '\n'))
+
+
 class LibraryLayoutTests(unittest.TestCase):
     """Sandboxes find the system libraries on Fedora, Debian/Ubuntu and Arch layouts."""
 
@@ -3871,6 +4388,15 @@ class HotkeyTests(unittest.TestCase):
         finally:
             real.SETTINGS = voice.SETTINGS
             real.desktop_owner = lambda name: None
+
+    def test_gnome_owner_reads_the_shortcuts_from_gsettings(self):
+        # docs/setup.md, dictation key: GNOME switches the input source with Super+Space by default. Real gsettings.
+        import hotkey
+        probe = ['gsettings', 'list-recursively', 'org.gnome.desktop.wm.keybindings']
+        if not shutil.which('gsettings') or subprocess.run(probe, capture_output=True, timeout=10).returncode:
+            self.skipTest('GNOME shortcut schemas not installed')
+        self.assertEqual(hotkey.gnome_owner(frozenset({'super'}), 'space'), 'switch-input-source')
+        self.assertIsNone(hotkey.gnome_owner(frozenset({'ctrl', 'super'}), '9'))
 
     def test_desktop_names_reach_the_terminal_without_control_characters(self):
         self.assertEqual(hotkey.printable('\x1b]0;x\x07Krunner\u202e\n'), ']0;xKrunner')
