@@ -249,7 +249,7 @@ def usable_cores(affinity=None, sys_cpu=None, cpuinfo=None):
     sys_cpu = SYS_CPU if sys_cpu is None else sys_cpu
     cpuinfo = CPUINFO if cpuinfo is None else cpuinfo
     sys_keys = [_sysfs_core_key(sys_cpu, cpu) for cpu in affinity]
-    if all(k is not None for k in sys_keys):
+    if None not in sys_keys and len({kind for kind, *_ in sys_keys}) == 1:  # keys of two kinds count a core twice
         return len(set(sys_keys))
     proc_keys = _cpuinfo_core_keys(cpuinfo)
     if all(cpu in proc_keys for cpu in affinity):

@@ -717,6 +717,14 @@ class HardwareTests(unittest.TestCase):
             with patch('os.sched_getaffinity', return_value={0, 1, 2, 3}):
                 self.assertEqual(backend.threads_for(4), '3')
 
+        partly = self.fake_sysfs([(c, c + 8) for c in range(8)])
+        (partly / 'cpu3/topology/thread_siblings_list').unlink()
+        with self.subTest('sibling list missing for one processor'), \
+                patch.object(backend, 'SYS_CPU', partly, create=True), \
+                patch.object(backend, 'CPUINFO', cpuinfo, create=True), \
+                patch('os.sched_getaffinity', return_value=set(range(16))):
+            self.assertEqual(backend.threads_for(16), '8')
+
         bare = self.tmp / 'cpuinfo-bare'
         bare.write_text('\n'.join(f'processor\t: {n}\nBogoMIPS\t: 48.00\n' for n in range(4)))
         with self.subTest('no topology fallback'), \
@@ -2218,6 +2226,7 @@ class SettingsWindowTests(unittest.TestCase):
             hw = backend.Hardware('Example 8-Core CPU', 8, 16, 16, [], None, False)
             with patch('voice.SETTINGS', settings_path), \
                     patch('settings_window.audio_inventory', return_value=backend.AudioInventory()), \
+                    patch('backend.max_threads', return_value=8), \
                     patch('settings_window.hardware', return_value=hw):
                 s = self.sw.SettingsWindow(self.w)
             try:
