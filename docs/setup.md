@@ -461,7 +461,8 @@ list installed on your machine):
    `~/.local/bin/whisptastic-agent`, `~/.local/bin/codex-voice`, `~/.local/bin/opencode-voice`, `~/.local/bin/aider-voice`, `~/.local/bin/agy-voice`, `~/.local/bin/pi-voice`,
    `~/.local/share/applications/whisptastic.desktop`, `~/.local/share/icons/hicolor/scalable/apps/whisptastic.svg`,
    `~/.pi/agent/extensions/whisptastic.ts`, `~/.omp/agent/extensions/whisptastic.ts`. The copies made before the shell
-   integration first changed a file stay as `~/.bashrc.before-whisptastic.*` and `~/.zshrc.before-whisptastic.*`;
+   integration first changed a file stay as `~/.bashrc.before-whisptastic.*` and `~/.zshrc.before-whisptastic.*`,
+   and any pre-1.10.0 Herdr key-binding backup stays as `~/.config/herdr/config.toml.before-whisptastic.*`;
    delete them once you no longer need them.
 4. If you previously installed an older version that used `~/.local/src/whisper.cpp/`: check first that no other tool
    or personal files/models live there before removing anything from it.

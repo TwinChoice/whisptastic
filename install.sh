@@ -23,6 +23,10 @@
 # Foreign files and symlinks are never deleted or overwritten. ~/.local/src/whisper.cpp is never modified.
 set -euo pipefail
 umask 077
+[[ ${HOME:-} == /* ]] || {
+  printf 'HOME is not set to an absolute path.\n' >&2
+  exit 1
+}
 case $HOME in
   *[\'\"\`\$\\]* | *$'\n'*)
     printf 'Your home folder path contains quotes, $, ` or \\. The desktop entry cannot hold it safely.\n' >&2
@@ -560,9 +564,16 @@ arm_restore() {
 }
 
 discard_previous() {
-  [[ -n $KEEP_DIR ]] || return 0
-  rm -rf -- "$KEEP_DIR"
-  KEEP_DIR=
+  if [[ -n $KEEP_DIR ]]; then
+    rm -rf -- "$KEEP_DIR"
+    KEEP_DIR=
+  fi
+  if ((!CHECK)) && [[ -d $STATE_DIR ]]; then
+    local old
+    for old in "$STATE_DIR"/previous.*; do
+      if [[ -d $old && ! -L $old ]]; then rm -rf -- "$old"; fi
+    done
+  fi
 }
 
 restore_previous() {
@@ -585,6 +596,10 @@ restore_previous() {
   fi
   RESTORED=1
   rm -rf -- "$dir"
+  if [[ -n ${BACKUP_DIR:-} && -d $BACKUP_DIR && ! -L $BACKUP_DIR ]]; then
+    rm -rf -- "$BACKUP_DIR"
+    BACKUP_DIR=
+  fi
 }
 
 refresh_menu_caches() {
@@ -1546,6 +1561,129 @@ if [[ ! -e $TARGET && ! -L $TARGET && ! -e $ENGINE_CURRENT && ! -L $ENGINE_CURRE
   FRESH_INSTALL=1
 fi
 
+declare -A RC_STATE=()
+LOGIN_SHELL=${SHELL:-}
+LOGIN_SHELL=${LOGIN_SHELL##*/}
+SHELL_ON=0
+FISH_OURS=0
+WANT_FISH=0
+
+probe_shell_state() {
+  LOGIN_SHELL=${SHELL:-}
+  LOGIN_SHELL=${LOGIN_SHELL##*/}
+  SHELL_ON=0
+  RC_STATE=()
+  local rc
+  for rc in "$BASH_RC" "$ZSH_RC"; do
+    RC_STATE[$rc]=$(rc_block state "$rc" 2>/dev/null) || RC_STATE[$rc]=unreadable
+    [[ ${RC_STATE[$rc]} == current || ${RC_STATE[$rc]} == outdated ]] && SHELL_ON=1
+  done
+  FISH_OURS=0
+  if [[ -f $FISH_CONF && ! -L $FISH_CONF ]] \
+     && { manifest_matches "$FISH_CONF" || [[ $(file_sha256 "$FISH_CONF") == "$(emit_fish_conf | sha256sum | cut -d' ' -f1)" ]]; }; then
+    FISH_OURS=1
+    SHELL_ON=1
+  fi
+  WANT_FISH=0  # write or refresh conf.d/whisptastic.fish
+  if [[ $SHELL_INT == on ]]; then
+    if [[ -d $FISH_DIR || $LOGIN_SHELL == fish ]] || command -v fish >/dev/null 2>&1; then WANT_FISH=1; fi
+  elif [[ -z $SHELL_INT ]] && ((FISH_OURS)); then
+    WANT_FISH=1
+  fi
+}
+
+# Shell integration: only on request (--shell-integration), then kept and refreshed by later runs until
+# --no-shell-integration. Each startup file is backed up before it changes; nothing outside the block is touched.
+shell_integration() {
+  SHELL_ACTIVE=0  # a startup file or the fish file loads the integration now
+  SHELL_FOUND=0   # a shell to add it to
+  local rc state wanted backup
+  for rc in "$BASH_RC" "$ZSH_RC"; do
+    state=${RC_STATE[$rc]}
+    wanted=0  # a startup file that is there, or the login shell's
+    if [[ $SHELL_INT == on ]]; then
+      [[ -f $rc ]] && wanted=1
+      [[ $rc == "$BASH_RC" && $LOGIN_SHELL == bash ]] && wanted=1
+      [[ $rc == "$ZSH_RC" && $LOGIN_SHELL == zsh ]] && wanted=1
+    fi
+    [[ -z $SHELL_INT && ( $state == current || $state == outdated ) ]] && wanted=1
+    ((wanted)) && SHELL_FOUND=1
+    if [[ $state == broken ]]; then
+      todo "$rc: the Whisptastic block markers are unpaired; left untouched. Remove the lines from '# >>> whisptastic >>>' to '# <<< whisptastic <<<' yourself, then run $RERUN again"
+    elif [[ $state == unreadable ]]; then
+      # Only a file the integration should go into, or may still be in, is worth a note.
+      if ((wanted)) || [[ $SHELL_INT == off && ( -e $rc || -L $rc ) ]]; then
+        todo "$rc cannot be read or is not a regular file (a dangling link?); left untouched, shell integration not changed there"
+      fi
+    elif [[ $SHELL_INT == off ]]; then
+      [[ $state == current || $state == outdated ]] || continue
+      if ((CHECK)); then todo "shell integration in $rc (removed with --no-shell-integration)"; continue; fi
+      keep "$(realpath -m -- "$rc")"
+      if backup=$(rc_block remove "$rc"); then changed "shell integration removed from $rc (backup: $backup)"
+      else todo "could not remove the shell integration from $rc"; fi
+    elif ((wanted)); then
+      if [[ $state == current ]]; then ok "shell integration in $rc"; SHELL_ACTIVE=1; continue; fi
+      if ((CHECK)); then todo "shell integration missing or outdated in $rc"; continue; fi
+      keep "$(realpath -m -- "$rc")"
+      if ! backup=$(rc_block add "$rc"); then todo "could not add the shell integration to $rc"; continue; fi
+      SHELL_ACTIVE=1
+      if [[ -n $backup ]]; then changed "shell integration added to $rc (backup: $backup)"
+      else changed "shell integration added to $rc (new file)"; fi
+    fi
+  done
+  if [[ $SHELL_INT == off && ( -e $FISH_CONF || -L $FISH_CONF ) ]]; then
+    if ((FISH_OURS)) && ((CHECK)); then todo "$FISH_CONF (removed with --no-shell-integration)"
+    elif ((FISH_OURS)); then
+      drop "$FISH_CONF"
+      unset "MANIFEST_MAP[$FISH_CONF]"
+      MANIFEST_DIRTY=1
+      changed "$FISH_CONF removed"
+    else
+      todo "$FISH_CONF differs from Whisptastic's and was kept: delete it yourself to turn the fish integration off"
+    fi
+  elif ((WANT_FISH)); then
+    SHELL_FOUND=1
+    put fish_conf 644 "$FISH_CONF" < <(emit_fish_conf)
+    # put leaves it missing or different under --check
+    [[ -f $FISH_CONF && $(file_sha256 "$FISH_CONF") == "$(emit_fish_conf | sha256sum | cut -d' ' -f1)" ]] && SHELL_ACTIVE=1
+  fi
+  if [[ $SHELL_INT == on ]] && ((!SHELL_FOUND)); then
+    info "no startup file for bash, zsh or fish found (login shell: ${LOGIN_SHELL:-unknown}), shell integration not added"
+  elif ((SHELL_ACTIVE)) && [[ $SHELL_INT == on ]] && ((!CHECK)); then
+    detail "plain claude, codex, agy, opencode and aider start with dictation in shells opened from now on (new terminals, new Herdr panes)"
+  elif ((!SHELL_ACTIVE)) && [[ -z $SHELL_INT ]]; then
+    detail "optional: $RERUN --shell-integration lets plain claude, codex, agy, opencode and aider start with dictation"
+  fi
+}
+
+if [[ $SHELL_INT == off ]]; then
+  STAGES=("Shell|Shell integration")
+  STAGE_TOTAL=1
+  step
+  probe_shell_state
+  shell_integration
+  save_manifest
+  close_stage
+  if ((CHECK || TODOS)); then
+    printf '\n%sSummary%s\n' "$C_H" "$C_RST"
+    if ((TODOS)); then
+      printf '  1 %-16s %s%2d open%s' "Shell" "$C_TODO" "$TODOS" "$C_RST"
+      [[ -n ${STAGE_FIRST_OPEN[1]:-} ]] && printf '   %s' "${STAGE_FIRST_OPEN[1]}"
+      printf '\n'
+    else
+      printf '  1 %-16s   %sok%s\n' "Shell" "$C_OK" "$C_RST"
+    fi
+  fi
+  if ((CHECK && TODOS)); then
+    printf '%s%d open item(s).%s\n' "$C_TODO" "$TODOS" "$C_RST"
+    exit 1
+  fi
+  if ((TODOS)); then
+    printf '%d open items (see TODO above).\n' "$TODOS"
+  fi
+  exit 0
+fi
+
 DEFAULT_MODEL_MB=$(((MODEL_BYTES[$REQUIRED_MODEL] + 500000) / 1000000))
 PROGRAM_TOTAL=$((${#PROGRAM_FILES[@]} + ${#PROGRAM_BINS[@]}))
 [[ -z $THIS_COMMIT ]] || PROGRAM_TOTAL=$((PROGRAM_TOTAL + 1))
@@ -1632,7 +1770,7 @@ find_missing() {
   for cmd in python3 bwrap pw-record pw-dump prlimit flock findmnt sha256sum curl git cmake make c++; do
     command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
   done
-  /usr/bin/python3 -c 'import cairo, gi; gi.require_foreign("cairo"); gi.require_version("Gtk", "4.0"); from gi.repository import Gtk' \
+  /usr/bin/python3 -I -B -c 'import cairo, gi; gi.require_foreign("cairo"); gi.require_version("Gtk", "4.0"); from gi.repository import Gtk' \
     2>/dev/null || missing+=("PyGObject with cairo/GTK 4")
 }
 missing=()
@@ -1648,7 +1786,7 @@ if ((${#missing[@]})); then
 fi
 ok "Python/GTK 4, bubblewrap, PipeWire tools, build tools"
 if [[ -f $LIB_DIR/libgtk4-layer-shell.so.0 ]] \
-   && /usr/bin/python3 -c 'import gi; gi.require_version("Gtk4LayerShell", "1.0")' 2>/dev/null; then
+   && /usr/bin/python3 -I -B -c 'import gi; gi.require_version("Gtk4LayerShell", "1.0")' 2>/dev/null; then
   ok "gtk4-layer-shell (floating layer above the chat)"
 else
   info "Optional, for the floating layer: $PKG $LAYER_PKGS. Without it Whisptastic opens a normal window"
@@ -1841,26 +1979,7 @@ if [[ -d "$HOME/.omp/agent" ]]; then
   check_put_target omp_ext "$HOME/.omp/agent/extensions/whisptastic.ts" < <(emit_omp_extension) || true
 fi
 # Shell integration as it stands: on when a startup file carries the block or the fish file is Whisptastic's own.
-LOGIN_SHELL=${SHELL:-}
-LOGIN_SHELL=${LOGIN_SHELL##*/}
-SHELL_ON=0
-declare -A RC_STATE=()
-for rc in "$BASH_RC" "$ZSH_RC"; do
-  RC_STATE[$rc]=$(rc_block state "$rc" 2>/dev/null) || RC_STATE[$rc]=unreadable
-  [[ ${RC_STATE[$rc]} == current || ${RC_STATE[$rc]} == outdated ]] && SHELL_ON=1
-done
-FISH_OURS=0
-if [[ -f $FISH_CONF && ! -L $FISH_CONF ]] \
-   && { manifest_matches "$FISH_CONF" || [[ $(file_sha256 "$FISH_CONF") == "$(emit_fish_conf | sha256sum | cut -d' ' -f1)" ]]; }; then
-  FISH_OURS=1
-  SHELL_ON=1
-fi
-WANT_FISH=0  # write or refresh conf.d/whisptastic.fish
-if [[ $SHELL_INT == on ]]; then
-  if [[ -d $FISH_DIR || $LOGIN_SHELL == fish ]] || command -v fish >/dev/null 2>&1; then WANT_FISH=1; fi
-elif [[ -z $SHELL_INT ]] && ((FISH_OURS)); then
-  WANT_FISH=1
-fi
+probe_shell_state
 if ((WANT_FISH)); then
   check_put_target fish_conf "$FISH_CONF" < <(emit_fish_conf) || true
 fi
@@ -2593,68 +2712,6 @@ if [[ -d "$HOME/.omp/agent" ]]; then
   omp_ext_state=$PUT_LAST_STATE
   [[ $omp_ext_state == todo ]] && todo "$HOME/.omp/agent/extensions/whisptastic.ts missing or different"
 fi
-# Shell integration: only on request (--shell-integration), then kept and refreshed by later runs until
-# --no-shell-integration. Each startup file is backed up before it changes; nothing outside the block is touched.
-shell_integration() {
-  SHELL_ACTIVE=0  # a startup file or the fish file loads the integration now
-  SHELL_FOUND=0   # a shell to add it to
-  for rc in "$BASH_RC" "$ZSH_RC"; do
-    state=${RC_STATE[$rc]}
-    wanted=0  # a startup file that is there, or the login shell's
-    if [[ $SHELL_INT == on ]]; then
-      [[ -f $rc ]] && wanted=1
-      [[ $rc == "$BASH_RC" && $LOGIN_SHELL == bash ]] && wanted=1
-      [[ $rc == "$ZSH_RC" && $LOGIN_SHELL == zsh ]] && wanted=1
-    fi
-    [[ -z $SHELL_INT && ( $state == current || $state == outdated ) ]] && wanted=1
-    ((wanted)) && SHELL_FOUND=1
-    if [[ $state == broken ]]; then
-      todo "$rc: the Whisptastic block markers are unpaired; left untouched. Remove the lines from '# >>> whisptastic >>>' to '# <<< whisptastic <<<' yourself, then run $RERUN again"
-    elif [[ $state == unreadable ]]; then
-      # Only a file the integration should go into, or may still be in, is worth a note.
-      if ((wanted)) || [[ $SHELL_INT == off && -f $rc ]]; then
-        todo "$rc cannot be read or is not a regular file (a dangling link?); left untouched, shell integration not changed there"
-      fi
-    elif [[ $SHELL_INT == off ]]; then
-      [[ $state == current || $state == outdated ]] || continue
-      if ((CHECK)); then todo "shell integration in $rc (removed with --no-shell-integration)"; continue; fi
-      keep "$(realpath -m -- "$rc")"
-      if backup=$(rc_block remove "$rc"); then changed "shell integration removed from $rc (backup: $backup)"
-      else todo "could not remove the shell integration from $rc"; fi
-    elif ((wanted)); then
-      if [[ $state == current ]]; then ok "shell integration in $rc"; SHELL_ACTIVE=1; continue; fi
-      if ((CHECK)); then todo "shell integration missing or outdated in $rc"; continue; fi
-      keep "$(realpath -m -- "$rc")"
-      if ! backup=$(rc_block add "$rc"); then todo "could not add the shell integration to $rc"; continue; fi
-      SHELL_ACTIVE=1
-      if [[ -n $backup ]]; then changed "shell integration added to $rc (backup: $backup)"
-      else changed "shell integration added to $rc (new file)"; fi
-    fi
-  done
-  if [[ $SHELL_INT == off && ( -e $FISH_CONF || -L $FISH_CONF ) ]]; then
-    if ((FISH_OURS)) && ((CHECK)); then todo "$FISH_CONF (removed with --no-shell-integration)"
-    elif ((FISH_OURS)); then
-      drop "$FISH_CONF"
-      unset "MANIFEST_MAP[$FISH_CONF]"
-      MANIFEST_DIRTY=1
-      changed "$FISH_CONF removed"
-    else
-      todo "$FISH_CONF differs from Whisptastic's and was kept: delete it yourself to turn the fish integration off"
-    fi
-  elif ((WANT_FISH)); then
-    SHELL_FOUND=1
-    put fish_conf 644 "$FISH_CONF" < <(emit_fish_conf)
-    # put leaves it missing or different under --check
-    [[ -f $FISH_CONF && $(file_sha256 "$FISH_CONF") == "$(emit_fish_conf | sha256sum | cut -d' ' -f1)" ]] && SHELL_ACTIVE=1
-  fi
-  if [[ $SHELL_INT == on ]] && ((!SHELL_FOUND)); then
-    info "no startup file for bash, zsh or fish found (login shell: ${LOGIN_SHELL:-unknown}), shell integration not added"
-  elif ((SHELL_ACTIVE)) && [[ $SHELL_INT == on ]] && ((!CHECK)); then
-    detail "plain claude, codex, agy, opencode and aider start with dictation in shells opened from now on (new terminals, new Herdr panes)"
-  elif ((!SHELL_ACTIVE)) && [[ -z $SHELL_INT ]]; then
-    detail "optional: $RERUN --shell-integration lets plain claude, codex, agy, opencode and aider start with dictation"
-  fi
-}
 shell_integration
 SERVICE_OFFER=
 if [[ -x $TARGET/right-ctrl-service ]]; then
@@ -2864,8 +2921,13 @@ if window_is_open; then
 elif ((CHECK && TODOS)); then
   info "not checked: the installation is missing or not up to date"
 elif ! has_desktop; then
-  WINDOW=no-desktop
-  info "not opened: this shell has no desktop (SSH or a text console)"
+  if [[ -n ${DISPLAY:-} ]]; then
+    WINDOW=no-wayland
+    info "not opened: this shell is on X11 without a Wayland display; Whisptastic needs a Wayland session"
+  else
+    WINDOW=no-desktop
+    info "not opened: this shell has no desktop (SSH or a text console)"
+  fi
   info "open Whisptastic from the app menu on the desktop, or run $RERUN --check in a terminal there"
 elif ((CHECK)); then
   # nothing in the home folder may change: a log and a cache of the check's own
@@ -3085,6 +3147,7 @@ case $WINDOW in
       off) _proof="and has opened. $(key_block 'Right Ctrl' "$C_OK") dictation is switched off." ;;
       *) _proof="and has opened. $(key_block 'Right Ctrl' "$C_OK") not tested." ;;
     esac ;;
+  no-wayland) _proof="but was not opened: this shell has no Wayland session." ;;
   no-desktop) _proof="but was not opened: this shell has no desktop." ;;
   *) _proof="but was not opened." ;;
 esac

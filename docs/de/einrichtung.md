@@ -483,7 +483,8 @@ in `~/.local/share/whisptastic/.install-manifest.sha256`):
    `~/.local/share/applications/whisptastic.desktop`, `~/.local/share/icons/hicolor/scalable/apps/whisptastic.svg`,
    `~/.pi/agent/extensions/whisptastic.ts`, `~/.omp/agent/extensions/whisptastic.ts`. Die Kopien, die vor der
    Shell-Integration angelegt wurden, bleiben als `~/.bashrc.before-whisptastic.*` und
-   `~/.zshrc.before-whisptastic.*` liegen; löschen, wenn du sie nicht mehr brauchst.
+   `~/.zshrc.before-whisptastic.*` liegen, eine eventuelle Sicherung einer Herdr-Tastenbelegung vor 1.10.0 als
+   `~/.config/herdr/config.toml.before-whisptastic.*`; löschen, wenn du sie nicht mehr brauchst.
 4. Falls früher eine ältere Version mit `~/.local/src/whisper.cpp/` genutzt wurde: vor dem Löschen prüfen, dass kein
    anderes Programm und keine eigenen Dateien oder Modelle darin liegen.
 5. Falls für eine ältere Version eingetragen: den `ctrl+alt+v`-Eintrag in `~/.claude/keybindings.json` entfernen.

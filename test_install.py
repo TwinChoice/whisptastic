@@ -2168,7 +2168,10 @@ if survivors:
         self.assertIn('[Ctrl+Alt+V]', pipe.stdout)
         self.assertNotIn('\x1b', pipe.stdout + pipe.stderr)
         _write_exec(self.sb.fakebin / 'claude', '#!/usr/bin/bash\nexit 0\n')
-        output, status = self._run_in_pty(['--no-shell-integration'])
+        answer_file = self.sb.home / '.local/state/whisptastic/shell-integration-answer'
+        answer_file.parent.mkdir(parents=True, exist_ok=True)
+        answer_file.write_text('no\n', encoding='utf-8')
+        output, status = self._run_in_pty([])
         self.assertEqual(os.waitstatus_to_exitcode(status), 0, output)
         output, status = self._run_in_pty(['--check'])
         self.assertEqual(os.waitstatus_to_exitcode(status), 0, output)
@@ -2835,7 +2838,10 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         env = {'HOME': str(self.sb.home), 'PATH': f'{self.sb.home}/.local/bin:{self.sb.fakebin}:/usr/bin:/bin',
                'LANG': 'C.UTF-8', 'SHELL': '/usr/bin/bash', 'TERM': 'dumb',
                'XDG_RUNTIME_DIR': str(self.sb.runtime), **self.env}
-        argv = ['/usr/bin/bash', str(self.sb.src / 'install.sh'), '--no-shell-integration']
+        answer_file = self.sb.home / '.local/state/whisptastic/shell-integration-answer'
+        answer_file.parent.mkdir(parents=True, exist_ok=True)
+        answer_file.write_text('no\n', encoding='utf-8')
+        argv = ['/usr/bin/bash', str(self.sb.src / 'install.sh')]
         code, shown = _drive(argv, env, [])
         self.assertEqual(code, 0, shown)
         self.assertIn('Key not checked: run ', shown)
@@ -2848,7 +2854,10 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         env = {'HOME': str(self.sb.home), 'PATH': f'{self.sb.home}/.local/bin:{self.sb.fakebin}:/usr/bin:/bin',
                'LANG': 'C.UTF-8', 'SHELL': '/usr/bin/bash', 'TERM': 'xterm-256color', 'NO_COLOR': '1',
                'XDG_RUNTIME_DIR': str(self.sb.runtime), **self.env}
-        argv = ['/usr/bin/bash', str(self.sb.src / 'install.sh'), '--no-shell-integration']
+        answer_file = self.sb.home / '.local/state/whisptastic/shell-integration-answer'
+        answer_file.parent.mkdir(parents=True, exist_ok=True)
+        answer_file.write_text('no\n', encoding='utf-8')
+        argv = ['/usr/bin/bash', str(self.sb.src / 'install.sh')]
         cases = (
             ([(b'Press [Right Ctrl] now', b'\x1b[57448;5u\x1b[57448;5:3u')],
              'has opened. [Right Ctrl] works here.'),
@@ -3013,12 +3022,13 @@ class InstallerShellIntegrationTests(unittest.TestCase):
     def test_unpaired_markers_are_left_for_the_user(self):
         broken = self.BASHRC + f'{self.START}\n. ~/.local/share/whisptastic/shell-init.sh\n'
         self.bashrc.write_text(broken, encoding='utf-8')
-        for args in (('--shell-integration',), ('--no-shell-integration',)):
+        for args, heading in ((('--shell-integration',), r'== 7/8 Agent integrations\n  TODO  '),
+                              (('--no-shell-integration',), r'== 1/1 Shell integration\n  TODO  ')):
             res = self.sb.run_install(*args, extra_env={'SHELL': '/bin/bash'})
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertIn(f'TODO  {self.disp(self.bashrc)}: the Whisptastic block markers are unpaired', res.stdout)
             # a stage with something open shows its heading, and the run ends with the summary
-            self.assertRegex(res.stdout, r'== 7/8 Agent integrations\n  TODO  ')
+            self.assertRegex(res.stdout, heading)
             self.assertIn('\nSummary\n', res.stdout)
             self.assertEqual(self.bashrc.read_text(encoding='utf-8'), broken)
             self.assertEqual(self.backups(self.bashrc), [])
@@ -3072,6 +3082,62 @@ class InstallerShellIntegrationTests(unittest.TestCase):
         self.assertIn('exclude each other', res.stderr)
         self.assertFalse((self.sb.home / '.local/share/whisptastic').exists())
         self.assertEqual(self.bashrc.read_text(encoding='utf-8'), self.BASHRC)
+
+    def test_no_shell_integration_removes_without_full_install_or_restore(self):
+        """--no-shell-integration only removes shell integration: it succeeds even after engine/models
+        are deleted and never runs stage 8 or restores the removed blocks."""
+        self.install('--shell-integration')
+        target = self.sb.home / '.local/share/whisptastic'
+        shutil.rmtree(target / 'engine')
+        shutil.rmtree(target / 'models')
+        res = self.sb.run_install('--no-shell-integration', extra_env={'SHELL': '/bin/bash', 'WAYLAND_DISPLAY': ''})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.bashrc.read_text(encoding='utf-8'), self.BASHRC)
+        self.assertEqual(self.zshrc.read_text(encoding='utf-8'), self.ZSHRC + '\n')
+        self.assertFalse(self.fish_conf.exists())
+        self.assertNotIn('8/8', res.stdout)
+        self.assertNotIn('Speech engine', res.stdout)
+
+    def test_no_shell_integration_warns_on_dangling_symlink(self):
+        """--no-shell-integration warns when a startup file is a dangling symlink."""
+        target = self.sb.home / 'dotfiles/bashrc'
+        self.bashrc.unlink()
+        self.bashrc.symlink_to(target)
+        res = self.sb.run_install('--no-shell-integration', extra_env={'SHELL': '/bin/bash'})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn(f'TODO  {self.disp(self.bashrc)} cannot be read or is not a regular file', res.stdout)
+        self.assertEqual(os.readlink(self.bashrc), str(target))
+
+    def test_stage1_python_checks_ignore_pythonpath(self):
+        """Stage 1 Python checks use -I so PYTHONPATH cannot shadow or spoof system packages."""
+        shadow = self.sb.root / 'shadow_py'
+        shadow.mkdir()
+        (shadow / 'gi.py').write_text('raise RuntimeError("shadowed by PYTHONPATH")\n', encoding='utf-8')
+        res = self.sb.run_install('--check', extra_env={'PYTHONPATH': str(shadow)})
+        self.assertNotIn('Missing: PyGObject', res.stdout + res.stderr)
+
+    def test_empty_or_relative_home_is_rejected(self):
+        """install.sh rejects unset, empty, or relative HOME before touching any path."""
+        for bad_home in ('', 'relative/home'):
+            with self.subTest(HOME=bad_home):
+                res = self.sb.run_install('--check', extra_env={'HOME': bad_home})
+                self.assertEqual(res.returncode, 1)
+                self.assertIn('HOME is not set to an absolute path', res.stderr)
+
+    def test_x11_without_wayland_reports_no_wayland_session(self):
+        """An X11 session without WAYLAND_DISPLAY is reported as missing Wayland, not headless."""
+        res = self.sb.run_install(extra_env={'WAYLAND_DISPLAY': '', 'DISPLAY': ':0'})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn('this shell is on X11 without a Wayland display', res.stdout)
+        self.assertIn('but was not opened: this shell has no Wayland session.', res.stdout)
+
+    def test_stale_previous_dirs_are_cleaned_on_success(self):
+        """Stale previous.XXXXXX staging dirs from an earlier SIGKILL are removed on success."""
+        stale = self.sb.home / '.local/state/whisptastic/previous.SIGKILL'
+        stale.mkdir(parents=True)
+        (stale / '0').write_text('leftover', encoding='utf-8')
+        self.install()
+        self.assertFalse(stale.exists())
 
     def test_bwrap_probe_uses_box_flags_and_counts_failure_as_open(self):
         args_log = self.sb.root / 'bwrap-args.log'
