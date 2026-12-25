@@ -1668,7 +1668,7 @@ shell_integration() {
     [[ -z $SHELL_INT && ( $state == current || $state == outdated ) ]] && wanted=1
     ((wanted)) && SHELL_FOUND=1
     if [[ $state == broken ]]; then
-      todo "$rc: the Whisptastic block markers are unpaired; left untouched. Remove the lines from '# >>> whisptastic >>>' to '# <<< whisptastic <<<' yourself, then run $RERUN again"
+      todo "$rc: the Whisptastic block markers are unpaired; left untouched. Remove the lines from '# >>> whisptastic >>>' to '# <<< whisptastic <<<' yourself, then run $again again"
     elif [[ $state == unreadable ]]; then
       # Only a file the integration should go into, or may still be in, is worth a note.
       if ((wanted)) || [[ $SHELL_INT == off && ( -e $rc || -L $rc ) ]]; then

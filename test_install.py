@@ -3130,6 +3130,7 @@ class InstallerShellIntegrationTests(unittest.TestCase):
             res = self.sb.run_install(*args, extra_env={'SHELL': '/bin/bash'})
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertIn(f'TODO  {self.disp(self.bashrc)}: the Whisptastic block markers are unpaired', res.stdout)
+            self.assertIn(f"'# <<< whisptastic <<<' yourself, then run ./install.sh {args[0]} again", res.stdout)
             # a stage with something open shows its heading, and the run ends with the summary
             self.assertRegex(res.stdout, heading)
             self.assertIn('\nSummary\n', res.stdout)
