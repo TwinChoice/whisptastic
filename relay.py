@@ -1836,6 +1836,11 @@ class Relay:
             try:  # young while it waits (no other relay's cleanup takes it), and outside the take window
                 old = time.time() - TAKE_SECONDS - 1
                 os.utime(path_waiting, (old, old), follow_symlinks=False)
+            except FileNotFoundError:
+                self.waiting = self.waiting_reason = None
+                self._sync_enter_block()
+                self.report(RelayState.FAILED)  # nothing left to hand over: say so now, not after KEEP_SECONDS
+                return
             except OSError:
                 pass
             if expired:
