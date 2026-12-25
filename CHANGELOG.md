@@ -77,6 +77,9 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - **A model download continues after a dropped connection** in the same run, up to four times,
   instead of failing at the first one.
 - Relay cleanup keeps waiting text when the system cannot check whether its relay is still running.
+- **<kbd>Ctrl+Z</kbd> gives the shell back at once beside a program that keeps printing.** A download or log that the
+  agent left running could keep the relay reading for as long as it printed, so the shell prompt never came. The relay
+  now stops after the agent's own last output and passes the rest on after `fg`.
 - **An agent's last output is no longer cut off on a slow terminal**, such as over a slow SSH link. The end of what it
   printed before exiting, often the codes that switch terminal modes back, could be dropped.
 - On GTK older than 4.16, such as on Ubuntu 24.04, the window draws with its background and colours again.
