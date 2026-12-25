@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import py_compile
 import re
 import select
 import shutil
@@ -19,6 +20,7 @@ import signal
 import stat
 import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
 import termios
@@ -127,7 +129,7 @@ class InstallerSandbox:
         # Copy all files install.sh installs from the real worktree.
         copy_files = [
             'backend.py', 'bridge.py', 'relay.py', 'hotkey.py', 'keytest.py',
-            'dictionary.py', 'i18n.py', 'voice.py', 'settings_window.py', 'sound.py', 'opencheck.py',
+            'dictionary.py', 'i18n.py', 'voice.py', 'settings_window.py', 'sound.py', 'opencheck.py', 'start_voice.py', 'start_relay.py',
             'voice.css', 'harness.mjs', 'agent-editor', 'codex-editor', 'draft-editor',
             'keyservice.py', 'right-ctrl-service', 'whisptastic-keys.service',
             'shell-init.sh', 'shell-init.fish', 'whisptastic.svg', 'whisptastic-mark.svg',
@@ -994,6 +996,123 @@ echo "$#" >> "{self.sb.root}/hashes"
         self.assertNotEqual(res.returncode, 0, res.stdout)
         self.assertIn('voice.css does not match any known Whisptastic file', res.stdout + res.stderr)
         self.assertTrue(installed.read_text(encoding='utf-8').endswith('/* mine */\n'))
+
+
+class InstallerCompiledModulesTests(unittest.TestCase):
+    """The installed programs run with -B and write no bytecode, so install.sh compiles the modules."""
+
+    def setUp(self):
+        self.sb = InstallerSandbox()
+        self.addCleanup(self.sb.cleanup)
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.target = self.sb.home / '.local/share/whisptastic'
+        self.manifest = self.target / '.install-manifest.sha256'
+        self.tag = sys.implementation.cache_tag
+
+    def compiled(self, module):
+        return self.target / f'__pycache__/{module}.{self.tag}.pyc'
+
+    def python(self, *args):
+        """Runs as the launchers do: -v names each module's source of code on stderr."""
+        return subprocess.run(['/usr/bin/python3', '-EsB', '-v', *args], cwd='/', env={'HOME': str(self.sb.home)},
+                              capture_output=True, text=True, timeout=30)
+
+    def test_the_relay_starter_runs_on_the_installed_bytecode(self):
+        res = self.python(str(self.target / 'start_relay.py'))
+
+        self.assertEqual(res.returncode, 2, res.stderr)
+        self.assertIn('Usage: relay.py', res.stderr)
+        for module in ('relay', 'bridge', 'backend', 'keytest'):
+            self.assertIn(f"# {self.compiled(module)} matches {self.target / module}.py", res.stderr)
+
+    def test_the_window_starter_passes_the_arguments_and_exit_code_on(self):
+        (self.target / 'voice.py').write_text('import sys\ndef main():\n    print(sys.argv)\n    return 7\n', 'utf-8')
+
+        res = self.python(str(self.target / 'start_voice.py'), '--host', 'Pi')
+
+        self.assertEqual(res.returncode, 7, res.stderr)
+        self.assertEqual(res.stdout, f"['{self.target / 'voice.py'}', '--host', 'Pi']\n")
+
+    def test_every_module_is_compiled_with_a_checked_hash_and_listed(self):
+        modules = sorted(p.stem for p in self.target.glob('*.py') if not p.name.startswith('start_'))
+        self.assertEqual(sorted(p.name for p in (self.target / '__pycache__').iterdir()),
+                         [f'{m}.{self.tag}.pyc' for m in modules])
+        listed = self.manifest.read_text(encoding='utf-8')
+        for module in modules:
+            data = self.compiled(module).read_bytes()
+            self.assertEqual(int.from_bytes(data[4:8], 'little'), 0b11, module)  # hash-based, source checked
+            self.assertIn(f'{hashlib.sha256(data).hexdigest()}  {self.compiled(module)}\n', listed)
+
+    def test_a_module_replaced_without_its_bytecode_never_runs_old_code(self):
+        """An update can stop between a module and its bytecode: same size and time must not count as the same."""
+        module = self.target / 'dictionary.py'
+        module.write_text("WORD = 'old'\n", encoding='utf-8')
+        os.utime(module, (1_700_000_000, 1_700_000_000))
+        shutil.copy2(module, self.sb.src / 'dictionary.py')
+        self.manifest.unlink()
+        self.assertEqual(self.sb.run_install().returncode, 0)
+        module.write_text("WORD = 'new'\n", encoding='utf-8')
+        os.utime(module, (1_700_000_000, 1_700_000_000))
+
+        res = self.python('-c', f'import sys; sys.path.insert(0, {str(self.target)!r}); '
+                          'import dictionary; print(dictionary.WORD)')
+
+        self.assertEqual(res.stdout, 'new\n', res.stderr)
+
+    def test_check_names_missing_bytecode_and_writes_nothing(self):
+        self.compiled('backend').unlink()
+        before = _home_state(self.sb.home)
+
+        res = self.sb.run_install('--check')
+
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn('1 compiled Python files missing or outdated', res.stdout)
+        self.assertEqual(_home_state(self.sb.home), before)
+        again = self.sb.run_install()
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertTrue(self.compiled('backend').is_file())
+        clean = self.sb.run_install('--check')
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+        self.assertNotIn('compiled Python', clean.stdout)
+
+    def test_bytecode_that_no_longer_belongs_is_removed(self):
+        cache = self.target / '__pycache__'
+        old_python = cache / 'relay.cpython-39.pyc'  # before an upgrade of the system Python
+        dropped_module = cache / f'pill.{self.tag}.pyc'  # listed, but no longer shipped
+        unrelated = cache / f'mine.{self.tag}.pyc'
+        for path in (old_python, dropped_module, unrelated):
+            path.write_bytes(b'bytecode')
+        with open(self.manifest, 'a', encoding='utf-8') as listed:
+            listed.write(f'{hashlib.sha256(b"bytecode").hexdigest()}  {dropped_module}\n')
+
+        res = self.sb.run_install()
+
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertFalse(old_python.exists())
+        self.assertFalse(dropped_module.exists())
+        self.assertTrue(unrelated.exists())
+        self.assertNotIn(str(dropped_module), self.manifest.read_text(encoding='utf-8'))
+
+    def test_bytecode_python_wrote_itself_is_replaced(self):
+        """A run without -B leaves timestamp bytecode under the same name, which no manifest lists."""
+        self.manifest.write_text(''.join(line for line in self.manifest.read_text(encoding='utf-8').splitlines(True)
+                                         if '__pycache__' not in line), encoding='utf-8')
+        good = self.compiled('backend').read_bytes()
+        py_compile.compile(str(self.target / 'backend.py'), str(self.compiled('backend')))
+
+        res = self.sb.run_install()
+
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.compiled('backend').read_bytes(), good)
+
+    def test_a_python_that_cannot_compile_leaves_a_working_installation(self):
+        (self.sb.src / 'sound.py').write_text('def broken(:\n', encoding='utf-8')
+
+        res = self.sb.run_install()
+
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn('Python files not compiled', res.stdout)
 
 
 class InstallerEngineAndDownloadTests(unittest.TestCase):
@@ -1922,11 +2041,11 @@ if survivors:
         # Stage 5: 13 changed program files collapse into ONE TODO line with subfolder counts.
         s5 = out[out.find('== 5/8 '):out.find('== 6/8 ')]
         self.assertEqual(s5.count('  TODO  '), 1, s5)
-        self.assertIn('13 of 47 to update:', s5)
+        self.assertIn('13 of 49 to update:', s5)
         self.assertIn('bin/ (2 files)', s5)
         self.assertIn('icons/whisptastic-mini-symbolic.svg', s5)
         self.assertNotIn('bin/whisptastic ', s5)
-        self.assertIn('34 up to date', s5)
+        self.assertIn('36 up to date', s5)
 
         # Stage 6: 3 launchers + 2 claude-voice + 1 claude-editor = 3 TODO lines (6 open items).
         s6 = out[out.find('== 6/8 '):out.find('== 7/8 ')]

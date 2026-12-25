@@ -819,7 +819,7 @@ FAILURES=0
 # Each module comes after the ones it imports, so an update cut off between two files still starts.
 PROGRAM_FILES=(
   i18n.py keyservice.py backend.py hotkey.py dictionary.py sound.py keytest.py bridge.py
-  opencheck.py voice.py settings_window.py relay.py
+  opencheck.py voice.py settings_window.py relay.py start_voice.py start_relay.py
   voice.css harness.mjs agent-editor codex-editor draft-editor
   right-ctrl-service whisptastic-keys.service
   shell-init.sh shell-init.fish whisptastic.svg whisptastic-mark.svg
@@ -1264,6 +1264,7 @@ is_owned_put_target() {
   manifest_matches "$path" "$sha" && return 0
   case $role in
     target)    ((PRE_MANIFEST_TARGET)) && return 0 ;;
+    pyc)       return 0 ;;  # a cache under one of our module names, whoever wrote it
     launcher)  is_known_launcher_hash "${path##*/}" "$(file_sha256 "$path")" && return 0 ;;
     icon)      is_known_svg_hash "$(file_sha256 "$path")" && return 0 ;;
     desktop)   { is_known_whisptastic_desktop "$path" || is_known_pre17_whisptastic_desktop "$path"; } && return 0 ;;
@@ -1371,6 +1372,58 @@ put() {  # put <role> <mode> <path> [hash of the content]  (content on stdin)
   elif ((PUT_GROUP_ACTIVE == 0)); then
     ok "$path written"
   fi
+}
+
+# Without bytecode every start compiles the modules again. Checked hashes make Python compare the source itself, so a
+# module replaced or put back without its bytecode never runs old code.
+compile_modules() {
+  local cache="$TARGET/__pycache__" out built path f stem changed=0
+  local -a modules=()
+  local -A wanted=()
+  if [[ -L $cache || (-e $cache && ! -d $cache) ]]; then
+    info "kept $cache (not a folder); Python compiles at every start"
+    return 0
+  fi
+  for f in "${PROGRAM_FILES[@]}"; do  # a start_*.py runs as the main script, which Python never caches
+    [[ $f == *.py && $f != start_* ]] && modules+=("$f")
+  done
+  out=$(mktemp -d)
+  TMP_PATHS+=("$out")
+  if ! built=$(/usr/bin/python3 -I -B -c '
+import importlib.util, os, py_compile, sys
+source, target, out, *names = sys.argv[1:]
+for name in names:
+    path = importlib.util.cache_from_source(os.path.join(target, name))
+    py_compile.compile(os.path.join(source, name), os.path.join(out, os.path.basename(path)),
+                       os.path.join(target, name), doraise=True,
+                       invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
+    print(path)
+' "$HERE" "$TARGET" "$out" "${modules[@]}" 2>/dev/null); then
+    info "Python files not compiled; Python compiles at every start"
+    return 0
+  fi
+  PUT_GROUP_ACTIVE=2
+  while IFS= read -r path; do
+    wanted[$path]=1
+    put pyc 600 "$path" < "$out/${path##*/}"
+    [[ $PUT_LAST_STATE == same ]] || changed=$((changed + 1))
+  done <<< "$built"
+  PUT_GROUP_ACTIVE=0
+  # Bytecode of a module no longer shipped, or of the Python before an upgrade
+  for path in "$cache"/*.pyc "${!MANIFEST_MAP[@]}"; do
+    [[ $path == "$cache"/*.pyc && -z ${wanted[$path]:-} ]] || continue
+    stem=${path##*/}
+    [[ -n ${MANIFEST_MAP[$path]:-} || (-e $path && " ${modules[*]%.py} " == *" ${stem%%.*} "*) ]] || continue
+    wanted[$path]=1
+    [[ -e $path || -L $path ]] && changed=$((changed + 1))
+    ((CHECK)) && continue
+    drop "$path"
+    unset "MANIFEST_MAP[$path]"
+    MANIFEST_DIRTY=1
+  done
+  ((changed)) || return 0
+  if ((CHECK)); then todo "$changed compiled Python files missing or outdated"
+  else ok "$changed compiled Python files updated"; fi
 }
 
 write_engine_stamp() {
@@ -2134,8 +2187,9 @@ if [[ "$HERE" != "$TARGET" ]]; then
 else
   ok "already running from $TARGET"
 fi
+compile_modules
 if ! ((CHECK)); then  # sounds/ and LICENSES/ are created by put with the umask
-  for d in "$TARGET" "$TARGET/sounds" "$TARGET/LICENSES" "$TARGET/icons" "$TARGET/bin"; do
+  for d in "$TARGET" "$TARGET/sounds" "$TARGET/LICENSES" "$TARGET/icons" "$TARGET/bin" "$TARGET/__pycache__"; do
     [[ -d $d && ! -L $d ]] && chmod 700 -- "$d"
   done
 fi

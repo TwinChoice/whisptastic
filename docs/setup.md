@@ -101,7 +101,9 @@ What it does:
    waits for the rest. If it fails there, step 4 downloads again. If the build fails, a finished model is kept and an
    unfinished one is removed, so the data already loaded is lost.
 5. Copies the program to `~/.local/share/whisptastic/` (backing up differing files of an older pre-manifest install into
-   `~/.local/share/whisptastic/.bak.<timestamp>/`).
+   `~/.local/share/whisptastic/.bak.<timestamp>/`), and compiles the Python modules into `__pycache__/` there, so that
+   no start has to. Python checks each against its source. After an upgrade of the system Python, run `./install.sh`
+   again; until then every start compiles them itself.
 6. Installs `whisptastic`, `whisptastic-agent`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` and `pi-voice` to
    `~/.local/bin/`, plus icon and menu entry, and removes old VOX/`herdr-voice` files only if proven to be Whisptastic's
    own.

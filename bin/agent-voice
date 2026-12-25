@@ -99,4 +99,4 @@ print(json.dumps(config))
   done
   set -- ${standalone:+"$standalone"} "$@"
 fi
-/usr/bin/python3 -EsB "$share/relay.py" --agent "$name" -- "$binary" "$@"
+/usr/bin/python3 -EsB "$share/start_relay.py" --agent "$name" -- "$binary" "$@"

@@ -5532,7 +5532,7 @@ class AgentVoiceLauncherTests(unittest.TestCase):
         here = Path(__file__).resolve().parent
         share = self.base / '.local/share/whisptastic'
         (share / 'bin').mkdir(parents=True)
-        for f in ('relay.py', 'bridge.py', 'backend.py', 'hotkey.py', 'keyservice.py', 'keytest.py', 'i18n.py',
+        for f in ('start_relay.py', 'relay.py', 'bridge.py', 'backend.py', 'hotkey.py', 'keyservice.py', 'keytest.py', 'i18n.py',
                   'dictionary.py'):
             (share / f).symlink_to(here / f)
         (share / 'bin/agent-voice').symlink_to(here / 'bin/agent-voice')
@@ -5666,7 +5666,7 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
         here = Path(__file__).resolve().parent
         share = base / '.local/share/whisptastic'
         (share / 'bin').mkdir(parents=True)
-        for f in ('relay.py', 'bridge.py', 'backend.py', 'hotkey.py', 'keyservice.py', 'keytest.py', 'i18n.py',
+        for f in ('start_relay.py', 'relay.py', 'bridge.py', 'backend.py', 'hotkey.py', 'keyservice.py', 'keytest.py', 'i18n.py',
                   'dictionary.py'):
             (share / f).symlink_to(here / f)
         (share / 'bin/whisptastic-agent').symlink_to(here / 'bin/whisptastic-agent')
@@ -5783,7 +5783,7 @@ class ShellIntegrationTests(unittest.TestCase):
         here = Path(__file__).resolve().parent
         self.share = self.base / '.local/share/whisptastic'
         (self.share / 'bin').mkdir(parents=True)
-        for f in ('relay.py', 'bridge.py', 'backend.py', 'hotkey.py', 'keyservice.py', 'keytest.py', 'i18n.py',
+        for f in ('start_relay.py', 'relay.py', 'bridge.py', 'backend.py', 'hotkey.py', 'keyservice.py', 'keytest.py', 'i18n.py',
                   'dictionary.py', 'agent-editor', 'codex-editor', 'draft-editor', 'shell-init.sh', 'shell-init.fish'):
             (self.share / f).symlink_to(here / f)
         for f in ('whisptastic-agent', 'codex-voice', 'agent-voice'):
@@ -5913,7 +5913,7 @@ class LauncherRecursionTests(unittest.TestCase):
         share = base / '.local/share/whisptastic'
         for d in ('bin', 'shims'):
             (share / d).mkdir(parents=True)
-        for f in ('relay.py', 'bridge.py', 'backend.py', 'hotkey.py', 'keyservice.py', 'keytest.py', 'i18n.py',
+        for f in ('start_relay.py', 'relay.py', 'bridge.py', 'backend.py', 'hotkey.py', 'keyservice.py', 'keytest.py', 'i18n.py',
                   'dictionary.py'):
             (share / f).symlink_to(here / f)
         for f in ('whisptastic-agent', 'codex-voice', 'agent-voice'):

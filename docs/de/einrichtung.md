@@ -105,7 +105,9 @@ Was es macht:
    und Schritt 4 wartet auf den Rest. Scheitert er dort, lädt Schritt 4 neu. Scheitert der Build, bleibt ein fertiges
    Modell erhalten, ein unfertiges wird entfernt, die schon geladenen Daten sind dann verloren.
 5. Kopiert das Programm nach `~/.local/share/whisptastic/` (abweichende Dateien einer älteren Installation ohne Manifest
-   werden vorher nach `~/.local/share/whisptastic/.bak.<Zeitstempel>/` gesichert).
+   werden vorher nach `~/.local/share/whisptastic/.bak.<Zeitstempel>/` gesichert) und übersetzt die Python-Module dort
+   nach `__pycache__/`, damit das nicht jeder Start tun muss. Python gleicht jede übersetzte Datei mit ihrer Quelle ab.
+   Nach einem Upgrade des System-Pythons `./install.sh` erneut ausführen; bis dahin übersetzt jeder Start selbst.
 6. Legt `whisptastic`, `whisptastic-agent`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` und `pi-voice` in
    `~/.local/bin/` ab, dazu Icon und Menüeintrag, und entfernt alte VOX-/`herdr-voice`-Dateien nur, wenn sie
    nachweislich von Whisptastic stammen.

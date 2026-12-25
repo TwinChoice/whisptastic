@@ -74,6 +74,7 @@ Release `VERSION` auf die nächste Nummer mit `-dev` setzen.
 | `shell-init.sh`, `shell-init.fish` | Shell-Integration (`./install.sh --shell-integration`): einfaches `claude`, `codex`, `agy`, `opencode` und `aider` starten in interaktiven bash-, zsh- und fish-Shells über ihren Starter, `herdr` über `whisptastic-agent herdr` |
 | `harness.mjs` | Adapter für Pi und OMP (`registerVoice`) |
 | `bin/whisptastic` | Starter, lädt `gtk4-layer-shell` vor |
+| `start_voice.py`, `start_relay.py` | was die Starter ausführen: Python speichert für das Hauptskript keinen Bytecode, deshalb importieren diese `voice.py` und `relay.py`, die dann den von `install.sh` übersetzten Bytecode laden |
 | `models.json` | Modellkatalog |
 | `voice.css`, `whisptastic.svg`, `whisptastic-mark.svg`, `icons/` | Aussehen (hell und dunkel), App-Icon, Zeichen, symbolische Icons |
 | `install.sh` | Einrichtung und Prüfung |

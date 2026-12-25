@@ -71,6 +71,7 @@ number with `-dev`.
 | `shell-init.sh`, `shell-init.fish` | shell integration (`./install.sh --shell-integration`): plain `claude`, `codex`, `agy`, `opencode` and `aider` start through their launcher in interactive bash, zsh and fish, `herdr` through `whisptastic-agent herdr` |
 | `harness.mjs` | Pi and OMP adapter (`registerVoice`) |
 | `bin/whisptastic` | launcher, preloads `gtk4-layer-shell` |
+| `start_voice.py`, `start_relay.py` | what the launchers run: Python caches no main script, so these import `voice.py` and `relay.py`, which then load the bytecode `install.sh` compiled |
 | `models.json` | model catalog |
 | `voice.css`, `whisptastic.svg`, `whisptastic-mark.svg`, `icons/` | look (light and dark), app icon, mark, symbolic icons |
 | `install.sh` | setup and checks |

@@ -36,7 +36,7 @@ if ((starts == 3)); then
 fi
 export WHISPTASTIC_AGENT_STARTS="$((starts + 1)):$program"
 if [[ $name == herdr ]]; then
-  exec /usr/bin/python3 -EsB "$HOME/.local/share/whisptastic/relay.py" --herdr -- "$program" "$@"
+  exec /usr/bin/python3 -EsB "$HOME/.local/share/whisptastic/start_relay.py" --herdr -- "$program" "$@"
 fi
 user_umask=$(umask)
 umask 077  # only for the launcher's own folders, Claude gets the user's umask back below
@@ -67,4 +67,4 @@ export TMPDIR="$work" WHISPTASTIC_CLAUDE_TMP="$work"
 export WHISPTASTIC_USER_EDITOR="${VISUAL:-${EDITOR:-}}"
 export VISUAL="$HOME/.local/share/whisptastic/agent-editor" EDITOR="$HOME/.local/share/whisptastic/agent-editor"
 umask "$user_umask"  # files Claude writes into a project keep their usual modes
-/usr/bin/python3 -EsB "$HOME/.local/share/whisptastic/relay.py" --agent claude -- "$program" "$@"
+/usr/bin/python3 -EsB "$HOME/.local/share/whisptastic/start_relay.py" --agent claude -- "$program" "$@"

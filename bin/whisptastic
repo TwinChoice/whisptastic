@@ -19,4 +19,4 @@ if [[ ${1-} == --key-test ]]; then exec /usr/bin/python3 -EsB "$HOME/.local/shar
 loader=$(readlink -f /lib64/ld-linux-x86-64.so.2 2>/dev/null) || loader=
 layer=${loader%/*}/libgtk4-layer-shell.so.0
 if [[ -n $loader && -f $layer ]]; then export LD_PRELOAD=$layer; fi
-exec /usr/bin/python3 -EsB "$HOME/.local/share/whisptastic/voice.py" "$@"
+exec /usr/bin/python3 -EsB "$HOME/.local/share/whisptastic/start_voice.py" "$@"
