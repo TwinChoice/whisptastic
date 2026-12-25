@@ -1565,6 +1565,7 @@ class Audio:
         self.proc, self.out = self.early_proc, self.early_out
         self.early_proc = self.early_out = self.early_piece = None
         self.warm_run = False
+        self.progress_reader = ProgressReader()
         on_gpu = self.attempt[1].get('gpu') and gpu_device() is not None
         self.join_seconds = max(JOIN_GPU_SECONDS if on_gpu else JOIN_CPU_SECONDS, self.early_seconds)
         self.started = time.monotonic()
@@ -1651,6 +1652,8 @@ class Audio:
                     self.close_process()  # it only reads its own copy
                 self.next_engine()
                 return None
+        if self.joined and code is None and available_memory() < WARM_KEEP_MEMORY:
+            self.end_warm()
         if self.warm_run and (code is not None or time.monotonic() - self.started >= WARM_ANSWER_SECONDS):
             heard = self.warm_text() if code == 0 else None
             if heard is None:

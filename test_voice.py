@@ -10009,6 +10009,33 @@ class JoinedPieceTests(unittest.TestCase):
                                  self.text(('First engine', 0), (others[0], 1), (others[1], 2)))
                 self.assertEqual((self.most_at_once, self.running()), (1 + options['gpu'], []))
 
+    def test_when_every_engine_fails_the_error_is_shown(self):
+        """Not another try without end: one on the graphics card, then one on the processor."""
+        self.script = self.READY + 'exit 1'
+        audio = self.at_work(script='exec sleep 60')
+        self.new_scripts = ['exit 1'] * 20
+        os.killpg(self.engine.pid, signal.SIGKILL)
+        audio.transcribe('de', self.OPTIONS)
+        with self.assertRaises(backend.VoiceError):
+            wait_for_text(self, audio)
+        self.assertLessEqual(len(self.started), 5)
+
+    def test_short_memory_ends_the_waiting_engine_but_not_the_one_at_work(self):
+        audio = self.at_work()
+        waiting = audio.warm_proc
+        audio.transcribe('de', self.OPTIONS)
+        self.assertIsNone(audio.transcript())
+        self.assertIsNone(waiting.poll())
+        with tempfile.NamedTemporaryFile('w') as meminfo:
+            meminfo.write('MemAvailable: 900000 kB\n')
+            meminfo.flush()
+            with patch('backend.MEMINFO', Path(meminfo.name)):
+                self.assertIsNone(audio.transcript())
+                self.assertEqual(self.running(), [self.engine])
+                self.go.touch()
+                self.assertEqual(wait_for_text(self, audio),
+                                 self.text(('First engine', 0), ('Joined engine', 1), ('New GPU engine', 2)))
+
     def test_an_engine_that_cannot_be_ended_does_not_cost_the_text(self):
         audio = self.at_work()
         audio.transcribe('de', self.OPTIONS)
@@ -10063,8 +10090,9 @@ class JoinedPieceTests(unittest.TestCase):
                          self.text(('First engine', 0), ('Early engine', 1), ('New GPU engine', 2)))
 
     def test_a_second_try_after_an_error_can_wait_for_a_piece_too(self):
-        """The first try ended in the middle of the waiting engine's answer."""
-        self.script = self.READY + 'exec sleep 60'
+        """The first try ended in the middle of the waiting engine's answer. Its progress does not count for the second."""
+        self.script = self.READY + ('wc -c >/dev/null; '
+                                     'echo "whisper_print_progress_callback: progress =  90%" >&2; exec sleep 60')
         audio = backend.Audio(backend.runtime_dir())
         self.addCleanup(audio.close)
         audio.segments = 1
@@ -10074,12 +10102,14 @@ class JoinedPieceTests(unittest.TestCase):
         audio.wav.write(self.SECOND)
         audio.transcribe('de', self.OPTIONS)
         self.assertTrue(audio.warm_run)
+        wait_until(self, lambda: audio.progress() == 90, 'no progress')
         self.assertTrue(audio.keep())
         audio.wav.truncate(44)
         audio.wav.seek(44)
         self.script = self.READY + self.HEARS
         self.at_work(audio=audio)
         audio.transcribe('de', self.OPTIONS)
+        self.assertEqual(audio.progress(), 33)
         self.go.touch()
         self.assertEqual(wait_for_text(self, audio),
                          self.text(('First engine', 0), ('Joined engine', 1), ('Early engine', 2)))
