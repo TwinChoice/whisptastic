@@ -4470,13 +4470,14 @@ class HotkeyTests(unittest.TestCase):
         """Audit finding 8: /new, /resume and /reload load the extension again; the kept text must still arrive."""
         script = """
             const { registerVoice } = await import('./harness.mjs');
-            let command, shutdown, editor = '', leaf = 'a1';
+            let command, shutdown, editor = '', leaf = 'a1', windows = 0;
             const pi = { on(_, f) { shutdown = f; }, registerShortcut() {},
               registerCommand(_, c) { command = c.handler; } };
             const ctx = { mode: 'tui', isIdle: () => true, hasPendingMessages: () => false,
               sessionManager: { getSessionId: () => 's1', getLeafId: () => leaf },
               ui: { getEditorText: () => editor, setEditorText: (t) => { editor = t; }, notify() {},
-                custom: async () => { leaf = 'b2'; return { text: 'Move the meeting to Friday.' }; } } };
+                custom: async () => { leaf = 'b2'; windows += 1;
+                  return windows === 1 ? { text: 'Move the meeting to Friday.' } : { notice: 'Cancelled.' }; } } };
             registerVoice(pi, 'pi', () => false, (s) => s);
             await command('', ctx);
             shutdown();
@@ -5624,7 +5625,8 @@ class DictationTests(unittest.TestCase):
         end = time.monotonic() + 3
         while time.monotonic() < end and not (self.log.exists() and self.log.stat().st_size):
             time.sleep(0.02)
-        self.assertEqual(self.log.read_bytes(), b'{"state": "agent_gone"}\n')
+        told = self.log.read_bytes() if self.log.exists() else b''
+        self.assertEqual(told, b'{"state": "agent_gone"}\n')
         self.assertTrue(d.poll())
 
     def test_a_dictation_paused_overnight_still_arrives(self):
