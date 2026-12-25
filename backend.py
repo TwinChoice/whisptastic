@@ -329,6 +329,10 @@ class SilentRecording(VoiceError):
     """Every sample is zero: there is nothing to keep or to try again."""
 
 
+class AlreadyOpen(VoiceError):
+    """Another Whisptastic window holds the runtime lock."""
+
+
 TMPFS_SEEN = set()  # (path, st_dev) findmnt already confirmed as tmpfs; the relay asks several times a second
 
 
@@ -359,7 +363,7 @@ def lock_runtime(path):
     except OSError as exc:
         os.close(fd)
         if exc.errno in (errno.EACCES, errno.EAGAIN):
-            raise VoiceError(t('error.already_open')) from None
+            raise AlreadyOpen(t('error.already_open')) from None
         raise
     return fd
 

@@ -25,8 +25,8 @@ from hotkey import RIGHT_CTRL_HOLD_MS, right_ctrl_dictation
 import i18n
 import keytest
 import sound
-from backend import (Audio, HOLD_SECONDS, RATE, SilentRecording, VoiceError, audio_inventory, engine_options, harden_process,
-                     lock_runtime, microphone_choices, resolve_microphone, runtime_dir)
+from backend import (AlreadyOpen, Audio, HOLD_SECONDS, RATE, SilentRecording, VoiceError, audio_inventory, engine_options,
+                     harden_process, lock_runtime, microphone_choices, resolve_microphone, runtime_dir)
 
 os.environ['GDK_BACKEND'] = 'wayland'
 os.environ['GTK_IM_MODULE'] = 'simple'
@@ -1679,6 +1679,7 @@ class VoiceWindow:
         except VoiceError:
             self.finish()
             return
+        self.release_lock()
         self.deadline = time.monotonic() + 30
         self.play_error()
         self.present_state(t('status.nothing_inserted'), failure_reason(exc, 'error.generic'), 'failed',
@@ -1736,6 +1737,8 @@ class VoiceWindow:
         self.meter.queue_draw()
         try:
             self.close_audio()
+            if self.lock is None:
+                self.lock = lock_runtime(self.runtime)
             self.audio = Audio(self.runtime)
         except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
             self.fail(exc)
@@ -2124,15 +2127,18 @@ class VoiceWindow:
         except Exception as exc:  # noqa: BLE001 - a lost pipe or a failing hand-over ends in the error view
             self.fail(exc)
 
+    def release_lock(self):
+        if self.lock is not None:
+            lock, self.lock = self.lock, None
+            os.close(lock)
+
     def release_recorder(self):
         """The text exists: give up the microphone and the lock, so another window can dictate while this one is open."""
         try:
             self.close_audio()
         except VoiceError:
             pass  # the text exists already; the recording file is nameless and goes with this process
-        if self.lock is not None:
-            lock, self.lock = self.lock, None
-            os.close(lock)
+        self.release_lock()
 
     def hand_over(self, again=False):
         """--relay with the floating layer: the text goes to the relay now and the window stays until the relay reports
@@ -2426,6 +2432,13 @@ class VoiceWindow:
                         self.microphone()  # show which microphone "auto" picks before recording
                     except VoiceError as exc:
                         self.detail.set_text(str(exc))
+            except AlreadyOpen as exc:
+                if self.open_check:
+                    print(exc, file=sys.stderr, flush=True)
+                    return 2
+                # Presenting a second overlay would steal focus from the active recording and pause it.
+                notify_already_open(str(exc))
+                return 1
             except (OSError, VoiceError) as exc:
                 if self.open_check:
                     print(exc, file=sys.stderr, flush=True)
@@ -2448,6 +2461,23 @@ class VoiceWindow:
         if self.result_due() and self.parent_alive():
             print(json.dumps({'version': 1, 'text': self.payload}, ensure_ascii=False), flush=True)
         return self.exit_code
+
+
+def notify_already_open(message):
+    """Fire-and-forget notification when another window already holds the lock, never stealing keyboard focus."""
+    import subprocess
+    if sys.stderr.isatty():
+        print(message, file=sys.stderr, flush=True)
+    try:
+        subprocess.Popen(
+            ['/usr/bin/notify-send', '--app-name=Whisptastic', APP_NAME, message],
+            env={k: os.environ[k] for k in ('DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'WAYLAND_DISPLAY', 'DISPLAY')
+                 if k in os.environ},
+            cwd='/', stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        pass
 
 
 RelayView = namedtuple('RelayView', 'title detail style sound')
