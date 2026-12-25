@@ -168,7 +168,7 @@ agent, so `codex -p <profile>` and `aider -v` start without dictation: use `code
 `aider-voice -v` for those. A shell function of your own with one of the five names stays and is not wrapped.
 
 Plain `herdr` becomes a function too: a call that shows Herdr in this terminal (no arguments, `--session`, `--remote`,
-`session attach`) starts as `whisptastic-agent herdr`, so [Right Ctrl](#right-ctrl-in-the-terminal) reaches its panes.
+`session attach`) starts as `whisptastic-agent herdr`, so [<kbd>Right Ctrl</kbd>](#right-ctrl-in-the-terminal) reaches its panes.
 Its other commands go straight to Herdr, and so does every call with `WHISPTASTIC_NO_RELAY=1`.
 
 Herdr still recognizes the agent in its pane, and `herdr agent start` works: the function names the agent for Herdr
@@ -321,9 +321,9 @@ The key test only sees the shell it runs in: it cannot tell whether another pane
 | tested and working | GNOME Terminal, Konsole, WezTerm, unconfigured xterm, tmux, Herdr |
 | blocked by default when active | Fcitx 5 (takes <kbd>Ctrl+Space</kbd> to switch input method; use <kbd>Ctrl+Alt+V</kbd> or pick another key in Settings) |
 
-Keys the terminal needs itself are refused in Settings: keys without Ctrl, Alt or Meta, <kbd>Ctrl+C</kbd>, <kbd>Ctrl+D</kbd>, <kbd>Ctrl+Z</kbd>, <kbd>Ctrl+S</kbd>, <kbd>Ctrl+Q</kbd>, <kbd>Ctrl+X</kbd>,
+Keys the terminal needs itself are refused in Settings: keys without <kbd>Ctrl</kbd>, <kbd>Alt</kbd> or <kbd>Meta</kbd>, <kbd>Ctrl+C</kbd>, <kbd>Ctrl+D</kbd>, <kbd>Ctrl+Z</kbd>, <kbd>Ctrl+S</kbd>, <kbd>Ctrl+Q</kbd>, <kbd>Ctrl+X</kbd>,
 <kbd>Ctrl+G</kbd> and <kbd>Ctrl+I</kbd>, <kbd>Ctrl+J</kbd>, <kbd>Ctrl+M</kbd>, <kbd>Ctrl+H</kbd> (the same bytes as <kbd>Tab</kbd>, <kbd>Enter</kbd> and <kbd>Backspace</kbd>). Also keys that legacy terminals
-send as one of these: Ctrl+Shift with those letters (<kbd>Ctrl+Shift+D</kbd> arrives as <kbd>Ctrl+D</kbd>), Ctrl+Alt with them (over SSH
+send as one of these: <kbd>Ctrl+Shift</kbd> with those letters (<kbd>Ctrl+Shift+D</kbd> arrives as <kbd>Ctrl+D</kbd>), <kbd>Ctrl+Alt</kbd> with them (over SSH
 the same bytes as <kbd>Esc</kbd> and then the key) and <kbd>Ctrl+Alt+I</kbd>, <kbd>J</kbd>, <kbd>M</kbd>, <kbd>H</kbd> (<kbd>Alt+Tab</kbd>, <kbd>Alt+Enter</kbd>, <kbd>Alt+Backspace</kbd>).
 
 ### Right Ctrl in the terminal
@@ -354,12 +354,12 @@ agent as before. On exit and on <kbd>Ctrl+Z</kbd> the terminal gets the agent's 
 | does not support it | GNU screen 5.0.1, zellij 0.46.1 (focus reporting is unreliable, so the service stays off), Herdr 0.9.5 started on its own, and the service terminals over SSH — use <kbd>Ctrl+Space</kbd> or <kbd>Ctrl+Alt+V</kbd> there |
 
 **In Herdr**, let Whisptastic start it: `herdr` with the [shell integration](#shell-integration), or `whisptastic-agent
-herdr` (arguments pass through). A small relay around Herdr turns Right Ctrl into F25, which Herdr passes on, and the
-dictation relay of the agent in the pane reads it as Right Ctrl. It sends F25 once Right Ctrl was tapped or held for 250
-ms; Right Ctrl with another key reaches Herdr as that key only. Every other byte goes through unchanged. A Herdr window
+herdr` (arguments pass through). A small relay around Herdr turns <kbd>Right Ctrl</kbd> into F25, which Herdr passes on, and the
+dictation relay of the agent in the pane reads it as <kbd>Right Ctrl</kbd>. It sends F25 once <kbd>Right Ctrl</kbd> was tapped or held for 250
+ms; <kbd>Right Ctrl</kbd> with another key reaches Herdr as that key only. Every other byte goes through unchanged. A Herdr window
 that is already open keeps dropping the key: close it and start `herdr` again, the panes and their programs keep
 running. Agents in the panes need their own relay as everywhere, so restart those that were started without it. A
-program in a pane without a relay gets F25 for a tap or a hold of Right Ctrl; a shell shows it as `;5~`.
+program in a pane without a relay gets F25 for a tap or a hold of <kbd>Right Ctrl</kbd>; a shell shows it as `;5~`.
 
 #### Right Ctrl service
 
@@ -375,15 +375,15 @@ sudo ~/.local/share/whisptastic/right-ctrl-service remove
 It needs administrator rights, because Linux closes the keyboards to normal programs. `install.sh` never installs it and
 only says whether it is there and up to date. Agents started afterwards use it.
 
-- It tells the relay three things: Right Ctrl was pressed alone, another key followed while it was held (not which), and
-  Right Ctrl was let go. It has no network, no access to your home folder and writes no files; see
+- It tells the relay three things: <kbd>Right Ctrl</kbd> was pressed alone, another key followed while it was held (not which), and
+  <kbd>Right Ctrl</kbd> was let go. It has no network, no access to your home folder and writes no files; see
   [security.md](security.md#what-stays-where).
 - Only the terminal that has the focus listens, and only for the user at the screen.
-- An agent that hears Right Ctrl from its terminal (Konsole, WezTerm) goes on like that and never uses the service.
+- An agent that hears <kbd>Right Ctrl</kbd> from its terminal (Konsole, WezTerm) goes on like that and never uses the service.
 - tmux says which window has the focus only with this line in `~/.tmux.conf`: `set -g focus-events on`. In tmux, and in
-  a terminal that reports only changes of the focus, Right Ctrl works from the first key you typed in the agent.
-- It sees the key you press, not what your desktop makes of it: a Right Ctrl you use as Compose still counts as Right
-  Ctrl, and another key remapped to Right Ctrl does not.
+  a terminal that reports only changes of the focus, <kbd>Right Ctrl</kbd> works from the first key you typed in the agent.
+- It sees the key you press, not what your desktop makes of it: a <kbd>Right Ctrl</kbd> you use as Compose still counts as
+  <kbd>Right Ctrl</kbd>, and another key remapped to <kbd>Right Ctrl</kbd> does not.
 - Over SSH it is not used: it would read the keyboard of the other computer.
 
 Where neither works, <kbd>Ctrl+Space</kbd> and <kbd>Ctrl+Alt+V</kbd> work as before. `whisptastic --key-test` checks the extra dictation key

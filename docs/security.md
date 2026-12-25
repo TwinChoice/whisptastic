@@ -60,12 +60,12 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   what it says.
 - **Key bridge around Herdr.** `whisptastic-agent herdr` (plain `herdr` with the shell integration) runs Herdr on a
   private pseudo terminal. Everything you type into Herdr passes through it. It keeps and writes none of it, starts no
-  dictation and changes one thing only: Right Ctrl becomes F25 on its way into Herdr.
+  dictation and changes one thing only: <kbd>Right Ctrl</kbd> becomes F25 on its way into Herdr.
 - **Right Ctrl service** (optional, installed only by you with `sudo … right-ctrl-service install`). It reads the
   keyboards under `/dev/input`, so it sees every key, passwords included. That is why it is a program of its own that can
   do nothing else, and why nobody has to join the `input` group, which would open the keyboards to all your programs.
-  - What leaves it is one byte per event: Right Ctrl was pressed alone, another key was pressed while it was held (not
-    which one, once per press), Right Ctrl was let go. It says nothing about any other key.
+  - What leaves it is one byte per event: <kbd>Right Ctrl</kbd> was pressed alone, another key was pressed while it was held (not
+    which one, once per press), <kbd>Right Ctrl</kbd> was let go. It says nothing about any other key.
   - It keeps nothing. The keyboards are open only while the terminal of an agent has the focus and uses the service, and
     2 seconds longer.
   - systemd runs it as a user of its own without privileges, without network and without the system bus. It sees no home
@@ -182,7 +182,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
 - Standalone mode: Plasma before 6.2 (such as 5.27 in Ubuntu 24.04) and other clipboard managers can keep the copied text
   in their history and on disk, also after you copied something else. The same goes for texts copied with Whisptastic
   1.17.0 or older on any Plasma. The KDE password hint does not help there, because GTK hands it over empty. To remove such
-  a text on Plasma, open the clipboard history (Meta+V or the clipboard icon in the panel), clear the whole history and
+  a text on Plasma, open the clipboard history (<kbd>Meta+V</kbd> or the clipboard icon in the panel), clear the whole history and
   log out: until then the text can remain in `~/.local/share/klipper/`. Entries marked with a star stay when you clear the
   history, so remove those one by one first.
 - Standalone mode: a finished text stays in the memory of the preview window until you close it. Whisptastic itself

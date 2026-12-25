@@ -29,7 +29,7 @@
 </div>
 
 <div align="center">
-  <img alt="Stumme Whisptastic-Demo: Rechte Strg in Konsole mit einer Platzhalter-Terminalsitzung antippen, Teststimme über ein virtuelles Mikrofon aufnehmen, erneut antippen, lokal erkennen und den Entwurf vor Enter im Eingabefeld belassen" src="docs/assets/demo-de.gif" width="820">
+  <img alt="Stumme Whisptastic-Demo: Rechte <kbd>Strg</kbd> in Konsole mit einer Platzhalter-Terminalsitzung antippen, Teststimme über ein virtuelles Mikrofon aufnehmen, erneut antippen, lokal erkennen und den Entwurf vor Enter im Eingabefeld belassen" src="docs/assets/demo-de.gif" width="820">
   <br><sub><kbd>Rechte Strg</kbd> antippen, sprechen, während das Terminal sichtbar bleibt, und zum lokalen Erkennen erneut antippen. Kommt <kbd>Rechte Strg</kbd> nicht an, öffnet <kbd>Strg+Leertaste</kbd> das Fenster. Der bearbeitbare Entwurf landet im Eingabefeld und wartet auf dein eigenes <kbd>Enter</kbd>. (Echte Aufnahme in Konsole in einer Sandbox mit einer Platzhalter-Terminalsitzung, geskripteten Tastendrücken und einer synthetischen Teststimme über ein virtuelles Mikrofon.)</sub>
 </div>
 
@@ -232,7 +232,7 @@ Jedes unterstützte Coding-Tool erhält den Text über seinen eigenen offizielle
 | **Codex** | `codex-voice` | <kbd>Strg+Leertaste</kbd> (Reserve <kbd>Strg+Alt+V</kbd>) | Relay → `Strg+G` externer Editor |
 | **Antigravity CLI** | `agy-voice` (Übergabe noch nicht live getestet) | <kbd>Strg+Leertaste</kbd> (Reserve <kbd>Strg+Alt+V</kbd>) | Relay → `Strg+G` externer Editor |
 
-**Ohne Starter zu tippen:** `./install.sh --shell-integration` lässt einfaches `claude`, `codex`, `opencode`, `aider` und `agy` in danach geöffneten bash-, zsh- und fish-Shells mit Diktat starten und einfaches `herdr` die rechte Strg an seine Bereiche weiterreichen; `./install.sh --no-shell-integration` nimmt das wieder heraus ([Details](docs/de/einrichtung.md#shell-integration)).
+**Ohne Starter zu tippen:** `./install.sh --shell-integration` lässt einfaches `claude`, `codex`, `opencode`, `aider` und `agy` in danach geöffneten bash-, zsh- und fish-Shells mit Diktat starten und einfaches `herdr` die rechte <kbd>Strg</kbd> an seine Bereiche weiterreichen; `./install.sh --no-shell-integration` nimmt das wieder heraus ([Details](docs/de/einrichtung.md#shell-integration)).
 
 **Zu den Diktatkürzeln (mit `whisptastic --key-test` prüfen):**
 

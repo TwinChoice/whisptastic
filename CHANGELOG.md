@@ -15,17 +15,17 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   release, checks its size and SHA-256 and runs its installer, without looking at the current folder. Releases are
   built, installed and opened on Fedora, Debian, Ubuntu and Arch before they are published.
 - **The installer proves that Whisptastic opens.** Its last stage opens the installed window from the menu entry and
-  through the terminal relay with a simulated Right Ctrl, then asks for the real key (Enter skips). If the window does
+  through the terminal relay with a simulated Right Ctrl, then asks for the real key (<kbd>Enter</kbd> skips). If the window does
   not open, the earlier version is put back byte for byte. If only the key does not arrive, the new version stays and
-  the last line names Ctrl+Alt+V.
+  the last line names <kbd>Ctrl+Alt+V</kbd>.
 - **Missing system packages are installed after a yes**, with the exact command shown first.
 - **`whisptastic --version`** shows version and commit; the installer's first and last lines name both.
-- The installer asks once whether Right Ctrl should also work in plain `claude` and `codex`.
-- **Right Ctrl alone in every terminal that reports its focus, such as GNOME Terminal.** Terminals without the kitty
-  keyboard protocol never report a lone Right Ctrl. An optional system service reads it from the keyboard and passes on
-  only Right Ctrl and that another key was pressed: `sudo ~/.local/share/whisptastic/right-ctrl-service install` (also
+- The installer asks once whether <kbd>Right Ctrl</kbd> should also work in plain `claude` and `codex`.
+- **<kbd>Right Ctrl</kbd> alone in every terminal that reports its focus, such as GNOME Terminal.** Terminals without the kitty
+  keyboard protocol never report a lone <kbd>Right Ctrl</kbd>. An optional system service reads it from the keyboard and passes on
+  only <kbd>Right Ctrl</kbd> and that another key was pressed: `sudo ~/.local/share/whisptastic/right-ctrl-service install` (also
   `status` and `remove`). It has no network, no access to home folders and writes no files, and serves only the user at
-  the screen; only the terminal with the focus listens. With it Right Ctrl also works in tmux (`set -g focus-events
+  the screen; only the terminal with the focus listens. With it <kbd>Right Ctrl</kbd> also works in tmux (`set -g focus-events
   on`), in Herdr inside such a terminal, and for Aider. Without it nothing changes. `install.sh` never installs it and
   says whether it is there; `whisptastic --key-test` checks it.
 
@@ -33,15 +33,15 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 - **GitHub repository moved to `TwinChoice/whisptastic`.** Existing source clones should update their remote
   (`git remote set-url origin https://github.com/TwinChoice/whisptastic.git`) before running `git pull`.
-- **`Ctrl+Space` replaces `Meta+Space` as the preset extra dictation key** (`Ctrl+Alt+V` stays as the reserve, saved
-  keys and `""` stay, and Settings › Dictation key can bring `Meta+Space` back). In an editor opened from an agent,
-  `Ctrl+Space` goes to that editor while `Ctrl+Alt+V` still opens Whisptastic; in Aider, `Ctrl+Space` opens
-  Whisptastic instead of typing a space. The installer checks Right Ctrl, then the extra key, then `Ctrl+Alt+V`, prints
+- **<kbd>Ctrl+Space</kbd> replaces <kbd>Meta+Space</kbd> as the preset extra dictation key** (<kbd>Ctrl+Alt+V</kbd> stays as the reserve, saved
+  keys and `""` stay, and Settings › Dictation key can bring <kbd>Meta+Space</kbd> back). In an editor opened from an agent,
+  <kbd>Ctrl+Space</kbd> goes to that editor while <kbd>Ctrl+Alt+V</kbd> still opens Whisptastic; in Aider, <kbd>Ctrl+Space</kbd> opens
+  Whisptastic instead of typing a space. The installer checks <kbd>Right Ctrl</kbd>, then the extra key, then <kbd>Ctrl+Alt+V</kbd>, prints
   a one-line notice on updates without a saved key, and highlights keys as bold reversed blocks (or `[square brackets]`
   without colour). In the app, keys inside sentences use the `.voice-key` look, and `whisptastic --key-test` names
-  input methods such as Fcitx 5 when `Ctrl+Space` does not arrive.
+  input methods such as Fcitx 5 when <kbd>Ctrl+Space</kbd> does not arrive.
 - **Cleaner windows with far less text.** One line says what is going on, the footer shows only the keys that work at
-  that moment, and Space modes are chosen in Settings or with M. Settings shows a second line only when there is
+  that moment, and Space modes are chosen in Settings or with <kbd>M</kbd>. Settings shows a second line only when there is
   something to say, help cards are short and a new one lists all keys of the window. Warnings about losing audio or
   text and about the microphone stay visible, with the way out.
 - **Shorter notifications, key test and installer.** A notification's title says what happened. The installer prints
@@ -77,28 +77,28 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - On GTK older than 4.16, such as on Ubuntu 24.04, the window draws with its background and colours again.
 - **Skipped quiet parts are no longer silent.** The window warns when it skips a very quiet part of a long recording;
   when the text goes to an agent, a desktop notification warns too.
-- **Show text responds to Enter** when its button has the focus on a covered preview.
+- **Show text responds to <kbd>Enter</kbd>** when its button has the focus on a covered preview.
 - **Whisper works on Ubuntu 26.04.** The sandbox no longer depends on the system copy tool's libraries.
 - Recording failed on PipeWire versions older than `--sample-count` (such as Ubuntu 24.04 with PipeWire 1.0.5 and
   Debian 13 with PipeWire 1.4.2): `pw-record` now receives `--raw` and `--sample-count` only when `pw-record --help`
   supports them.
 - **Open Settings no longer stand still while the device list is read.** Every 2 s the window stuttered with many audio
   devices, and froze for 3 s when PipeWire did not answer.
-- The docs no longer call Meta+Space free on KDE Plasma, where it can open the desktop search.
+- The docs no longer call <kbd>Meta+Space</kbd> free on KDE Plasma, where it can open the desktop search.
 - On a Fedora without the `gobject-introspection` package the installer stopped at PyGObject; the Fedora package list
   now names it.
-- **Holding Right Ctrl in Herdr records until you let go.** Herdr reports the keys still down as let go when its
+- **Holding <kbd>Right Ctrl</kbd> in Herdr records until you let go.** Herdr reports the keys still down as let go when its
   terminal loses the focus, which the Whisptastic window takes: every hold ended at once with "Too short".
-- **Holding Right Ctrl in Ghostty records until you let go.** Like Herdr, Ghostty reports the key as let go when the
+- **Holding <kbd>Right Ctrl</kbd> in Ghostty records until you let go.** Like Herdr, Ghostty reports the key as let go when the
   Whisptastic window takes the focus. Leaving Ghostty with the key just pressed no longer counts as a tap either.
-- **Right Ctrl pressed in another window no longer opens Whisptastic from xterm under sway or from zellij.** Both report
-  a focus they do not have. With the Right Ctrl service, zellij therefore never listens: use Ctrl+Alt+V there.
-- **Right Ctrl with another key no longer types `;5~` into a shell in Herdr.** Herdr now gets F25 only for a tap or a
-  hold of Right Ctrl alone.
-- **In kitty, the next Right Ctrl hold or tap after a hold opens Whisptastic again.** When the Whisptastic window took
+- **<kbd>Right Ctrl</kbd> pressed in another window no longer opens Whisptastic from xterm under sway or from zellij.** Both report
+  a focus they do not have. With the Right Ctrl service, zellij therefore never listens: use <kbd>Ctrl+Alt+V</kbd> there.
+- **<kbd>Right Ctrl</kbd> with another key no longer types `;5~` into a shell in Herdr.** Herdr now gets F25 only for a tap or a
+  hold of <kbd>Right Ctrl</kbd> alone.
+- **In kitty, the next <kbd>Right Ctrl</kbd> hold or tap after a hold opens Whisptastic again.** When the Whisptastic window took
   the focus before the key was let go, kitty reported the next press as a repeat, which was ignored. This also holds for
   the first press in an agent started afterwards, or running in another tab or split of the same kitty window.
-- **A microphone or recognizer failure keeps the recording.** The window stays paused and Enter processes what was
+- **A microphone or recognizer failure keeps the recording.** The window stays paused and <kbd>Enter</kbd> processes what was
   recorded.
 - **Long recordings keep far more of what was said and need less memory.** They are recognized in pieces cut at
   pauses. The recognizer can still skip a sentence now and then: 1 of 194 in a 15 minute test with a computer voice.

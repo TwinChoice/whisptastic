@@ -178,7 +178,7 @@ jeden Agenten, daher starten `codex -p <profil>` und `aider -v` ohne Diktat: Daf
 
 Auch einfaches `herdr` wird zur Funktion: Ein Aufruf, der Herdr in diesem Terminal zeigt (ohne Argumente, `--session`,
 `--remote`, `session attach`), startet wie `whisptastic-agent herdr`, damit die
-[rechte Strg](#rechte-strg-im-terminal) seine Bereiche erreicht. Die übrigen Befehle gehen direkt an Herdr, mit
+[rechte <kbd>Strg</kbd>](#rechte-strg-im-terminal) seine Bereiche erreicht. Die übrigen Befehle gehen direkt an Herdr, mit
 `WHISPTASTIC_NO_RELAY=1` jeder Aufruf.
 
 Herdr erkennt den Agenten in seinem Bereich weiterhin, und `herdr agent start` funktioniert: Die Funktion nennt Herdr den
@@ -333,9 +333,9 @@ nicht erkennen.
 | getestet und funktioniert | GNOME Terminal, Konsole, WezTerm, unkonfiguriertes xterm, tmux, Herdr |
 | standardmäßig belegt, wenn aktiv | Fcitx 5 (nutzt <kbd>Strg+Leertaste</kbd> für die Eingabemethode; <kbd>Strg+Alt+V</kbd> nehmen oder in den Einstellungen eine andere Taste wählen) |
 
-Tasten, die das Terminal selbst braucht, werden in den Einstellungen abgelehnt: Tasten ohne Strg, Alt oder Meta, <kbd>Strg+C</kbd>, <kbd>Strg+D</kbd>, <kbd>Strg+Z</kbd>, <kbd>Strg+X</kbd>,
+Tasten, die das Terminal selbst braucht, werden in den Einstellungen abgelehnt: Tasten ohne <kbd>Strg</kbd>, <kbd>Alt</kbd> oder <kbd>Meta</kbd>, <kbd>Strg+C</kbd>, <kbd>Strg+D</kbd>, <kbd>Strg+Z</kbd>, <kbd>Strg+X</kbd>,
 <kbd>Strg+S</kbd>, <kbd>Strg+Q</kbd>, <kbd>Strg+G</kbd> sowie <kbd>Strg+I</kbd>, <kbd>Strg+J</kbd>, <kbd>Strg+M</kbd>, <kbd>Strg+H</kbd> (dieselben Bytes wie <kbd>Tab</kbd>, <kbd>Enter</kbd> und <kbd>Rücktaste</kbd>). Dazu Tasten,
-die alte Terminals als eine davon schicken: Strg+Shift mit diesen Buchstaben (<kbd>Strg+Shift+D</kbd> kommt als <kbd>Strg+D</kbd> an), Strg+Alt
+die alte Terminals als eine davon schicken: <kbd>Strg+Shift</kbd> mit diesen Buchstaben (<kbd>Strg+Shift+D</kbd> kommt als <kbd>Strg+D</kbd> an), <kbd>Strg+Alt</kbd>
 mit ihnen (über SSH dieselben Bytes wie <kbd>Esc</kbd> und dann die Taste) und <kbd>Strg+Alt+I</kbd>, <kbd>J</kbd>, <kbd>M</kbd>, <kbd>H</kbd> (<kbd>Alt+Tab</kbd>, <kbd>Alt+Enter</kbd>, <kbd>Alt+Rücktaste</kbd>).
 
 ### Rechte Strg im Terminal
@@ -368,13 +368,13 @@ die Flags des Agenten zurück.
 | unterstützt sie nicht | GNU screen 5.0.1, zellij 0.46.1 (Fokusmeldungen sind unzuverlässig, der Dienst bleibt dort aus), Herdr 0.9.5 für sich allein gestartet sowie die Terminals mit Dienst über SSH — dort <kbd>Strg+Leertaste</kbd> oder <kbd>Strg+Alt+V</kbd> nutzen |
 
 **In Herdr** lässt du Whisptastic Herdr starten: `herdr` mit der [Shell-Integration](#shell-integration) oder
-`whisptastic-agent herdr` (Argumente werden durchgereicht). Ein kleines Relay um Herdr macht aus der rechten Strg F25,
-das Herdr weiterreicht, und das Diktat-Relay des Agenten im Bereich liest es als rechte Strg. F25 geht erst hinaus, wenn
-die rechte Strg getippt oder 250 ms gehalten wurde; mit einer anderen Taste zusammen kommt bei Herdr nur diese an. Alle
+`whisptastic-agent herdr` (Argumente werden durchgereicht). Ein kleines Relay um Herdr macht aus der rechten <kbd>Strg</kbd> F25,
+das Herdr weiterreicht, und das Diktat-Relay des Agenten im Bereich liest es als rechte <kbd>Strg</kbd>. F25 geht erst hinaus, wenn
+die rechte <kbd>Strg</kbd> getippt oder 250 ms gehalten wurde; mit einer anderen Taste zusammen kommt bei Herdr nur diese an. Alle
 anderen Bytes gehen unverändert durch. Ein schon offenes Herdr-Fenster verwirft die Taste weiter: schließen und `herdr`
 neu starten, die Bereiche und ihre Programme laufen weiter. Agenten in den Bereichen brauchen wie überall ihr eigenes
 Relay, ohne gestartete also neu starten. Ein Programm in einem Bereich ohne Relay bekommt für ein Tippen oder Halten der
-rechten Strg F25; eine Shell zeigt es als `;5~`.
+rechten <kbd>Strg</kbd> F25; eine Shell zeigt es als `;5~`.
 
 #### Dienst für die rechte Strg
 
@@ -390,16 +390,16 @@ sudo ~/.local/share/whisptastic/right-ctrl-service remove
 Er braucht Administratorrechte, weil Linux die Tastaturen für normale Programme sperrt. `install.sh` installiert ihn nie
 und sagt nur, ob er da und auf dem neuen Stand ist. Danach gestartete Agenten benutzen ihn.
 
-- Er sagt dem Relay drei Dinge: Die rechte Strg wurde allein gedrückt, eine andere Taste folgte, während sie gehalten
+- Er sagt dem Relay drei Dinge: Die rechte <kbd>Strg</kbd> wurde allein gedrückt, eine andere Taste folgte, während sie gehalten
   wurde (nicht welche), und sie wurde losgelassen. Er hat kein Netzwerk, keinen Zugriff auf deinen Home-Ordner und
   schreibt keine Dateien; siehe [sicherheit.md](sicherheit.md#was-wo-bleibt).
 - Nur das Terminal mit dem Fokus hört zu, und nur für den Benutzer am Bildschirm.
-- Ein Agent, der die rechte Strg von seinem Terminal hört (Konsole, WezTerm), tut das weiter und benutzt den Dienst nie.
+- Ein Agent, der die rechte <kbd>Strg</kbd> von seinem Terminal hört (Konsole, WezTerm), tut das weiter und benutzt den Dienst nie.
 - tmux sagt nur mit dieser Zeile in `~/.tmux.conf`, welches Fenster den Fokus hat: `set -g focus-events on`. In tmux und
-  in einem Terminal, das nur Wechsel des Fokus meldet, geht die rechte Strg ab der ersten Taste, die du im Agenten
+  in einem Terminal, das nur Wechsel des Fokus meldet, geht die rechte <kbd>Strg</kbd> ab der ersten Taste, die du im Agenten
   getippt hast.
-- Er sieht die gedrückte Taste, nicht das, was dein Desktop daraus macht: Eine rechte Strg, die du als Compose benutzt,
-  zählt weiter als rechte Strg, eine andere, auf die rechte Strg umgelegte Taste nicht.
+- Er sieht die gedrückte Taste, nicht das, was dein Desktop daraus macht: Eine rechte <kbd>Strg</kbd>, die du als Compose benutzt,
+  zählt weiter als rechte <kbd>Strg</kbd>, eine andere, auf die rechte <kbd>Strg</kbd> umgelegte Taste nicht.
 - Über SSH wird er nicht benutzt: Er würde die Tastatur des anderen Rechners lesen.
 
 Wo beides nicht geht, gehen <kbd>Strg+Leertaste</kbd> und <kbd>Strg+Alt+V</kbd> wie bisher. `whisptastic --key-test` prüft erst die

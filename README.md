@@ -29,7 +29,7 @@
 </div>
 
 <div align="center">
-  <img alt="Whisptastic silent demo: tap Right Ctrl in Konsole running a stand-in terminal session, record a test voice on a virtual microphone, tap again to transcribe locally, and leave the draft waiting before Enter" src="docs/assets/demo-en.gif" width="820">
+  <img alt="Whisptastic silent demo: tap <kbd>Right Ctrl</kbd> in Konsole running a stand-in terminal session, record a test voice on a virtual microphone, tap again to transcribe locally, and leave the draft waiting before Enter" src="docs/assets/demo-en.gif" width="820">
   <br><sub>Tap <kbd>Right Ctrl</kbd>, speak while the terminal stays visible, and tap again to transcribe locally. Where <kbd>Right Ctrl</kbd> does not arrive, <kbd>Ctrl+Space</kbd> opens the window. The editable draft lands in the input field and waits for your own <kbd>Enter</kbd>. (Real recording in Konsole in a sandbox with a stand-in terminal session, scripted key presses and a synthetic test voice on a virtual microphone.)</sub>
 </div>
 
@@ -232,7 +232,7 @@ Every supported coding tool receives text through its own official draft path. W
 | **Codex** | `codex-voice` | <kbd>Ctrl+Space</kbd> (reserve <kbd>Ctrl+Alt+V</kbd>) | Relay → `Ctrl+G` external editor |
 | **Antigravity CLI** | `agy-voice` (handover not yet live-tested) | <kbd>Ctrl+Space</kbd> (reserve <kbd>Ctrl+Alt+V</kbd>) | Relay → `Ctrl+G` external editor |
 
-**Without typing a launcher:** `./install.sh --shell-integration` lets plain `claude`, `codex`, `opencode`, `aider` and `agy` start with dictation in bash, zsh and fish shells opened afterwards, and lets plain `herdr` pass Right Ctrl on to its panes; `./install.sh --no-shell-integration` takes it out again ([details](docs/setup.md#shell-integration)).
+**Without typing a launcher:** `./install.sh --shell-integration` lets plain `claude`, `codex`, `opencode`, `aider` and `agy` start with dictation in bash, zsh and fish shells opened afterwards, and lets plain `herdr` pass <kbd>Right Ctrl</kbd> on to its panes; `./install.sh --no-shell-integration` takes it out again ([details](docs/setup.md#shell-integration)).
 
 **About dictation shortcuts (verify with `whisptastic --key-test`):**
 

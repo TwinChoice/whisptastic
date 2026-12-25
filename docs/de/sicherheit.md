@@ -64,12 +64,12 @@ nur lesbar.
   auslagert. Das Fenster erfährt nur, dass ein Text da ist, nicht was darin steht.
 - **Tastenbrücke um Herdr.** `whisptastic-agent herdr` (einfaches `herdr` mit Shell-Integration) startet Herdr auf
   einem privaten Pseudo-Terminal. Alles, was du in Herdr tippst, geht durch sie. Sie speichert und schreibt nichts davon,
-  startet kein Diktat und ändert nur eines: Die rechte Strg wird auf dem Weg zu Herdr zu F25.
+  startet kein Diktat und ändert nur eines: Die rechte <kbd>Strg</kbd> wird auf dem Weg zu Herdr zu F25.
 - **Dienst für die rechte Strg** (optional, installierst nur du mit `sudo … right-ctrl-service install`). Er liest die
   Tastaturen unter `/dev/input` und sieht damit jede Taste, auch Passwörter. Darum ist er ein eigenes Programm, das sonst
   nichts kann, und darum muss niemand in die Gruppe `input`, was die Tastaturen allen deinen Programmen öffnen würde.
-  - Heraus kommt ein Byte je Ereignis: Die rechte Strg wurde allein gedrückt, eine andere Taste wurde gedrückt, während
-    sie gehalten war (nicht welche, einmal je Druck), die rechte Strg wurde losgelassen. Über andere Tasten sagt er
+  - Heraus kommt ein Byte je Ereignis: Die rechte <kbd>Strg</kbd> wurde allein gedrückt, eine andere Taste wurde gedrückt, während
+    sie gehalten war (nicht welche, einmal je Druck), die rechte <kbd>Strg</kbd> wurde losgelassen. Über andere Tasten sagt er
     nichts.
   - Er bewahrt nichts auf. Die Tastaturen sind nur offen, solange das Terminal eines Agenten den Fokus hat und den Dienst
     benutzt, und 2 Sekunden länger.
@@ -194,7 +194,7 @@ nur lesbar.
 - Ohne Agent: Plasma vor 6.2 (etwa 5.27 in Ubuntu 24.04) und andere Zwischenablage-Manager können den kopierten Text in
   ihrem Verlauf und auf der Festplatte behalten, auch nachdem du etwas anderes kopiert hast. Dasselbe gilt auf jedem
   Plasma für Texte, die du mit Whisptastic 1.17.0 oder älter kopiert hast. Der Passwort-Hinweis von KDE hilft dort nicht,
-  weil GTK ihn leer übergibt. So entfernst du einen solchen Text unter Plasma: Öffne den Zwischenablage-Verlauf (Meta+V
+  weil GTK ihn leer übergibt. So entfernst du einen solchen Text unter Plasma: Öffne den Zwischenablage-Verlauf (<kbd>Meta+V</kbd>
   oder das Symbol in der Leiste), leere den ganzen Verlauf und melde dich ab. Bis dahin kann der Text noch in
   `~/.local/share/klipper/` liegen. Einträge mit Stern bleiben beim Leeren stehen, entferne sie vorher einzeln.
 - Ohne Agent: Ein fertiger Text bleibt im Arbeitsspeicher des Vorschaufensters, bis du es schließt. Whisptastic selbst
@@ -206,7 +206,7 @@ nur lesbar.
 - Die App prüft bei jedem Start die Größe eines Modells. Die SHA256 prüft nur `install.sh` (400 MB bei jedem Diktat zu
   hashen wäre langsam). Wer in `~/.local/share/whisptastic/models/` (oder das frühere `~/.local/src/whisper.cpp/models/`)
   schreiben kann, könnte eine gleich große Datei unterschieben. Der Ordner gehört nur deinem Benutzer.
-- **Installation des Dienstes für die rechte Strg (`sudo`).** `sudo … right-ctrl-service install` (auch wenn `status`
+- **Installation des Dienstes für die rechte <kbd>Strg</kbd> (`sudo`).** `sudo … right-ctrl-service install` (auch wenn `status`
   zu einem Update auffordert) kopiert `keyservice.py` und `whisptastic-keys.service` aus deinem für deinen Benutzer
   beschreibbaren Whisptastic-Ordner in Systemordner von root (`/usr/local/lib/whisptastic/` und
   `/etc/systemd/system/`) und startet die Unit neu. Ein schädliches Programm, das bereits als dein Benutzer läuft
