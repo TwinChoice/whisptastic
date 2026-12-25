@@ -63,8 +63,10 @@ beside the Space setting lists all keys of the window.
   “Thank you.” A barely audible short final piece can be skipped. Read a long dictation through before you send it.
   When a very quiet part is skipped, the window says so; if the text goes to an agent, a desktop notification says so too.
 - With the Parakeet models, finished pieces are recognized while you still record, so after a long recording only the
-  last one is left to wait for. If this fails or settings change meanwhile, the whole recording is recognized after the
-  stop, without a message; if it falls behind, only the rest is. Whisper models start after the stop.
+  last one is left to wait for. A piece still being recognized at the stop is finished first; if that fails or takes
+  longer than 15 seconds on the graphics card or a minute on the processor, and longer than any earlier piece, it is
+  recognized again. If a piece fails while you record or settings change meanwhile, the whole recording is recognized
+  after the stop, without a message; if it falls behind, only the rest is. Whisper models start after the stop.
 - With a Parakeet model on the graphics card, a speech engine loads when the recording starts and waits for the stop, so
   short dictations are ready sooner. It holds about 120 MB of memory and 500 to 900 MB of graphics memory, which integrated
   graphics take from the same memory. It ends after a pause of one minute, does not start with less than 2 GB of memory

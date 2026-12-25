@@ -32,7 +32,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 ### Changed
 
 - **Less waiting after a long recording.** With the Parakeet models, finished pieces are recognized while you still
-  speak, so from about half a minute on only the last one is left after the stop.
+  speak, so from about half a minute on only the last one is left after the stop. A piece still being recognized at the
+  stop is finished instead of started again.
 - **Less waiting after a short recording on the graphics card.** With the Parakeet models, the speech engine loads while
   you speak instead of after the stop, unless the computer is short of memory.
 - **GitHub repository moved to `TwinChoice/whisptastic`.** Existing source clones should update their remote

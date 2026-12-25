@@ -9577,15 +9577,6 @@ class EarlyPiecesTests(unittest.TestCase):
         self.assertEqual(self.given, pieces[:2])
         self.assertEqual(self.finish(), (text, pieces))
 
-    def test_an_engine_still_running_at_stop_is_ended_without_starting_a_second(self):
-        text, pieces = self.after_the_stop(self.TALK)
-        self.given.clear()
-        self.audio.start_early('en', self.OPTIONS)
-        self.codes = [0, None]
-        self.record(self.TALK)
-        self.assertEqual(self.finish(), (text, pieces[1:]))
-        self.assertEqual(len(self.killed), 1)
-
     def test_doubt_or_error_drops_all_early_texts(self):
         text, pieces = self.after_the_stop(self.TALK)
         with self.subTest('missing model mid-recording'):
@@ -9654,6 +9645,39 @@ class EarlyPiecesWindowTests(KeptRecordingTests):
         self.w.close_audio()
         self.assertIn(call(self.engine), backend.kill.mock_calls)
 
+    def stop_while_the_engine_works(self):
+        self.key(voice.Gdk.KEY_Return)
+        for _ in range(3):
+            self.w.tick()
+        self.assertEqual((self.w.state, len(self.heard)), ('transcribe', 2))
+        self.assertNotIn(call(self.engine), backend.kill.mock_calls)
+
+    def test_the_text_waits_for_a_piece_still_being_recognized_at_the_stop(self):
+        self.stop_while_the_engine_works()
+        self.assertEqual(self.w.audio.progress(), 33)
+        self.engine.poll.return_value = 0
+        for _ in range(3):
+            self.w.tick()
+        self.assertEqual(self.w.payload, 'Hello there. Hello there. Hello there.')
+        self.assertEqual((len(self.heard), sum(self.heard)), (3, len(self.SPEECH) * 70))
+
+    def test_a_discard_or_the_end_of_the_window_ends_the_recognizer_after_the_stop(self):
+        for end in ('discard', 'close'):
+            with self.subTest(end):
+                if end == 'close':
+                    self.doCleanups()
+                    self.setUp()
+                self.stop_while_the_engine_works()
+                if end == 'discard':
+                    for _ in range(2):
+                        self.key(voice.Gdk.KEY_BackSpace)
+                    self.assertEqual((self.w.state, self.w.total_seconds()), ('pause', 0))
+                else:
+                    self.w.finish()
+                    self.w.close_audio()
+                self.assertIn(call(self.engine), backend.kill.mock_calls)
+                self.assertEqual(len(self.heard), 2)
+
     def test_losing_the_microphone_ends_the_recognizer_and_keeps_the_recording(self):
         self.recorder.poll.return_value = 1
         self.w.tick()
@@ -9681,6 +9705,7 @@ class WarmEngineTests(unittest.TestCase):
 
     def setUp(self):
         self.script, self.started = self.READY + self.HEARS, []
+        self.new_scripts = []  # what the next new engines do instead
         spawn = backend.spawn
         self.most_at_once = 0
 
@@ -9690,7 +9715,8 @@ class WarmEngineTests(unittest.TestCase):
             return self.started[-1]
 
         def command(threads, model, gpu, warm_up=False):
-            script = self.script if warm_up else f'echo "New {"GPU" if gpu else "CPU"} engine, $(wc -c) bytes."'
+            script = f'echo "New {"GPU" if gpu else "CPU"} engine, $(wc -c) bytes."'
+            script = self.script if warm_up else self.new_scripts.pop(0) if self.new_scripts else script
             return ['/usr/bin/sh', '-c', script]
 
         for target, stand_in in (('backend.spawn', counted), ('backend.parakeet_command', command),
@@ -9868,6 +9894,195 @@ class WarmEngineTests(unittest.TestCase):
         self.assertRegex(text, r'^New GPU engine, \d+ bytes\. New GPU engine, \d+ bytes\. Early engine, \d+ bytes\.$')
         self.assertEqual(sum(int(n) - 44 for n in re.findall(r'\d+', text)), 70 * len(KeptRecordingTests.SPEECH))
         self.assertEqual((len(self.started), self.most_at_once), (3, 2))
+
+
+class JoinedPieceTests(unittest.TestCase):
+    """The ask: a piece still being recognized at the stop is finished, not thrown away and done again. Whatever goes
+    wrong with that engine, or if it takes too long, its piece is recognized the usual way. A real Audio with real
+    processes; the engines are shell scripts that say how many bytes they were given."""
+
+    SECOND, OPTIONS = KeptRecordingTests.SPEECH, WarmEngineTests.OPTIONS
+    READY, HEARS = WarmEngineTests.READY, WarmEngineTests.HEARS
+    PROCESSOR = {**OPTIONS, 'gpu': False}
+
+    running = WarmEngineTests.running
+
+    def setUp(self):
+        WarmEngineTests.setUp(self)
+        self.go = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'go'
+        self.joined = f'heard=$(wc -c); while [ ! -e {self.go} ]; do sleep 0.01; done; echo "Joined engine, $heard bytes."'
+
+    def at_work(self, options=OPTIONS, script=None, audio=None, samples=SECOND * 70, done=1):
+        """The first of three pieces is done, the second is still being recognized; with done=0 the first one is."""
+        self.new_scripts = ['echo "First engine, $(wc -c) bytes."'] * done + [script or self.joined]
+        self.started.clear()
+        self.most_at_once = 0
+        audio = audio or backend.Audio(backend.runtime_dir())
+        self.addCleanup(audio.close)
+        audio.segments = 1
+        audio.start_early('de', options)
+        audio.step_early()
+        if options['gpu']:
+            wait_until(self, audio.warm_ready, 'the engine never got ready')
+        audio.wav.write(samples)
+        self.sizes = [end - start + 44 for start, end in backend.split_at_pauses(audio.wav.fileno(), audio.size)]
+        self.assertEqual(len(self.sizes), 3)
+
+        def started():
+            audio.step_early()
+            return len(audio.early_texts) == done and audio.early_proc is not None
+
+        wait_until(self, started, 'the piece never started')
+        self.engine = audio.early_proc
+        return audio
+
+    def text(self, *pieces):
+        return ' '.join(f'{engine}, {self.sizes[piece]} bytes.' for engine, piece in pieces)
+
+    def test_the_piece_at_work_at_the_stop_is_finished_and_not_repeated(self):
+        for options, last, engines, at_once in ((self.OPTIONS, 'Early engine', 3, 2),
+                                                (self.PROCESSOR, 'New CPU engine', 3, 1)):
+            with self.subTest(last):
+                self.go.unlink(missing_ok=True)
+                audio = self.at_work(options)
+                audio.transcribe('de', options)
+                for _ in range(3):
+                    self.assertEqual((audio.progress(), audio.transcript()), (33, None))
+                self.assertIsNone(self.engine.poll())
+                self.go.touch()
+                self.assertEqual(wait_for_text(self, audio),
+                                 self.text(('First engine', 0), ('Joined engine', 1), (last, 2)))
+                self.assertEqual((len(self.started), self.most_at_once, self.running()), (engines, at_once, []))
+
+    def test_the_first_piece_at_work_is_finished_too_and_the_waiting_engine_hears_the_next(self):
+        audio = self.at_work(done=0)
+        self.go.touch()
+        audio.transcribe('de', self.OPTIONS)
+        self.assertEqual(wait_for_text(self, audio),
+                         self.text(('Joined engine', 0), ('Early engine', 1), ('New GPU engine', 2)))
+        self.assertEqual((len(self.started), self.most_at_once), (3, 2))
+
+    def test_only_silence_after_the_piece_at_work(self):
+        audio = self.at_work(samples=self.SECOND * 45 + bytes(len(self.SECOND) * 20))
+        self.go.touch()
+        audio.transcribe('de', self.OPTIONS)
+        self.assertEqual(wait_for_text(self, audio), self.text(('First engine', 0), ('Joined engine', 1)))
+        self.assertEqual((len(self.started), self.running()), (3, []))
+
+    def test_any_failure_after_the_stop_gives_the_piece_to_another_engine(self):
+        wait = f'while [ ! -e {self.go} ]; do sleep 0.01; done; '
+        for name, script in (('failed', wait + 'echo Half a; exit 1'), ('killed', wait + 'kill -9 $$'),
+                             ('invalid text', wait + "printf 'Half \\377'"),
+                             ('endless text', wait + f'head -c {backend.MAX_TEXT + 1} /dev/zero')):
+            for options, others in ((self.OPTIONS, ('Early engine', 'New GPU engine')),
+                                    (self.PROCESSOR, ('New CPU engine', 'New CPU engine'))):
+                with self.subTest(name, gpu=options['gpu']):
+                    self.go.unlink(missing_ok=True)
+                    audio = self.at_work(options, script)
+                    audio.transcribe('de', options)
+                    self.assertIsNone(audio.transcript())
+                    self.assertIs(audio.proc, self.engine)
+                    self.go.touch()
+                    self.assertEqual(wait_for_text(self, audio),
+                                     self.text(('First engine', 0), (others[0], 1), (others[1], 2)))
+                    self.assertEqual(self.running(), [])
+
+    def test_a_hanging_engine_is_replaced_after_a_limit_or_the_time_of_an_earlier_piece(self):
+        """A processor may just be slow, so it gets longer. A card Whisptastic cannot use counts as the processor."""
+        gpu, cpu = ('Early engine', 'New GPU engine'), ('New CPU engine', 'New CPU engine')
+        for options, card, earlier, waits, over, others in (
+                (self.OPTIONS, True, 0, 14, 15, gpu), (self.OPTIONS, True, 40, 39, 40, gpu),
+                (self.PROCESSOR, True, 0, 59, 60, cpu), (self.PROCESSOR, True, 90, 89, 90, cpu),
+                (self.OPTIONS, False, 0, 59, 60, gpu)):
+            with self.subTest(gpu=options['gpu'], card=card, earlier=earlier):
+                audio = self.at_work(options)
+                os.killpg(self.engine.pid, signal.SIGSTOP)
+                audio.early_seconds = earlier or audio.early_seconds
+                with patch('backend.gpu_device', return_value='card' if card else None):
+                    audio.transcribe('de', options)
+                stop = audio.started
+                audio.started = stop - waits
+                self.assertIsNone(audio.transcript())
+                self.assertIs(audio.proc, self.engine)
+                audio.started = stop - over
+                self.assertEqual(wait_for_text(self, audio),
+                                 self.text(('First engine', 0), (others[0], 1), (others[1], 2)))
+                self.assertEqual((self.most_at_once, self.running()), (1 + options['gpu'], []))
+
+    def test_an_engine_that_cannot_be_ended_does_not_cost_the_text(self):
+        audio = self.at_work()
+        audio.transcribe('de', self.OPTIONS)
+        audio.started -= 15
+        kill = backend.kill
+
+        def stuck(proc):
+            kill(proc)
+            if proc is self.engine:
+                raise backend.VoiceError('stuck')
+
+        with patch('backend.kill', stuck):
+            self.assertEqual(wait_for_text(self, audio),
+                             self.text(('First engine', 0), ('Early engine', 1), ('New GPU engine', 2)))
+
+    def test_the_time_an_earlier_piece_took_is_kept_only_for_this_recording(self):
+        audio = self.at_work(script='true')
+        self.assertGreater(audio.early_seconds, 0)
+        audio.drop_early()
+        self.assertEqual(audio.early_seconds, 0)
+
+    def test_discard_and_error_during_the_wait_end_every_engine(self):
+        for end in ('close', 'keep'):  # what the window calls
+            with self.subTest(end):
+                audio = self.at_work()
+                audio.transcribe('de', self.OPTIONS)
+                self.assertIsNone(audio.transcript())
+                self.assertEqual(len(self.running()), 2)
+                getattr(audio, end)()
+                self.assertEqual((len(self.started), self.running()), (3, []))
+
+    def test_after_a_changed_setting_the_engine_at_work_is_ended(self):
+        words = dictionary.Dictionary('Codex\n')
+        for language, options, words in (('en', self.OPTIONS, None), ('de', {**self.OPTIONS, 'threads': 2}, None),
+                                         ('de', self.PROCESSOR, None), ('de', self.OPTIONS, words),
+                                         ('de', {**self.OPTIONS, 'model': 'ggml-parakeet-tdt-0.6b-v3-q8_0.bin'}, None)):
+            for done in (0, 1):
+                with self.subTest(language=language, options=options, words=words, done=done):
+                    audio = self.at_work(done=done)
+                    audio.transcribe(language, options, words)
+                    self.assertIsNotNone(self.engine.poll())
+                    new = f'New {"GPU" if options["gpu"] else "CPU"} engine'
+                    self.assertEqual(wait_for_text(self, audio), self.text((new, 0), (new, 1), (new, 2)))
+
+    def test_only_the_next_piece_of_the_recording_is_waited_for(self):
+        audio = self.at_work()
+        start, end = audio.early_piece
+        audio.early_piece = start, end - 2
+        audio.transcribe('de', self.OPTIONS)
+        self.assertIsNotNone(self.engine.poll())
+        self.assertEqual(wait_for_text(self, audio),
+                         self.text(('First engine', 0), ('Early engine', 1), ('New GPU engine', 2)))
+
+    def test_a_second_try_after_an_error_can_wait_for_a_piece_too(self):
+        """The first try ended in the middle of the waiting engine's answer."""
+        self.script = self.READY + 'exec sleep 60'
+        audio = backend.Audio(backend.runtime_dir())
+        self.addCleanup(audio.close)
+        audio.segments = 1
+        audio.start_early('de', self.OPTIONS)
+        audio.step_early()
+        wait_until(self, audio.warm_ready, 'the engine never got ready')
+        audio.wav.write(self.SECOND)
+        audio.transcribe('de', self.OPTIONS)
+        self.assertTrue(audio.warm_run)
+        self.assertTrue(audio.keep())
+        audio.wav.truncate(44)
+        audio.wav.seek(44)
+        self.script = self.READY + self.HEARS
+        self.at_work(audio=audio)
+        audio.transcribe('de', self.OPTIONS)
+        self.go.touch()
+        self.assertEqual(wait_for_text(self, audio),
+                         self.text(('First engine', 0), ('Joined engine', 1), ('Early engine', 2)))
 
 
 class RightCtrlDictationTests(MockWindowTestCase):

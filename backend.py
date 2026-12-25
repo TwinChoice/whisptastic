@@ -41,6 +41,11 @@ WARM_PAUSE_SECONDS = 60
 # A ready engine answers in about a second. One that hangs, perhaps because the graphics device was lost while it
 # waited, gives its piece to the processor.
 WARM_ANSWER_SECONDS = 60
+# An early engine still at work at the stop may go on for this long, or for as long as an earlier piece of the recording
+# took. Then its piece is recognized again. Measured for a whole piece on a single core, idle and with three programs
+# competing for it: 3 and 12 s with the graphics card, 12 and over 23 s without. Only a graphics driver is known to hang.
+JOIN_GPU_SECONDS = 15
+JOIN_CPU_SECONDS = 60
 # Of the memory programs can still get. With the precise model on integrated graphics the engine takes about 950 MiB.
 WARM_START_MEMORY = 2 * 1024 ** 3
 WARM_KEEP_MEMORY = 1024 ** 3
@@ -1123,6 +1128,9 @@ class Audio:
     early_at = 0  # where the next one starts
     early_piece = early_proc = early_out = None
     early_texts = {}  # (start, end) -> text, in order; start_early() gives the recording its own
+    early_seconds = 0  # the longest an early piece of this recording took
+    joined = False  # self.proc is an early engine that was still at work at the stop
+    join_seconds = 0  # how long it may go on
     warm_wanted = False  # start an engine at the next step that waits for the first piece after the stop
     warm_proc = warm_out = None
     warm_said = b''
@@ -1333,6 +1341,7 @@ class Audio:
         self.early = None
         self.early_at = 0
         self.early_texts = {}
+        self.early_seconds = 0
         self.end_early()
         self.end_warm()
 
@@ -1400,19 +1409,25 @@ class Audio:
         if code != 0:
             self.drop_early()
             return
-        self.early_out.seek(0)
-        heard = self.early_out.read(MAX_TEXT + 1)
-        if len(heard) > MAX_TEXT:
+        heard = self.early_text(self.early_out)
+        if heard is None:
             self.drop_early()
             return
-        try:
-            heard.decode('utf-8', errors='strict')
-        except UnicodeError:
-            self.drop_early()
-            return
+        self.early_seconds = max(self.early_seconds, time.monotonic() - self.early_started)
         self.early_texts[self.early_piece] = heard
         self.early_at = self.early_piece[1]
         self.end_early()
+
+    @staticmethod
+    def early_text(out):
+        """None if it is too long or not UTF-8."""
+        out.seek(0)
+        heard = out.read(MAX_TEXT + 1)
+        try:
+            heard.decode('utf-8', errors='strict')
+        except UnicodeError:
+            return None
+        return heard if len(heard) <= MAX_TEXT else None
 
     def end_early(self):
         proc, self.early_proc, self.early_piece = self.early_proc, None, None
@@ -1499,7 +1514,6 @@ class Audio:
         self.early_on = False
         if self.early_proc is not None and self.early_proc.poll() is not None:
             self.collect_early()
-        self.end_early()
         self.wav.seek(44)
         heard = any(window_rms(block) for block in iter(lambda: self.wav.read(WINDOW_BYTES), b''))
         self.wav.seek(0, os.SEEK_END)  # a later take is appended at the end, never over the recording
@@ -1525,8 +1539,11 @@ class Audio:
             pieces, self.quiet_skipped = (kept, quiet_skipped) if kept else (non_silent, False)
         self.pieces, self.piece, self.texts = pieces, 0, []
         self.use_early()
-        if self.piece < len(self.pieces):
-            self.run_engine()
+        self.joined = self.join_early()
+        if not self.joined:
+            self.end_early()
+            if self.piece < len(self.pieces):
+                self.run_engine()
 
     def use_early(self):
         """Take over the early texts if they are those of the first pieces, recognized the way they would be now.
@@ -1538,6 +1555,20 @@ class Audio:
         for piece in early:
             self.add_text(self.early_texts[piece])
             self.piece += 1
+
+    def join_early(self):
+        """Let the engine still at work on the next piece finish it. False if there is none or it was started with other
+        settings."""
+        if (self.early_proc is None or self.early != self.attempt
+                or self.pieces[self.piece:self.piece + 1] != [self.early_piece]):
+            return False
+        self.proc, self.out = self.early_proc, self.early_out
+        self.early_proc = self.early_out = self.early_piece = None
+        self.warm_run = False
+        on_gpu = self.attempt[1].get('gpu') and gpu_device() is not None
+        self.join_seconds = max(JOIN_GPU_SECONDS if on_gpu else JOIN_CPU_SECONDS, self.early_seconds)
+        self.started = time.monotonic()
+        return True
 
     def add_text(self, heard):
         if not annotation_only(heard):
@@ -1553,6 +1584,7 @@ class Audio:
         return options
 
     def run_engine(self):
+        self.joined = False
         self.progress_reader = ProgressReader()
         self.engine_errors = b''
         self.started = time.monotonic()
@@ -1595,7 +1627,8 @@ class Audio:
             return None
         chunk = b''
         try:  # a full pipe holds the recognizer up: take all of it, but never more than 1 MiB in one go
-            while len(chunk) < 1 << 20 and (part := os.read(self.proc.stderr.fileno(), 65536)):
+            while (not self.joined and len(chunk) < 1 << 20
+                   and (part := os.read(self.proc.stderr.fileno(), 65536))):
                 chunk += part
         except BlockingIOError:
             pass
@@ -1611,6 +1644,13 @@ class Audio:
             return self.finished_text(b' '.join(self.texts))
         code = self.proc.poll()
         heard = None
+        if self.joined and (code is not None or time.monotonic() - self.started >= self.join_seconds):
+            heard = self.early_text(self.out) if code == 0 else None
+            if heard is None:
+                with suppress(VoiceError):
+                    self.close_process()  # it only reads its own copy
+                self.next_engine()
+                return None
         if self.warm_run and (code is not None or time.monotonic() - self.started >= WARM_ANSWER_SECONDS):
             heard = self.warm_text() if code == 0 else None
             if heard is None:
