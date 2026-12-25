@@ -76,8 +76,6 @@ beside the Space setting lists all keys of the window.
 - A double tap or double click starts one recording: a stop within 0.4 s of a hands-free start (<kbd>Right Ctrl</kbd>,
   <kbd>Space</kbd>, <kbd>Enter</kbd> or the record button) is ignored. Letting go of a held key always ends the recording.
 - The draft is appended to text that is already in the input field, with one blank line in between.
-  If the agent ends after you finished but before it took the text, the window shows the text with **Copy all**. A window
-  with nothing recorded closes.
 - If an agent behind a terminal launcher ends or crashes while you are dictating, the window stays. <kbd>Enter</kbd>
   transcribes and copies the text to the clipboard; if the window does not have the focus, press **Copy all**.
   <kbd>Esc</kbd> discards it as usual. If the agent ends after you finished, while the window still waits for it to take the
