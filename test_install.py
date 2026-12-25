@@ -2622,5 +2622,268 @@ exit 0
         self.assertIn('bwrap: setting up uid map: Permission denied', shown)
         self.assertNotIn('bwrap: bwrap:', shown)
 
+
+def _parse_workflow(path):
+    """Parse a GitHub Actions workflow YAML subset (top-level keys, jobs, permissions, steps) using stdlib only."""
+    jobs = {}
+    in_jobs = False
+    job_indent = None
+    cur_job = None
+    section = None
+    section_indent = None
+    cur_step = None
+    in_with = False
+    with_indent = None
+    block_key = None
+    block_indent = None
+
+    for raw in path.read_text(encoding='utf-8').splitlines():
+        if block_key is not None:
+            if not raw.strip():
+                cur_step[block_key] += '\n'
+                continue
+            indent = len(raw) - len(raw.lstrip())
+            if indent > block_indent:
+                cur_step[block_key] += raw[block_indent + 1:] + '\n'
+                continue
+            block_key = None
+            block_indent = None
+
+        # Strip full-line comments and inline comments outside quotes.
+        line = re.sub(r'\s+#.*$', '', raw.rstrip())
+        if not line.strip() or line.lstrip().startswith('#'):
+            continue
+        indent = len(line) - len(line.lstrip())
+        stripped = line.strip()
+
+        if indent == 0:
+            in_jobs = stripped == 'jobs:'
+            cur_job = None
+            section = None
+            section_indent = None
+            cur_step = None
+            in_with = False
+            continue
+        if not in_jobs:
+            continue
+
+        if job_indent is None or indent == job_indent:
+            if stripped.endswith(':') and not stripped.startswith('- '):
+                job_indent = indent
+                cur_job = {'permissions': {}, 'steps': []}
+                jobs[stripped[:-1]] = cur_job
+                section = None
+                section_indent = None
+                cur_step = None
+                in_with = False
+                continue
+
+        if cur_job is None or indent <= job_indent:
+            continue
+
+        if stripped in ('permissions:', 'steps:') and (section_indent is None or indent <= section_indent):
+            section = stripped[:-1]
+            section_indent = indent
+            cur_step = None
+            in_with = False
+            continue
+
+        if section_indent is None or indent <= section_indent:
+            section = None
+            section_indent = None
+            cur_step = None
+            in_with = False
+            continue
+
+        if section == 'permissions' and ':' in stripped:
+            key, val = [part.strip() for part in stripped.split(':', 1)]
+            cur_job['permissions'][key] = val
+        elif section == 'steps':
+            if stripped.startswith('- '):
+                cur_step = {'with': {}}
+                cur_job['steps'].append(cur_step)
+                in_with = False
+                rest = stripped[2:].strip()
+                if ':' in rest:
+                    key, val = [part.strip() for part in rest.split(':', 1)]
+                    if val in ('|', '>'):
+                        block_key = key
+                        block_indent = indent + 2
+                        cur_step[key] = ''
+                    else:
+                        cur_step[key] = val.strip("'\"")
+            elif cur_step is not None:
+                if in_with and indent > with_indent and ':' in stripped:
+                    key, val = [part.strip() for part in stripped.split(':', 1)]
+                    cur_step['with'][key] = val.strip("'\"")
+                else:
+                    in_with = False
+                    if stripped == 'with:':
+                        in_with = True
+                        with_indent = indent
+                    elif ':' in stripped:
+                        key, val = [part.strip() for part in stripped.split(':', 1)]
+                        if val in ('|', '>'):
+                            block_key = key
+                            block_indent = indent
+                            cur_step[key] = ''
+                        else:
+                            cur_step[key] = val.strip("'\"")
+    return jobs
+
+
+def _readme_verify_snippet(path):
+    """Return the fenced sh snippet containing `gh attestation verify` from a README."""
+    text = path.read_text(encoding='utf-8')
+    blocks = re.findall(r'```sh\n(.*?)\n```', text, flags=re.DOTALL)
+    matches = [b for b in blocks if 'gh attestation verify' in b]
+    if len(matches) != 1:
+        raise AssertionError(f'{path.name}: expected 1 sh snippet with gh attestation verify, found {len(matches)}')
+    return matches[0]
+
+
+class ReleaseWorkflowTests(unittest.TestCase):
+    """release.yml attests dist/*, SECURITY.md lists all actions, and README verify blocks work."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.sb = InstallerSandbox()
+        shutil.copytree(REPO / 'tools', cls.sb.src / 'tools')
+        cls.dist = cls.sb.root / 'dist'
+        git = ['/usr/bin/git', '-C', str(cls.sb.src), '-c', 'user.name=test', '-c', 'user.email=test@example.invalid']
+        for args in (['init', '-q'], ['add', '-A'], ['commit', '-qm', 'release']):
+            subprocess.run(git + args, check=True, capture_output=True, timeout=30)
+        cls.commit = subprocess.run(git + ['rev-parse', '--short=7', 'HEAD'], check=True, capture_output=True,
+                                    text=True, timeout=30).stdout.strip()
+        cls.version = (REPO / 'VERSION').read_text(encoding='utf-8').strip().removesuffix('-dev')
+        subprocess.run(['/usr/bin/bash', str(cls.sb.src / 'tools/release/pack.sh'), cls.version, str(cls.dist)],
+                       check=True, capture_output=True, timeout=30)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.sb.cleanup()
+
+    def test_workflows_pin_every_action_and_match_security_md(self):
+        """Every workflow action uses a 40-hex commit SHA and matches both sections of SECURITY.md."""
+        used_actions = set()
+        for wf_name in ('release.yml', 'tests.yml'):
+            jobs = _parse_workflow(REPO / '.github/workflows' / wf_name)
+            self.assertTrue(jobs, wf_name)
+            for job_name, job in jobs.items():
+                for step in job['steps']:
+                    uses = step.get('uses')
+                    if not uses:
+                        continue
+                    with self.subTest(workflow=wf_name, job=job_name, uses=uses):
+                        match = re.fullmatch(r'(actions/[A-Za-z0-9_.-]+)@([0-9a-f]{40})', uses)
+                        self.assertIsNotNone(match, f'action must be pinned to a full 40-hex commit SHA: {uses}')
+                        used_actions.add(match.group(1))
+
+        self.assertIn('actions/attest', used_actions)
+        security_text = (REPO / 'SECURITY.md').read_text(encoding='utf-8')
+        en_section, de_section = security_text.split('\n## Deutsch\n', 1)
+        for lang, section in (('en', en_section), ('de', de_section)):
+            with self.subTest(security_section=lang):
+                documented = set(re.findall(r'`(actions/[A-Za-z0-9_.-]+)`', section))
+                self.assertEqual(documented, used_actions)
+
+    def test_release_pack_job_attests_dist_with_required_permissions(self):
+        """release.yml pack job grants id-token/attestations write and attests dist/* right after packing."""
+        jobs = _parse_workflow(REPO / '.github/workflows/release.yml')
+        pack = jobs['pack']
+        self.assertEqual(pack['permissions'], {
+            'contents': 'read',
+            'id-token': 'write',
+            'attestations': 'write',
+        })
+        steps = pack['steps']
+        pack_idx = next(i for i, s in enumerate(steps) if 'tools/release/pack.sh' in s.get('run', ''))
+        attest_idx = next(i for i, s in enumerate(steps) if s.get('uses', '').startswith('actions/attest@'))
+        upload_idx = next(i for i, s in enumerate(steps) if s.get('uses', '').startswith('actions/upload-artifact@'))
+        self.assertLess(pack_idx, attest_idx)
+        self.assertLess(attest_idx, upload_idx)
+        self.assertEqual(steps[attest_idx]['with'].get('subject-path'), 'dist/*')
+        self.assertEqual(steps[upload_idx]['with'].get('path'), 'dist/')
+
+    def test_readme_verify_snippets_gate_install_on_gh_attestation(self):
+        """Download-first commands in README.md and README.de.md verify get-whisptastic.sh before installing."""
+        for readme_name in ('README.md', 'README.de.md'):
+            snippet = _readme_verify_snippet(REPO / readme_name)
+            with self.subTest(readme=readme_name, check='syntax'):
+                res = subprocess.run(['/usr/bin/bash', '-n'], input=snippet, text=True, capture_output=True, timeout=10)
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+            root = Path(tempfile.mkdtemp(prefix='whisptastic-readme-verify-'))
+            self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+            toolbin = root / 'toolbin'
+            toolbin.mkdir()
+            gh_log = root / 'gh.log'
+            _write_exec(toolbin / 'curl', f'''#!/usr/bin/bash
+set -eu
+out= url= remote_name=0
+args=("$@")
+for ((i=0; i<${{#args[@]}}; i++)); do
+  case ${{args[i]}} in
+    -o) out=${{args[i+1]}} ;;
+    -*O*) remote_name=1 ;;
+  esac
+  [[ ${{args[i]}} == https://github.com/LabHali/whisptastic/releases/* ]] && url=${{args[i]}}
+done
+if [[ -n $url ]]; then
+  [[ -z $out && $remote_name == 1 ]] && out=${{url##*/}}
+  exec cp -- "$FAKE_RELEASE_DIR/${{url##*/}}" "$out"
+fi
+exec "{self.sb.fakebin}/curl" "$@"
+''')
+            _write_exec(toolbin / 'gh', f'''#!/usr/bin/bash
+printf '%s\\n' "$*" >> {str(gh_log)!r}
+exit "${{FAKE_GH_FAIL:-0}}"
+''')
+            _write_exec(toolbin / 'less', '#!/usr/bin/bash\nexit 0\n')
+
+            with self.subTest(readme=readme_name, check='failed-attestation-blocks-install'):
+                home_fail = root / 'home-fail'
+                work_fail = root / 'work-fail'
+                home_fail.mkdir(mode=0o700)
+                work_fail.mkdir()
+                env = {
+                    'HOME': str(home_fail),
+                    'PATH': f'{toolbin}:{self.sb.fakebin}:/usr/bin:/bin',
+                    'LANG': 'C.UTF-8',
+                    'XDG_RUNTIME_DIR': str(self.sb.runtime),
+                    'FAKE_RELEASE_DIR': str(self.dist),
+                    'FAKE_GH_FAIL': '1',
+                }
+                res = subprocess.run(['/usr/bin/bash'], input=snippet, cwd=work_fail, env=env, text=True,
+                                     capture_output=True, timeout=60, start_new_session=True)
+                self.assertNotEqual(res.returncode, 0)
+                self.assertEqual(gh_log.read_text(encoding='utf-8').splitlines(),
+                                 ['attestation verify get-whisptastic.sh --repo LabHali/whisptastic'])
+                self.assertEqual(_home_state(home_fail), {})
+
+            with self.subTest(readme=readme_name, check='verified-attestation-installs'):
+                gh_log.unlink()
+                home_ok = root / 'home-ok'
+                work_ok = root / 'work-ok'
+                home_ok.mkdir(mode=0o700)
+                work_ok.mkdir()
+                env = {
+                    'HOME': str(home_ok),
+                    'PATH': f'{toolbin}:{self.sb.fakebin}:/usr/bin:/bin',
+                    'LANG': 'C.UTF-8',
+                    'XDG_RUNTIME_DIR': str(self.sb.runtime),
+                    'FAKE_RELEASE_DIR': str(self.dist),
+                }
+                res = subprocess.run(['/usr/bin/bash'], input=snippet, cwd=work_ok, env=env, text=True,
+                                     capture_output=True, timeout=60, start_new_session=True)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertEqual(gh_log.read_text(encoding='utf-8').splitlines(),
+                                 ['attestation verify get-whisptastic.sh --repo LabHali/whisptastic'])
+                launcher = subprocess.run([str(home_ok / '.local/bin/whisptastic'), '--version'],
+                                          capture_output=True, text=True, timeout=30,
+                                          env={'HOME': str(home_ok), 'PATH': '/usr/bin'})
+                self.assertEqual(launcher.stdout, f'Whisptastic {self.version} (commit {self.commit})\n')
+
+
 if __name__ == '__main__':
     unittest.main()

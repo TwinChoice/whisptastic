@@ -47,10 +47,11 @@ Strg, ohne das Mikrofon zu benutzen oder irgendwo Text zu schreiben. Öffnet sic
 Version zurück. Danach bittet er dich, einmal die rechte Strg zu drücken (Enter überspringt), und fragt einmal, ob auch
 einfaches `claude` und `codex` mit Diktat starten sollen. Die Ausgabe des Installers ist englisch.
 
-Das Skript vorher lesen:
+Das Skript vorher prüfen und lesen (für die Herkunftsprüfung wird die GitHub-CLI `gh` benötigt):
 
 ```sh
 curl -fsSLO https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh &&
+gh attestation verify get-whisptastic.sh --repo LabHali/whisptastic &&
 less get-whisptastic.sh &&
 bash get-whisptastic.sh
 ```

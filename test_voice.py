@@ -9377,6 +9377,29 @@ socket.socket(socket.AF_UNIX).bind(sys.argv[1])' {str(self.root / 'run/whisptast
         self.assertIn('needs systemd', result.stderr)
         self.assertFalse(self.program.exists())
 
+    def test_unit_edit_in_user_folder_asks_for_sudo_and_installs_the_edited_unit(self):
+        user_app = self.base / 'user-app'
+        user_app.mkdir()
+        for name in ('right-ctrl-service', 'keyservice.py', 'whisptastic-keys.service'):
+            shutil.copy2(self.source / name, user_app / name)
+        (user_app / 'right-ctrl-service').chmod(0o755)
+        run_user = lambda *args, **env: subprocess.run(
+            [str(user_app / 'right-ctrl-service'), *args],
+            capture_output=True, text=True, timeout=30,
+            env={'PATH': f'{self.bin}:/usr/bin', 'DESTDIR': str(self.root), **env},
+        )
+        self.assertEqual(run_user('install').returncode, 0)
+
+        with open(user_app / 'whisptastic-keys.service', 'a', encoding='utf-8') as f:
+            f.write('# edited in user folder\n')
+        status = run_user('status')
+        self.assertEqual(status.returncode, 1)
+        self.assertIn(f'sudo {user_app}/right-ctrl-service install', status.stdout)
+
+        os.unlink(self.root / 'run/whisptastic-keys/socket')
+        self.assertEqual(run_user('install').returncode, 0)
+        self.assertEqual(self.unit.read_bytes(), (user_app / 'whisptastic-keys.service').read_bytes())
+
 
 class WhisptasticAgentUsageTests(unittest.TestCase):
     def test_without_a_known_agent_it_prints_usage_and_starts_nothing(self):

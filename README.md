@@ -47,10 +47,11 @@ without using the microphone or writing text anywhere. If the window does not op
 Then it asks you to press Right Ctrl once (Enter skips), and once whether plain `claude` and `codex` should start with
 dictation too.
 
-To read the script before it runs:
+To verify and read the script before it runs (requires the GitHub CLI `gh` for the provenance check):
 
 ```sh
 curl -fsSLO https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh &&
+gh attestation verify get-whisptastic.sh --repo LabHali/whisptastic &&
 less get-whisptastic.sh &&
 bash get-whisptastic.sh
 ```

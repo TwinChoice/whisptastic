@@ -193,3 +193,10 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
 - The app checks a model's size on every start. The SHA256 is only checked by `install.sh` (hashing 400 MB on every
   dictation would be slow). Someone who can write to `~/.local/share/whisptastic/models/` (or legacy
   `~/.local/src/whisper.cpp/models/`) could swap in a file of the same size. That folder belongs to your user only.
+- **Right Ctrl service install (`sudo`).** Running `sudo … right-ctrl-service install` (including when `status` asks for
+  an update) copies `keyservice.py` and `whisptastic-keys.service` from your user-writable Whisptastic folder into
+  root-owned system folders (`/usr/local/lib/whisptastic/` and `/etc/systemd/system/`) and restarts the unit. A
+  harmful program already running as your user (which sits inside the trust boundary and could also misuse `sudo` in
+  other ways) could edit those source files beforehand so your `sudo` run installs them into root-owned files. A
+  distribution package would avoid copying from a user folder, at much more packaging work; check the files in that
+  folder before running `sudo` if you suspect tampering.

@@ -206,3 +206,11 @@ nur lesbar.
 - Die App prüft bei jedem Start die Größe eines Modells. Die SHA256 prüft nur `install.sh` (400 MB bei jedem Diktat zu
   hashen wäre langsam). Wer in `~/.local/share/whisptastic/models/` (oder das frühere `~/.local/src/whisper.cpp/models/`)
   schreiben kann, könnte eine gleich große Datei unterschieben. Der Ordner gehört nur deinem Benutzer.
+- **Installation des Dienstes für die rechte Strg (`sudo`).** `sudo … right-ctrl-service install` (auch wenn `status`
+  zu einem Update auffordert) kopiert `keyservice.py` und `whisptastic-keys.service` aus deinem für deinen Benutzer
+  beschreibbaren Whisptastic-Ordner in Systemordner von root (`/usr/local/lib/whisptastic/` und
+  `/etc/systemd/system/`) und startet die Unit neu. Ein schädliches Programm, das bereits als dein Benutzer läuft
+  (was innerhalb der Vertrauensgrenze liegt und `sudo` auch auf anderen Wegen ausnutzen könnte), könnte diese
+  Quelldateien vorher verändern, sodass dein `sudo`-Aufruf sie in root-eigene Dateien übernimmt. Ein
+  Distributionspaket würde kein Kopieren aus einem Benutzerordner brauchen, bedeutet aber deutlich mehr
+  Paketierungsarbeit; prüfe die Dateien in diesem Ordner vor einem `sudo`-Aufruf, wenn du Manipulationen vermutest.
