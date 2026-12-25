@@ -277,6 +277,45 @@ class BackendTests(unittest.TestCase):
             audio.proc = None
             audio.close()
 
+    def test_a_stop_before_the_first_samples_is_too_short_not_broken(self):
+        """Asked for: a double click never ends in an error. A headset may need a second for its first samples."""
+        for after, short in ((0.3, True), (1.4, True), (1.6, False)):
+            audio = backend.Audio(backend.runtime_dir())
+            try:
+                audio.offset, audio.open_segment = audio.wav.tell(), True
+                audio.started = audio.grew_at = voice.time.monotonic() - after
+                audio.diagnostics, audio.control = backend.anonymous_file(audio.path), Mock()
+                audio.proc = Mock(stderr=None)
+                audio.proc.poll.return_value, audio.proc.wait.return_value = None, 1
+                if short:
+                    self.assertFalse(audio.stop(), after)
+                else:
+                    with self.assertRaisesRegex(backend.VoiceError, i18n.t('error.incomplete')):
+                        audio.stop()
+                self.assertEqual((audio.size, audio.segments), (0, 0))
+            finally:
+                audio.close()
+
+    def test_recognition_blocked_by_the_system_names_the_way_out(self):
+        """Asked for: every failure of a dictation says what to do. Ubuntu's AppArmor stops bwrap with this line."""
+        for gpu in (False, True):
+            audio = backend.Audio(backend.runtime_dir())
+            try:
+                audio.attempt = ('de', {'model': 'ggml-small.bin', 'threads': 2, 'gpu': gpu})
+                audio.pieces, audio.piece, audio.texts, audio.out = [(0, 0)], 0, [], backend.anonymous_file(audio.path)
+                audio.proc = subprocess.Popen(
+                    ['/bin/sh', '-c', 'echo "bwrap: setting up uid map: Permission denied" >&2; exit 1'],
+                    stderr=subprocess.PIPE)
+                os.set_blocking(audio.proc.stderr.fileno(), False)
+                audio.proc.wait()
+                with patch.object(audio, 'run_engine') as again, \
+                        self.assertRaisesRegex(backend.VoiceError, 'install.sh'):
+                    audio.progress()  # the window looks at the progress first
+                    audio.transcript()
+                again.assert_not_called()  # the same sandbox would be blocked again
+            finally:
+                audio.close()
+
     def test_a_fault_keeps_the_failed_take_as_a_segment(self):
         audio = backend.Audio(backend.runtime_dir())
         try:
@@ -448,10 +487,14 @@ class BackendTests(unittest.TestCase):
         audio = backend.Audio(backend.runtime_dir())
         audio.proc = Mock()
         audio.proc.poll.return_value = 2
+        audio.pieces = [(0, 0)]
+        messages = os.open(os.devnull, os.O_RDONLY)
+        audio.proc.stderr.fileno.return_value = messages
         try:
             with self.assertRaisesRegex(backend.VoiceError, 'Sandbox'):
                 audio.transcript()
         finally:
+            os.close(messages)
             audio.close()
 
     @unittest.skipUnless(os.environ.get('VOICE_INTEGRATION') == '1', 'optional: uses installed model and synthetic speech')
@@ -889,6 +932,8 @@ class EngineIntegrationTests(unittest.TestCase):
 class KeyStateTests(unittest.TestCase):
     def setUp(self):
         self.w = voice.VoiceWindow.__new__(voice.VoiceWindow)
+        self.w.lock = os.open(os.devnull, os.O_RDONLY)  # stands for the runtime lock the window holds
+        self.addCleanup(self.w.release_lock)
         self.w.args = SimpleNamespace(host='Pi', language='de')
         self.w.held = set()
         self.w.player, self.w.in_fd = Mock(), 0
@@ -1070,6 +1115,20 @@ class KeyStateTests(unittest.TestCase):
         self.up(enter)
         self.w.audio.transcribe.assert_called_once_with('de', voice.engine_options({}), ANY)
         self.assertEqual(self.w.state, 'transcribe')
+
+    def test_enter_pressed_before_space_is_let_go_still_transcribes(self):
+        """Asked for: fast fingers never lose a key. Space pauses, Enter follows while Space is still down."""
+        self.w.space_mode = 'pause'
+        space, enter = voice.Gdk.KEY_space, voice.Gdk.KEY_Return
+        self.down(space)
+        self.up(space)
+        self.w.audio.segments = 1
+        self.down(space)
+        self.down(enter)
+        self.up(space)
+        self.w.audio.transcribe.assert_not_called()  # on the release of Enter, which could repeat into the agent
+        self.up(enter)
+        self.w.audio.transcribe.assert_called_once_with('de', voice.engine_options({}), ANY)
 
     def test_reset_discards_audio_and_returns_to_ready(self):
         self.w.runtime = Path('/run/test')
@@ -1766,6 +1825,23 @@ class UiTests(unittest.TestCase):
         found = self.copy_and_close(lambda _: self.w.terminate())
         self.assertEqual(found, [(False, 'Hallo Welt')])
         self.assertIsNone(self.pasted())
+
+    def test_an_error_lets_another_terminal_dictate_and_starts_over_after_it(self):
+        """Asked for: two tabs. An error view stays for 30 s and records nothing."""
+        folder = Path(tempfile.mkdtemp(prefix='whisptastic-locktest-', dir=backend.runtime_dir()))
+        self.addCleanup(shutil.rmtree, folder)
+        self.w.runtime, self.w.lock = folder, backend.lock_runtime(folder)
+        self.w.audio = backend.Audio(folder)
+        self.w.fail(backend.VoiceError('kaputt'))
+        other = backend.lock_runtime(folder)
+        self.w.reset()  # Backspace while the other one records
+        self.assertEqual(self.w.state, 'error')
+        os.close(other)
+        self.w.reset()
+        self.addCleanup(lambda: self.w.release_recorder())
+        self.assertEqual(self.w.state, 'pause')
+        with self.assertRaises(backend.AlreadyOpen):
+            backend.lock_runtime(folder)
 
     def test_an_open_preview_lets_the_next_dictation_start(self):
         # The preview may stay open for hours; before, its lock answered the next one with "already open".
@@ -5262,6 +5338,25 @@ class DraftBridgeTests(unittest.TestCase):
         self.assertEqual(self.fill(self.draft(b''), lambda parent: b'Hallo'), b'Hallo')
         self.flush.assert_called()  # typed-ahead Enter never reaches the harness
 
+    def test_line_ends_after_the_draft_leave_one_blank_line(self):
+        """Asked for: the text lands cleanly. Agents and editors end a draft with none, one or more line ends."""
+        for draft in (b'vorher\n', b'vorher\n\n\n', b'vorher \r\n'):
+            self.assertEqual(self.fill(self.draft(draft), lambda parent: b'Hallo'), b'vorher\n\nHallo', draft)
+        self.assertEqual(self.fill(self.draft(b' \n\n\n\n\n\n'), lambda parent: b'Hallo'), b'Hallo')
+
+    def test_a_draft_that_cannot_grow_stays_as_it_was(self):
+        """Asked for: a dictation never damages what was typed. The disk is full after a part of the text."""
+        path = self.draft(b'vorher\n\n\n')
+
+        class FullDisk(io.FileIO):
+            def write(self, data):
+                if self.tell() >= 9:
+                    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+                return super().write(bytes(data)[:9 - self.tell()])
+        with FullDisk(path, 'r+') as draft, self.assertRaises(OSError):
+            self.bridge.fill_draft(draft, lambda parent: b'Hallo Welt')
+        self.assertEqual(path.read_bytes(), b'vorher\n\n\n')
+
     def test_empty_or_cancelled_dictation_changes_nothing(self):
         self.assertEqual(self.fill(self.draft(b'vorher'), lambda parent: None), b'vorher')
         self.assertEqual(self.fill(self.draft(b'vorher'), lambda parent: b''), b'vorher')
@@ -6220,6 +6315,78 @@ class RelayHandoverTests(unittest.TestCase):
         self.assertEqual(self.sent(), ['done'])
         self.assertIsNone(self.r.delivery)
         self.notify.assert_not_called()
+
+    def test_the_editor_key_waits_after_an_escape(self):
+        """Asked for: the text lands. Esc and Ctrl+G read together are Alt+Ctrl+G, which opens no editor."""
+        self.r = self.relay.Relay('Claude Code', ['/bin/true'], self.bridge.AGENTS['claude'].key)
+        self.r.window = self.window
+        path = self.pending()
+        start = time.monotonic()
+        with patch.object(self.relay.time, 'monotonic', side_effect=lambda: start):
+            self.r.keys.feed(b'\x1b')
+            self.r.deliver(path)  # the Esc is still held back: it may start a key sequence
+            self.assertEqual(bytes(self.r.to_agent), b'')
+            self.r.keys.flush()
+            self.r.escape_at = start  # what the loop notes when it hands the Esc to the agent
+            self.r.check_delivery()
+            self.assertEqual(bytes(self.r.to_agent), b'')
+            start += self.relay.ESCAPE_GAP
+            self.r.check_delivery()
+        self.assertEqual(bytes(self.r.to_agent), b'\x07')
+        self.assertEqual(self.sent(), ['delivering'])
+
+    def test_a_waiting_text_that_is_gone_is_reported_at_once(self):
+        """Asked for: a dictation never ends in silence."""
+        path = self.pending()
+        with patch.object(self.r, 'blocked', return_value='editor'):
+            self.r.deliver(path)
+            path.unlink()
+            self.r.check_delivery()
+        self.assertEqual(self.sent(), [('waiting', 'editor'), 'failed'])
+        self.assertFalse(self.r.keys.block_enter)  # the user can send again
+
+    def test_a_text_taken_right_at_the_deadline_is_done(self):
+        """Asked for: the window tells the truth. The editor confirms between the relay's two looks at the file."""
+        path = self.pending()
+        self.r.deliver(path)
+        claim = self.bridge.taking_path(path)
+        os.rename(path, claim)
+        rename = os.rename
+
+        def confirmed_first(source, target):
+            claim.unlink()
+            rename(source, target)
+        late = self.r.delivery[2] + self.relay.TAKE_SECONDS + 1
+        with patch.object(self.relay.time, 'monotonic', return_value=late), \
+                patch.object(self.relay.os, 'rename', side_effect=confirmed_first):
+            self.r.check_delivery()
+        self.assertEqual(self.sent(), ['delivering', 'done'])
+
+    def test_time_spent_stopped_does_not_count_for_the_handover(self):
+        """Asked for: Ctrl+Z and fg in the middle of a handover lose nothing. The agent reads its editor key after fg."""
+        path = self.pending()
+        self.r.deliver(path)
+        start = self.r.delivery[2]
+        minute_ago = time.time() - 60
+        os.utime(path, (minute_ago, minute_ago))
+        self.r.resume_delivery(60)
+        with patch.object(self.relay.time, 'monotonic', return_value=start + 61):
+            self.r.check_delivery()
+        self.assertEqual(self.sent(), ['delivering'])
+        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id}):
+            self.addCleanup(self.bridge._release)
+            self.assertEqual(self.bridge.take_pending(), b'Hallo')
+
+    def test_a_clock_set_back_a_little_keeps_the_text(self):
+        """Asked for: a dictation is never lost. NTP sets the clock back a second after the text was stored."""
+        path = self.pending()
+        ahead = time.time() + 1
+        os.utime(path, (ahead, ahead))
+        self.relay.remove_stale()  # another terminal starts a dictation
+        self.assertTrue(path.exists())
+        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id}):
+            self.addCleanup(self.bridge._release)
+            self.assertEqual(self.bridge.take_pending(), b'Hallo')
 
     def test_deadline_reports_not_taken_once(self):
         path = self.pending()
@@ -7783,10 +7950,21 @@ class CloseConfirmHardeningTests(unittest.TestCase):
         self.down(voice.Gdk.KEY_Escape)
         self.assertEqual(self.w.view, 'studio')
 
+    def test_a_second_window_never_takes_the_keyboard_from_the_recording(self):
+        """Asked for: two tabs. A window that opens while another one records would pause it by taking the focus."""
+        self.w.open_check, self.w.lock = False, None
+        with (patch('voice.GLib.timeout_add'), patch('voice.add_unix_signal'),
+              patch('voice.runtime_dir', return_value=Path('/run/test')),
+              patch('voice.lock_runtime', side_effect=backend.AlreadyOpen('belegt')),
+              patch('subprocess.Popen') as popen):
+            self.assertEqual(voice.VoiceWindow.run(self.w), 1)
+        self.w.window.present.assert_not_called()
+        self.assertEqual(popen.call_args.args[0][-1], 'belegt')  # said in a notification instead
+
     def test_run_wires_unix_signals_to_terminate(self):
         self.w.layered = True
         self.w.clip = None
-        self.w.lock = None
+        self.w.release_lock()
         self.w.exit_code = 1
         self.w.present_state = MagicMock()
         self.w.microphone = MagicMock()
@@ -7808,6 +7986,7 @@ class CloseConfirmHardeningTests(unittest.TestCase):
               patch('voice.os.close')):
             voice.VoiceWindow.run(self.w)
 
+        self.w.lock = None  # 99 was only a number, there is nothing to close
         for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
             self.assertIn(sig, registered)
             self.assertEqual(registered[sig], self.w.terminate)
@@ -8190,7 +8369,9 @@ class WindowLifecycleBaselineTests(unittest.TestCase):
         self.assertEqual(self.w.state, 'pause')
         self.w.fail(voice.VoiceError('fatal'))
         self.assertEqual(self.w.state, 'error')
-        with patch('voice.Audio', return_value=Mock(size=0, segments=0)):
+        self.w.runtime = Path('/run/test')
+        with (patch('voice.Audio', return_value=Mock(size=0, segments=0)),
+              patch('voice.lock_runtime', return_value=os.open(os.devnull, os.O_RDONLY))):
             self.w.reset()
         self.assertEqual(self.w.state, 'pause')
 
@@ -9932,6 +10113,15 @@ class RelayRightCtrlTests(unittest.TestCase):
             self.key(b'', 250)
             self.assertEqual(self.opened(), ['hold', 'hold', 'hold'], report)
 
+    def test_a_tap_stays_a_tap_with_a_short_repeat_delay(self):
+        """Asked for: the key does what the finger did. A keyboard set to repeat after 180 ms repeats within a tap."""
+        self.start()
+        self.key(KITTY_PRESS)
+        self.key(KITTY_REPEAT, 180)
+        self.key(KITTY_RELEASE, 30)
+        self.key(b'', 50)
+        self.assertEqual(self.opened(), ['tap'])
+
     def test_in_kitty_a_tap_opens_right_after_a_hold_released_in_the_window(self):
         """Asked for: in kitty every Right Ctrl tap opens the dictation window."""
         for report in (True, False):
@@ -10645,9 +10835,27 @@ class TerminalRightCtrlWindowTests(MockWindowTestCase):
         self.w.audio.start.assert_called_once()
         self.assertEqual(self.w.state, voice.WindowState.RECORD)
         self.w.audio.segments = 1
+        self.now += voice.ACTIVATION_GRACE
         self.relay('rctrl_tap')
         self.w.audio.transcribe.assert_called_once_with('de', voice.engine_options({}), ())
         self.assertEqual(self.w.state, voice.WindowState.TRANSCRIBE)
+
+    def test_a_double_click_leaves_one_recording(self):
+        """Asked for: double clicks never break a dictation. The second click comes before or right after the window."""
+        for shown in (False, True):
+            self.w.state, self.w.audio.segments = voice.WindowState.PAUSE, 0
+            self.w.right_ctrl.reset_all()
+            self.w.audio.start.reset_mock()
+            self.w.start_gesture, self.w.shown_at = 'tap', None
+            if shown:
+                self.w.show_now()
+                self.now += 0.2
+            self.relay('rctrl_tap')
+            if not shown:
+                self.w.show_now()
+            self.w.audio.start.assert_called_once()
+            self.w.audio.stop.assert_not_called()
+            self.assertEqual(self.w.state, voice.WindowState.RECORD, shown)
 
     def test_a_tap_in_the_terminal_never_records_while_the_window_is_hidden(self):
         """The microphone only runs while the dictation window shows it; Settings opens in its place."""
@@ -10697,8 +10905,8 @@ class TerminalRightCtrlWindowTests(MockWindowTestCase):
         self.fire_timers()
         self.w.audio.transcribe.assert_called_once_with('de', voice.engine_options({}), ())
 
-    def test_let_go_or_tapped_again_before_the_window_showed_records_nothing(self):
-        for gesture, line in (('hold', 'rctrl_release'), ('tap', 'rctrl_tap'), ('tap', 'rctrl_pause')):
+    def test_let_go_or_esc_before_the_window_showed_records_nothing(self):
+        for gesture, line in (('hold', 'rctrl_release'), ('tap', 'rctrl_pause')):
             self.w.start_gesture = gesture
             self.relay(line)
             self.w.show_now()
