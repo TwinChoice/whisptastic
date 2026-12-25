@@ -2210,9 +2210,9 @@ exit 1
         common = f'''#!/usr/bin/python3
 import os, pathlib, signal, sys, time
 root, model, pids = map(pathlib.Path, {[str(root), str(self.model), str(self.curl_pids)]!r})
-def wait_for(path):
+def wait_for(path, text=b''):
     end = time.monotonic() + 8
-    while not path.exists():
+    while not (path.exists() and text in path.read_bytes()):
         if time.monotonic() > end:
             sys.exit(f'{{path.name}} did not appear')
         time.sleep(0.02)
@@ -2242,7 +2242,11 @@ print('curl-noise', file=sys.stderr, flush=True)
         self.assertEqual(list(self.models.iterdir()), [])
 
     def test_model_downloads_during_the_build_and_only_once(self):
-        self._overlap('pass', "wait_for(root / 'built'); time.sleep(0.5); out.write_bytes(good)")
+        log = self.sb.home / '.local/share/whisptastic/engine/build.log'
+        # The installer logs this heading only while the download job still runs.
+        self._overlap('pass', f"""wait_for(root / 'built')
+wait_for(pathlib.Path({str(log)!r}), b'=== Downloading ')
+out.write_bytes(good)""")
         res = self.sb.run_install()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual(len(self.curl_pids.read_text(encoding='utf-8').split()), 1)
@@ -2250,7 +2254,6 @@ print('curl-noise', file=sys.stderr, flush=True)
         self.assertEqual(self.model.read_bytes(), self.sb.default_model_bytes)
         self.assertEqual(stat.S_IMODE(self.model.stat().st_mode), 0o444)
         self.assertIn('parakeet-compact: still downloading', res.stdout)
-        log = self.sb.home / '.local/share/whisptastic/engine/build.log'
         self.assertNotIn('curl-noise', log.read_text(encoding='utf-8'))
 
     def test_a_build_that_ends_early_ends_the_model_download(self):
