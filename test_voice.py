@@ -5499,7 +5499,7 @@ class RelayProtocolTests(unittest.TestCase):
         failed = voice.relay_view('failed', None, 'Codex')
         self.assertEqual((delivering.style, delivering.sound, delivering.title), ('processing', False, 'Wird eingefügt …'))
         self.assertEqual((late.style, late.sound), ('processing', False))
-        self.assertIn('OpenCode übernimmt den Text noch nicht', late.detail)
+        self.assertIn('OpenCode nimmt den Text noch nicht', late.detail)
         self.assertEqual((busy.style, busy.sound, busy.title), ('processing', False, 'Wartet auf Aider'))
         self.assertIn('Der Text kommt auch', busy.detail)
         self.assertIn('Editor', editor.detail)
@@ -5568,11 +5568,28 @@ class RelayWindowTests(unittest.TestCase):
         self.assertFalse(self.w.mic_chip.get_visible())
         self.assertTrue(self.w.close_button.get_visible())
 
+    def test_the_slow_state_line_never_leaves_its_ellipsis_alone(self):
+        """First-use review of the cleaned windows: the slow state fits one line for every agent."""
+        self.addCleanup(i18n.set_language, 'de')
+        detail = self.w.detail
+
+        def height(text):
+            detail.set_text(text)
+            return detail.measure(voice.Gtk.Orientation.VERTICAL, 238)[0]  # the line asks for 34 characters
+
+        for lang in ('de', 'en'):
+            i18n.set_language(lang)
+            for agent in voice.HOSTS:
+                with self.subTest(lang=lang, agent=agent):
+                    self.w.args.host = agent
+                    self.w.show_relay(voice.RelayState.LATE, None)
+                    self.assertEqual(height(detail.get_text()), height(agent))
+
     def test_states_from_the_relay(self):
         self.w.tick()
         self.send({'state': 'late'})
         self.assertTrue(self.w.tick())
-        self.assertEqual(self.w.detail.get_text(), 'OpenCode übernimmt den Text noch nicht\u00a0…')
+        self.assertEqual(self.w.detail.get_text(), 'OpenCode nimmt den Text noch nicht …')
         self.assertIn('processing', self.classes())
         self.w.player.play.assert_not_called()
         self.send({'state': 'not_taken'})
