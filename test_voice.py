@@ -7956,10 +7956,10 @@ class CloseConfirmHardeningTests(unittest.TestCase):
         with (patch('voice.GLib.timeout_add'), patch('voice.add_unix_signal'),
               patch('voice.runtime_dir', return_value=Path('/run/test')),
               patch('voice.lock_runtime', side_effect=backend.AlreadyOpen('belegt')),
-              patch('subprocess.Popen') as popen):
+              patch('relay.subprocess.run') as run, contextlib.redirect_stderr(io.StringIO())):
             self.assertEqual(voice.VoiceWindow.run(self.w), 1)
         self.w.window.present.assert_not_called()
-        self.assertEqual(popen.call_args.args[0][-1], 'belegt')  # said in a notification instead
+        self.assertEqual(run.call_args.args[0][-1], 'belegt')  # said in a notification instead
 
     def test_run_wires_unix_signals_to_terminate(self):
         self.w.layered = True

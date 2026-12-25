@@ -29,5 +29,5 @@ First step for almost everything: `./install.sh --check`. It lists what is missi
 | No error sound | check Settings › Error sound (not Off) and that `pw-play` exists (`/usr/bin/pw-play`, PipeWire) |
 | Pi asks to save the existing draft first | old extension still loaded, type `/reload` in Pi |
 | Pi or OMP says "Shortcut already taken" | another extension uses <kbd>Ctrl+Space</kbd>, <kbd>Ctrl+Alt+V</kbd> or your extra key. Use `/voice` or `/voice-local`. After updating from before 1.7.0, run `./install.sh` once, it removes the old `herdr-voice.ts` |
-| "Whisptastic is already open." | only one Whisptastic records at a time. Finish or close the other window. A preview with a finished text does not count |
+| "Whisptastic is already open." | only one Whisptastic records at a time; a second one says so in a notification and leaves the recording alone. Finish or close the other window. A preview with a finished text does not count |
 | `PyGIDeprecationWarning: GLib.unix_signal_add_full is deprecated` | known upstream bug in PyGObject 3.56.3 (triggered inside `gi/overrides/GLib.py` on any `GLib` import, not in Whisptastic — Whisptastic already calls `GLibUnix.signal_add`). Reproduce without Whisptastic: `python3 -W error::DeprecationWarning -c "from gi.repository import GLib"`. Harmless; no warning filter is added so real warnings stay visible |

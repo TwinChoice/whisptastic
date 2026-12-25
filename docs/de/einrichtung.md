@@ -346,7 +346,8 @@ In einem Agenten, der mit einem Starter läuft (`whisptastic-agent claude`, `cod
 `pi-voice`, mit dem Dienst auch `aider-voice`), startet <kbd>Rechte Strg</kbd> allein ein Diktat, wie im Whisptastic-Fenster:
 
 - **Tippen** (kürzer als 250 ms): Whisptastic öffnet und nimmt sofort freihändig auf. Der nächste Tipp auf die rechte <kbd>Strg</kbd>
-  beendet und erkennt, im Fenster oder, solange das Terminal noch die Tastatur hat, im Terminal.
+  beendet und erkennt, im Fenster oder, solange das Terminal noch die Tastatur hat, im Terminal. Doppeltippen zählt
+  als ein Tippen.
 - **Halten** (250 ms oder länger): Whisptastic nimmt bis zum Loslassen auf und erkennt dann einmal.
 - <kbd>Rechte Strg</kbd> zusammen mit einer anderen Taste (<kbd>Rechte Strg+C</kbd>, <kbd>Rechte Strg+R</kbd>) bleibt ein Kürzel und kommt
   unverändert beim Agenten an.

@@ -335,7 +335,7 @@ In an agent started with a launcher (`whisptastic-agent claude`, `codex-voice`, 
 window:
 
 - **Tap** (shorter than 250 ms): Whisptastic opens and records hands-free at once. The next <kbd>Right Ctrl</kbd> tap finishes and
-  transcribes, in the window or, while the terminal still has the keyboard, in the terminal.
+  transcribes, in the window or, while the terminal still has the keyboard, in the terminal. A double tap counts as one tap.
 - **Hold** (250 ms or longer): Whisptastic records until you let go, then transcribes once.
 - <kbd>Right Ctrl</kbd> together with another key (<kbd>Right Ctrl+C</kbd>, <kbd>Right Ctrl+R</kbd>) stays a shortcut and reaches the agent unchanged.
 - <kbd>Esc</kbd>, another key during a hold, or switching away from the window pauses without transcribing, so the microphone

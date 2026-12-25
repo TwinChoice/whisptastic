@@ -2858,7 +2858,7 @@ fi
 if [[ -x /usr/bin/notify-send ]]; then
   ok "notify-send"
 else
-  info "optional: notify-send (package libnotify, on Debian/Ubuntu libnotify-bin) shows a message when an agent did not take a text"
+  info "optional: notify-send (package libnotify, on Debian/Ubuntu libnotify-bin) shows a message when an agent did not take a text or Whisptastic is already open"
 fi
 if ((${#missing_agents[@]})); then
   detail "not installed, skipped: $(join_comma "${missing_agents[@]}")"

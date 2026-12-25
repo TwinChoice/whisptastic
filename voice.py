@@ -26,7 +26,8 @@ import i18n
 import keytest
 import sound
 from backend import (AlreadyOpen, Audio, HOLD_SECONDS, NO_SIGNAL_SECONDS, RATE, SilentRecording, VoiceError,
-                     audio_inventory, engine_options, harden_process, lock_runtime, microphone_choices, resolve_microphone, runtime_dir)
+                     audio_inventory, engine_options, harden_process, lock_runtime, microphone_choices, resolve_microphone,
+                     runtime_dir)
 
 os.environ['GDK_BACKEND'] = 'wayland'
 os.environ['GTK_IM_MODULE'] = 'simple'
@@ -2439,7 +2440,9 @@ class VoiceWindow:
                     print(exc, file=sys.stderr, flush=True)
                     return 2
                 # Presenting a second overlay would steal focus from the active recording and pause it.
-                notify_already_open(str(exc))
+                from relay import notify
+                print(exc, file=sys.stderr, flush=True)
+                notify(str(exc)).join()  # this process ends now, and its thread with it
                 return 1
             except (OSError, VoiceError) as exc:
                 if self.open_check:
@@ -2463,23 +2466,6 @@ class VoiceWindow:
         if self.result_due() and self.parent_alive():
             print(json.dumps({'version': 1, 'text': self.payload}, ensure_ascii=False), flush=True)
         return self.exit_code
-
-
-def notify_already_open(message):
-    """Fire-and-forget notification when another window already holds the lock, never stealing keyboard focus."""
-    import subprocess
-    if sys.stderr.isatty():
-        print(message, file=sys.stderr, flush=True)
-    try:
-        subprocess.Popen(
-            ['/usr/bin/notify-send', '--app-name=Whisptastic', APP_NAME, message],
-            env={k: os.environ[k] for k in ('DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'WAYLAND_DISPLAY', 'DISPLAY')
-                 if k in os.environ},
-            cwd='/', stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-    except OSError:
-        pass
 
 
 RelayView = namedtuple('RelayView', 'title detail style sound')

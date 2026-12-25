@@ -78,7 +78,7 @@ In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeiche
   pausiert das Fenster und behält das Aufgenommene. <kbd>Enter</kbd> verarbeitet es, nach einem Fehlschlag auch erneut; <kbd>Esc</kbd> oder
   <kbd>⌫</kbd> verwirft es.
 - Nach 2 s fast ohne Signal (unter −72 dBFS) sagt Whisptastic Bescheid: „Kein Signal · Mikrofon stumm?“ (stumm oder Verstärkung auf null).
-- Der Entwurf wird an Text angehängt, der schon im Eingabefeld steht, mit einer Leerzeile dazwischen.
+- Der Entwurf wird an Text angehängt, der schon im Eingabefeld steht, mit genau einer Leerzeile dazwischen.
 - Text, der mit `/`, `!` oder `#` anfangen würde, bekommt `Diktat: ` davor. So wird Diktiertes nie als Befehl ausgeführt.
 - In `whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` und `pi-voice` bleibt das Fenster nach <kbd>Enter</kbd> offen, bis der
   Editor die Entwurfsdatei geschrieben hat (die sichtbare Anzeige im Zielprogramm hängt davon ab, dass das Ziel sie

@@ -897,7 +897,9 @@ class HerdrKeys:
 def notify(text):
     """Desktop notification; the terminal belongs to the agent, nothing is written there. Runs on its own
     thread, so a hanging D-Bus never freezes the terminal."""
-    threading.Thread(target=_notify, args=(text,), daemon=True).start()
+    thread = threading.Thread(target=_notify, args=(text,), daemon=True)
+    thread.start()
+    return thread
 
 
 def _notify(text):

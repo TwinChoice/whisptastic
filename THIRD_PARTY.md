@@ -17,7 +17,7 @@ The only bundled third-party files are three error sounds (under `CC-BY-SA-4.0`,
 | bubblewrap (`bwrap`) | System package | LGPL-2.0-or-later | Sandboxes |
 | `util-linux` (`prlimit`, `flock`, `findmnt`) | System package | GPL-2.0-or-later | Resource limits, file locks, tmpfs check |
 | `coreutils` `libstdbuf` | System package | GPL-3.0-or-later | Unbuffered capture (loaded at runtime only, not bundled) |
-| `libnotify` (`notify-send`) | Optional system package | LGPL-2.1-or-later | Desktop notice when an agent did not take a text |
+| `libnotify` (`notify-send`) | Optional system package | LGPL-2.1-or-later | Desktop notice when an agent did not take a text or Whisptastic is already open |
 | Mesa RADV Vulkan driver & `pci.ids` (`hwdata` / `pciutils`) | Optional system packages / system data | MIT / BSD-3-Clause / GPL-2.0-or-later | Optional AMD GPU recognition and GPU display names |
 | Three sounds from KDE [ocean-sound-theme](https://invent.kde.org/plasma/ocean-sound-theme) 6.8.3: `bell-window-system.oga`, `dialog-error.oga`, `dialog-error-serious.oga` | Shipped unchanged in `sounds/`, each with `.license` file | CC-BY-SA-4.0 (© 2023 Guilherme Marçal Silva), text in `LICENSES/CC-BY-SA-4.0.txt` | Error sound |
 | [`claude-code-security-review`](https://github.com/anthropics/claude-code-security-review) prompt template (`.claude/commands/security-review.md`) | Repository-only file from Anthropic's repo | MIT (© 2025 Anthropic), text in `LICENSES/MIT-claude-code-security-review.txt` | Local `/security-review` Claude Code command |
@@ -54,7 +54,7 @@ Mitgeliefert sind nur drei fremde Fehlertöne (unter `CC-BY-SA-4.0`, siehe unten
 | bubblewrap (`bwrap`) | Systempaket | LGPL-2.0-or-later | Sandboxen |
 | `util-linux` (`prlimit`, `flock`, `findmnt`) | Systempaket | GPL-2.0-or-later | Ressourcenlimits, Dateisperren, tmpfs-Prüfung |
 | `coreutils` `libstdbuf` | Systempaket | GPL-3.0-or-later | ungepufferte Aufnahme (nur zur Laufzeit geladen, nicht mitgeliefert) |
-| `libnotify` (`notify-send`) | optionales Systempaket | LGPL-2.1-or-later | Desktop-Meldung, wenn ein Agent keinen Text übernommen hat |
+| `libnotify` (`notify-send`) | optionales Systempaket | LGPL-2.1-or-later | Desktop-Meldung, wenn ein Agent keinen Text übernommen hat oder Whisptastic schon offen ist |
 | Mesa RADV Vulkan-Treiber & `pci.ids` (`hwdata` / `pciutils`) | optionale Systempakete / Systemdaten | MIT / BSD-3-Clause / GPL-2.0-or-later | optionale AMD-GPU-Erkennung und GPU-Anzeigenamen |
 | Drei Töne aus KDE [ocean-sound-theme](https://invent.kde.org/plasma/ocean-sound-theme) 6.8.3: `bell-window-system.oga`, `dialog-error.oga`, `dialog-error-serious.oga` | unverändert in `sounds/` mitgeliefert, je mit `.license`-Datei | CC-BY-SA-4.0 (© 2023 Guilherme Marçal Silva), Text in `LICENSES/CC-BY-SA-4.0.txt` | Fehlerton |
 | [`claude-code-security-review`](https://github.com/anthropics/claude-code-security-review)-Prompt-Vorlage (`.claude/commands/security-review.md`) | nur im Repository aus Anthropics Repo | MIT (© 2025 Anthropic), Text in `LICENSES/MIT-claude-code-security-review.txt` | lokaler `/security-review`-Befehl für Claude Code |
