@@ -2937,12 +2937,14 @@ class HarnessExtensionTests(unittest.TestCase):
         self.env = {'HOME': str(self.home), 'PATH': '/usr/bin', 'LANG': 'en_GB.UTF-8'}
 
     def whisptastic(self, answer='', code=0, stubborn=False):
-        """Install the stand-in: it notes how it was started, writes `answer` and ends, or waits if `code` is None."""
+        """Install the stand-in: it notes how it was started, writes `answer` and ends. If `code` is None it waits, and
+        like the window with nothing to lose it ends with 1 on the line `esc`."""
         launcher = self.home / '.local/bin/whisptastic'
         launcher.parent.mkdir(parents=True, exist_ok=True)
         (self.home / 'answer').write_bytes(answer if isinstance(answer, bytes) else answer.encode())
         ignore = 'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n' if stubborn else ''
-        end = 'signal.pause()' if code is None else f'sys.exit({code})'
+        wait = 'if sys.stdin.readline() == "esc\\n":\n    sys.exit(1)\nsignal.pause()'
+        end = wait if code is None else f'sys.exit({code})'
         launcher.write_text(
             '#!/usr/bin/python3\nimport json, os, signal, sys\nfrom pathlib import Path\n'
             f'home = Path({str(self.home)!r})\n{ignore}'
@@ -3011,7 +3013,8 @@ class HarnessExtensionTests(unittest.TestCase):
         self.assert_refused(self.run_extension(), 'Dictation window not available.')
 
     def test_escape_and_ctrl_c_end_the_window(self):
-        for key, stubborn in (('escape', False), ('ctrl+c', False), ('escape', True)):
+        """Escape is the window's to decide (audit finding 7); Ctrl+C ends even a window that ignores SIGTERM."""
+        for key, stubborn in (('escape', False), ('ctrl+c', False), ('ctrl+c', True)):
             with self.subTest(key=key, ignores_sigterm=stubborn):
                 (self.home / 'started').unlink(missing_ok=True)
                 self.whisptastic(code=None, stubborn=stubborn)
