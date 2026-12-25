@@ -721,7 +721,7 @@ class HardwareTests(unittest.TestCase):
         (partly / 'cpu3/topology/thread_siblings_list').unlink()
         with self.subTest('sibling list missing for one processor'), \
                 patch.object(backend, 'SYS_CPU', partly, create=True), \
-                patch.object(backend, 'CPUINFO', cpuinfo, create=True), \
+                patch.object(backend, 'CPUINFO', self.tmp / 'no-cpuinfo', create=True), \
                 patch('os.sched_getaffinity', return_value=set(range(16))):
             self.assertEqual(backend.threads_for(16), '8')
 

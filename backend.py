@@ -185,31 +185,31 @@ def _parse_cpu_list(text):
     return frozenset(cpus)
 
 
-def _sysfs_core_key(sys_cpu, cpu):
-    topo = sys_cpu / f'cpu{cpu}' / 'topology'
+def _siblings_key(topo, cpu):
     for name in ('core_cpus_list', 'thread_siblings_list'):
         try:
             sibs = _parse_cpu_list((topo / name).read_text())
             if cpu in sibs:
-                return ('sibs', sibs)
+                return sibs
         except (OSError, ValueError):
             pass
+    return None
+
+
+def _core_id_key(topo, _cpu):
     try:
         core_id = (topo / 'core_id').read_text().strip()
-        if core_id and not core_id.startswith('-'):
-            pkg_id = die_id = ''
-            try:
-                pkg_id = (topo / 'physical_package_id').read_text().strip()
-            except OSError:
-                pass
-            try:
-                die_id = (topo / 'die_id').read_text().strip()
-            except OSError:
-                pass
-            return ('id', pkg_id, die_id, core_id)
-    except OSError:
-        pass
-    return None
+    except (OSError, ValueError):
+        return None
+    if not core_id or core_id.startswith('-'):
+        return None
+    ids = []
+    for name in ('physical_package_id', 'die_id'):
+        try:
+            ids.append((topo / name).read_text().strip())
+        except (OSError, ValueError):
+            ids.append('')
+    return (*ids, core_id)
 
 
 def _cpuinfo_core_keys(cpuinfo):
@@ -248,9 +248,10 @@ def usable_cores(affinity=None, sys_cpu=None, cpuinfo=None):
         return 1
     sys_cpu = SYS_CPU if sys_cpu is None else sys_cpu
     cpuinfo = CPUINFO if cpuinfo is None else cpuinfo
-    sys_keys = [_sysfs_core_key(sys_cpu, cpu) for cpu in affinity]
-    if None not in sys_keys and len({kind for kind, *_ in sys_keys}) == 1:  # keys of two kinds count a core twice
-        return len(set(sys_keys))
+    for core_key in (_siblings_key, _core_id_key):  # never a mix of both, that would count a core twice
+        keys = {core_key(sys_cpu / f'cpu{cpu}' / 'topology', cpu) for cpu in affinity}
+        if None not in keys:
+            return len(keys)
     proc_keys = _cpuinfo_core_keys(cpuinfo)
     if all(cpu in proc_keys for cpu in affinity):
         return len({proc_keys[cpu] for cpu in affinity})
