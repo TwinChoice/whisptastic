@@ -3841,7 +3841,7 @@ keytest.run_test("ctrl+space")
             os.close(slave)
 
     def test_approved_key_blocks_follow_terminal_colour_settings(self):
-        import pty
+        """The approved key plan shows keys as colour blocks, and in brackets where the terminal has no colour."""
         import sys
         script = 'import keytest; print(keytest.key_blocks("Press Ctrl+Space"))'
         env = dict(os.environ, TERM='xterm-256color')
@@ -3853,19 +3853,10 @@ keytest.run_test("ctrl+space")
                                     ({'NO_COLOR': ''}, b'Press \x1b[1;7m Ctrl+Space \x1b[0m\r\n'),
                                     ({'TERM': 'dumb'}, b'Press [Ctrl+Space]\r\n')):
             with self.subTest(overrides=overrides):
-                master, slave = pty.openpty()
-                try:
-                    proc = subprocess.Popen([sys.executable, '-B', '-c', script], env={**env, **overrides},
-                                            stdout=slave, stderr=subprocess.DEVNULL)
-                    os.close(slave)
-                    slave = -1
-                    output = os.read(master, 4096)
-                    self.assertEqual(proc.wait(timeout=5), 0)
-                    self.assertEqual(output, expected)
-                finally:
-                    os.close(master)
-                    if slave != -1:
-                        os.close(slave)
+                term = PtyTerminal(self, [sys.executable, '-B', '-c', script], {**env, **overrides})
+                term.read(seconds=30)  # to the end of the output: the terminal may hand over one line in two reads
+                self.assertEqual(term.proc.wait(timeout=5), 0)
+                self.assertEqual(term.seen, expected)
 
     def test_terminals_and_multiplexers_from_their_own_variables(self):
         import keytest
