@@ -78,10 +78,9 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   retrying fresh from byte 0 if a saved partial fails SHA-256). Model downloads, `git clone` and `get-whisptastic.sh`
   guard against stalled connections and retry transient network or HTTP 429/5xx errors, `install.sh` ignores
   `~/.curlrc`, falls back to byte 0 if a server refuses byte ranges, checks free space for requested models before
-  building (counting saved partials), deduplicates `--model` flags, refuses a non-regular `engine/build.log`, and takes
-  a non-blocking lock (`~/.local/state/whisptastic/.install.lock`) so a second concurrent run cannot overwrite an active
-  install. `get-whisptastic.sh` also removes its temporary folder on `SIGHUP`/`SIGINT`/`SIGTERM` and refuses a symlink
-  at `~/.cache/whisptastic`.
+  building (counting saved partials), deduplicates `--model` flags, refuses a non-regular `engine/build.log`, and cleans
+  stale engine link temporaries on rerun. `get-whisptastic.sh` also removes its temporary folder on
+  `SIGHUP`/`SIGINT`/`SIGTERM` and refuses a symlink at `~/.cache/whisptastic`.
 - The unit tests are no longer installed with the program. They run when a release is built, and as
   `./install.sh --self-test` from a source folder.
 - The last lines say what was proven, which commands were removed and what replaces them, and that running agents need

@@ -766,28 +766,6 @@ step() {
 STATE_DIR="$HOME/.local/state/whisptastic"
 ANSWER_FILE="$STATE_DIR/shell-integration-answer"
 PARTIAL_DIR="$STATE_DIR/partial"
-INSTALL_LOCK_FD=
-
-acquire_install_lock() {
-  ((!CHECK)) || return 0
-  local lock_file="$STATE_DIR/.install.lock" flock_cmd=flock
-  [[ -x /usr/bin/flock ]] && flock_cmd=/usr/bin/flock
-  command -v "$flock_cmd" >/dev/null 2>&1 || return 0
-  if [[ -L $STATE_DIR || ( -e $STATE_DIR && ! -d $STATE_DIR ) ]]; then
-    fail "$STATE_DIR is a symlink or not a directory; refusing to use it"
-  fi
-  mkdir -p -- "$STATE_DIR"
-  if [[ -L $lock_file || ( -e $lock_file && ! -f $lock_file ) ]]; then
-    fail "$lock_file is a symlink or not a regular file; refusing to use it"
-  fi
-  exec {INSTALL_LOCK_FD}>>"$lock_file"
-  if ! "$flock_cmd" -n "$INSTALL_LOCK_FD"; then
-    exec {INSTALL_LOCK_FD}>&-
-    INSTALL_LOCK_FD=
-    fail "Another Whisptastic install is already running. Wait for it to finish, then run $RERUN again."
-  fi
-}
-
 KEPT_PATHS=()
 declare -A KEPT=()
 MOVED_FROM=
@@ -1006,10 +984,7 @@ long_step_begin() {
   STEP_LOG_OFFSET=$(stat -c %s -- "$BUILD_LOG" 2>/dev/null || echo 0)
   STEP_START_SEC=$SECONDS
   if ((LIVE_PROGRESS)); then
-    (
-      [[ -z ${INSTALL_LOCK_FD:-} ]] || exec {INSTALL_LOCK_FD}>&-
-      progress_printer "$label" "$mode" "$watch_file" "$expected_bytes" "$STEP_LOG_OFFSET" "$STEP_START_SEC"
-    ) &
+    progress_printer "$label" "$mode" "$watch_file" "$expected_bytes" "$STEP_LOG_OFFSET" "$STEP_START_SEC" &
     PROGRESS_PID=$!
   elif [[ -n $plain_msg ]]; then
     printf '  ...   %s\n' "$(disp "$plain_msg")"
@@ -2147,7 +2122,6 @@ if [[ $SHELL_INT == off ]]; then
   STAGES=("Shell|Shell integration")
   STAGE_TOTAL=1
   step
-  acquire_install_lock
   probe_shell_state
   if ((!CHECK)); then
     BLOCKED_WRITE_PATHS=() BLOCKED_WRITE_REASONS=() BLOCKED_WRITE_MOVE=()
@@ -2579,7 +2553,6 @@ if ((! CHECK)); then
       fi
     fi
   fi
-  acquire_install_lock
 fi
 if [[ -e $WHISPER_DIR || -L $WHISPER_DIR ]]; then
   if ! verify_engine_dir "$WHISPER_DIR" 2>/dev/null; then
@@ -2807,7 +2780,6 @@ start_prefetch() {
   PREFETCH_FILE="$dir/$model"
   PREFETCH_TARGET=$path
   (
-    [[ -z ${INSTALL_LOCK_FD:-} ]] || exec {INSTALL_LOCK_FD}>&-
     # Ctrl+C reaches no background command, so on_int ends this job with SIGTERM
     trap 'kill $(jobs -p) 2>/dev/null; wait; save_partial "$id" "$PREFETCH_FILE"; rm -rf -- "$dir"; exit 1' TERM HUP
     resumed=0
@@ -3078,7 +3050,7 @@ fi
 
 # The opening check needs the window lock, and a window still dictating would go on with the old program. A window whose
 # text is finished has given the lock up: the update goes ahead, and that preview runs the old program until it closes.
-window_is_open() { ( [[ -z ${INSTALL_LOCK_FD:-} ]] || exec {INSTALL_LOCK_FD}>&-; exec /usr/bin/python3 -EsB "$HERE/opencheck.py" running 2>/dev/null ); }
+window_is_open() { /usr/bin/python3 -EsB "$HERE/opencheck.py" running 2>/dev/null; }
 if ((! CHECK)) && window_is_open; then
   if [[ -t 0 && -t 1 ]]; then
     printf '\n'
@@ -3715,7 +3687,7 @@ has_desktop() {
   [[ -S $socket ]]
 }
 
-opencheck() { ( [[ -z ${INSTALL_LOCK_FD:-} ]] || exec {INSTALL_LOCK_FD}>&-; exec /usr/bin/python3 -EsB "$TARGET/opencheck.py" "$@" ); }
+opencheck() { /usr/bin/python3 -EsB "$TARGET/opencheck.py" "$@"; }
 
 window_failed() {  # window_failed REASON
   local repair="Run $RERUN to repair" again="run $RERUN again"

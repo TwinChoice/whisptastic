@@ -5572,6 +5572,7 @@ sys.exit(code)
         return dist, (dist / 'get-whisptastic.sh').read_bytes()
 
     def test_concurrent_install_refuses_second_run_without_corrupting_first(self):
+        (self.sb.fakebin / 'flock').unlink()
         started = self.sb.root / 'build1-started'
         release = self.sb.root / 'build1-release'
         (self.sb.fakebin / 'cmake').rename(self.sb.fakebin / 'cmake-real')
@@ -5598,11 +5599,12 @@ os.execv({str(self.sb.fakebin / 'cmake-real')!r}, sys.argv)
 
         self.assertEqual(p1.returncode, 0, out1 + err1)
         self.assertNotEqual(r2.returncode, 0)
-        self.assertIn('already running', (r2.stdout + r2.stderr).lower())
+        self.assertIn('Another Whisptastic install is running', r2.stdout + r2.stderr)
         chk = self.sb.run_install('--check')
         self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
 
     def test_lock_and_stale_engine_link_recover_after_sigkill(self):
+        (self.sb.fakebin / 'flock').unlink()
         started = self.sb.root / 'kill-started'
         (self.sb.fakebin / 'cmake').rename(self.sb.fakebin / 'cmake-real')
         _write_exec(self.sb.fakebin / 'cmake', f'''#!/usr/bin/python3
@@ -5635,6 +5637,7 @@ sys.exit(0)
         self.assertFalse(list(engine_root.glob('.staging-*')))
 
     def test_concurrent_get_whisptastic_leaves_no_cache_leftovers(self):
+        (self.sb.fakebin / 'flock').unlink()
         dist, script = self._pack_release()
         started = self.sb.root / 'get1-started'
         release = self.sb.root / 'get1-release'
@@ -5942,7 +5945,7 @@ exec {self.sb.fakebin}/git-real "$@"
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual(len(git_log.read_text(encoding='utf-8').splitlines()), 2)
 
-    def test_get_whisptastic_resumes_bad_wifi_cleans_on_sigterm_and_refuses_cache_symlink(self):
+    def test_get_whisptastic_retries_with_timeouts_cleans_on_sigterm_and_guards_cache_symlink(self):
         dist, script = self._pack_release()
         env = {'HOME': str(self.sb.home), 'PATH': f'{self.sb.fakebin}:/usr/bin:/bin', 'LANG': 'C.UTF-8',
                'XDG_RUNTIME_DIR': str(self.sb.runtime), 'FAKE_RELEASE_DIR': str(dist)}

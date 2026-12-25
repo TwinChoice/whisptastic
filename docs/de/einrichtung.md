@@ -91,11 +91,11 @@ Was es macht:
 
 1. Prüft die Pflichtpakete (im Terminal zeigt es den Installationsbefehl und führt ihn nach deinem Ja aus) und diagnostiziert Wayland, PipeWire, Bubblewrap-Benutzer-Namespaces (mit denselben Sandbox-Optionen wie Whisptastic; unter Ubuntu 24.04 weist es bei einer AppArmor-Sperre, solange `/etc/apparmor.d/bwrap-userns-restrict` fehlt, darauf hin, dass das Profil für alle `/usr/bin/bwrap`-Aufrufe gilt, bietet an, eine lokale Kopie mit ergänztem `mediate_deleted` zu installieren, damit Flatpak-Apps weiter Dateien und Einstellungen speichern können (LP #2072811; die Kopie erhält Ubuntus Updates nicht automatisch), zeigt die Installations- und Ladebefehle samt Rücknahmebefehl `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict && sudo rm /etc/apparmor.d/bwrap-userns-restrict` und führt sie erst nach deinem Ja aus, ohne den Schutz systemweit abzuschalten; existiert die Datei bereits, lässt es sie unverändert, bietet nur das erneute Laden an und warnt, falls `mediate_deleted` fehlt; neuere Versionen wie Ubuntu 26.04 liefern das Profil bereits in `/etc/apparmor.d/` mit) sowie ob `~/.local/bin`
    im `PATH` liegt (zeigt sonst den Starter-Pfad). Optionale Pakete erscheinen als `info`.
-2. Prüft den freien Speicherplatz für die benötigten Modelle, setzt eine nicht blockierende Sperre
-   (`~/.local/state/whisptastic/.install.lock`), damit sich zwei parallele Läufe nicht gegenseitig stören, und prüft
-   vor dem Kopieren alle Zielpfade und Dateikonflikte. Symlinks und fremde Dateien, deren Herkunft nicht als
-   Whisptastic-eigen belegt ist (über `~/.local/share/whisptastic/.install-manifest.sha256` oder bekannte ausgelieferte
-   Versionen), werden nie gelöscht oder überschrieben.
+2. Prüft den freien Speicherplatz für die benötigten Modelle und prüft vor dem Kopieren alle Zielpfade und
+   Dateikonflikte (eine Sperre auf dem Home-Ordner verhindert, dass sich zwei parallele Läufe stören). Symlinks und
+   fremde Dateien, deren Herkunft nicht als Whisptastic-eigen belegt ist (über
+   `~/.local/share/whisptastic/.install-manifest.sha256` oder bekannte ausgelieferte Versionen), werden nie gelöscht
+   oder überschrieben.
 3. Klont whisper.cpp **v1.9.5** in Whisptastics eigenes versioniertes Engine-Verzeichnis
    (`~/.local/share/whisptastic/engine/whisper.cpp-v1.9.5-d1be6fde11ac`, mit Wiederholung bei kurzzeitigen Netzabbrüchen
    und Zeitlimit gegen hängende Verbindungen), prüft Commit und sauberen Arbeitsbaum, baut CPU (`build/`) und optional
