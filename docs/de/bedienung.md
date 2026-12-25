@@ -81,6 +81,10 @@ In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeiche
 - Doppeltippen oder Doppelklicken startet eine Aufnahme: Ein Stopp binnen 0,4 s nach einem freihändigen Start (rechte
   <kbd>Strg</kbd>, <kbd>Space</kbd>, <kbd>Enter</kbd> oder Aufnahmeknopf) zählt nicht. Eine gehaltene Taste loszulassen beendet die Aufnahme immer.
 - Der Entwurf wird an Text angehängt, der schon im Eingabefeld steht, mit genau einer Leerzeile dazwischen.
+- Endet oder stürzt ein Agent hinter einem Terminal-Starter ab, während du diktierst, bleibt das Fenster offen.
+  <kbd>Enter</kbd> erkennt den Text und kopiert ihn in die Zwischenablage; hat das Fenster den Fokus nicht, drücke
+  **Alles kopieren**. <kbd>Esc</kbd> verwirft wie gewohnt. Endet der Agent, nachdem du fertig warst, aber bevor er den
+  Text übernommen hat, zeigt das Fenster den Text mit **Alles kopieren**. Ein Fenster ohne Aufnahme schließt sich.
 - Text, der mit `/`, `!` oder `#` anfangen würde, bekommt `Diktat: ` davor. So wird Diktiertes nie als Befehl ausgeführt.
 - In `whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` und `pi-voice` bleibt das Fenster nach <kbd>Enter</kbd> offen, bis der
   Editor die Entwurfsdatei geschrieben hat (die sichtbare Anzeige im Zielprogramm hängt davon ab, dass das Ziel sie
@@ -92,7 +96,8 @@ In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeiche
   schließt nach 30 s. In Aider öffnet <kbd>Strg+Leertaste</kbd> Whisptastic, statt ein einfaches Leerzeichen zu tippen; solange ein vom Agenten geöffneter Editor läuft, geht <kbd>Strg+Leertaste</kbd> an diesen Editor und <kbd>Strg+Alt+V</kbd> öffnet weiter Whisptastic.
 - In Pi und OMP schließt das Fenster nach <kbd>Enter</kbd> sofort; die Erweiterung wartet dann das Prozessende ab, prüft, ob
   Sitzung und Eingabefeld unverändert sind (andernfalls behält sie den Text, und die
-  nächste Diktat-Nutzung fügt ihn ein), fügt den Entwurf ohne Abschicken ein und bestätigt das Einfügen im Chat. <kbd>Strg+Z</kbd> im Agenten schließt das Fenster; eine noch laufende Aufnahme wird verworfen,
+  nächste Diktat-Nutzung fügt ihn ein), fügt den Entwurf ohne Abschicken ein und bestätigt das Einfügen im Chat. <kbd>Esc</kbd> im Terminal tut, was <kbd>Esc</kbd> im Fenster tut, eine lange Aufnahme
+  verlangt also einen zweiten Druck. <kbd>Strg+Z</kbd> im Agenten schließt das Fenster; eine noch laufende Aufnahme wird verworfen,
   ein fertiger Text kommt mit der nächsten Diktiertaste erneut.
 - **Letztes Diktat erneut.** Das Relay der Terminal-Agenten hält den zuletzt diktierten Text nur in seinem Arbeitsspeicher
   (siehe [sicherheit.md](sicherheit.md)). Ging ein Diktat im Agenten schief (Entwurf verworfen, falsche Eingabe), das
