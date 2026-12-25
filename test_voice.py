@@ -495,6 +495,29 @@ class KillTests(unittest.TestCase):
         self.assertTrue(ended, 'the program in the sandbox still runs')  # it holds the other end of the pipe
         self.assertEqual(proc.stdout.read(), b'')
 
+    def test_a_child_that_has_already_ended_does_not_spare_the_others(self):
+        proc = backend.spawn(['/usr/bin/sh', '-c', 'setsid sleep 20 & setsid sleep 20 & echo started; wait'],
+                             stdout=subprocess.PIPE)
+        self.addCleanup(proc.stdout.close)
+        self.assertEqual(proc.stdout.readline(), b'started\n')
+        children, kill, gone = Path(f'/proc/{proc.pid}/task/{proc.pid}/children'), os.kill, []
+
+        def first_is_gone(pid, sig):
+            kill(pid, sig)
+            if not gone:
+                gone.append(pid)
+                raise ProcessLookupError
+
+        def in_own_sessions():
+            pids = [int(pid) for pid in children.read_text().split()]
+            return len(pids) == 2 and all(os.getsid(pid) == pid for pid in pids)
+
+        wait_until(self, in_own_sessions, 'the children never left the process group')
+        with patch('backend.os.kill', first_is_gone):
+            backend.kill(proc)
+        ended, _, _ = select.select([proc.stdout], [], [], 5)
+        self.assertTrue(ended, 'the second child still runs')  # it holds the other end of the pipe
+
 
 class ModelCatalogTests(unittest.TestCase):
     """models.json is the single source for selectable models, the info card and install.sh."""
@@ -8253,7 +8276,7 @@ class EarlyPiecesTests(unittest.TestCase):
                 audio = self.new_audio()
                 audio.start_early('en', self.OPTIONS)
                 self.record(samples, audio)
-                self.assertEqual(self.finish(audio), (text, pieces[-1:]))
+                self.assertEqual(self.finish(audio), (text, []))
 
     def test_a_hanging_recognizer_is_ended_and_drops_all_early_texts(self):
         text, pieces = self.after_the_stop(self.TALK)
@@ -8380,6 +8403,7 @@ class WarmEngineTests(unittest.TestCase):
 
         for target, stand_in in (('backend.spawn', counted), ('backend.parakeet_command', command),
                                  ('backend.model_ready', Mock(return_value=True)),
+                                 ('backend.MEMINFO', Path('/no/such/file')),  # as if memory were never short
                                  ('backend.gpu_device', Mock(return_value=('/dev/dri/renderD128', '/sys/devices')))):
             patcher = patch(target, stand_in)
             patcher.start()
@@ -8431,8 +8455,8 @@ class WarmEngineTests(unittest.TestCase):
         audio = self.record()
         audio.transcribe('de', self.OPTIONS)
         self.assertIsNone(audio.transcript())
-        audio.started -= backend.TRANSCRIBE_SECONDS
-        self.assertEqual(wait_for_text(self, audio), 'New GPU engine, 320044 bytes.')
+        audio.started -= 60
+        self.assertEqual(wait_for_text(self, audio), 'New CPU engine, 320044 bytes.')
 
     def test_a_changed_setting_ends_the_waiting_engine(self):
         for name, language, options, text in (('language', 'en', {}, 'New GPU engine, 320044 bytes.'),
@@ -8468,6 +8492,52 @@ class WarmEngineTests(unittest.TestCase):
         audio.start_early('de', self.OPTIONS)
         audio.step_early()
         self.assertEqual(len(self.running()), 1)
+
+    def test_no_engine_waits_after_a_key_let_go_too_early(self):
+        with patch('backend.recorder_command', return_value=['/usr/bin/cat']):
+            for ticks in (0, 1):
+                with self.subTest(ticks=ticks):
+                    self.started.clear()
+                    audio = backend.Audio(backend.runtime_dir())
+                    self.addCleanup(audio.close)
+                    audio.start('mic_a')
+                    audio.start_early('de', self.OPTIONS)
+                    for _ in range(ticks):
+                        audio.step_early()
+                    self.assertFalse(audio.stop())
+                    audio.step_early()
+                    self.assertEqual((len(self.started), self.running()), (1 + ticks, []))
+
+    def test_no_engine_waits_while_memory_is_short(self):
+        meminfo = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'meminfo'
+        self.enterContext(patch('backend.MEMINFO', meminfo))
+        for before, later, waiting in ((1.9, 8, 0), (2.1, 1.1, 1), (2.1, 0.9, 0)):
+            with self.subTest(before=before, later=later):
+                self.started.clear()
+                meminfo.write_text(f'MemFree: 1 kB\nMemAvailable:   {int(before * 2 ** 20)} kB\n')
+                audio = self.record(ready=False)
+                self.assertEqual(len(self.started), before > 2)
+                meminfo.write_text(f'MemFree: 1 kB\nMemAvailable:   {int(later * 2 ** 20)} kB\n')
+                audio.step_early()
+                self.assertEqual(len(self.running()), waiting)
+                self.assertIn('320044 bytes.', self.text(audio))
+
+    def test_beside_an_engine_that_cannot_be_ended_only_the_needed_one_starts_and_on_the_processor(self):
+        release, stuck = os.pipe()
+        self.addCleanup(os.close, stuck)
+        audio = self.record()
+        # what a process in an uninterruptible wait looks like: killed, but its pidfd stays silent
+        with patch('backend.os.pidfd_open', return_value=release):
+            audio.close()
+        self.addCleanup(backend.still_ending)
+        self.addCleanup(os.write, stuck, b'.')
+        self.started.clear()
+        audio = self.record(KeptRecordingTests.SPEECH * 33, ready=False)
+        for _ in range(3):
+            audio.step_early()
+        self.assertEqual(self.started, [])
+        with patch('backend.STOP_SECONDS', 0):
+            self.assertRegex(self.text(audio), r'^New CPU engine, \d+ bytes\. New CPU engine, \d+ bytes\.$')
 
     def test_beside_early_pieces_there_are_never_more_than_two_engines(self):
         audio = self.record(KeptRecordingTests.SPEECH * 70)

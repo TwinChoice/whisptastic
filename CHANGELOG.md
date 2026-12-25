@@ -34,7 +34,7 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - **Less waiting after a long recording.** With the Parakeet models, finished pieces are recognized while you still
   speak, so from about half a minute on only the last one is left after the stop.
 - **Less waiting after a short recording on the graphics card.** With the Parakeet models, the speech engine loads while
-  you speak instead of after the stop.
+  you speak instead of after the stop, unless the computer is short of memory.
 - **GitHub repository moved to `TwinChoice/whisptastic`.** Existing source clones should update their remote
   (`git remote set-url origin https://github.com/TwinChoice/whisptastic.git`) before running `git pull`.
 - **<kbd>Ctrl+Space</kbd> replaces <kbd>Meta+Space</kbd> as the preset extra dictation key** (<kbd>Ctrl+Alt+V</kbd> stays as the reserve, saved

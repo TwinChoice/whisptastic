@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Local audio I/O. Audio is nameless; Whisper output paths exist only in private sandbox tmpfs."""
 import array
+from contextlib import suppress
 import errno
 import json
 import math
@@ -10,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import resource
+import select
 import signal
 import stat
 import struct
@@ -36,6 +38,12 @@ CUT_SECONDS = 10  # a piece ends at the quietest moment within its last 10 s
 # more than 10 s gains nothing.
 WARM_UP_SECONDS = 10
 WARM_PAUSE_SECONDS = 60
+# A ready engine answers in about a second. One that hangs, perhaps because the graphics device was lost while it
+# waited, gives its piece to the processor.
+WARM_ANSWER_SECONDS = 60
+# Of the memory programs can still get. With the precise model on integrated graphics the engine takes about 950 MiB.
+WARM_START_MEMORY = 2 * 1024 ** 3
+WARM_KEEP_MEMORY = 1024 ** 3
 WARM_READY = b'\nProcessing file: -\n'  # on stderr, when the engine starts to read stdin
 WARM_PIPE_BYTES = 1024 * 1024  # the most an unprivileged pipe may hold; the longest piece (32 s) fits in whole
 STOP_SECONDS = 1.0  # recorder shutdown after EOF on its control pipe (prlimit, bwrap, bash, pw-record)
@@ -922,17 +930,42 @@ def spawn(args, *, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=s
             os.close(fd)
 
 
+MEMINFO = Path('/proc/meminfo')
+
+
+def available_memory():
+    try:
+        return int(re.search(r'^MemAvailable: +([0-9]+) kB$', MEMINFO.read_text(), re.MULTILINE)[1]) * 1024
+    except (OSError, ValueError, TypeError):
+        return math.inf
+
+
+ENDING = []  # (pidfd, time) of killed sandboxes; bubblewrap itself is gone long before an engine stuck in the driver
+
+
+def still_ending(seconds=0):
+    """True while a sandbox killed at least that long ago still has a process."""
+    for entry in ENDING[:]:
+        if select.select([entry[0]], [], [], 0)[0]:
+            os.close(entry[0])
+            ENDING.remove(entry)
+    return any(time.monotonic() - killed >= seconds for _fd, killed in ENDING)
+
+
 def kill(proc):
     if proc.poll() is None:
         # In its first milliseconds bubblewrap has not set up --die-with-parent yet, and the sandbox would outlive it.
         # Its child is the first process of the sandbox, which ends with that one. A child started only now is still in
         # the process group (it leaves for a session of its own later), and SIGKILL lets bubblewrap start no other.
-        try:
-            for child in Path(f'/proc/{proc.pid}/task/{proc.pid}/children').read_text().split():
-                os.kill(int(child), signal.SIGKILL)
-        except OSError:
-            pass  # already ended
-        os.killpg(proc.pid, signal.SIGKILL)
+        children = ''
+        with suppress(OSError):  # each on its own: one that has already ended must not spare the others
+            children = Path(f'/proc/{proc.pid}/task/{proc.pid}/children').read_text()
+        for child in map(int, children.split()):
+            with suppress(OSError):
+                os.kill(child, signal.SIGKILL)
+                ENDING.append((os.pidfd_open(child), time.monotonic()))
+        with suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
     try:
         proc.wait(timeout=1)
     except subprocess.TimeoutExpired:
@@ -1236,6 +1269,8 @@ class Audio:
             raise VoiceError(t('error.stop_failed')) from exc
         finally:
             self.paused_at = time.monotonic()
+            if not self.segments and not self.open_segment:  # let go too early: nothing is there to recognize
+                self.end_warm()
             self.close_process()
 
     def keep(self):
@@ -1298,7 +1333,9 @@ class Audio:
             return
         if self.warm_wanted:
             self.start_warm()
-        elif self.proc is None and time.monotonic() - self.paused_at > WARM_PAUSE_SECONDS:
+        elif self.warm_proc is not None and (
+                self.proc is None and time.monotonic() - self.paused_at > WARM_PAUSE_SECONDS
+                or available_memory() < WARM_KEEP_MEMORY):
             self.end_warm()
         try:
             if self.early_proc is not None:
@@ -1312,6 +1349,8 @@ class Audio:
             self.drop_early()
 
     def run_early(self):
+        if still_ending():
+            return
         start, end = self.early_piece
         language, options = self.early
         data = os.pread(self.wav.fileno(), end - start, 44 + start)
@@ -1367,9 +1406,11 @@ class Audio:
             self.early_out = None
 
     def start_warm(self):
+        if still_ending():
+            return
         self.warm_wanted = False
         options, gpu = self.early[1], gpu_device()
-        if gpu is None:
+        if gpu is None or available_memory() < WARM_START_MEMORY:
             return
         try:
             self.warm_out = os.fdopen(os.memfd_create('voice'), 'w+b', buffering=0)
@@ -1463,16 +1504,17 @@ class Audio:
             pieces, self.quiet_skipped = (kept, quiet_skipped) if kept else (non_silent, False)
         self.pieces, self.piece, self.texts = pieces, 0, []
         self.use_early()
-        self.run_engine()
+        if self.piece < len(self.pieces):
+            self.run_engine()
 
     def use_early(self):
-        """Take over the early texts if they are those of the first pieces, recognized the way they would be now. The
-        last piece always goes to the engine, also if it was recognized early because only silence follows it."""
+        """Take over the early texts if they are those of the first pieces, recognized the way they would be now.
+        They are all of them if only silence follows."""
         early = list(self.early_texts)
         if self.early != self.attempt or early != self.pieces[:len(early)]:
             self.early_texts = {}
             return
-        for piece in early[:len(self.pieces) - 1]:
+        for piece in early:
             self.add_text(self.early_texts[piece])
             self.piece += 1
 
@@ -1496,6 +1538,8 @@ class Audio:
         if self.warm_run:
             return
         language, options = self.attempt[0], self.piece_options(self.attempt[1], self.pieces[self.piece])
+        if options.get('gpu') and still_ending(STOP_SECONDS):
+            options = {**options, 'gpu': False}  # the graphics driver holds on to an engine: not a second one there
         self.out = anonymous_file(self.path)
         recording = self.open_piece()
         try:
@@ -1525,6 +1569,8 @@ class Audio:
                 source.close()
 
     def progress(self):
+        if self.proc is None:
+            return None
         try:
             chunk = os.read(self.proc.stderr.fileno(), 8192)
         except BlockingIOError:
@@ -1535,11 +1581,15 @@ class Audio:
         return value
 
     def transcript(self):
+        if self.proc is None:  # every piece was recognized while recording
+            return self.finished_text(b' '.join(self.texts))
         code = self.proc.poll()
         heard = None
-        if self.warm_run and (code is not None or time.monotonic() - self.started >= TRANSCRIBE_SECONDS):
+        if self.warm_run and (code is not None or time.monotonic() - self.started >= WARM_ANSWER_SECONDS):
             heard = self.warm_text() if code == 0 else None
             if heard is None:
+                if code is None:
+                    self.attempt = (self.attempt[0], {**self.attempt[1], 'gpu': False})
                 self.next_engine()
                 return None
         if code is None:
@@ -1566,6 +1616,9 @@ class Audio:
                 self.next_engine()
                 return None
             heard = b' '.join(self.texts)
+        return self.finished_text(heard)
+
+    def finished_text(self, heard):
         text = clean_text(heard, getattr(self, 'words', None))
         self.close()
         return text

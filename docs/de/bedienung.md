@@ -69,9 +69,11 @@ In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeiche
   du also nur noch auf das letzte. Scheitert das oder ändern sich inzwischen Einstellungen, wird die ganze Aufnahme
   ohne Meldung nach dem Stopp erkannt; kommt es nicht nach, nur der Rest. Whisper-Modelle beginnen erst nach dem Stopp.
 - Mit einem Parakeet-Modell auf der Grafikkarte lädt eine Erkennung schon beim Start der Aufnahme und wartet auf den
-  Stopp, kurze Diktate sind dadurch schneller fertig. Sie belegt etwa 120 MB Arbeitsspeicher und etwa 500 MB
-  Grafikspeicher und endet nach einer Minute Pause. Ist sie nicht bereit oder scheitert sie, startet nach dem Stopp
-  ohne Meldung eine neue.
+  Stopp, kurze Diktate sind dadurch schneller fertig. Sie belegt etwa 120 MB Arbeitsspeicher und 500 bis 900 MB
+  Grafikspeicher, den eine integrierte Grafik vom selben Arbeitsspeicher nimmt. Sie endet nach einer Minute Pause,
+  startet nicht, wenn weniger als 2 GB Arbeitsspeicher verfügbar sind, und endet unter 1 GB. Ist sie nicht bereit oder
+  scheitert sie, startet nach dem Stopp eine neue; antwortet sie eine Minute lang nicht, übernimmt der Prozessor. Beides
+  ohne Meldung.
 - Fällt das Mikrofon aus (Gerät abgezogen, PipeWire neu gestartet, Signal weg) oder schlägt die Erkennung fehl,
   pausiert das Fenster und behält das Aufgenommene. <kbd>Enter</kbd> verarbeitet es, nach einem Fehlschlag auch erneut; <kbd>Esc</kbd> oder
   <kbd>⌫</kbd> verwirft es.

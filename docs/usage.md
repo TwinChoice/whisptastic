@@ -66,8 +66,10 @@ beside the Space setting lists all keys of the window.
   last one is left to wait for. If this fails or settings change meanwhile, the whole recording is recognized after the
   stop, without a message; if it falls behind, only the rest is. Whisper models start after the stop.
 - With a Parakeet model on the graphics card, a speech engine loads when the recording starts and waits for the stop, so
-  short dictations are ready sooner. It holds about 120 MB of memory and about 500 MB of graphics memory, and ends after
-  a pause of one minute. If it is not ready or fails, a new one starts after the stop, without a message.
+  short dictations are ready sooner. It holds about 120 MB of memory and 500 to 900 MB of graphics memory, which integrated
+  graphics take from the same memory. It ends after a pause of one minute, does not start with less than 2 GB of memory
+  available and ends below 1 GB. If it is not ready or fails, a new one starts after the stop; if it does not answer
+  within a minute, the processor takes over. Both without a message.
 - If the microphone is lost (device unplugged, PipeWire restarted, signal gone) or speech recognition fails, the window
   pauses and keeps what was recorded. <kbd>Enter</kbd> transcribes it, again after a failure; <kbd>Esc</kbd> or <kbd>Backspace</kbd> discards it.
 - After 2 s of almost no signal (below −72 dBFS) Whisptastic says so: “No signal · microphone muted?” (muted, or gain at zero).
