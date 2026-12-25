@@ -1835,7 +1835,7 @@ class VoiceWindow:
             elif key == Gdk.KEY_space and self.space_mode == 'hold' and self.state == 'record':
                 self.pause()  # started by the pill button: Space stops it
             elif key in ENTER or (key == Gdk.KEY_space and self.space_mode in ('tap', 'pause')):
-                # Stop on key-down; start or transcribe on the matching key-up.
+                # Start or stop on key-down; transcribe on the matching key-up.
                 was_recording = self.state == 'record'
                 if was_recording:
                     action = 'none' if key == Gdk.KEY_space and self.space_mode == 'pause' else 'transcribe'
