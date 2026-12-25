@@ -356,27 +356,29 @@ def key_words(text):
     return box
 
 
-def has_color_scheme(provider=None, settings=None):
+def has_color_scheme():
     """True on GTK 4.20+, where @media (prefers-color-scheme) follows the desktop portal."""
-    if (Gtk.get_major_version(), Gtk.get_minor_version()) < (4, 20) or not hasattr(Gtk, 'InterfaceColorScheme'):
-        return False
-    settings = Gtk.Settings.get_default() if settings is None else settings
-    if settings is None or not hasattr(settings.props, 'gtk_interface_color_scheme'):
-        return False
-    return provider is None or hasattr(provider.props, 'prefers_color_scheme')
+    return (Gtk.get_major_version(), Gtk.get_minor_version()) >= (4, 20)
 
 
 def theme():
     """'dark' or 'light' from the portal colour scheme (GTK 4.20+) or the GTK dark-theme setting."""
     settings = Gtk.Settings.get_default()
-    if has_color_scheme(settings=settings):
+    if settings is None:
+        return 'light'
+    if has_color_scheme():
         return 'dark' if settings.props.gtk_interface_color_scheme == Gtk.InterfaceColorScheme.DARK else 'light'
-    return 'dark' if settings is not None and settings.props.gtk_application_prefer_dark_theme else 'light'
+    return 'dark' if settings.props.gtk_application_prefer_dark_theme else 'light'
 
 
-def theme_notify_signal():
-    """GtkSettings notify signal that fires when theme() changes on this GTK version."""
-    return 'notify::gtk-interface-color-scheme' if has_color_scheme() else 'notify::gtk-application-prefer-dark-theme'
+def follow_theme(window, callback):
+    """Run callback when the active light/dark theme changes, disconnected when window is destroyed."""
+    settings = Gtk.Settings.get_default()
+    if settings is None:
+        return
+    signal = 'notify::gtk-interface-color-scheme' if has_color_scheme() else 'notify::gtk-application-prefer-dark-theme'
+    handler = settings.connect(signal, lambda *_: callback())
+    window.connect('destroy', lambda *_: settings.handler_is_connected(handler) and settings.disconnect(handler))
 
 
 STYLE = []  # the one CSS provider; kept alive for the property binding
@@ -401,20 +403,17 @@ def install_style(display):
     provider = Gtk.CssProvider()
     settings = Gtk.Settings.get_default()
     path = Path(__file__).with_name('voice.css')
-    if has_color_scheme(provider, settings):
-        settings.bind_property('gtk-interface-color-scheme', provider, 'prefers-color-scheme',
-                               GObject.BindingFlags.SYNC_CREATE)
+    if has_color_scheme():
+        if settings is not None:
+            settings.bind_property('gtk-interface-color-scheme', provider, 'prefers-color-scheme',
+                                   GObject.BindingFlags.SYNC_CREATE)
         provider.load_from_path(str(path))
     else:
         raw_css = path.read_text()
         provider.load_from_string(resolve_css(raw_css, theme()))
         if settings is not None:
-            def reload_style(obj, _pspec):
-                if provider not in STYLE:
-                    obj.disconnect(handler)
-                    return
-                provider.load_from_string(resolve_css(raw_css, theme()))
-            handler = settings.connect('notify::gtk-application-prefer-dark-theme', reload_style)
+            settings.connect('notify::gtk-application-prefer-dark-theme',
+                             lambda *_: provider.load_from_string(resolve_css(raw_css, theme())))
     # Own symbolic icons live in icons/ (only there, so no other file of the app can shadow a theme icon).
     Gtk.IconTheme.get_for_display(display).add_search_path(str(Path(__file__).with_name('icons')))
     Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
@@ -958,13 +957,7 @@ class VoiceWindow:
         self.present_state(t('state.ready'), '')
         if settings.get('start_view') == 'pill':
             self.toggle_view('pill')
-        gtk_settings = Gtk.Settings.get_default()
-        if gtk_settings is not None:
-            theme_handler = gtk_settings.connect(theme_notify_signal(), self.theme_changed)
-            self.window.connect(
-                'destroy',
-                lambda *_: gtk_settings.disconnect(theme_handler)
-                if gtk_settings.handler_is_connected(theme_handler) else None)
+        follow_theme(self.window, self.theme_changed)
 
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
