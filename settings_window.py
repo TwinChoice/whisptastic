@@ -564,10 +564,10 @@ class SettingsWindow:
         self.hw = hw
         hardware_rows, self.hardware_sub = expander(rows, t('row.hardware'))
         row(hardware_rows, t('row.gpu'), gpu_subtitle(hw), self.gpu)
-        self.threads = Gtk.SpinButton.new_with_range(1, hw.usable_threads, 1)
-        self.threads.set_value(min(options['threads'], hw.usable_threads))
-        self.threads.set_tooltip_text(t('sub.cores', threads=hw.usable_threads))
-        self.threads.update_property([Gtk.AccessibleProperty.LABEL], [t('sub.cores', threads=hw.usable_threads)])
+        self.threads = Gtk.SpinButton.new_with_range(1, hw.max_threads, 1)
+        self.threads.set_value(min(options['threads'], hw.max_threads))
+        self.threads.set_tooltip_text(t('sub.cores', threads=hw.max_threads))
+        self.threads.update_property([Gtk.AccessibleProperty.LABEL], [t('sub.cores', threads=hw.max_threads)])
         self.threads.connect('value-changed', self.threads_changed)
         cpu = hw.cpu.split(' w/ ')[0]  # 'AMD Ryzen 7 7840U w/ Radeon 780M': the GPU has its own row
         row(hardware_rows, t('row.cpu'), cpu, self.threads)

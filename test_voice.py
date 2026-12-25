@@ -662,6 +662,72 @@ class HardwareTests(unittest.TestCase):
         self.assertLess(time.perf_counter() - start, 0.5)
         self.assertGreaterEqual(hw.threads, hw.cores)
 
+    def fake_sysfs(self, pairs, sibling_file='thread_siblings_list'):
+        root = self.tmp / f'sys-cpu-{sibling_file}-{len(pairs)}'
+        for core_idx, pair in enumerate(pairs):
+            siblings = ','.join(str(c) for c in pair)
+            for cpu in pair:
+                topo = root / f'cpu{cpu}' / 'topology'
+                topo.mkdir(parents=True, exist_ok=True)
+                if sibling_file:
+                    (topo / sibling_file).write_text(siblings + '\n')
+                (topo / 'physical_package_id').write_text('0\n')
+                (topo / 'core_id').write_text(f'{core_idx}\n')
+        return root
+
+    def test_threads_cap_across_topologies_and_affinity(self):
+        sys_cpu = self.fake_sysfs([(c, c + 8) for c in range(8)])
+        cases = [
+            ('8C/16T', set(range(16)), 8, 4),
+            ('8C/8T', {0, 1, 2, 3, 4, 5, 6, 7}, 7, 4),
+            ('4C/4T', {0, 1, 2, 3}, 3, 3),
+            ('2C/4T', {3, 4, 11, 12}, 3, 3),
+            ('1C/2T', {3, 11}, 2, 2),
+            ('1C/1T', {3}, 1, 1),
+        ]
+        model = backend.MODELS / 'ggml-small.bin'
+        with patch.object(backend, 'SYS_CPU', sys_cpu, create=True), \
+                patch.object(backend, 'CPUINFO', self.tmp / 'no-cpuinfo', create=True):
+            for label, affinity, expected_cap, expected_default in cases:
+                with self.subTest(label), patch('os.sched_getaffinity', return_value=affinity):
+                    self.assertEqual(backend.threads_for(16), str(expected_cap))
+                    self.assertEqual(backend.engine_options({})['threads'], expected_default)
+                    self.assertEqual(backend.engine_options({'threads': 16})['threads'], expected_cap)
+                    pk = backend.parakeet_command(16, model, gpu=None)
+                    self.assertEqual(pk[pk.index('-t') + 1], str(expected_cap))
+                    wh = backend.whisper_command('de', 16, model, gpu=None)
+                    self.assertEqual(wh[wh.index('-t') + 1], str(expected_cap))
+
+    def test_threads_cap_fallbacks_when_topology_missing(self):
+        sys_id_only = self.fake_sysfs([(c, c + 8) for c in range(8)], sibling_file=None)
+        with self.subTest('sysfs core_id without sibling list'), \
+                patch.object(backend, 'SYS_CPU', sys_id_only, create=True), \
+                patch.object(backend, 'CPUINFO', self.tmp / 'no-cpuinfo', create=True), \
+                patch('os.sched_getaffinity', return_value=set(range(16))):
+            self.assertEqual(backend.threads_for(16), '8')
+
+        blocks = [f'processor\t: {n}\nphysical id\t: 0\ncore id\t\t: {n % 8}\n' for n in range(16)]
+        cpuinfo = self.tmp / 'cpuinfo-8c16t'
+        cpuinfo.write_text('\n'.join(blocks))
+        with self.subTest('proc cpuinfo fallback'), \
+                patch.object(backend, 'SYS_CPU', self.tmp / 'no-sys', create=True), \
+                patch.object(backend, 'CPUINFO', cpuinfo, create=True):
+            with patch('os.sched_getaffinity', return_value=set(range(16))):
+                self.assertEqual(backend.threads_for(16), '8')
+            with patch('os.sched_getaffinity', return_value={0, 1, 2, 3}):
+                self.assertEqual(backend.threads_for(4), '3')
+
+        bare = self.tmp / 'cpuinfo-bare'
+        bare.write_text('\n'.join(f'processor\t: {n}\nBogoMIPS\t: 48.00\n' for n in range(4)))
+        with self.subTest('no topology fallback'), \
+                patch.object(backend, 'SYS_CPU', self.tmp / 'no-sys', create=True), \
+                patch.object(backend, 'CPUINFO', bare, create=True):
+            with patch('os.sched_getaffinity', return_value={0, 1, 2, 3}):
+                self.assertEqual(backend.threads_for(4), '3')
+                self.assertEqual(backend.engine_options({})['threads'], 3)
+            with patch('os.sched_getaffinity', return_value={0, 1}):
+                self.assertEqual(backend.threads_for(4), '2')
+
 
 @unittest.skipUnless(os.environ.get('VOICE_INTEGRATION') == '1', 'optional: uses installed models and synthetic speech')
 class EngineIntegrationTests(unittest.TestCase):
@@ -1937,7 +2003,7 @@ class SettingsWindowTests(unittest.TestCase):
             self.w = voice.VoiceWindow(SimpleNamespace(host='Pi', language='de'))
         import settings_window
         self.sw = settings_window
-        # Fixed example hardware, so every test machine shows the same rows and limits (8 threads).
+        # Fixed example hardware, so every test machine shows the same rows and limits (4 physical cores).
         example = backend.Hardware('Example CPU', 4, 8, 8, ['Example GPU'], 'Example GPU', True)
         with patch('settings_window.audio_inventory', return_value=backend.AudioInventory()), \
                 patch('settings_window.hardware', return_value=example), \
@@ -2142,6 +2208,27 @@ class SettingsWindowTests(unittest.TestCase):
             s.gpu.set_active(False)
             s.threads.set_value(3)
         self.assertEqual(s.hardware_sub.get_text(), i18n.t('sub.hardware_cpu', threads=3))
+
+    def test_threads_spinner_caps_saved_high_value_without_rewriting_settings(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            settings_path = Path(tmp) / 'settings.json'
+            saved = {'gpu': False, 'threads': 16}
+            settings_path.write_text(json.dumps(saved))
+            hw = backend.Hardware('Example 8-Core CPU', 8, 16, 16, [], None, False)
+            with patch('voice.SETTINGS', settings_path), \
+                    patch('settings_window.audio_inventory', return_value=backend.AudioInventory()), \
+                    patch('settings_window.hardware', return_value=hw):
+                s = self.sw.SettingsWindow(self.w)
+            try:
+                adj = s.threads.get_adjustment()
+                self.assertEqual((int(adj.get_lower()), int(adj.get_upper())), (1, 8))
+                self.assertEqual(int(s.threads.get_value()), 8)
+                self.assertEqual(s.hardware_sub.get_text(), i18n.t('sub.hardware_cpu', threads=8))
+                self.assertEqual(s.threads.get_tooltip_text(), i18n.t('sub.cores', threads=8))
+                self.assertEqual(json.loads(settings_path.read_text()), saved)
+            finally:
+                s.close(show_main=False)
 
     def test_start_view_choice_is_saved(self):
         with patch('voice.save_settings') as save:

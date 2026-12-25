@@ -108,7 +108,7 @@ nach einem Tippfehler von Hand, gelten die Standardwerte. Die nächste Änderung
 | `microphone` | `"auto"` oder ein PipeWire-Knotenname | `"auto"`, das Standard-Mikrofon des Systems |
 | `model` | Dateiname aus dem Katalog, siehe [modelle.md](modelle.md) | `ggml-parakeet-tdt-0.6b-v3-q4_k.bin` |
 | `gpu` | `true`, `false` | `true`, ohne passende Karte Rückfall auf den Prozessor |
-| `threads` | 1 bis 64, begrenzt auf die nutzbaren Prozessor-Threads | `4`, nur ohne Grafikkarte genutzt |
+| `threads` | 1 bis 64, begrenzt auf die nutzbaren physischen Kerne (ab 4 Einzelkern-Threads bleibt einer frei; 2 bei 1 Kern / 2 Threads, 3 bei 2 Kernen / 4 Threads) | `4`, auf dieselbe Grenze gekappt, nur ohne Grafikkarte genutzt |
 | `space_mode` | `"pause"`, `"tap"`, `"hold"` | `"pause"` |
 | `dictation_key` | Tastenname (`"ctrl+space"`, `"super+space"`, …) oder `""` für keine | `"ctrl+space"` (<kbd>Strg+Leertaste</kbd>, <kbd>Strg+Alt+V</kbd> geht immer) |
 | `right_ctrl_dictation` | `true`, `false` | `true`, rechte <kbd>Strg</kbd> allein im aktiven Diktierfenster und im Terminal eines Agenten, der mit einem Starter läuft (Tippen oder Halten ab 250 ms) |

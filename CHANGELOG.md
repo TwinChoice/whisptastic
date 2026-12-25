@@ -81,6 +81,10 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   message that names the script.
 - **A model download continues after a dropped connection** in the same run, up to four times,
   instead of failing at the first one.
+- **CPU recognition no longer stalls when another program is busy.** The default thread count, the settings spinner and
+  the recognizer command now cap threads to usable physical cores (leaving one logical processor free when logical
+  threads equal cores from 4 up, while keeping 2 on 1 core / 2 threads and 3 on 2 cores / 4 threads); saved higher
+  values are capped in use without rewriting `settings.json`.
 - Relay cleanup keeps waiting text when the system cannot check whether its relay is still running.
 - **An agent's last output is no longer cut off on a slow terminal**, such as over a slow SSH link. The end of what it
   printed before exiting, often the codes that switch terminal modes back, could be dropped.

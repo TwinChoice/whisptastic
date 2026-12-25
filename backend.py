@@ -161,19 +161,142 @@ def installed_models():
     return [entry['file'] for entry in CATALOG if model_ready(entry['file'])]
 
 
-DEFAULT_ENGINE = {'model': PREFERRED_MODELS[0] if PREFERRED_MODELS else 'ggml-small.bin', 'threads': 4, 'gpu': True}
+SYS_CPU = Path('/sys/devices/system/cpu')
+CPUINFO = Path('/proc/cpuinfo')
+
+
+def _parse_cpu_list(text):
+    cpus = set()
+    for part in text.strip().split(','):
+        part = part.strip()
+        if not part:
+            continue
+        if '-' in part:
+            lo_s, hi_s = part.split('-', 1)
+            lo, hi = int(lo_s), int(hi_s)
+            if lo < 0 or hi < lo or hi - lo >= 4096:
+                raise ValueError('invalid cpu range')
+            cpus.update(range(lo, hi + 1))
+        else:
+            cpu = int(part)
+            if cpu < 0:
+                raise ValueError('invalid cpu id')
+            cpus.add(cpu)
+    return frozenset(cpus)
+
+
+def _sysfs_core_key(sys_cpu, cpu):
+    topo = sys_cpu / f'cpu{cpu}' / 'topology'
+    for name in ('core_cpus_list', 'thread_siblings_list'):
+        try:
+            sibs = _parse_cpu_list((topo / name).read_text())
+            if cpu in sibs:
+                return ('sibs', sibs)
+        except (OSError, ValueError):
+            pass
+    try:
+        core_id = (topo / 'core_id').read_text().strip()
+        if core_id and not core_id.startswith('-'):
+            pkg_id = die_id = ''
+            try:
+                pkg_id = (topo / 'physical_package_id').read_text().strip()
+            except OSError:
+                pass
+            try:
+                die_id = (topo / 'die_id').read_text().strip()
+            except OSError:
+                pass
+            return ('id', pkg_id, die_id, core_id)
+    except OSError:
+        pass
+    return None
+
+
+def _cpuinfo_core_keys(cpuinfo):
+    keys = {}
+    proc = physical = core = None
+    try:
+        lines = cpuinfo.read_text(errors='replace').splitlines()
+    except OSError:
+        return keys
+    for line in (*lines, ''):
+        if not line.strip():
+            if proc is not None and core is not None:
+                keys[proc] = (physical, core)
+            proc = physical = core = None
+            continue
+        key, _, value = line.partition(':')
+        key, value = key.strip(), value.strip()
+        if key == 'processor':
+            try:
+                proc = int(value)
+            except ValueError:
+                proc = None
+        elif key == 'physical id':
+            physical = value
+        elif key == 'core id':
+            core = value
+    return keys
+
+
+def usable_cores(affinity=None, sys_cpu=None, cpuinfo=None):
+    """Physical cores available under the process's CPU affinity mask; falls back to /proc/cpuinfo
+    and then to len(affinity) when topology files are missing."""
+    if affinity is None:
+        affinity = os.sched_getaffinity(0)
+    if not affinity:
+        return 1
+    sys_cpu = SYS_CPU if sys_cpu is None else sys_cpu
+    cpuinfo = CPUINFO if cpuinfo is None else cpuinfo
+    sys_keys = [_sysfs_core_key(sys_cpu, cpu) for cpu in affinity]
+    if all(k is not None for k in sys_keys):
+        return len(set(sys_keys))
+    proc_keys = _cpuinfo_core_keys(cpuinfo)
+    if all(cpu in proc_keys for cpu in affinity):
+        return len({proc_keys[cpu] for cpu in affinity})
+    return len(affinity)
+
+
+def thread_limit(usable, cores):
+    """Cap CPU threads for ggml's spinning thread pool: physical cores when SMT leaves siblings free,
+    or usable - 1 when usable == cores >= 4 so another busy process does not trigger spin-barrier
+    collapse. 1C/2T keeps 2 threads and 2C/4T keeps 3, both measured faster than core count alone."""
+    usable = max(1, int(usable))
+    cores = max(1, min(int(cores), usable))
+    if usable == cores:
+        return usable - 1 if usable >= 4 else usable
+    if cores == 1:
+        return min(usable, 2)
+    if cores == 2 and usable >= 4:
+        return 3
+    return cores
+
+
+def max_threads(affinity=None, sys_cpu=None, cpuinfo=None):
+    affinity = os.sched_getaffinity(0) if affinity is None else affinity
+    return thread_limit(len(affinity) or 1, usable_cores(affinity, sys_cpu=sys_cpu, cpuinfo=cpuinfo))
+
+
+def default_threads(affinity=None, sys_cpu=None, cpuinfo=None):
+    return min(4, max_threads(affinity, sys_cpu=sys_cpu, cpuinfo=cpuinfo))
+
+
+DEFAULT_ENGINE = {'model': PREFERRED_MODELS[0] if PREFERRED_MODELS else 'ggml-small.bin',
+                  'threads': default_threads(), 'gpu': True}
 
 
 def engine_options(settings):
     """Validated model/threads/gpu from user settings; unknown values fall back to defaults."""
+    limit = max_threads()
     options = dict(DEFAULT_ENGINE)
     options['model'] = next((m for m in PREFERRED_MODELS if model_ready(m)), DEFAULT_ENGINE['model'])
+    options['threads'] = min(4, limit)
     model = settings.get('model')
     if isinstance(model, str) and model in ENGINES and model_ready(model):
         options['model'] = model
     threads = settings.get('threads')
     if isinstance(threads, int) and not isinstance(threads, bool) and 1 <= threads <= 64:
-        options['threads'] = threads
+        options['threads'] = min(threads, limit)
     if isinstance(settings.get('gpu'), bool):
         options['gpu'] = settings['gpu']
     return options
@@ -419,7 +542,7 @@ def resolve_microphone(choice, inventory):
 
 
 def threads_for(threads):
-    return str(max(1, min(int(threads), len(os.sched_getaffinity(0)))))
+    return str(max(1, min(int(threads), max_threads())))
 
 
 def pick_gpu(candidates):
@@ -461,10 +584,11 @@ VENDORS = {'0x1002': 'AMD', '0x10de': 'NVIDIA', '0x8086': 'Intel'}
 class Hardware:
     """What this computer has, read from /proc and /sys at start-up (no subprocess, no network)."""
 
-    __slots__ = ('cpu', 'cores', 'threads', 'usable_threads', 'gpus', 'gpu_ready', 'vulkan_build')
+    __slots__ = ('cpu', 'cores', 'threads', 'usable_threads', 'max_threads', 'gpus', 'gpu_ready', 'vulkan_build')
 
-    def __init__(self, cpu, cores, threads, usable_threads, gpus, gpu_ready, vulkan_build):
+    def __init__(self, cpu, cores, threads, usable_threads, gpus, gpu_ready, vulkan_build, max_threads=None):
         self.cpu, self.cores, self.threads, self.usable_threads = cpu, cores, threads, usable_threads
+        self.max_threads = thread_limit(usable_threads, cores) if max_threads is None else max_threads
         self.gpus, self.gpu_ready, self.vulkan_build = gpus, gpu_ready, vulkan_build
 
     @property
@@ -522,7 +646,7 @@ def narrow(name, cpu):
     return name
 
 
-def detect_hardware(cpuinfo=Path('/proc/cpuinfo'), drm=Path('/sys/class/drm')):
+def detect_hardware(cpuinfo=Path('/proc/cpuinfo'), drm=Path('/sys/class/drm'), sys_cpu=None):
     cpu, cores, threads = None, set(), 0
     physical = core = None
     try:
@@ -559,8 +683,10 @@ def detect_hardware(cpuinfo=Path('/proc/cpuinfo'), drm=Path('/sys/class/drm')):
     if cpu:  # 'Radeon 740M / 760M / 780M' share one PCI id; an APU's CPU name says which one it is
         gpus = [narrow(name, cpu) for name in gpus]
         ready_name = ready_name and narrow(ready_name, cpu)
-    return Hardware(cpu or t('hw.cpu_unknown'), len(cores) or threads, threads, len(os.sched_getaffinity(0)),
-                    gpus, ready_name, (GPU_BUILD / 'libggml-vulkan.so.0').is_file())
+    affinity = os.sched_getaffinity(0)
+    return Hardware(cpu or t('hw.cpu_unknown'), len(cores) or threads, threads, len(affinity),
+                    gpus, ready_name, (GPU_BUILD / 'libggml-vulkan.so.0').is_file(),
+                    max_threads(affinity, sys_cpu=sys_cpu, cpuinfo=cpuinfo))
 
 
 _HARDWARE = []
