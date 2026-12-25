@@ -1204,8 +1204,6 @@ class Relay:
                 self.restore()
                 self.drop_pending()
                 self.end_windows()
-                if self.spare is not None:
-                    self.spare.end()
         finally:
             if prev_relay is None:
                 os.environ.pop('WHISPTASTIC_RELAY', None)
@@ -1713,6 +1711,9 @@ class Relay:
         deadline = time.monotonic() + Dictation.KILL_AFTER + 0.5  # not for ever: a killed one can be stuck in the kernel
         while any([window.poll() for window in windows]) and time.monotonic() < deadline:
             time.sleep(0.005)
+        if self.spare is not None:
+            self.spare.end()
+            self.spare, self.spare_due = None, True  # fg starts another
 
     def tend_windows(self):
         """Reap ended windows without waiting, kill closed ones that outlive their grace time."""
@@ -1725,7 +1726,8 @@ class Relay:
         if self.spare is not None and self.spare.child.poll() is not None:
             self.spare.end()
             self.spare = None
-        if self.spare_due and self.phase == RelayPhase.IDLE and self.window is None and not self.closing:
+        if (self.spare_due and self.status is None and self.phase == RelayPhase.IDLE and self.window is None
+                and not self.closing):
             self.spare_due = False
             try:
                 self.spare = Spare(self.host)

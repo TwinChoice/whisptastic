@@ -4975,6 +4975,10 @@ for line in sys.stdin:
                 r.pressed()
             self.assertIs(r.dictation.spare, spare)
             self.assertIsNone(r.spare)
+            r.dictating, r.dictation = False, None
+            r.spare_due, r.status = True, 0
+            r.tend_spare()
+            start.assert_called_once()  # none for an agent that has just ended
 
     def test_a_killed_relay_and_a_finished_one_leave_no_spare(self):
         source = Path(__file__).resolve().parent
@@ -5806,6 +5810,7 @@ class RelayHandoverTests(unittest.TestCase):
     def test_ctrl_z_closes_the_window(self):
         dictation = self.r.dictation = self.fake_window()
         self.window.poll.return_value = dictation.poll.return_value = False
+        spare = self.r.spare = Mock()
         self.r.pid, self.r.master = 999999999, -1
         with patch.object(self.relay.os, 'killpg'), patch.object(self.relay.termios, 'tcgetattr'), \
                 patch.object(self.r, 'raw'), patch.object(self.r, 'restore'), patch.object(self.r, 'send'), \
@@ -5814,6 +5819,12 @@ class RelayHandoverTests(unittest.TestCase):
             self.r.suspend()
         self.window.close.assert_called_once()
         dictation.close.assert_called_once()  # a window still recording: its own session would keep it open
+        spare.end.assert_called_once()  # it would wait for a key that a stopped relay cannot see
+        with patch.object(self.relay, 'Spare') as start:
+            self.r.dictating, self.r.dictation = False, None
+            self.r.tend_windows()
+            self.r.tend_spare()
+        self.assertIs(self.r.spare, start.return_value)  # after fg the next dictation starts as fast as before
 
     def drive_loop(self, now_box, on_select):
         """Run Relay.loop with a fake monotonic clock and select.select, returning the timeouts passed to select."""
