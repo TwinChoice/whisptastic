@@ -67,7 +67,7 @@ number with `-dev`.
 | `dictionary.py` | personal dictionary: file format, Whisper hint, replacements |
 | `agent-editor`, `bin/whisptastic-agent` | Claude Code adapter and launcher |
 | `codex-editor`, `bin/codex-voice` | Codex adapter and launcher |
-| `draft-editor`, `bin/agent-voice`, `bin/opencode-voice`, `bin/aider-voice` | adapter and launchers for agents that write their draft into `$TMPDIR` (OpenCode, Aider) |
+| `draft-editor`, `bin/agent-voice`, `bin/opencode-voice`, `bin/aider-voice`, `bin/agy-voice`, `bin/pi-voice` | adapter and launchers for agents that write their draft into `$TMPDIR` (OpenCode, Aider, Antigravity CLI, Pi) |
 | `shell-init.sh`, `shell-init.fish` | shell integration (`./install.sh --shell-integration`): plain `claude`, `codex`, `agy`, `opencode` and `aider` start through their launcher in interactive bash, zsh and fish, `herdr` through `whisptastic-agent herdr` |
 | `harness.mjs` | Pi and OMP adapter (`registerVoice`) |
 | `bin/whisptastic` | launcher, preloads `gtk4-layer-shell` |

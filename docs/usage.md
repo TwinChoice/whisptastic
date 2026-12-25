@@ -67,7 +67,7 @@ beside the Space setting lists all keys of the window.
 - After 2 s of almost no signal (below −72 dBFS) Whisptastic says so: “No signal · microphone muted?” (muted, or gain at zero).
 - The draft is appended to text that is already in the input field, with a blank line in between.
 - Text that would start with `/`, `!` or `#` gets `Dictation: ` in front, so dictated text never runs as a command.
-- In `whisptastic-agent claude`, `codex-voice`, `opencode-voice` and `aider-voice` the window stays after <kbd>Enter</kbd> until the editor
+- In `whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` and `pi-voice` the window stays after <kbd>Enter</kbd> until the editor
   wrote the draft file (final display in the target program depends on the target reading that file back): "Inserting …"
   (usually a fraction of a second), "Waiting for <agent>" while the agent is busy or your own editor is open, a neutral
   note after 2 s and a red **Text not taken** with the way out after 6 s. The keyboard is back in the terminal right away, so
