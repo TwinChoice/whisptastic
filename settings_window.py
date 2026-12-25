@@ -510,7 +510,6 @@ class SettingsWindow:
                                     max_content_height=SCROLL_HEIGHT)
         surface.append(scroll)
 
-        # Input
         rows = group(box, t('group.input'))
         self.inventory = audio_inventory()
         self.mic_choices = []
@@ -540,7 +539,6 @@ class SettingsWindow:
         line.set_size_request(-1, line.measure(Gtk.Orientation.VERTICAL, -1)[1])
         set_sub(self.verdict, '')
 
-        # Recognition
         rows = group(box, t('group.recognition'))
         options = engine_options(self.settings)
         self.models = installed_models()
@@ -574,7 +572,6 @@ class SettingsWindow:
         self.threads.set_visible(not self.gpu.get_active())  # thread count only matters without the GPU
         self.show_hardware()
 
-        # Controls
         rows = group(box, t('group.controls'))
         self.mode_keys = list(voice.MODES)
         self.mode = Gtk.DropDown.new_from_strings([t(key) for key in voice.MODES.values()])
@@ -630,7 +627,6 @@ class SettingsWindow:
                   [(sign, ', '.join(names)) for sign, names, _variants in dictionary.SYMBOL_NAMES])
         row(rows, t('row.symbols'), t('sub.symbols'), self.symbols, self.symbols_info)
 
-        # General
         rows = group(box, t('group.general'))
         self.language = Gtk.DropDown.new_from_strings([t(f'lang.{code}') for code in i18n.CHOICES])
         self.language.set_selected(i18n.CHOICES.index(i18n.configured()))
