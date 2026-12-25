@@ -2796,6 +2796,22 @@ start_prefetch() {
   PREFETCH_PID=$!
 }
 
+clone_engine() {  # clone_engine DEST: retries transient network drops and aborts stalled clones
+  local dest=$1 try rc
+  for try in 1 2 3; do
+    rc=0
+    if ((try > 1)); then
+      rm -rf -- "$dest" && mkdir -p -- "$dest"
+      sleep "$((try - 1))"
+    fi
+    git clone -c advice.detachedHead=false -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 \
+      --quiet --depth 1 --branch "$WHISPER_TAG" \
+      https://github.com/ggml-org/whisper.cpp.git "$dest" >> "$BUILD_LOG" 2>&1 || rc=$?
+    ((rc == 0 || INTERRUPTED)) && return "$rc"
+  done
+  return "$rc"
+}
+
 step
 if verify_engine_dir "$WHISPER_DIR" 2>/dev/null; then
   # interrupted earlier GPU build, stamp write, or engine link switch
@@ -2852,10 +2868,8 @@ else
   stage=$(mktemp -d "$ENGINE_ROOT/.staging-$WHISPER_TAG.XXXXXX")
   TMP_PATHS+=("$stage")
   long_step_begin "Source download" spin "" 0 ""
-  run_logged git clone -c advice.detachedHead=false -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 \
-    --quiet --depth 1 --branch "$WHISPER_TAG" \
-    https://github.com/ggml-org/whisper.cpp.git "$stage" \
-    || fail "whisper.cpp $WHISPER_TAG clone failed (see $BUILD_LOG). Check your connection to github.com, then run $RERUN again"
+  clone_engine "$stage" \
+    || { run_logged false || true; fail "whisper.cpp $WHISPER_TAG clone failed (see $BUILD_LOG). Check your connection to github.com, then run $RERUN again"; }
   tag=$(git -C "$stage" describe --tags 2>/dev/null || echo unknown)
   commit=$(git -C "$stage" rev-parse 'HEAD^{commit}' 2>/dev/null || echo unknown)
   if [[ $commit != "$WHISPER_COMMIT" ]]; then
