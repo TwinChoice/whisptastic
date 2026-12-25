@@ -91,20 +91,26 @@ Was es macht:
 
 1. Prüft die Pflichtpakete (im Terminal zeigt es den Installationsbefehl und führt ihn nach deinem Ja aus) und diagnostiziert Wayland, PipeWire, Bubblewrap-Benutzer-Namespaces (mit denselben Sandbox-Optionen wie Whisptastic; unter Ubuntu 24.04 weist es bei einer AppArmor-Sperre, solange `/etc/apparmor.d/bwrap-userns-restrict` fehlt, darauf hin, dass das Profil für alle `/usr/bin/bwrap`-Aufrufe gilt, bietet an, eine lokale Kopie mit ergänztem `mediate_deleted` zu installieren, damit Flatpak-Apps weiter Dateien und Einstellungen speichern können (LP #2072811; die Kopie erhält Ubuntus Updates nicht automatisch), zeigt die Installations- und Ladebefehle samt Rücknahmebefehl `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict && sudo rm /etc/apparmor.d/bwrap-userns-restrict` und führt sie erst nach deinem Ja aus, ohne den Schutz systemweit abzuschalten; existiert die Datei bereits, lässt es sie unverändert, bietet nur das erneute Laden an und warnt, falls `mediate_deleted` fehlt; neuere Versionen wie Ubuntu 26.04 liefern das Profil bereits in `/etc/apparmor.d/` mit) sowie ob `~/.local/bin`
    im `PATH` liegt (zeigt sonst den Starter-Pfad). Optionale Pakete erscheinen als `info`.
-2. Prüft vor dem Kopieren alle Zielpfade und Dateikonflikte. Symlinks und fremde Dateien, deren Herkunft nicht als
+2. Prüft den freien Speicherplatz für die benötigten Modelle, setzt eine nicht blockierende Sperre
+   (`~/.local/state/whisptastic/.install.lock`), damit sich zwei parallele Läufe nicht gegenseitig stören, und prüft
+   vor dem Kopieren alle Zielpfade und Dateikonflikte. Symlinks und fremde Dateien, deren Herkunft nicht als
    Whisptastic-eigen belegt ist (über `~/.local/share/whisptastic/.install-manifest.sha256` oder bekannte ausgelieferte
    Versionen), werden nie gelöscht oder überschrieben.
 3. Klont whisper.cpp **v1.9.5** in Whisptastics eigenes versioniertes Engine-Verzeichnis
-   (`~/.local/share/whisptastic/engine/whisper.cpp-v1.9.5-d1be6fde11ac`), prüft Commit und sauberen Arbeitsbaum, baut
-   CPU (`build/`) und optional AMD-Vulkan (`build-vulkan/`), speichert Binär-Prüfsummen und schaltet
-   `~/.local/share/whisptastic/engine/current` erst nach erfolgreichem Build um. `~/.local/src/whisper.cpp` wird nie
-   verändert oder gelöscht.
-4. Lädt das Standardmodell in einen leeren Ordner unter `~/.local/share/whisptastic/models/`, prüft genaue Größe und
-   SHA256 gegen `models.json` und verschiebt es erst dann schreibgeschützt an seinen Platz (eine bereits vorhandene
+   (`~/.local/share/whisptastic/engine/whisper.cpp-v1.9.5-d1be6fde11ac`, mit Wiederholung bei kurzzeitigen Netzabbrüchen
+   und Zeitlimit gegen hängende Verbindungen), prüft Commit und sauberen Arbeitsbaum, baut CPU (`build/`) und optional
+   AMD-Vulkan (`build-vulkan/`), speichert Binär-Prüfsummen und schaltet `~/.local/share/whisptastic/engine/current`
+   erst nach erfolgreichem Build um. `~/.local/src/whisper.cpp` wird nie verändert oder gelöscht.
+4. Lädt das Standardmodell in einen leeren Ordner unter `~/.local/share/whisptastic/models/` (mit Zeitlimit gegen
+   hängende Verbindungen, automatischen Wiederholungen und Fortsetzen per Byte-Range), prüft genaue Größe und SHA256
+   gegen `models.json` und verschiebt es erst dann schreibgeschützt an seinen Platz (eine bereits vorhandene
    SHA256-geprüfte Kopie unter `~/.local/src/whisper.cpp/models/` wird unverändert übernommen). Eine falsche Prüfsumme
-   bricht ab. Muss die Engine gebaut werden, beginnt dieser Download schon in Schritt 3, sobald der Commit geprüft ist,
-   und Schritt 4 wartet auf den Rest. Scheitert er dort, lädt Schritt 4 neu. Scheitert der Build, bleibt ein fertiges
-   Modell erhalten, ein unfertiges wird entfernt, die schon geladenen Daten sind dann verloren.
+   verwirft den Download und bricht ab. Muss die Engine gebaut werden, beginnt dieser Download schon in Schritt 3,
+   sobald der Commit geprüft ist, und Schritt 4 wartet auf den Rest. Bricht die Verbindung ab, scheitert der Build oder
+   drückst du <kbd>Strg+C</kbd>, bleiben bereits geladene Bytes außerhalb von `models/` unter
+   `~/.local/state/whisptastic/partial/` liegen, sodass der nächste Lauf dort fortsetzt (`models/` enthält nie
+   ungeprüfte Dateien; stimmt die Prüfsumme nach dem Fortsetzen nicht, wird der Teilstand verworfen und einmal sauber
+   von vorn geladen).
 5. Kopiert das Programm nach `~/.local/share/whisptastic/` (abweichende Dateien einer älteren Installation ohne Manifest
    werden vorher nach `~/.local/share/whisptastic/.bak.<Zeitstempel>/` gesichert) und übersetzt die Python-Module dort
    nach `__pycache__/`, damit das nicht jeder Start tun muss. Python gleicht jede übersetzte Datei mit ihrer Quelle ab.

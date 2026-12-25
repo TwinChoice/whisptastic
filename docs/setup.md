@@ -88,20 +88,24 @@ What it does:
 
 1. Checks required system packages (on a terminal it shows the install command and runs it after your yes) and diagnoses Wayland, PipeWire, bubblewrap user namespaces (with the same sandbox flags Whisptastic uses; on Ubuntu 24.04, if AppArmor blocks them and `/etc/apparmor.d/bwrap-userns-restrict` is not yet in place, it explains that loading `bwrap-userns-restrict` applies to all `/usr/bin/bwrap` callers, offers to install a local copy with `mediate_deleted` added so Flatpak apps can still save files and settings (LP #2072811; the copy will not receive Ubuntu's updates automatically), shows the install/load commands and the undo command `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict && sudo rm /etc/apparmor.d/bwrap-userns-restrict`, and runs it only after your yes, without disabling AppArmor protection system-wide; if the file already exists, it leaves it untouched and only offers to reload it, warning if `mediate_deleted` is missing; newer releases such as Ubuntu 26.04 ship the profile in `/etc/apparmor.d/`) and whether
    `~/.local/bin` is on `PATH` (showing the launcher path if not). Optional packages appear as `info`.
-2. Checks all target paths and file ownership conflicts before copying anything. Symlinks and foreign files whose content
-   is not proven to be Whisptastic's own (via `~/.local/share/whisptastic/.install-manifest.sha256` or known shipped
-   versions) are never deleted or overwritten.
+2. Checks free space for the models to download, takes a non-blocking lock (`~/.local/state/whisptastic/.install.lock`)
+   so two concurrent runs never interfere, and checks all target paths and file ownership conflicts before copying
+   anything. Symlinks and foreign files whose content is not proven to be Whisptastic's own (via
+   `~/.local/share/whisptastic/.install-manifest.sha256` or known shipped versions) are never deleted or overwritten.
 3. Clones whisper.cpp **v1.9.5** into Whisptastic's own versioned engine directory
-   (`~/.local/share/whisptastic/engine/whisper.cpp-v1.9.5-d1be6fde11ac`), verifies the commit and clean checkout, builds
-   CPU (`build/`) and optional AMD Vulkan (`build-vulkan/`), records binary checksums, and switches
-   `~/.local/share/whisptastic/engine/current` only after the build succeeds. `~/.local/src/whisper.cpp` is never
-   modified or deleted.
-4. Downloads the default model into an empty folder under `~/.local/share/whisptastic/models/`, checks exact size and
-   SHA256 against `models.json` and only then moves it read-only into place (reusing an existing SHA256-verified copy
-   from `~/.local/src/whisper.cpp/models/` without modifying it if present). A wrong checksum stops the script.
+   (`~/.local/share/whisptastic/engine/whisper.cpp-v1.9.5-d1be6fde11ac`, retrying transient network drops and aborting
+   stalled connections), verifies the commit and clean checkout, builds CPU (`build/`) and optional AMD Vulkan
+   (`build-vulkan/`), records binary checksums, and switches `~/.local/share/whisptastic/engine/current` only after the
+   build succeeds. `~/.local/src/whisper.cpp` is never modified or deleted.
+4. Downloads the default model into an empty folder under `~/.local/share/whisptastic/models/` (with stall timeouts,
+   automatic retries and byte-range resume), checks exact size and SHA256 against `models.json` and only then moves it
+   read-only into place (reusing an existing SHA256-verified copy from `~/.local/src/whisper.cpp/models/` without
+   modifying it if present). A wrong checksum discards the download and stops the script.
    When the engine has to be built, this download already starts in step 3, once the commit is verified, and step 4
-   waits for the rest. If it fails there, step 4 downloads again. If the build fails, a finished model is kept and an
-   unfinished one is removed, so the data already loaded is lost.
+   waits for the rest. If a connection drops, the build fails or you press <kbd>Ctrl+C</kbd>, valid partial bytes are
+   kept outside `models/` in `~/.local/state/whisptastic/partial/` so the next run resumes where it stopped (while
+   `models/` never holds an unverified file; if a resumed download fails its checksum, the saved partial is discarded
+   and downloaded fresh once).
 5. Copies the program to `~/.local/share/whisptastic/` (backing up differing files of an older pre-manifest install into
    `~/.local/share/whisptastic/.bak.<timestamp>/`), and compiles the Python modules into `__pycache__/` there, so that
    no start has to. Python checks each against its source. After an upgrade of the system Python, run the install command

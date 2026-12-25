@@ -5480,5 +5480,534 @@ srv.close()
         self.assertIn('fatal: headless backend missing', res.stderr)
 
 
+class InstallerFirstSetupResilienceTests(unittest.TestCase):
+    """First-setup resilience under concurrent runs, bad Wi-Fi, stalls, interruptions, and tight disk space.
+    Source: maintainer request to harden Whisptastic's first setup and model download against real-world failures.
+    """
+
+    def setUp(self):
+        self.sb = InstallerSandbox()
+        self.addCleanup(self.sb.cleanup)
+
+    def _base_env(self):
+        return {
+            'HOME': str(self.sb.home),
+            'PATH': f'{self.sb.fakebin}:{self.sb.home}/.local/bin:/usr/bin:/bin',
+            'LANG': 'C.UTF-8',
+            'XDG_RUNTIME_DIR': str(self.sb.runtime),
+            'WAYLAND_DISPLAY': 'wayland-test',
+        }
+
+    def _use_smart_curl(self, sb, behavior_code, log_path):
+        script = f'''#!/usr/bin/python3
+import os, pathlib, sys
+args = sys.argv[1:]
+log_path = pathlib.Path({str(log_path)!r})
+out = pathlib.Path(args[args.index('-o') + 1])
+url = args[-1]
+for a in args:
+    if a.startswith('https://github.com/TwinChoice/whisptastic/releases/'):
+        url = a
+has_q_first = bool(args) and args[0] == '-q'
+has_continue = '-C' in args
+has_connect_timeout = '--connect-timeout' in args
+has_speed_limit = '--speed-limit' in args or '-Y' in args
+has_speed_time = '--speed-time' in args or '-y' in args
+has_retry = '--retry' in args
+has_retry_connrefused = '--retry-connrefused' in args
+max_filesize = int(args[args.index('--max-filesize') + 1]) if '--max-filesize' in args else None
+curlrc = pathlib.Path(os.environ['HOME']) / '.curlrc'
+curlrc_corrupt = curlrc.is_file() and '-i' in curlrc.read_text(encoding='utf-8') and not has_q_first
+if url.startswith('https://github.com/TwinChoice/whisptastic/releases/'):
+    good = (pathlib.Path(os.environ['FAKE_RELEASE_DIR']) / url.rsplit('/', 1)[-1]).read_bytes()
+elif url.endswith('ggml-small.bin'):
+    good = pathlib.Path({str(sb.fakebin / 'opt.bin')!r}).read_bytes()
+else:
+    good = pathlib.Path({str(sb.fakebin / 'default.bin')!r}).read_bytes()
+have = out.stat().st_size if has_continue and out.exists() else 0
+nth = len(log_path.read_text(encoding='utf-8').splitlines()) + 1 if log_path.exists() else 1
+rec = {{
+    'nth': nth, 'url': url, 'have': have, 'max_filesize': max_filesize,
+    'has_q_first': has_q_first, 'has_continue': has_continue,
+    'has_connect_timeout': has_connect_timeout, 'has_speed_limit': has_speed_limit,
+    'has_speed_time': has_speed_time, 'has_retry': has_retry,
+    'has_retry_connrefused': has_retry_connrefused,
+}}
+with log_path.open('a', encoding='utf-8') as f:
+    f.write(repr(rec) + '\\n')
+data = b''
+code = 0
+mode = 'ab' if have else 'wb'
+{behavior_code}
+if curlrc_corrupt and code == 0:
+    data = b'HTTP/1.1 200 OK\\r\\n\\r\\n' + data
+if data or mode == 'wb':
+    with out.open(mode) as f:
+        f.write(data)
+sys.exit(code)
+'''
+        _write_exec(sb.fakebin / 'curl', script)
+
+    @staticmethod
+    def _read_records(log_path):
+        if not log_path.exists():
+            return []
+        return [eval(line) for line in log_path.read_text(encoding='utf-8').splitlines() if line.strip()]
+
+    def _pack_release(self):
+        shutil.copytree(REPO / 'tools', self.sb.src / 'tools', dirs_exist_ok=True)
+        dist = self.sb.root / 'dist'
+        shutil.rmtree(dist, ignore_errors=True)
+        git = ['/usr/bin/git', '-C', str(self.sb.src), '-c', 'user.name=test', '-c', 'user.email=test@example.invalid']
+        if not (self.sb.src / '.git').exists():
+            for args in (['init', '-q'], ['add', '-A'], ['commit', '-qm', 'release']):
+                subprocess.run(git + args, check=True, capture_output=True, timeout=30)
+        version = (REPO / 'VERSION').read_text(encoding='utf-8').strip().removesuffix('-dev')
+        subprocess.run(['/usr/bin/bash', str(self.sb.src / 'tools/release/pack.sh'), version, str(dist)],
+                       check=True, capture_output=True, timeout=30)
+        return dist, (dist / 'get-whisptastic.sh').read_bytes()
+
+    def test_concurrent_install_refuses_second_run_without_corrupting_first(self):
+        started = self.sb.root / 'build1-started'
+        release = self.sb.root / 'build1-release'
+        (self.sb.fakebin / 'cmake').rename(self.sb.fakebin / 'cmake-real')
+        _write_exec(self.sb.fakebin / 'cmake', f'''#!/usr/bin/python3
+import os, pathlib, sys, time
+if '--build' in sys.argv:
+    pathlib.Path({str(started)!r}).touch()
+    deadline = time.monotonic() + 10
+    while not pathlib.Path({str(release)!r}).exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+os.execv({str(self.sb.fakebin / 'cmake-real')!r}, sys.argv)
+''')
+        p1 = subprocess.Popen(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
+                              env=self._base_env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        deadline = time.monotonic() + 10
+        while not started.exists() and time.monotonic() < deadline:
+            self.assertIsNone(p1.poll(), 'first installer exited early')
+            time.sleep(0.05)
+        self.assertTrue(started.exists())
+
+        r2 = self.sb.run_install()
+        release.touch()
+        out1, err1 = p1.communicate(timeout=30)
+
+        self.assertEqual(p1.returncode, 0, out1 + err1)
+        self.assertNotEqual(r2.returncode, 0)
+        self.assertIn('already running', (r2.stdout + r2.stderr).lower())
+        chk = self.sb.run_install('--check')
+        self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
+
+    def test_lock_and_stale_engine_link_recover_after_sigkill(self):
+        started = self.sb.root / 'kill-started'
+        (self.sb.fakebin / 'cmake').rename(self.sb.fakebin / 'cmake-real')
+        _write_exec(self.sb.fakebin / 'cmake', f'''#!/usr/bin/python3
+import pathlib, sys, time
+if '--build' in sys.argv:
+    pathlib.Path({str(started)!r}).touch()
+    time.sleep(30)
+sys.exit(0)
+''')
+        p1 = subprocess.Popen(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
+                              env=self._base_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              start_new_session=True)
+        try:
+            deadline = time.monotonic() + 10
+            while not started.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(started.exists())
+        finally:
+            os.killpg(p1.pid, signal.SIGKILL)
+            p1.wait(timeout=10)
+
+        engine_root = self.sb.home / '.local/share/whisptastic/engine'
+        stale_link = engine_root / '.current.tmp.99999'
+        stale_link.symlink_to('old-target')
+
+        (self.sb.fakebin / 'cmake-real').rename(self.sb.fakebin / 'cmake')
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertFalse(stale_link.exists() or stale_link.is_symlink())
+        self.assertFalse(list(engine_root.glob('.staging-*')))
+
+    def test_concurrent_get_whisptastic_leaves_no_cache_leftovers(self):
+        dist, script = self._pack_release()
+        started = self.sb.root / 'get1-started'
+        release = self.sb.root / 'get1-release'
+        (self.sb.fakebin / 'cmake').rename(self.sb.fakebin / 'cmake-real')
+        _write_exec(self.sb.fakebin / 'cmake', f'''#!/usr/bin/python3
+import os, pathlib, sys, time
+if '--build' in sys.argv:
+    pathlib.Path({str(started)!r}).touch()
+    deadline = time.monotonic() + 10
+    while not pathlib.Path({str(release)!r}).exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+os.execv({str(self.sb.fakebin / 'cmake-real')!r}, sys.argv)
+''')
+        env = {'HOME': str(self.sb.home), 'PATH': f'{self.sb.fakebin}:/usr/bin:/bin', 'LANG': 'C.UTF-8',
+               'XDG_RUNTIME_DIR': str(self.sb.runtime), 'FAKE_RELEASE_DIR': str(dist)}
+        p1 = subprocess.Popen(['/usr/bin/bash'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              env=env, start_new_session=True)
+        p1.stdin.write(script)
+        p1.stdin.close()
+        deadline = time.monotonic() + 10
+        while not started.exists() and time.monotonic() < deadline:
+            self.assertIsNone(p1.poll())
+            time.sleep(0.05)
+        self.assertTrue(started.exists())
+
+        r2 = subprocess.run(['/usr/bin/bash'], input=script, env=env, capture_output=True, timeout=30,
+                            start_new_session=True)
+        release.touch()
+        out1, err1 = p1.communicate(timeout=30)
+
+        self.assertEqual(p1.returncode, 0, (out1 + err1).decode())
+        self.assertNotEqual(r2.returncode, 0)
+        self.assertFalse((self.sb.home / '.cache/whisptastic').exists())
+
+    def test_model_download_survives_stalls_outages_5xx_tail_drops_and_curlrc(self):
+        (self.sb.home / '.curlrc').write_text('-i\n', encoding='utf-8')
+        log = self.sb.root / 'curl-log'
+        self._use_smart_curl(self.sb, '''
+if not (has_q_first and has_connect_timeout and has_speed_limit and has_speed_time and has_retry and has_retry_connrefused):
+    sys.stderr.write('missing required resilience flags\\n')
+    sys.exit(99)
+if nth == 1:
+    data = good[:15]
+    code = 28
+elif nth == 2:
+    data = b''
+    code = 6
+elif nth == 3:
+    data = b''
+    code = 7
+else:
+    data = good[have:]
+    code = 56
+''', log)
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        recs = self._read_records(log)
+        self.assertEqual([r['have'] for r in recs], [0, 15, 15, 15])
+        self.assertEqual((self.sb.home / '.local/share/whisptastic/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin').read_bytes(),
+                         self.sb.default_model_bytes)
+
+    def test_model_download_falls_back_to_byte_zero_when_range_fails(self):
+        for range_rc in (33, 63):
+            with self.subTest(range_rc=range_rc):
+                sb = InstallerSandbox()
+                self.addCleanup(sb.cleanup)
+                first = sb.run_install()
+                self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+                model = sb.home / '.local/share/whisptastic/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+                model.unlink()
+
+                log = sb.root / f'curl-range-{range_rc}'
+                self._use_smart_curl(sb, f'''
+if nth == 1:
+    data = good[:20]
+    code = 56
+elif have > 0:
+    code = {range_rc}
+else:
+    data = good
+    code = 0
+''', log)
+                res = sb.run_install()
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                recs = self._read_records(log)
+                self.assertEqual([r['have'] for r in recs], [0, 20, 0])
+                self.assertEqual(model.read_bytes(), sb.default_model_bytes)
+
+    def test_model_download_resumes_across_failed_run_and_self_heals_corrupt_partial(self):
+        first = self.sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        model = self.sb.home / '.local/share/whisptastic/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+
+        with self.subTest('clean partial resumes across runs'):
+            model.unlink()
+            log = self.sb.root / 'curl-resume'
+            wifi_back = self.sb.root / 'wifi-back'
+            self._use_smart_curl(self.sb, f'''
+if not pathlib.Path({str(wifi_back)!r}).exists():
+    data = good[:25] if have == 0 else b''
+    code = 56
+else:
+    data = good[have:]
+    code = 0
+''', log)
+            r1 = self.sb.run_install()
+            self.assertNotEqual(r1.returncode, 0)
+            self.assertEqual(list(model.parent.iterdir()), [])
+            wifi_back.touch()
+            r2 = self.sb.run_install()
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+            recs = self._read_records(log)
+            self.assertEqual(recs[-1]['have'], 25)
+            self.assertEqual(model.read_bytes(), self.sb.default_model_bytes)
+            partial_dir = self.sb.home / '.local/state/whisptastic/partial'
+            self.assertFalse(partial_dir.exists() and list(partial_dir.iterdir()))
+
+        with self.subTest('corrupt saved partial self-heals from byte zero'):
+            model.unlink()
+            log = self.sb.root / 'curl-corrupt'
+            wifi_back2 = self.sb.root / 'wifi-back-2'
+            self._use_smart_curl(self.sb, f'''
+if not pathlib.Path({str(wifi_back2)!r}).exists():
+    data = b'CORRUPT-PREFIX-BYTES' if have == 0 else b''
+    code = 56
+else:
+    data = good[have:]
+    code = 0
+''', log)
+            self.assertNotEqual(self.sb.run_install().returncode, 0)
+            wifi_back2.touch()
+            r2 = self.sb.run_install()
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+            recs = self._read_records(log)
+            self.assertEqual([r['have'] for r in recs[2:]], [20, 0])
+            self.assertEqual(model.read_bytes(), self.sb.default_model_bytes)
+
+    def test_model_download_resumes_after_ctrlc(self):
+        first = self.sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        model = self.sb.home / '.local/share/whisptastic/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+        model.unlink()
+
+        marker = self.sb.root / 'ctrlc-ready'
+        _write_exec(self.sb.fakebin / 'curl', f'''#!/usr/bin/python3
+import pathlib, subprocess, sys
+out = pathlib.Path(sys.argv[sys.argv.index('-o') + 1])
+good = pathlib.Path({str(self.sb.fakebin / 'default.bin')!r}).read_bytes()
+out.write_bytes(good[:24])
+pathlib.Path({str(marker)!r}).touch()
+sys.exit(subprocess.Popen(['/usr/bin/sleep', '30']).wait())
+''')
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execve('/usr/bin/bash', ['/usr/bin/bash', str(self.sb.src / 'install.sh')], self._base_env())
+        try:
+            deadline = time.monotonic() + 10
+            sent = False
+            while time.monotonic() < deadline:
+                if not sent and marker.exists():
+                    os.write(fd, b'\x03')
+                    sent = True
+                if select.select([fd], [], [], 0.05)[0]:
+                    try:
+                        if not os.read(fd, 4096):
+                            break
+                    except OSError:
+                        break
+                if sent and os.waitpid(pid, os.WNOHANG)[0] == pid:
+                    break
+        finally:
+            os.close(fd)
+            try:
+                os.waitpid(pid, 0)
+            except ChildProcessError:
+                pass
+
+        self.assertEqual(list(model.parent.iterdir()), [])
+        log = self.sb.root / 'curl-after-ctrlc'
+        self._use_smart_curl(self.sb, 'data = good[have:]\ncode = 0', log)
+        r2 = self.sb.run_install()
+        self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+        self.assertEqual(self._read_records(log)[0]['have'], 24)
+        self.assertEqual(model.read_bytes(), self.sb.default_model_bytes)
+
+    def test_prefetch_partial_survives_drop_and_build_failure(self):
+        with self.subTest('prefetch drop handed to stage 4'):
+            sb = InstallerSandbox()
+            self.addCleanup(sb.cleanup)
+            log = sb.root / 'curl-prefetch'
+            self._use_smart_curl(sb, '''
+if nth == 1:
+    data = good[:26]
+    code = 56
+elif nth == 2:
+    data = b''
+    code = 56
+else:
+    data = good[have:]
+    code = 0
+''', log)
+            res = sb.run_install()
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(self._read_records(log)[-1]['have'], 26)
+
+        with self.subTest('prefetch partial preserved across failed build'):
+            sb = InstallerSandbox()
+            self.addCleanup(sb.cleanup)
+            log = sb.root / 'curl-build-fail'
+            marker = sb.root / 'prefetch-half'
+            fail_build = sb.root / 'fail-build'
+            fail_build.touch()
+            (sb.fakebin / 'cmake').rename(sb.fakebin / 'cmake-real')
+            _write_exec(sb.fakebin / 'cmake', f'''#!/usr/bin/python3
+import os, pathlib, sys, time
+if '--build' in sys.argv and pathlib.Path({str(fail_build)!r}).exists():
+    deadline = time.monotonic() + 10
+    while not pathlib.Path({str(marker)!r}).exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    sys.exit(1)
+os.execv({str(sb.fakebin / 'cmake-real')!r}, sys.argv)
+''')
+            _write_exec(sb.fakebin / 'curl', f'''#!/usr/bin/python3
+import pathlib, sys, time
+args = sys.argv[1:]
+out = pathlib.Path(args[args.index('-o') + 1])
+good = pathlib.Path({str(sb.fakebin / 'default.bin')!r}).read_bytes()
+have = out.stat().st_size if '-C' in args and out.exists() else 0
+with pathlib.Path({str(log)!r}).open('a', encoding='utf-8') as f:
+    f.write(f'{{have}}\\n')
+if pathlib.Path({str(fail_build)!r}).exists():
+    with out.open('wb') as f:
+        f.write(good[:27])
+        f.flush()
+    pathlib.Path({str(marker)!r}).touch()
+    time.sleep(15)
+else:
+    with out.open('ab' if have else 'wb') as f:
+        f.write(good[have:])
+''')
+            self.assertNotEqual(sb.run_install().returncode, 0)
+            models_dir = sb.home / '.local/share/whisptastic/models'
+            self.assertEqual(list(models_dir.iterdir()), [])
+            fail_build.unlink()
+            r2 = sb.run_install()
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+            self.assertEqual([int(x) for x in log.read_text(encoding='utf-8').splitlines()], [0, 27])
+            self.assertEqual((models_dir / 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin').read_bytes(), sb.default_model_bytes)
+
+    def test_git_clone_retries_transient_failure_with_stall_guard(self):
+        git_log = self.sb.root / 'git-calls'
+        (self.sb.fakebin / 'git').rename(self.sb.fakebin / 'git-real')
+        _write_exec(self.sb.fakebin / 'git', f'''#!/usr/bin/bash
+set -eu
+if [[ ${{1:-}} == clone ]]; then
+  printf '%s\\n' "$*" >> {git_log}
+  case "$*" in
+    *http.lowSpeedLimit=*http.lowSpeedTime=*|*http.lowSpeedTime=*http.lowSpeedLimit=*) ;;
+    *) echo "missing git lowSpeed guard" >&2; exit 128 ;;
+  esac
+  dest="${{@: -1}}"
+  count=$(wc -l < {git_log})
+  if ((count == 1)); then
+    mkdir -p "$dest/.git"
+    printf 'partial' > "$dest/partial.tmp"
+    echo "fatal: early EOF" >&2
+    exit 128
+  fi
+  if [[ -n $(ls -A "$dest" 2>/dev/null) ]]; then
+    echo "fatal: destination path is not an empty directory" >&2
+    exit 128
+  fi
+fi
+exec {self.sb.fakebin}/git-real "$@"
+''')
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(len(git_log.read_text(encoding='utf-8').splitlines()), 2)
+
+    def test_get_whisptastic_resumes_bad_wifi_cleans_on_sigterm_and_refuses_cache_symlink(self):
+        dist, script = self._pack_release()
+        env = {'HOME': str(self.sb.home), 'PATH': f'{self.sb.fakebin}:/usr/bin:/bin', 'LANG': 'C.UTF-8',
+               'XDG_RUNTIME_DIR': str(self.sb.runtime), 'FAKE_RELEASE_DIR': str(dist)}
+
+        with self.subTest('refuses symlink at ~/.cache/whisptastic'):
+            outside = self.sb.root / 'outside-cache'
+            outside.mkdir()
+            (self.sb.home / '.cache').mkdir(parents=True)
+            cache_link = self.sb.home / '.cache/whisptastic'
+            cache_link.symlink_to(outside)
+            r_sym = subprocess.run(['/usr/bin/bash'], input=script, env=env, capture_output=True, timeout=30,
+                                   start_new_session=True)
+            self.assertNotEqual(r_sym.returncode, 0)
+            self.assertEqual(list(outside.iterdir()), [])
+            cache_link.unlink()
+
+        with self.subTest('cleans cache folder on SIGTERM'):
+            marker = self.sb.root / 'get-term-ready'
+            (self.sb.fakebin / 'curl').rename(self.sb.fakebin / 'curl-orig')
+            _write_exec(self.sb.fakebin / 'curl', f'''#!/usr/bin/python3
+import pathlib, time
+pathlib.Path({str(marker)!r}).touch()
+time.sleep(30)
+''')
+            p = subprocess.Popen(['/usr/bin/bash'], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+            p.stdin.write(script)
+            p.stdin.close()
+            deadline = time.monotonic() + 10
+            while not marker.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(marker.exists())
+            os.killpg(p.pid, signal.SIGTERM)
+            p.wait(timeout=10)
+            self.assertFalse((self.sb.home / '.cache/whisptastic').exists())
+            (self.sb.fakebin / 'curl-orig').rename(self.sb.fakebin / 'curl')
+
+        with self.subTest('resumes dropped archive download with stall guard'):
+            log = self.sb.root / 'get-curl-log'
+            self._use_smart_curl(self.sb, '''
+if url.startswith('https://github.com/TwinChoice/whisptastic/releases/'):
+    if not (has_connect_timeout and has_speed_limit and has_speed_time and has_retry):
+        sys.exit(99)
+    if nth == 1:
+        data = good[:100]
+        code = 56
+    else:
+        data = good[have:]
+        code = 0
+else:
+    data = good[have:]
+    code = 0
+''', log)
+            res = subprocess.run(['/usr/bin/bash'], input=script, env=env, capture_output=True, timeout=30,
+                                 start_new_session=True)
+            self.assertEqual(res.returncode, 0, (res.stdout + res.stderr).decode())
+            recs = [r for r in self._read_records(log) if 'releases/' in r['url']]
+            self.assertEqual([r['have'] for r in recs], [0, 100])
+
+    def test_disk_space_preflight_blocks_insufficient_space_and_counts_saved_partial(self):
+        cat_path = self.sb.src / 'models.json'
+        cat = json.loads(cat_path.read_text(encoding='utf-8'))
+        cat['models'][0]['bytes'] = 415_611_879
+        cat_path.write_text(json.dumps(cat, indent=2), encoding='utf-8')
+        _write_exec(self.sb.fakebin / 'df', '''#!/usr/bin/bash
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/sda1 498426880 498222080 204800 100%% /home\\n'
+''')
+        ran_clone = self.sb.root / 'ran-clone'
+        (self.sb.fakebin / 'git').rename(self.sb.fakebin / 'git-real')
+        _write_exec(self.sb.fakebin / 'git', f'''#!/usr/bin/bash
+[[ ${{1:-}} == clone ]] && : > {ran_clone}
+exec {self.sb.fakebin}/git-real "$@"
+''')
+        res = self.sb.run_install()
+        self.assertNotEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertFalse(ran_clone.exists())
+        self.assertIn('not enough free space', (res.stdout + res.stderr).lower())
+
+        # With 300 MB already saved in partial/, 200 MB free is enough for the remaining 116 MB.
+        partial = self.sb.home / '.local/state/whisptastic/partial/parakeet-compact.part'
+        partial.parent.mkdir(parents=True, exist_ok=True)
+        with partial.open('wb') as f:
+            f.truncate(300_000_000)
+        self.sb.run_install(extra_env={'FAKE_CURL_MODE': 'fail'})
+        self.assertTrue(ran_clone.exists())
+
+    def test_duplicate_model_flag_deduplicates_and_build_log_dir_fails_cleanly(self):
+        chk = self.sb.run_install('--check', '--model', 'whisper-small', '--model', 'whisper-small')
+        self.assertNotIn('whisper-small, whisper-small', chk.stdout)
+
+        build_log = self.sb.home / '.local/share/whisptastic/engine/build.log'
+        build_log.mkdir(parents=True)
+        res = self.sb.run_install()
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn('ERROR', res.stderr)
+        self.assertNotIn('Is a directory', res.stderr)
+
+
 if __name__ == '__main__':
     unittest.main()
