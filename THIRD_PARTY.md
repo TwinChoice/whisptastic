@@ -15,7 +15,7 @@ The only bundled third-party files are three error sounds (under `CC-BY-SA-4.0`,
 | [gtk4-layer-shell](https://github.com/wmww/gtk4-layer-shell) | Optional system package | MIT | Floating overlay layer on Wayland |
 | PipeWire (`pw-record`, `pw-dump`, `pw-play`) | System package | MIT | Audio capture, device list, error sound |
 | bubblewrap (`bwrap`) | System package | LGPL-2.0-or-later | Sandboxes |
-| `util-linux` (`prlimit`, `flock`, `findmnt`) | System package | GPL-2.0-or-later | Resource limits, file locks, tmpfs check |
+| `util-linux` (`prlimit`, `flock`, `findmnt`, `setpriv`) | System package | GPL-2.0-or-later | Resource limits, file locks, tmpfs check, ending `pw-dump` with the app |
 | `coreutils` `libstdbuf` | System package | GPL-3.0-or-later | Unbuffered capture (loaded at runtime only, not bundled) |
 | `libnotify` (`notify-send`) | Optional system package | LGPL-2.1-or-later | Desktop notice when an agent did not take a text or Whisptastic is already open |
 | Mesa RADV Vulkan driver & `pci.ids` (`hwdata` / `pciutils`) | Optional system packages / system data | MIT / BSD-3-Clause / GPL-2.0-or-later | Optional AMD GPU recognition and GPU display names |
@@ -52,7 +52,7 @@ Mitgeliefert sind nur drei fremde Fehlertöne (unter `CC-BY-SA-4.0`, siehe unten
 | [gtk4-layer-shell](https://github.com/wmww/gtk4-layer-shell) | optionales Systempaket | MIT | schwebende Ebene unter Wayland |
 | PipeWire (`pw-record`, `pw-dump`, `pw-play`) | Systempaket | MIT | Aufnahme, Geräteliste, Fehlerton |
 | bubblewrap (`bwrap`) | Systempaket | LGPL-2.0-or-later | Sandboxen |
-| `util-linux` (`prlimit`, `flock`, `findmnt`) | Systempaket | GPL-2.0-or-later | Ressourcenlimits, Dateisperren, tmpfs-Prüfung |
+| `util-linux` (`prlimit`, `flock`, `findmnt`, `setpriv`) | Systempaket | GPL-2.0-or-later | Ressourcenlimits, Dateisperren, tmpfs-Prüfung, Ende von `pw-dump` mit der App |
 | `coreutils` `libstdbuf` | Systempaket | GPL-3.0-or-later | ungepufferte Aufnahme (nur zur Laufzeit geladen, nicht mitgeliefert) |
 | `libnotify` (`notify-send`) | optionales Systempaket | LGPL-2.1-or-later | Desktop-Meldung, wenn ein Agent keinen Text übernommen hat oder Whisptastic schon offen ist |
 | Mesa RADV Vulkan-Treiber & `pci.ids` (`hwdata` / `pciutils`) | optionale Systempakete / Systemdaten | MIT / BSD-3-Clause / GPL-2.0-or-later | optionale AMD-GPU-Erkennung und GPU-Anzeigenamen |

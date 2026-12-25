@@ -529,8 +529,9 @@ def audio_inventory():
     """Read the local PipeWire graph (metadata only, never audio)."""
     env = {k: os.environ[k] for k in ('XDG_RUNTIME_DIR',) if k in os.environ}
     try:
-        raw = subprocess.check_output(['/usr/bin/pw-dump'], env=env, cwd='/', stderr=subprocess.DEVNULL,
-                                      timeout=3)
+        # setpriv: while PipeWire hangs, pw-dump ends with this program instead of staying behind
+        raw = subprocess.check_output(['/usr/bin/setpriv', '--pdeathsig', 'KILL', '/usr/bin/pw-dump'], env=env, cwd='/',
+                                      stderr=subprocess.DEVNULL, timeout=3)
         return parse_inventory(json.loads(raw))
     except (OSError, ValueError, subprocess.SubprocessError):
         return AudioInventory()
