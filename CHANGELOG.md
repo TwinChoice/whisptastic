@@ -51,6 +51,9 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   text and about the microphone stay visible, with the way out.
 - **Shorter notifications, key test and installer.** A notification's title says what happened. The installer prints
   one line per passed stage; the full output and summary appear on a fault, an open step or with `--check`.
+- **Whisptastic and the agent launchers start with less work.** The installer compiles the Python files once instead of
+  every start compiling them again. After an upgrade of the system Python they compile at each start, as before, until
+  `install.sh` runs again.
 - `install.sh` and `./install.sh --check` start far fewer processes and need about half the processor time when little or
   nothing has changed.
 - The installer now probes `bwrap` with the exact sandbox flags from `backend.py`, counts a failure as open, and on
