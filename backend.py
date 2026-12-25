@@ -1279,12 +1279,15 @@ class Audio:
         # not in the runtime folder: the space there belongs to the recorder
         self.early_out = os.fdopen(os.memfd_create('voice'), 'w+b', buffering=0)
         with os.fdopen(os.memfd_create('voice'), 'w+b', buffering=0) as piece:
-            piece.write(wave_header(len(data)))
-            if piece.write(data) != len(data):
+            payload = wave_header(len(data)) + data
+            if piece.write(payload) != len(payload):
                 raise OSError('Incomplete nameless file write')
-            piece.seek(0)
+            recording = os.open(f'/proc/self/fd/{piece.fileno()}', os.O_RDONLY | os.O_CLOEXEC)
+        try:
             self.early_proc = spawn(limited(transcriber_command(language, self.early_options), ENGINE_FILE_LIMIT),
-                                    stdin=piece, stdout=self.early_out)
+                                    stdin=recording, stdout=self.early_out)
+        finally:
+            os.close(recording)
         self.early_started = time.monotonic()
 
     def collect_early(self):

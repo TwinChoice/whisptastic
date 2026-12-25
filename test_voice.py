@@ -7711,7 +7711,9 @@ class EarlyPiecesTests(unittest.TestCase):
 
     def _spawn(self, args, stdin=None, stdout=None, stderr=None):
         self.assertEqual(self.running, [])  # never two recognizers at once
-        with os.fdopen(os.dup(stdin if isinstance(stdin, int) else stdin.fileno()), 'rb') as given:
+        fd = stdin if isinstance(stdin, int) else stdin.fileno()
+        self.assertEqual(fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE, os.O_RDONLY)
+        with os.fdopen(os.dup(fd), 'rb') as given:
             self.given.append(given.read()[44:])
         stdout.write(f' {len(self.given[-1])} bytes from {self.given[-1][:9].hex()}.\n'.encode())
         proc = Mock()
