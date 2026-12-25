@@ -62,8 +62,9 @@ beside the Space setting lists all keys of the window.
   Whisper model, a longer pause with loud or uneven noise such as typing can also add words nobody said, such as
   “Thank you.” A barely audible short final piece can be skipped. Read a long dictation through before you send it.
   When a very quiet part is skipped, the window says so; if the text goes to an agent, a desktop notification says so too.
-- These pieces are recognized while you still record, so after a long recording only the last one is left to wait for.
-  If a recognizer fails or falls behind meanwhile, its piece is done after the stop, without a message.
+- With the Parakeet models, finished pieces are recognized while you still record, so after a long recording only the
+  last one is left to wait for. If this fails or settings change meanwhile, the whole recording is recognized after the
+  stop, without a message; if it falls behind, only the rest is. Whisper models start after the stop.
 - If the microphone is lost (device unplugged, PipeWire restarted, signal gone) or speech recognition fails, the window
   pauses and keeps what was recorded. <kbd>Enter</kbd> transcribes it, again after a failure; <kbd>Esc</kbd> or <kbd>Backspace</kbd> discards it.
 - After 2 s of almost no signal (below −72 dBFS) Whisptastic says so: “No signal · microphone muted?” (muted, or gain at zero).

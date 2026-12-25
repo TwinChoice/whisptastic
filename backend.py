@@ -1056,6 +1056,7 @@ class Audio:
     early = None  # (language, options) they are recognized with
     early_at = 0  # where the next one starts
     early_piece = early_proc = early_out = None
+    early_texts = {}  # (start, end) -> text, in order; start_early() gives the recording its own
 
     def __init__(self, path):
         self.path = path
@@ -1076,7 +1077,6 @@ class Audio:
         self.attempt = None
         self.closed_size = 0
         self.first_data_at = None
-        self.early_texts = {}  # (start, end) -> (language, options, text)
 
     def start(self, target):
         assert self.proc is None and self.out is None
@@ -1211,8 +1211,7 @@ class Audio:
     def keep(self):
         """After a fault: end a running recorder or recognizer and keep every recorded sample, also those of the take
         that failed. True if there is audio to transcribe."""
-        self.early_on = False  # until the next take: the recognizer may be what failed
-        self.end_early()
+        self.drop_early()
         try:
             self.close_process()
         except VoiceError:
@@ -1241,17 +1240,27 @@ class Audio:
             options['prompt'] = words.prompt()
         return language, options
 
+    def drop_early(self):
+        """Stop a running early engine and discard every early text. The next take starts again from the first piece."""
+        self.early_on = False
+        self.early = None
+        self.early_at = 0
+        self.early_texts = {}
+        self.end_early()
+
     def start_early(self, language, options=None, words=None):
-        """Let step_early() recognize the finished pieces of this take, with what transcribe() is expected to get."""
+        """Let step_early() recognize finished Parakeet pieces while recording, with what transcribe() will get."""
         attempt = self.engine_attempt(language, options, words)
+        if ENGINES.get(attempt[1].get('model')) != 'parakeet':
+            self.drop_early()
+            return
         if attempt != self.early:
-            self.end_early()
-            self.early, self.early_at = attempt, 0
-            self.early_texts.clear()
+            self.drop_early()
+            self.early = attempt
         self.early_on = True
 
     def step_early(self):
-        """One short step beside the recorder. A failure here is never shown: transcribe() does the piece again."""
+        """One short step beside the recorder. A failure here is never shown: transcribe() then does every piece."""
         if not self.early_on:
             return
         try:
@@ -1263,19 +1272,16 @@ class Audio:
                 end = next_cut(self.wav.fileno(), self.early_at, self.size)
                 self.early_piece = None if end is None else (self.early_at, end)
         except (VoiceError, OSError):
-            self.early_on = False
-            self.end_early()
+            self.drop_early()
 
     def run_early(self):
         start, end = self.early_piece
         language, options = self.early
         data = os.pread(self.wav.fileno(), end - start, 44 + start)
-        # transcribe() may leave out these pieces, and only the whole recording tells which
-        if data.count(0) == len(data) or (ENGINES.get(options['model']) == 'whisper'
-                                          and not reaches_quiet_rms(self.wav.fileno(), start, end)):
+        if data.count(0) == len(data):  # transcribe() skips it too
             self.early_at, self.early_piece = end, None
             return
-        self.early_options = self.piece_options(options, self.early_piece)
+        options = self.piece_options(options, self.early_piece)
         # not in the runtime folder: the space there belongs to the recorder
         self.early_out = os.fdopen(os.memfd_create('voice'), 'w+b', buffering=0)
         with os.fdopen(os.memfd_create('voice'), 'w+b', buffering=0) as piece:
@@ -1284,7 +1290,7 @@ class Audio:
                 raise OSError('Incomplete nameless file write')
             recording = os.open(f'/proc/self/fd/{piece.fileno()}', os.O_RDONLY | os.O_CLOEXEC)
         try:
-            self.early_proc = spawn(limited(transcriber_command(language, self.early_options), ENGINE_FILE_LIMIT),
+            self.early_proc = spawn(limited(transcriber_command(language, options), ENGINE_FILE_LIMIT),
                                     stdin=recording, stdout=self.early_out)
         finally:
             os.close(recording)
@@ -1294,10 +1300,20 @@ class Audio:
         code = self.early_proc.poll()
         if code is None and time.monotonic() - self.early_started < TRANSCRIBE_SECONDS:
             return
-        if code == 0:
-            self.early_out.seek(0)
-            self.early_texts[self.early_piece] = (self.early[0], self.early_options,
-                                                  self.early_out.read(MAX_TEXT + 1))
+        if code != 0:
+            self.drop_early()
+            return
+        self.early_out.seek(0)
+        heard = self.early_out.read(MAX_TEXT + 1)
+        if len(heard) > MAX_TEXT:
+            self.drop_early()
+            return
+        try:
+            heard.decode('utf-8', errors='strict')
+        except UnicodeError:
+            self.drop_early()
+            return
+        self.early_texts[self.early_piece] = heard
         self.early_at = self.early_piece[1]
         self.end_early()
 
@@ -1308,6 +1324,7 @@ class Audio:
                 kill(proc)
             except VoiceError:
                 self.early_on = False  # it only reads its own copy, but never start a second one beside it
+                self.early_texts = {}
         if self.early_out is not None:
             self.early_out.close()
             self.early_out = None
@@ -1349,17 +1366,15 @@ class Audio:
         self.run_engine()
 
     def use_early(self):
-        """Pass over pieces already recognized the way they would be now. The last piece always goes to the engine."""
-        early_texts = getattr(self, 'early_texts', None)
-        if not early_texts:
+        """Take over the early texts if they are those of the first pieces, recognized the way they would be now. The
+        last piece always goes to the engine."""
+        done = len(self.early_texts)
+        if self.early != self.attempt or done >= len(self.pieces) or list(self.early_texts) != self.pieces[:done]:
+            self.early_texts = {}
             return
-        while self.piece + 1 < len(self.pieces):
-            piece = self.pieces[self.piece]
-            *way, heard = early_texts.get(piece, (None,))
-            if way != [self.attempt[0], self.piece_options(self.attempt[1], piece)]:
-                return
+        for heard in self.early_texts.values():
             self.add_text(heard)
-            self.piece += 1
+        self.piece = done
 
     def add_text(self, heard):
         if not annotation_only(heard):
@@ -1431,6 +1446,9 @@ class Audio:
                 self.close_process()
                 self.out.close()
                 self.out = None
+                if self.early_texts:
+                    self.drop_early()
+                    self.piece, self.texts = 0, []
                 self.attempt = (language, {**options, 'gpu': False})
                 self.run_engine()
                 return None
@@ -1444,7 +1462,6 @@ class Audio:
                 self.close_process()
                 self.out.close()
                 self.out = None
-                self.use_early()
                 self.run_engine()
                 return None
             heard = b' '.join(self.texts)
@@ -1470,10 +1487,7 @@ class Audio:
                 self.diagnostics = None
 
     def close(self):
-        self.early_on = False
-        self.end_early()
-        if hasattr(self, 'early_texts'):
-            self.early_texts.clear()
+        self.drop_early()
         try:
             self.close_process()
         finally:

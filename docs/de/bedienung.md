@@ -65,8 +65,9 @@ In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeiche
   Lies ein langes Diktat deshalb durch, bevor du es abschickst.
   Wird ein sehr leiser Teil übersprungen, sagt das Fenster Bescheid; geht der Text an einen Agenten, auch eine
   Desktop-Benachrichtigung.
-- Diese Stücke werden schon während der Aufnahme erkannt, nach einer langen Aufnahme wartest du also nur noch auf das
-  letzte. Scheitert eine Erkennung dabei oder kommt sie nicht nach, wird ihr Stück ohne Meldung nach dem Stopp erkannt.
+- Mit den Parakeet-Modellen werden fertige Stücke schon während der Aufnahme erkannt, nach einer langen Aufnahme wartest
+  du also nur noch auf das letzte. Scheitert das oder ändern sich inzwischen Einstellungen, wird die ganze Aufnahme
+  ohne Meldung nach dem Stopp erkannt; kommt es nicht nach, nur der Rest. Whisper-Modelle beginnen erst nach dem Stopp.
 - Fällt das Mikrofon aus (Gerät abgezogen, PipeWire neu gestartet, Signal weg) oder schlägt die Erkennung fehl,
   pausiert das Fenster und behält das Aufgenommene. <kbd>Enter</kbd> verarbeitet es, nach einem Fehlschlag auch erneut; <kbd>Esc</kbd> oder
   <kbd>⌫</kbd> verwirft es.
