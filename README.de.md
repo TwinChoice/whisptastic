@@ -29,8 +29,8 @@
 </div>
 
 <div align="center">
-  <img alt="Stumme Whisptastic-Demo: Rechte Strg in Konsole mit Claude Code halten, Teststimme über ein virtuelles Mikrofon aufnehmen, lokal erkennen und den Entwurf vor Enter im Eingabefeld belassen" src="docs/assets/demo-de.gif" width="820">
-  <br><sub><kbd>Rechte Strg</kbd> halten (oder <kbd>Strg+Leertaste</kbd> drücken), während das Terminal sichtbar bleibt, sprechen und zum lokalen Erkennen loslassen. Der bearbeitbare Entwurf landet im Eingabefeld und wartet auf dein eigenes <kbd>Enter</kbd>. (Echte Aufnahme in Konsole in einer Sandbox mit einer synthetischen Teststimme über ein virtuelles Mikrofon.)</sub>
+  <img alt="Stumme Whisptastic-Demo: Rechte Strg in Konsole mit einer Platzhalter-Terminalsitzung antippen, Teststimme über ein virtuelles Mikrofon aufnehmen, erneut antippen, lokal erkennen und den Entwurf vor Enter im Eingabefeld belassen" src="docs/assets/demo-de.gif" width="820">
+  <br><sub><kbd>Rechte Strg</kbd> antippen, sprechen, während das Terminal sichtbar bleibt, und zum lokalen Erkennen erneut antippen. Kommt <kbd>Rechte Strg</kbd> nicht an, öffnet <kbd>Strg+Leertaste</kbd> das Fenster. Der bearbeitbare Entwurf landet im Eingabefeld und wartet auf dein eigenes <kbd>Enter</kbd>. (Echte Aufnahme in Konsole in einer Sandbox mit einer Platzhalter-Terminalsitzung, geskripteten Tastendrücken und einer synthetischen Teststimme über ein virtuelles Mikrofon.)</sub>
 </div>
 
 ## Installieren
@@ -173,7 +173,7 @@ Whisptastic nimmt lokal auf und sendet den Entwurf nicht ab. Nutze es eigenstän
 
 ## Sieben Coding-Tools im Terminal
 
-Jedes unterstützte Coding-Tool erhält den Text über seinen eigenen offiziellen Entwurfsweg. Whisptastic tippt nie Zeichen ins Terminal und drückt nie Enter.
+Jedes unterstützte Coding-Tool erhält den Text über seinen eigenen offiziellen Entwurfsweg. Whisptastic tippt nie Zeichen ins Terminal und drückt nie <kbd>Enter</kbd>.
 
 **Ehrliche Grenzen der Übergabe:**
 
