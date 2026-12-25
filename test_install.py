@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Automated data-safety and lifecycle tests for install.sh and backend path resolution.
 
-Runs the real unmodified install.sh in isolated temporary HOME directories with
-deterministic stub build/network tools in PATH so every safety check, manifest
+Runs the real install.sh (only its graphics card folder is a stand-in) in isolated temporary HOME directories
+with deterministic stub build/network tools in PATH so every safety check, manifest
 check, legacy cleanup, atomic switch, and exit code runs through the real script.
 """
 import fcntl
@@ -85,11 +85,30 @@ class InstallerSandbox:
         self.default_model_sha = hashlib.sha256(self.default_model_bytes).hexdigest()
         self.opt_model_sha = hashlib.sha256(self.opt_model_bytes).hexdigest()
 
+        self.cards = self.root / 'drm'
+        self.plug_cards('0x1002')
+
         self._populate_src(test_passes=test_passes)
         self._populate_fakebin()
 
     def cleanup(self):
         shutil.rmtree(self.root, ignore_errors=True)
+
+    def plug_cards(self, *vendors):
+        """Give the computer exactly these graphics cards, by PCI vendor: 0x1002 is AMD."""
+        shutil.rmtree(self.cards, ignore_errors=True)
+        self.cards.mkdir()
+        for number, vendor in enumerate(vendors, 128):
+            device = self.cards / f'renderD{number}/device'
+            device.mkdir(parents=True)
+            (device / 'vendor').write_text(f'{vendor}\n', encoding='utf-8')
+
+    def use_stand_in_cards(self):
+        """Results must not depend on the card of the computer the tests run on."""
+        script = self.src / 'install.sh'
+        text = script.read_text(encoding='utf-8')
+        assert text.count('/sys/class/drm/') == 1, 'install.sh reads the graphics cards elsewhere'
+        script.write_text(text.replace('/sys/class/drm/', f'{self.cards}/'), encoding='utf-8')
 
     def _populate_src(self, test_passes=True):
         # Copy all files install.sh installs from the real worktree.
@@ -113,6 +132,7 @@ class InstallerSandbox:
             dst = self.src / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO / rel, dst)
+        self.use_stand_in_cards()
 
         # Tiny valid catalog (passes backend.load_catalog(strict=True)).
         catalog = {
@@ -1119,6 +1139,70 @@ code = (18, 56, 92, 0)[nth - 1]''')
             own_w2, own_m2 = backend.resolve_engine_paths(h)
             self.assertEqual(own_w2, h / '.local/share/whisptastic/engine/current')
             self.assertEqual(own_m2, h / '.local/share/whisptastic/models')
+
+
+class InstallerGraphicsCardTests(unittest.TestCase):
+    """The GPU engine is built only for a card Whisptastic uses (request of the maintainer: cut what makes users wait).
+    The packages for the GPU build are always there, as stand-ins."""
+
+    NO_CARD = 'No AMD graphics card found, no GPU build needed'
+
+    def setUp(self):
+        self.sb = InstallerSandbox()
+        self.addCleanup(self.sb.cleanup)
+        package = self.sb.root / 'gpu-package'
+        package.touch()
+        script = self.sb.src / 'install.sh'
+        text = script.read_text(encoding='utf-8')
+        for path in ('/usr/include/vulkan/vulkan.h', '/usr/include/spirv/unified1/spirv.hpp',
+                     '"$LIB_DIR/libvulkan.so"', '/usr/share/vulkan/icd.d/radeon_icd.x86_64.json'):
+            self.assertEqual(text.count(path), 1, path)
+            text = text.replace(path, str(package))
+        script.write_text(text, encoding='utf-8')
+        _write_exec(self.sb.fakebin / 'glslc', '#!/usr/bin/bash\n')
+        self.calls = self.sb.root / 'cmake.log'
+        self.calls.touch()
+        (self.sb.fakebin / 'cmake').rename(self.sb.root / 'cmake')
+        _write_exec(self.sb.fakebin / 'cmake',
+                    f'#!/usr/bin/bash\necho "$*" >> {self.calls}\nexec {self.sb.root}/cmake "$@"\n')
+
+    def _run(self, *args, code=0):
+        """Output and which engines were built: configure and build are one cmake call each."""
+        self.calls.write_text('', encoding='utf-8')
+        res = self.sb.run_install(*args)
+        self.assertEqual(res.returncode, code, res.stdout + res.stderr)
+        calls = self.calls.read_text(encoding='utf-8').splitlines()
+        gpu = sum('build-vulkan' in call for call in calls)
+        return res.stdout, {'CPU': len(calls) - gpu, 'GPU': gpu}
+
+    def test_without_an_amd_card_only_the_cpu_engine_is_built(self):
+        for cards in (['0x8086'], []):
+            with self.subTest(cards=cards):
+                shutil.rmtree(self.sb.home)
+                self.sb.home.mkdir(mode=0o700)
+                self.sb.plug_cards(*cards)
+                out, built = self._run()
+                self.assertEqual(built, {'CPU': 2, 'GPU': 0})
+                self.assertNotIn('AMD', out)
+                self.assertNotIn('GPU build (Vulkan)', out)
+                self.assertIn(self.NO_CARD, self._run('--check')[0])
+
+    def test_an_amd_card_next_to_another_card_gets_both_engines(self):
+        self.sb.plug_cards('0x10de', '0x1002')
+        self.assertEqual(self._run()[1], {'CPU': 2, 'GPU': 2})
+        self.assertNotIn(self.NO_CARD, self._run('--check')[0])
+
+    def test_an_amd_card_added_later_builds_only_the_gpu_engine(self):
+        self.sb.plug_cards('0x8086')
+        self._run()
+        self.sb.plug_cards('0x8086', '0x1002')
+        self.assertIn('GPU build (Vulkan) missing', self._run('--check', code=1)[0])
+        self.assertEqual(self._run()[1], {'CPU': 0, 'GPU': 2})
+
+        # without the card again the finished GPU engine stays
+        self.sb.plug_cards('0x8086')
+        self.assertEqual(self._run()[1], {'CPU': 0, 'GPU': 0})
+        self.assertIn('GPU build (Vulkan) active', self._run('--check')[0])
 
 
 class InstallerStatusAndUxTests(unittest.TestCase):
@@ -2642,6 +2726,7 @@ exit 0
     def test_environment_cannot_move_what_the_root_step_writes(self):
         """The root step keeps its own target whatever the environment says."""
         shutil.copy2(REPO / 'install.sh', self.sb.src / 'install.sh')
+        self.sb.use_stand_in_cards()
         self._repoint({
             '. /etc/os-release ': f'. {self.os_release} ',
             'BWRAP_AA_SYSCTL=/proc/sys/kernel/apparmor_restrict_unprivileged_userns': f'BWRAP_AA_SYSCTL={self.aa_sysctl}',

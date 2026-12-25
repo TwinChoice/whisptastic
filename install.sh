@@ -1440,6 +1440,9 @@ for f in /usr/include/vulkan/vulkan.h /usr/include/spirv/unified1/spirv.hpp "$LI
          /usr/share/vulkan/icd.d/radeon_icd.x86_64.json; do
   [[ -e $f ]] || VULKAN_DEPS=0
 done
+# The same rule as pick_gpu in backend.py: Whisptastic computes only on AMD cards (PCI vendor 0x1002).
+AMD_CARD=1
+grep -qsx 0x1002 /sys/class/drm/renderD*/device/vendor || { AMD_CARD=0; VULKAN_DEPS=0; }
 
 is_recognized_old_target() {
   [[ ! -L $HOME/.local && ! -L $HOME/.local/share && -d $OLD_TARGET && ! -L $OLD_TARGET \
@@ -1564,7 +1567,9 @@ if [[ -f $LIB_DIR/libgtk4-layer-shell.so.0 ]] \
 else
   info "Optional, for the floating layer: $PKG $LAYER_PKGS. Without it Whisptastic opens a normal window"
 fi
-if ((VULKAN_DEPS)); then ok "Vulkan build dependencies"; else
+if ((VULKAN_DEPS)); then ok "Vulkan build dependencies"
+elif ((! AMD_CARD)); then detail "No AMD graphics card found, no GPU build needed"
+else
   info "Optional, for AMD GPUs: $PKG $GPU_PKGS"
 fi
 # Runtime environment diagnostics before building (Wayland/PipeWire are informational; a blocked sandbox counts as open).

@@ -46,6 +46,7 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   added (LP #2072811, so Flatpak apps can still save files and settings, with notice and undo command) without
   disabling system-wide protection. When recording fails because `bwrap` cannot set up user namespaces, the window
   names the sandbox and the fix in English and German.
+- The installer builds the GPU engine only on a computer with an AMD graphics card, the only kind Whisptastic uses.
 - The unit tests are no longer installed with the program. They run when a release is built, and as
   `./install.sh --self-test` from a source folder.
 - The last lines say what was proven, which commands were removed and what replaces them, and that running agents need
