@@ -897,20 +897,24 @@ class HerdrKeys:
 def notify(text):
     """Desktop notification; the terminal belongs to the agent, nothing is written there. Runs on its own
     thread, so a hanging D-Bus never freezes the terminal."""
-    thread = threading.Thread(target=_notify, args=(text,), daemon=True)
-    thread.start()
-    return thread
+    threading.Thread(target=_notify, args=(text,), daemon=True).start()
 
 
-def _notify(text):
+def notification(text):
+    """(command, options for subprocess) of a desktop notification."""
     title, _, body = text.partition('\n')  # "what happened\nthe way out"
     if not body:
         title, body = 'Whisptastic', title
+    env = {k: os.environ[k] for k in ('DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'WAYLAND_DISPLAY', 'DISPLAY')
+           if k in os.environ}
+    return (['/usr/bin/notify-send', '--app-name=Whisptastic', title, body],
+            dict(env=env, cwd='/', stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+
+
+def _notify(text):
+    command, options = notification(text)
     try:
-        subprocess.run(['/usr/bin/notify-send', '--app-name=Whisptastic', title, body], env={
-            k: os.environ[k] for k in ('DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'WAYLAND_DISPLAY', 'DISPLAY')
-            if k in os.environ}, cwd='/', stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, timeout=5, check=False)
+        subprocess.run(command, **options, timeout=5, check=False)
     except (OSError, subprocess.SubprocessError):
         pass
 

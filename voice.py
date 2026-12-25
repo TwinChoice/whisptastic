@@ -2440,9 +2440,8 @@ class VoiceWindow:
                     print(exc, file=sys.stderr, flush=True)
                     return 2
                 # Presenting a second overlay would steal focus from the active recording and pause it.
-                from relay import notify
                 print(exc, file=sys.stderr, flush=True)
-                notify(str(exc)).join()  # this process ends now, and its thread with it
+                notify_and_leave(str(exc))
                 return 1
             except (OSError, VoiceError) as exc:
                 if self.open_check:
@@ -2466,6 +2465,18 @@ class VoiceWindow:
         if self.result_due() and self.parent_alive():
             print(json.dumps({'version': 1, 'text': self.payload}, ensure_ascii=False), flush=True)
         return self.exit_code
+
+
+def notify_and_leave(text):
+    """For a process that ends right away: without waiting, because a desktop without a notification service holds
+    notify-send up for seconds, and the relay counts this window as open until then."""
+    import subprocess
+    from relay import notification
+    command, options = notification(text)
+    try:
+        subprocess.Popen(command, **options, start_new_session=True)
+    except OSError:
+        pass  # notify-send is optional, the message is on stderr too
 
 
 RelayView = namedtuple('RelayView', 'title detail style sound')
