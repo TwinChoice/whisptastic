@@ -16,8 +16,10 @@ Sicherheitslücke gefunden? Siehe [SECURITY.md](../../SECURITY.md).
 - Kein Home-Ordner, kein Wayland, kein D-Bus, kein PipeWire.
 - Lesbar: nur das Programm, seine Bibliotheken und das Modell. Whisper bekommt auch seine Optionsdatei sowie bash,
   das sein Ergebnis herauskopiert.
-- Die Aufnahme kommt schreibgeschützt an: Die Engine kann den Ton, den ein zweiter Versuch auf dem Prozessor erneut
-  erkennt, nicht verändern.
+- Die Aufnahme kommt schreibgeschützt oder als Kopie durch eine Pipe an: Die Engine kann den Ton, den ein zweiter
+  Versuch auf dem Prozessor erneut erkennt, nicht verändern.
+- Mit Parakeet auf der Grafikkarte startet eine Engine in derselben Sandbox schon mit der Aufnahme. Bis zum Stopp bekommt
+  sie nur Stille zum Aufwärmen, dann erkennt sie ein Stück und endet. Keine Engine dient einem zweiten Diktat.
 - Mit Grafikkarte: nur der Render-Knoten (`/dev/dri/renderD*`, nie `card*`), der Ordner der Systembibliotheken, der
   Radeon-Treiber und der passende sysfs-Zweig, alles schreibgeschützt. Shader-Cache aus. Kein beschreibbarer Pfad auf der Festplatte.
 

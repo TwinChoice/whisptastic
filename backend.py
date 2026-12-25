@@ -29,6 +29,15 @@ TRANSCRIBE_SECONDS = 600  # per piece
 # the middle from about 3 minutes on, and its memory grows faster than the length (5 minutes: 2.9 GB).
 PIECE_SECONDS = 30
 CUT_SECONDS = 10  # a piece ends at the quietest moment within its last 10 s
+# Parakeet on the GPU spends most of a short dictation on loading the model and compiling its shaders. An engine started
+# with the recording has done that by the stop. It holds about 120 MB of memory, and graphics memory, while it waits:
+# as long as the recording runs, then through a pause long enough to think or read. After a longer one a new engine
+# starts at the stop. Measured: with 1 s of silence as warm-up the text comes about 0.2 s later than with 10 s, and
+# more than 10 s gains nothing.
+WARM_UP_SECONDS = 10
+WARM_PAUSE_SECONDS = 60
+WARM_READY = b'\nProcessing file: -\n'  # on stderr, when the engine starts to read stdin
+WARM_PIPE_BYTES = 1024 * 1024  # the most an unprivileged pipe may hold; the longest piece (32 s) fits in whole
 STOP_SECONDS = 1.0  # recorder shutdown after EOF on its control pipe (prlimit, bwrap, bash, pw-record)
 STALL_SECONDS = 1.5  # no new audio for this long while recording = device lost
 FRAME_SAMPLES = RATE // 40  # 25 ms level frames
@@ -749,13 +758,19 @@ def device_flags(gpu):
     return [] if gpu else ['-ng']
 
 
-def parakeet_command(threads=4, model=None, gpu=None):
+def parakeet_command(threads=4, model=None, gpu=None, warm_up=False):
+    """warm_up: the engine first recognizes WARM_UP_SECONDS of silence and then waits for the recording on stdin."""
     # Parakeet detects the language itself and writes only the transcript to stdout.
     args, build = engine_base(WHISPER_LIBS + ('libparakeet.so.1',), gpu)
     args += readonly(build / 'parakeet-cli', '/whisper/parakeet-cli')
     args += readonly(model, '/whisper/model.bin')
+    first = []
+    if warm_up:
+        size = WARM_UP_SECONDS * RATE * 2
+        args += ['--ro-bind-data', NamelessFile(wave_header(size) + bytes(size)), '/whisper/silence.wav']
+        first = ['-f', '/whisper/silence.wav']
     args += [*SEAL, '--', LOADER, '--library-path', library_path(),
-             '/whisper/parakeet-cli', '-m', '/whisper/model.bin', '-f', '-', *device_flags(gpu),
+             '/whisper/parakeet-cli', '-m', '/whisper/model.bin', *first, '-f', '-', *device_flags(gpu),
              '-t', threads_for(threads)]
     return args
 
@@ -1066,6 +1081,11 @@ class Audio:
     early_at = 0  # where the next one starts
     early_piece = early_proc = early_out = None
     early_texts = {}  # (start, end) -> text, in order; start_early() gives the recording its own
+    warm_wanted = False  # start an engine at the next step that waits for the first piece after the stop
+    warm_proc = warm_out = None
+    warm_said = b''
+    warm_run = False  # self.proc is that engine
+    paused_at = math.inf
 
     def __init__(self, path):
         self.path = path
@@ -1215,6 +1235,7 @@ class Audio:
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise VoiceError(t('error.stop_failed')) from exc
         finally:
+            self.paused_at = time.monotonic()
             self.close_process()
 
     def keep(self):
@@ -1250,12 +1271,14 @@ class Audio:
         return language, options
 
     def drop_early(self):
-        """Stop a running early engine and discard every early text. The next take starts again from the first piece."""
+        """Stop the engines running beside the recording and discard every early text. The next take starts again from
+        the first piece."""
         self.early_on = False
         self.early = None
         self.early_at = 0
         self.early_texts = {}
         self.end_early()
+        self.end_warm()
 
     def start_early(self, language, options=None, words=None):
         """Let step_early() recognize finished Parakeet pieces while recording, with what transcribe() will get."""
@@ -1267,11 +1290,16 @@ class Audio:
             self.drop_early()
             self.early = attempt
         self.early_on = True
+        self.warm_wanted = self.warm_proc is None and bool(attempt[1].get('gpu'))
 
     def step_early(self):
         """One short step beside the recorder. A failure here is never shown: transcribe() then does every piece."""
         if not self.early_on:
             return
+        if self.warm_wanted:
+            self.start_warm()
+        elif self.proc is None and time.monotonic() - self.paused_at > WARM_PAUSE_SECONDS:
+            self.end_warm()
         try:
             if self.early_proc is not None:
                 self.collect_early()
@@ -1338,6 +1366,69 @@ class Audio:
             self.early_out.close()
             self.early_out = None
 
+    def start_warm(self):
+        self.warm_wanted = False
+        options, gpu = self.early[1], gpu_device()
+        if gpu is None:
+            return
+        try:
+            self.warm_out = os.fdopen(os.memfd_create('voice'), 'w+b', buffering=0)
+            command = parakeet_command(options['threads'], MODELS / options['model'], gpu, warm_up=True)
+            self.warm_proc = spawn(limited(command, ENGINE_FILE_LIMIT), stdin=subprocess.PIPE, stdout=self.warm_out,
+                                   stderr=subprocess.PIPE)
+            fcntl.fcntl(self.warm_proc.stdin.fileno(), fcntl.F_SETPIPE_SZ, WARM_PIPE_BYTES)
+            os.set_blocking(self.warm_proc.stdin.fileno(), False)
+            os.set_blocking(self.warm_proc.stderr.fileno(), False)
+        except OSError:
+            self.end_warm()
+
+    def warm_ready(self):
+        try:
+            self.warm_said += os.read(self.warm_proc.stderr.fileno(), 65536)
+        except BlockingIOError:
+            pass
+        return WARM_READY in self.warm_said
+
+    def end_warm(self):
+        self.warm_wanted, self.warm_said = False, b''
+        proc, self.warm_proc = self.warm_proc, None
+        if proc is not None:
+            try:
+                kill(proc)
+            except VoiceError:
+                pass  # it only reads a copy, and nobody waits for it
+            proc.stdin.close()
+            proc.stderr.close()
+        if self.warm_out is not None:
+            self.warm_out.close()
+            self.warm_out = None
+
+    def use_warm(self):
+        """Give the waiting engine the next piece. False if there is none, it is not ready or it was started with
+        other settings; it is gone then."""
+        proc = self.warm_proc
+        try:
+            if proc is None or self.early != self.attempt or not self.warm_ready():
+                return False
+            start, end = self.pieces[self.piece]
+            data = wave_header(end - start) + os.pread(self.wav.fileno(), end - start, 44 + start)
+            if os.write(proc.stdin.fileno(), data) != len(data):
+                return False
+            proc.stdin.close()
+            self.proc, self.out, self.warm_proc, self.warm_out = proc, self.warm_out, None, None
+            return True
+        except OSError:
+            return False
+        finally:
+            self.end_warm()
+
+    def warm_text(self):
+        """What the engine started early heard, without the line of its warm-up. None if a line is missing: it skips
+        audio it cannot read and still reports success."""
+        self.out.seek(0)
+        lines = self.out.read(MAX_TEXT + 1).split(b'\n')
+        return lines[1] if len(lines) == 3 and not lines[2] else None
+
     def transcribe(self, language, options=None, words=None):
         """words: dictionary.Dictionary, its hint goes to Whisper and its replacements onto the transcript."""
         assert self.proc is None and self.out is None
@@ -1399,9 +1490,13 @@ class Audio:
         return options
 
     def run_engine(self):
+        self.progress_reader = ProgressReader()
+        self.started = time.monotonic()
+        self.warm_run = self.use_warm()
+        if self.warm_run:
+            return
         language, options = self.attempt[0], self.piece_options(self.attempt[1], self.pieces[self.piece])
         self.out = anonymous_file(self.path)
-        self.progress_reader = ProgressReader()
         recording = self.open_piece()
         try:
             self.proc = spawn(limited(transcriber_command(language, options), ENGINE_FILE_LIMIT), stdin=recording,
@@ -1409,7 +1504,6 @@ class Audio:
         finally:
             os.close(recording)
         os.set_blocking(self.proc.stderr.fileno(), False)
-        self.started = time.monotonic()
         # The recording stays open until a validated transcript exists, so a failed GPU run can be
         # repeated on the CPU instead of losing the dictation.
 
@@ -1442,6 +1536,12 @@ class Audio:
 
     def transcript(self):
         code = self.proc.poll()
+        heard = None
+        if self.warm_run and (code is not None or time.monotonic() - self.started >= TRANSCRIBE_SECONDS):
+            heard = self.warm_text() if code == 0 else None
+            if heard is None:
+                self.next_engine()
+                return None
         if code is None:
             if time.monotonic() - self.started >= TRANSCRIBE_SECONDS:
                 raise VoiceError(t('error.timeout'))
@@ -1452,28 +1552,29 @@ class Audio:
             language, options = self.attempt or (None, {})
             if options.get('gpu'):
                 # Graphics driver or Vulkan failed (e.g. after a Mesa update): retry once on the CPU.
-                self.close_process()
-                self.out.close()
-                self.out = None
                 self.attempt = (language, {**options, 'gpu': False})
-                self.run_engine()
+                self.next_engine()
                 return None
             raise VoiceError(t('error.engine'))
-        self.out.seek(0)
-        heard = self.out.read(MAX_TEXT + 1)
+        if heard is None:
+            self.out.seek(0)
+            heard = self.out.read(MAX_TEXT + 1)
         if len(self.pieces) > 1:
             self.add_text(heard)
             if self.piece + 1 < len(self.pieces):
                 self.piece += 1
-                self.close_process()
-                self.out.close()
-                self.out = None
-                self.run_engine()
+                self.next_engine()
                 return None
             heard = b' '.join(self.texts)
         text = clean_text(heard, getattr(self, 'words', None))
         self.close()
         return text
+
+    def next_engine(self):
+        self.close_process()
+        self.out.close()
+        self.out = None
+        self.run_engine()
 
     def close_process(self):
         try:

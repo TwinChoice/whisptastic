@@ -15,7 +15,10 @@ Found a vulnerability? See [SECURITY.md](../SECURITY.md).
 - Own network, PID and user namespace, `--new-session`.
 - No home folder, no Wayland, no D-Bus, no PipeWire.
 - Readable: only the program, its libraries and the model. Whisper also gets its options file and bash, which copies its result out.
-- The recording comes in read-only: the engine cannot change the audio a CPU retry transcribes again.
+- The recording comes in read-only, or as a copy through a pipe: the engine cannot change the audio a CPU retry
+  transcribes again.
+- With Parakeet on the GPU, an engine starts in the same sandbox when the recording does. It gets only silence to warm
+  up until the stop, recognizes one piece and ends. No engine is used for a second dictation.
 - With GPU: only the render node (`/dev/dri/renderD*`, never `card*`), the system library folder, the Radeon driver
   and the matching sysfs branch, all read-only. Shader cache off. No writable path on disk.
 

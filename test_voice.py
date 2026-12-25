@@ -377,6 +377,7 @@ class BackendTests(unittest.TestCase):
         gpu = (Path('/dev/dri/renderD128'), Path('/sys/devices/x'))
         commands = [backend.whisper_command('de', 4, model, gpu=g) for g in (None, gpu)]
         commands += [backend.parakeet_command(4, model, gpu=g) for g in (None, gpu)]
+        commands.append(backend.parakeet_command(4, model, gpu=gpu, warm_up=True))
         commands.append(backend.recorder_command(Path('/tmp'), 'alsa_input.test'))
         for args in commands:
             box = args[:args.index('--')]
@@ -760,6 +761,19 @@ class HardwareTests(unittest.TestCase):
                 self.assertEqual(backend.threads_for(4), '2')
 
 
+def wait_until(test, reached, what):
+    end = time.monotonic() + 60
+    while not reached():
+        test.assertLess(time.monotonic(), end, what)
+        select.select([], [], [], 0.005)
+
+
+def wait_for_text(test, audio):
+    heard = []
+    wait_until(test, lambda: heard.append(audio.transcript()) or heard[-1] is not None, 'no text')
+    return heard[-1]
+
+
 @unittest.skipUnless(os.environ.get('VOICE_INTEGRATION') == '1', 'optional: uses installed models and synthetic speech')
 class EngineIntegrationTests(unittest.TestCase):
     """The default path (Parakeet, GPU if available) through the real sandbox, prlimit and model."""
@@ -804,6 +818,30 @@ class EngineIntegrationTests(unittest.TestCase):
         cmd = self.run_engine(True)
         self.assertNotIn('-ng', cmd)
         self.assertIn('MESA_SHADER_CACHE_DISABLE', cmd)
+
+    def test_an_engine_started_with_the_recording_hears_what_a_new_one_hears(self):
+        """The ask: the engine is ready at the stop and nothing of its warm-up reaches the text. Only the installed
+        engine shows that it still announces stdin with WARM_READY and ends every file with a line."""
+        if backend.gpu_device() is None:
+            self.skipTest('no AMD GPU / Vulkan build')
+        options = {'model': 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin', 'threads': 4, 'gpu': True}
+        if not (backend.MODELS / options['model']).is_file():
+            self.skipTest('Parakeet q4_k not installed')
+        texts = []
+        for early in (False, True):
+            audio = backend.Audio(backend.runtime_dir())
+            self.addCleanup(audio.close)
+            audio.segments = 1
+            if early:
+                audio.start_early('de', options)
+                audio.step_early()
+                wait_until(self, audio.warm_ready, 'the engine never got ready')
+            audio.wav.write(self.speech()[44:])
+            audio.transcribe('de', options)
+            self.assertEqual(audio.warm_run, early)
+            texts.append(wait_for_text(self, audio))
+        self.assertIn('Lampe', texts[0])
+        self.assertEqual(texts[1], texts[0])
 
 
 class KeyStateTests(unittest.TestCase):
@@ -7721,7 +7759,8 @@ class EarlyPiecesTests(unittest.TestCase):
         self.codes, self.outputs, self.given, self.used_gpu, self.running, self.killed = [], [], [], [], [], []
         for target, stand_in in (('backend.spawn', self._spawn), ('backend.kill', self._kill),
                                  ('backend.model_ready', Mock(return_value=True)),
-                                 ('backend.gpu_device', Mock(return_value=('/dev/dri/renderD128', '/sys/devices')))):
+                                 ('backend.gpu_device', Mock(return_value=('/dev/dri/renderD128', '/sys/devices'))),
+                                 ('backend.Audio.start_warm', Mock())):  # WarmEngineTests
             patcher = patch(target, stand_in)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -7955,6 +7994,136 @@ class EarlyPiecesWindowTests(KeptRecordingTests):
             self.w.tick()
         self.assertEqual(self.w.payload, 'Hello there. Hello there. Hello there.')
         self.assertEqual(sum(self.heard[2:]), len(self.SPEECH) * 70)
+
+
+class WarmEngineTests(unittest.TestCase):
+    """The ask: with Parakeet on the GPU an engine starts with the recording and gets the first piece after the stop.
+    Its warm-up never reaches the text, and whatever goes wrong with it, a new engine hears the same audio. A real
+    Audio with real processes; the engine is a shell script that says how many bytes it was given."""
+
+    SPEECH = KeptRecordingTests.SPEECH * 10
+    OPTIONS = {'model': 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin', 'threads': 4, 'gpu': True}
+    READY = "printf '\\nProcessing file: -\\n' >&2; "
+    HEARS = 'heard=$(wc -c); echo Warm-up.; echo "Early engine, $heard bytes."'
+
+    def setUp(self):
+        self.script, self.started = self.READY + self.HEARS, []
+        spawn = backend.spawn
+        self.most_at_once = 0
+
+        def counted(*args, **kwargs):
+            self.started.append(spawn(*args, **kwargs))
+            self.most_at_once = max(self.most_at_once, len(self.running()))
+            return self.started[-1]
+
+        def command(threads, model, gpu, warm_up=False):
+            script = self.script if warm_up else f'echo "New {"GPU" if gpu else "CPU"} engine, $(wc -c) bytes."'
+            return ['/usr/bin/sh', '-c', script]
+
+        for target, stand_in in (('backend.spawn', counted), ('backend.parakeet_command', command),
+                                 ('backend.model_ready', Mock(return_value=True)),
+                                 ('backend.gpu_device', Mock(return_value=('/dev/dri/renderD128', '/sys/devices')))):
+            patcher = patch(target, stand_in)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def running(self):
+        return [proc for proc in self.started if proc.poll() is None]
+
+    def record(self, samples=SPEECH, options=OPTIONS, ready=True):
+        audio = backend.Audio(backend.runtime_dir())
+        self.addCleanup(audio.close)
+        audio.segments = 1
+        audio.start_early('de', options)
+        audio.step_early()
+        if ready:
+            wait_until(self, audio.warm_ready, 'the engine never got ready')
+        audio.wav.write(samples)
+        return audio
+
+    def text(self, audio, language='de', options=OPTIONS):
+        audio.transcribe(language, options)
+        return wait_for_text(self, audio)
+
+    def test_the_waiting_engine_gets_the_recording_without_blocking_the_window(self):
+        """The longest single piece, while the engine reads nothing yet: a pipe holds only 64 KB by default."""
+        audio = self.record(KeptRecordingTests.SPEECH * 32)
+        os.killpg(audio.warm_proc.pid, signal.SIGSTOP)
+        audio.transcribe('de', self.OPTIONS)
+        os.killpg(audio.proc.pid, signal.SIGCONT)
+        self.assertEqual(wait_for_text(self, audio), 'Early engine, 1024044 bytes.')
+        self.assertEqual(len(self.started), 1)
+
+    def test_any_failure_of_the_waiting_engine_gives_the_recording_to_a_new_one(self):
+        for name, ready, script in (
+                ('not ready', False, 'exec sleep 60'),
+                ('ended before the stop', True, self.READY + 'exit 1'),
+                ('failed on the recording', True, self.READY + self.HEARS + '; exit 1'),
+                ('skipped the recording', True, self.READY + 'wc -c >/dev/null; echo Warm-up.'),
+                ('one line too many', True, self.READY + self.HEARS + '; echo'),
+                ('invalid end', True, self.READY + 'wc -c >/dev/null; printf "Warm-up.\\nHalf a"')):
+            with self.subTest(name):
+                self.started.clear()
+                self.script = script
+                self.assertEqual(self.text(self.record(ready=ready)), 'New GPU engine, 320044 bytes.')
+                self.assertEqual((len(self.started), self.running()), (2, []))
+
+    def test_a_waiting_engine_that_hangs_on_the_recording_is_replaced(self):
+        self.script = self.READY + 'exec sleep 60'
+        audio = self.record()
+        audio.transcribe('de', self.OPTIONS)
+        self.assertIsNone(audio.transcript())
+        audio.started -= backend.TRANSCRIBE_SECONDS
+        self.assertEqual(wait_for_text(self, audio), 'New GPU engine, 320044 bytes.')
+
+    def test_a_changed_setting_ends_the_waiting_engine(self):
+        for name, language, options, text in (('language', 'en', {}, 'New GPU engine, 320044 bytes.'),
+                                              ('device', 'de', {'gpu': False}, 'New CPU engine, 320044 bytes.')):
+            with self.subTest(name):
+                audio = self.record()
+                self.assertEqual(self.text(audio, language, {**self.OPTIONS, **options}), text)
+                self.assertEqual(self.running(), [])
+
+    def test_no_engine_waits_for_whisper_or_on_the_processor(self):
+        for options in ({'gpu': False}, {'model': 'ggml-small.bin'}):
+            self.record(options={**self.OPTIONS, **options}, ready=False)
+        self.assertEqual(self.started, [])
+
+    def test_discard_and_error_end_the_waiting_engine(self):
+        for end in ('close', 'keep'):  # what the window calls
+            with self.subTest(end):
+                audio = self.record()
+                self.assertEqual(len(self.running()), 1)
+                getattr(audio, end)()
+                self.assertEqual(self.running(), [])
+
+    def test_a_long_pause_ends_the_waiting_engine_and_the_next_take_starts_one(self):
+        audio = self.record()
+        with patch('backend.recorder_command', return_value=['/usr/bin/cat']):
+            audio.start('mic_a')
+            audio.stop()
+        now = time.monotonic()
+        for later, waiting in ((55, 1), (65, 0), (70, 0)):
+            with patch('backend.time.monotonic', return_value=now + later):
+                audio.step_early()
+            self.assertEqual(len(self.running()), waiting, later)
+        audio.start_early('de', self.OPTIONS)
+        audio.step_early()
+        self.assertEqual(len(self.running()), 1)
+
+    def test_beside_early_pieces_there_are_never_more_than_two_engines(self):
+        audio = self.record(KeptRecordingTests.SPEECH * 70)
+
+        def two_pieces():
+            audio.step_early()
+            return len(audio.early_texts) == 2
+
+        wait_until(self, two_pieces, 'no early texts')
+        self.assertEqual(self.most_at_once, 2)
+        text = self.text(audio)
+        self.assertRegex(text, r'^New GPU engine, \d+ bytes\. New GPU engine, \d+ bytes\. Early engine, \d+ bytes\.$')
+        self.assertEqual(sum(int(n) - 44 for n in re.findall(r'\d+', text)), 70 * len(KeptRecordingTests.SPEECH))
+        self.assertEqual((len(self.started), self.most_at_once), (3, 2))
 
 
 class RightCtrlDictationTests(MockWindowTestCase):
