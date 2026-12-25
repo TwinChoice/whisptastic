@@ -49,6 +49,7 @@ from bridge import (AGENTS, ALERT_STATES, FAIL_SECONDS, KEEP_SECONDS, LATE_SECON
 from i18n import t
 
 CTRL_G = AGENTS['claude'].key  # editor key of launchers that still pass a host name instead of --agent
+ESCAPE_GAP = 0.1  # s between an Esc the agent got and the editor key: read together they are Alt+Ctrl+G
 ESCAPE_WAIT = 0.03  # a lone ESC at the end of a read waits this long for the rest of a key sequence
 DRAIN_SECONDS = 0.5  # how long the relay waits for more output after the agent exited, at most (Relay.drain)
 DRAIN_BYTES = 256 * 1024  # and how much it reads at most: far more than a pseudo terminal holds
@@ -1143,6 +1144,7 @@ class Relay:
         self.spare_due = False  # a dictation ran since the last spare
         self.waiting = None  # pending path held back while the user's own editor is open or the agent is busy
         self.waiting_until = 0.0
+        self.escape_at = float('-inf')  # when the agent last got input that ends with Esc
         self.waiting_reason = None  # 'editor' or 'busy', as last shown in the window
         self.alert = False  # the window shows a red error (not taken, failed): the next plain Esc closes it
         self.attrs = None
@@ -1266,6 +1268,8 @@ class Relay:
             if writable and self.to_agent:
                 try:
                     n = os.write(self.master, self.to_agent)
+                    if self.to_agent[:n].endswith(b'\x1b'):
+                        self.escape_at = time.monotonic()
                     del self.to_agent[:n]
                 except BlockingIOError:
                     pass
@@ -1794,6 +1798,12 @@ class Relay:
                 self.waiting_reason = reason
                 self.report(RelayState.WAITING, reason)
             self.waiting = path
+            self._sync_enter_block()
+            return
+        if self.keys.held or self.to_agent.endswith(b'\x1b') or time.monotonic() - self.escape_at < ESCAPE_GAP:
+            if self.waiting is None:
+                self.waiting_until = time.monotonic() + KEEP_SECONDS
+            self.waiting = path  # check_delivery() tries again
             self._sync_enter_block()
             return
         self.waiting = None
