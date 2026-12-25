@@ -1191,6 +1191,7 @@ class Audio:
     early_at = 0  # where the next one starts
     early_piece = early_proc = early_out = None
     early_texts = {}  # (start, end) -> text, in order; start_early() gives the recording its own
+    early_whisper = False  # with a Whisper model, which only the graphics card runs beside a recording
     early_seconds = 0  # the longest an early piece of this recording took
     joined = False  # self.proc is an early engine that was still at work at the stop
     join_seconds = 0  # how long it may go on
@@ -1414,16 +1415,18 @@ class Audio:
         self.end_warm()
 
     def start_early(self, language, options=None, words=None):
-        """Let step_early() recognize finished Parakeet pieces while recording, with what transcribe() will get."""
+        """Let step_early() recognize finished pieces while recording, with what transcribe() will get."""
         attempt = self.engine_attempt(language, options, words)
-        if ENGINES.get(attempt[1].get('model')) != 'parakeet':
+        engine, gpu = ENGINES.get(attempt[1].get('model')), bool(attempt[1].get('gpu'))
+        if engine != 'parakeet' and not (engine == 'whisper' and gpu and gpu_device() is not None):
             self.drop_early()
             return
         if attempt != self.early:
             self.drop_early()
             self.early = attempt
         self.early_on = True
-        self.warm_wanted = self.warm_proc is None and bool(attempt[1].get('gpu'))
+        self.early_whisper = engine == 'whisper'
+        self.warm_wanted = self.warm_proc is None and gpu and not self.early_whisper
 
     def step_early(self):
         """One short step beside the recorder. A failure here is never shown: transcribe() then does every piece."""
@@ -1438,6 +1441,9 @@ class Audio:
         try:
             if self.early_proc is not None:
                 self.collect_early()
+                if self.early_whisper and self.early_proc is not None and available_memory() < WARM_KEEP_MEMORY:
+                    self.end_early()  # this piece and the rest wait for the stop
+                    self.early_on = False
             elif self.early_piece is not None:
                 self.run_early()
             else:
@@ -1449,11 +1455,13 @@ class Audio:
     def run_early(self):
         if still_ending():
             return
+        if self.early_whisper and (available_memory() < WARM_START_MEMORY or gpu_device() is None):
+            return
         start, end = self.early_piece
         language, options = self.early
         trimmed_end = trim_trailing_noise(self.wav.fileno(), start, end)
         data = os.pread(self.wav.fileno(), trimmed_end - start, 44 + start)
-        if data.count(0) == len(data):  # transcribe() skips it too
+        if data.count(0) == len(data) or self.early_whisper and only_noise(self.wav.fileno(), start, end):
             self.early_at, self.early_piece = end, None
             return
         options = self.piece_options(options, self.early_piece)
@@ -1636,7 +1644,7 @@ class Audio:
         self.early_proc = self.early_out = self.early_piece = None
         self.warm_run = False
         self.progress_reader = ProgressReader()
-        on_gpu = self.attempt[1].get('gpu') and gpu_device() is not None
+        on_gpu = self.attempt[1].get('gpu') and gpu_device() is not None and not self.early_whisper
         self.join_seconds = max(JOIN_GPU_SECONDS if on_gpu else JOIN_CPU_SECONDS, self.early_seconds)
         self.started = time.monotonic()
         return True

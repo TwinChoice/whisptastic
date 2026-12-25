@@ -11946,10 +11946,9 @@ class QuietTailTests(unittest.TestCase):
 
 
 class EarlyPiecesTests(unittest.TestCase):
-    """The ask: finished Parakeet pieces of a long recording are recognized while the recorder runs, one engine at a
-    time, so only the last piece is left at the stop. Whisper is recognized only after it, and after any
-    failure, mismatch or doubt the whole recording is. A real Audio; the recognizer process is a stand-in that names
-    the piece it was given."""
+    """The ask: finished pieces of a long recording are recognized while the recorder runs, one engine at a time, so
+    only the last piece is left at the stop. After any failure, mismatch or doubt the whole recording is recognized
+    then. A real Audio; the recognizer process is a stand-in that names the piece it was given."""
 
     VOICE, PAUSE, WHISPER = LongRecordingTests.VOICE, LongRecordingTests.PAUSE, LongRecordingTests.WHISPER
     TALK = (VOICE * 7 + PAUSE) * 16  # 2 minutes, a pause every 7.5 s: 5 pieces
@@ -11961,6 +11960,7 @@ class EarlyPiecesTests(unittest.TestCase):
         self.codes, self.outputs, self.given, self.used_gpu, self.running, self.killed = [], [], [], [], [], []
         for target, stand_in in (('backend.spawn', self._spawn), ('backend.kill', self._kill),
                                  ('backend.model_ready', Mock(return_value=True)),
+                                 ('backend.MEMINFO', Path('/no/such/file')),  # as if memory were never short
                                  ('backend.gpu_device', Mock(return_value=('/dev/dri/renderD128', '/sys/devices'))),
                                  ('backend.Audio.start_warm', Mock())):  # WarmEngineTests
             patcher = patch(target, stand_in)
@@ -12028,29 +12028,17 @@ class EarlyPiecesTests(unittest.TestCase):
         self.assertEqual(self.given, pieces[:4])
         self.assertEqual(self.finish(), (text, pieces[4:]))
 
-    def test_whisper_is_recognized_only_after_the_stop(self):
-        whisper = {**self.OPTIONS, 'model': self.WHISPER}
-        hiss = self.at_levels([-65] * 700)
-        for name, samples in (('beside speech', self.VOICE * 25 + hiss + self.VOICE * 25), ('alone', hiss)):
-            with self.subTest(name):
-                text, _pieces = self.after_the_stop(samples, options=whisper)
-                self.given.clear()
-                audio = self.new_audio()
-                audio.start_early('en', whisper)
-                self.record(samples, audio)
-                self.assertEqual(self.given, [])
-                self.assertEqual(self.finish(audio, options=whisper)[0], text)
-                self.assertEqual(audio.quiet_skipped, name == 'beside speech')
-
     def test_early_texts_do_not_count_once_a_setting_changed(self):
         words = dictionary.Dictionary('Codex\n')
-        for changed in ({'language': 'de'}, {'options': {**self.OPTIONS, 'model': self.WHISPER}},
-                        {'options': {**self.OPTIONS, 'threads': 2}}, {'options': {**self.OPTIONS, 'gpu': True}},
-                        {'words': words}):
+        for changed in ({'language': 'de'}, {'options': {**self.OPTIONS, 'model': 'ggml-base.bin'}},
+                        {'options': {**self.OPTIONS, 'threads': 2}},
+                        {'options': {**self.OPTIONS, 'gpu': not self.OPTIONS['gpu']}}, {'words': words}):
             with self.subTest(changed):
+                self.given.clear()
                 audio = self.new_audio()
                 audio.start_early('en', self.OPTIONS)
                 self.record(self.TALK, audio)
+                self.assertEqual(len(self.given), 4)
                 _text, pieces = self.finish(audio, **changed)
                 self.assertEqual(b''.join(pieces), self.TALK)
 
@@ -12185,8 +12173,94 @@ class EarlyPiecesTests(unittest.TestCase):
             self.assertEqual(self.finish(audio), (text, pieces))
 
 
+class EarlyWhisperPiecesTests(EarlyPiecesTests):
+    """The ask: with a Whisper model on the graphics card finished pieces are recognized while recording too, and the
+    text stays that of a recognition after the stop: Whisper gets no noise and a dictionary hint only for clear speech.
+    It runs only on the card, as it can be slower than speech on the processor, and not while memory is short."""
+
+    OPTIONS = {'model': LongRecordingTests.WHISPER, 'threads': 4, 'gpu': True}
+
+    def test_noise_is_left_out_as_after_the_stop(self):
+        hiss = self.at_levels([-65] * 700)
+        for name, samples, early in (('beside speech', self.VOICE * 25 + hiss + self.VOICE * 25, 2), ('alone', hiss, 0)):
+            with self.subTest(name):
+                self.given.clear()
+                text, pieces = self.after_the_stop(samples)
+                self.given.clear()
+                audio = self.new_audio()
+                audio.start_early('en', self.OPTIONS)
+                self.record(samples, audio)
+                self.assertEqual(self.given, pieces[:early])
+                self.assertEqual(self.finish(audio), (text, pieces[early:]))
+                self.assertEqual(audio.quiet_skipped, name == 'beside speech')
+
+    def test_each_piece_gets_the_command_it_would_get_after_the_stop(self):
+        soft = self.at_levels(LongRecordingTests.QUIET_SPEECH * 12)
+        samples, words = self.VOICE * 32 + soft + self.VOICE * 32, dictionary.Dictionary('Codex\n')
+        given = []
+        command = backend.whisper_command
+
+        def noted(language, threads, model, gpu, prompt):
+            given.append((language, threads, model, gpu, prompt))
+            return command(language, threads, model, gpu, prompt)
+
+        self.enterContext(patch('backend.whisper_command', noted))
+        text, pieces = self.after_the_stop(samples, words=words)
+        after, given[:] = given[:], []
+        self.assertEqual({bool(call[4]) for call in after}, {True, False})
+        self.audio.start_early('en', self.OPTIONS, words)
+        self.record(samples)
+        self.assertEqual(given, after[:-1])
+        self.assertEqual(self.finish(words=words), (text, pieces[-1:]))
+        self.assertEqual(given, after)
+
+    def test_without_a_usable_card_it_is_recognized_only_after_the_stop(self):
+        text, pieces = self.after_the_stop(self.TALK)
+        for name, options, card, later in (('processor chosen', {**self.OPTIONS, 'gpu': False}, True, True),
+                                           ('no card', self.OPTIONS, False, False),
+                                           ('card gone while recording', self.OPTIONS, True, False)):
+            with self.subTest(name):
+                self.given.clear()
+                audio = self.new_audio()
+                with patch('backend.gpu_device', return_value=('/dev/dri/renderD128', '/sys/devices') if card else None):
+                    audio.start_early('en', options)
+                with patch('backend.gpu_device', return_value=('/dev/dri/renderD128', '/sys/devices') if later else None):
+                    self.record(self.TALK, audio)
+                    self.assertEqual(self.given, [])
+                    self.assertEqual(self.finish(audio, options=options), (text, pieces))
+
+    def test_short_memory_leaves_the_rest_for_after_the_stop_and_keeps_the_texts(self):
+        text, pieces = self.after_the_stop(self.TALK)
+        meminfo = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'meminfo'
+        self.enterContext(patch('backend.MEMINFO', meminfo))
+        for name, first, second, started, kept in (('before the first piece', 1.9, 1.9, 0, 0),
+                                                   ('between two pieces', 2.1, 1.9, 1, 1),
+                                                   ('during a piece, but enough to finish', 2.1, 1.1, 4, 4),
+                                                   ('during a piece', 2.1, 0.9, 2, 1)):
+            with self.subTest(name):
+                self.given.clear()
+                self.killed.clear()
+                during = name.startswith('during')
+                self.codes = [0, None] if during else []
+                meminfo.write_text(f'MemAvailable: {int(first * 2 ** 20)} kB\n')
+                audio = self.new_audio()
+                audio.start_early('en', self.OPTIONS)
+                at = len(self.VOICE) * (70 if during else 35)
+                self.record(self.TALK[:at], audio)
+                meminfo.write_text(f'MemAvailable: {int(second * 2 ** 20)} kB\n')
+                audio.step_early()
+                self.assertEqual(len(self.killed), name == 'during a piece')
+                if started == 4:
+                    audio.early_proc.poll.return_value = 0
+                    audio.step_early()
+                    meminfo.write_text(f'MemAvailable: {int(first * 2 ** 20)} kB\n')
+                self.record(self.TALK[at:], audio)
+                self.assertEqual(self.given, pieces[:started])
+                self.assertEqual(self.finish(audio), (text, pieces[kept:]))
+
+
 class EarlyPiecesWindowTests(KeptRecordingTests):
-    """The window recognizes finished Parakeet pieces while recording; discard, close or device loss ends the early
+    """The window recognizes finished pieces while recording; discard, close or device loss ends the early
     recognizer and drops all early texts."""
 
     test_a_recorder_that_ends_together_with_the_agent_keeps_the_recording = None
@@ -12276,6 +12350,29 @@ class EarlyPiecesWindowTests(KeptRecordingTests):
             self.w.tick()
         self.assertEqual(self.w.payload, 'Hello there. Hello there. Hello there.')
         self.assertEqual(sum(self.heard[2:]), len(self.SPEECH) * 70)
+
+
+class EarlyWhisperWindowTests(EarlyPiecesWindowTests):
+    """The same end states with a Whisper model on the graphics card, whose engine reaches the window in between."""
+
+    def setUp(self):
+        whisper = EarlyWhisperPiecesTests.OPTIONS
+        for target, stand_in in (('voice.engine_options', Mock(return_value=whisper)),
+                                 ('backend.MEMINFO', Path('/no/such/file'))):
+            patcher = patch(target, stand_in)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        card = patch.object(backend.Audio, 'start_early', self.with_a_card(backend.Audio.start_early))
+        card.start()
+        self.addCleanup(card.stop)
+        super().setUp()
+        self.assertEqual(self.w.audio.early[1], whisper)
+
+    def with_a_card(self, start_early):
+        def start(audio, *args):
+            backend.gpu_device.return_value = ('/dev/dri/renderD128', '/sys/devices')  # KeptRecordingTests has none
+            start_early(audio, *args)
+        return start
 
 
 class WarmEngineTests(unittest.TestCase):
@@ -12510,7 +12607,7 @@ class JoinedPieceTests(unittest.TestCase):
         self.addCleanup(audio.close)
         audio.segments = 1
         audio.start_early('de', options)
-        if options['gpu']:  # it starts only once those of the part before have ended
+        if audio.warm_wanted:  # it starts only once those of the part before have ended
             wait_until(self, lambda: audio.step_early() or audio.warm_proc, 'the engine never started')
             wait_until(self, audio.warm_ready, 'the engine never got ready')
         audio.wav.write(samples)
@@ -12625,6 +12722,23 @@ class JoinedPieceTests(unittest.TestCase):
                 self.go.touch()
                 self.assertEqual(wait_for_text(self, audio),
                                  self.text(('First engine', 0), ('Joined engine', 1), ('New GPU engine', 2)))
+
+    def test_whisper_on_the_card_is_finished_too_and_gets_longer_as_it_is_slower(self):
+        whisper = {**self.OPTIONS, 'model': 'ggml-small.bin'}
+        command = backend.parakeet_command
+        self.enterContext(patch('backend.whisper_command', lambda language, *args: command(*args[:3])))
+        for waits, engine in ((59, 'Joined engine'), (60, 'New GPU engine')):
+            with self.subTest(waits=waits):
+                self.go.unlink(missing_ok=True)
+                audio = self.at_work(whisper)
+                self.assertIsNone(audio.warm_proc)
+                audio.transcribe('de', whisper)
+                audio.started -= waits
+                self.assertIsNone(audio.transcript())
+                self.go.touch()
+                self.assertEqual(wait_for_text(self, audio),
+                                 self.text(('First engine', 0), (engine, 1), ('New GPU engine', 2)))
+                self.assertEqual((self.most_at_once, self.running()), (1, []))
 
     def test_an_engine_that_cannot_be_ended_does_not_cost_the_text(self):
         audio = self.at_work()
