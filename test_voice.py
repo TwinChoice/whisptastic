@@ -2456,6 +2456,116 @@ class StyleTests(unittest.TestCase):
         for state in ('', ':hover', ':active', ':selected'):
             self.assertIn(f'.voice-window dropdown > button row{state}', css)
 
+    def test_resolved_css_parses_without_errors(self):
+        raw = Path(voice.__file__).with_name('voice.css').read_text()
+        for mode in ('light', 'dark'):
+            resolved = voice.resolve_css(raw, mode)
+            self.assertNotIn('@media', resolved)
+            self.assertNotIn('var(', resolved)
+            errors = []
+            provider = voice.Gtk.CssProvider()
+            provider.connect('parsing-error', lambda _p, _sec, err: errors.append(str(err)))
+            provider.load_from_string(resolved)
+            self.assertEqual(errors, [], f'CSS parse errors in {mode} mode: {errors}')
+
+    def test_gtk_4_16_to_4_19_matches_window_and_drawn_theme(self):
+        """On GTK below 4.20 (including 4.16-4.19), loaded CSS and voice.theme() use the same light or dark theme."""
+        settings = voice.Gtk.Settings.get_default()
+        before_dark = settings.props.gtk_application_prefer_dark_theme
+        has_scheme = hasattr(settings.props, 'gtk_interface_color_scheme')
+        before_scheme = settings.props.gtk_interface_color_scheme if has_scheme else None
+        display = voice.Gdk.Display.get_default()
+        css_raw = Path(voice.__file__).with_name('voice.css').read_text()
+        bg_rgb = {
+            'dark': 'rgb(%d,%d,%d)' % tuple(bytes.fromhex(re.search(r'--bg:\s*#([0-9a-f]{6});', css_raw)[1])),
+            'light': 'rgb(%d,%d,%d)' % tuple(bytes.fromhex(
+                re.search(r'--bg:\s*#([0-9a-f]{6});', css_raw[css_raw.index('@media (prefers-color-scheme: light)'):])[1])),
+        }
+        try:
+            for minor in (14, 16, 18, 19):
+                for prefer_dark, expected in ((False, 'light'), (True, 'dark')):
+                    settings.props.gtk_application_prefer_dark_theme = prefer_dark
+                    if has_scheme:
+                        # Set portal scheme opposite so a GTK 4.20+ host proves < 4.20 ignores the portal property.
+                        settings.props.gtk_interface_color_scheme = (
+                            voice.Gtk.InterfaceColorScheme.LIGHT if prefer_dark else voice.Gtk.InterfaceColorScheme.DARK)
+                    add_provider = voice.Gtk.StyleContext.add_provider_for_display
+                    with patch('voice.STYLE', []), \
+                            patch.object(voice.Gtk, 'get_major_version', return_value=4), \
+                            patch.object(voice.Gtk, 'get_minor_version', return_value=minor), \
+                            patch.object(voice.Gtk.StyleContext, 'add_provider_for_display'):
+                        voice.install_style(display)
+                        provider = voice.STYLE[0]
+                        self.assertEqual(voice.theme(), expected, f'GTK 4.{minor} prefer_dark={prefer_dark}')
+                        loaded = provider.to_string()
+                        self.assertNotIn('@media', loaded)
+                        self.assertNotIn('var(', loaded)
+                        self.assertIn(bg_rgb[expected], loaded)
+                        self.assertNotIn(bg_rgb['dark' if expected == 'light' else 'light'], loaded)
+                        # Even with prefers-color-scheme forced DARK (as if @media light never matches),
+                        # a real window styled by this provider renders the exact ink matching PALETTE[theme()].
+                        if hasattr(provider.props, 'prefers_color_scheme'):
+                            provider.props.prefers_color_scheme = voice.Gtk.InterfaceColorScheme.DARK
+                        win = voice.Gtk.Window(css_classes=['voice-window'])
+                        add_provider(display, provider, voice.Gtk.STYLE_PROVIDER_PRIORITY_USER)
+                        try:
+                            color = win.get_color()
+                            ink = voice.PALETTE[voice.theme()]['ink']
+                            self.assertAlmostEqual(color.red, ink[0], delta=0.02)
+                            self.assertAlmostEqual(color.green, ink[1], delta=0.02)
+                            self.assertAlmostEqual(color.blue, ink[2], delta=0.02)
+                        finally:
+                            voice.Gtk.StyleContext.remove_provider_for_display(display, provider)
+                            win.destroy()
+        finally:
+            settings.props.gtk_application_prefer_dark_theme = before_dark
+            if has_scheme:
+                settings.props.gtk_interface_color_scheme = before_scheme
+
+    def test_gtk_4_16_to_4_19_live_theme_toggle_updates_css_and_drawn_widgets(self):
+        """Toggling gtk-application-prefer-dark-theme on GTK 4.18 updates CSS, VoiceWindow and SettingsWindow."""
+        import settings_window
+        settings = voice.Gtk.Settings.get_default()
+        before_dark = settings.props.gtk_application_prefer_dark_theme
+        display = voice.Gdk.Display.get_default()
+        css_raw = Path(voice.__file__).with_name('voice.css').read_text()
+        light_bg = 'rgb(%d,%d,%d)' % tuple(bytes.fromhex(
+            re.search(r'--bg:\s*#([0-9a-f]{6});', css_raw[css_raw.index('@media (prefers-color-scheme: light)'):])[1]))
+        dark_bg = 'rgb(%d,%d,%d)' % tuple(bytes.fromhex(re.search(r'--bg:\s*#([0-9a-f]{6});', css_raw)[1]))
+        example = backend.Hardware('Example CPU', 4, 8, 8, ['Example GPU'], 'Example GPU', True)
+        try:
+            settings.props.gtk_application_prefer_dark_theme = False
+            with patch('voice.STYLE', []), \
+                    patch.object(voice.Gtk, 'get_major_version', return_value=4), \
+                    patch.object(voice.Gtk, 'get_minor_version', return_value=18), \
+                    patch.object(voice.Gtk.StyleContext, 'add_provider_for_display'), \
+                    patch('voice.load_settings', return_value={}):
+                voice.install_style(display)
+                provider = voice.STYLE[0]
+                self.assertIn(light_bg, provider.to_string())
+                w = voice.VoiceWindow(SimpleNamespace(host='Pi', language='de'))
+                with patch.object(settings_window, 'audio_inventory', return_value=backend.AudioInventory()), \
+                        patch.object(settings_window, 'hardware', return_value=example):
+                    sw = settings_window.SettingsWindow(w)
+                try:
+                    with patch.object(w.wave, 'queue_draw') as wave_draw, \
+                            patch.object(w.pill_wave, 'queue_draw') as pill_draw, \
+                            patch.object(w.dots[0], 'queue_draw') as dot_draw, \
+                            patch.object(sw.bars, 'queue_draw') as bars_draw:
+                        settings.props.gtk_application_prefer_dark_theme = True
+                        self.assertEqual(voice.theme(), 'dark')
+                        self.assertIn(dark_bg, provider.to_string())
+                        self.assertNotIn(light_bg, provider.to_string())
+                        wave_draw.assert_called()
+                        pill_draw.assert_called()
+                        dot_draw.assert_called()
+                        bars_draw.assert_called()
+                finally:
+                    sw.close(show_main=False)
+                    w.window.destroy()
+        finally:
+            settings.props.gtk_application_prefer_dark_theme = before_dark
+
 
 class MicrophoneMenuTests(unittest.TestCase):
     """Clicking the microphone chip opens a device menu instead of the settings window."""

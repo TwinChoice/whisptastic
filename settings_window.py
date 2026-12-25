@@ -530,6 +530,13 @@ class SettingsWindow:
         self.animating = None  # tick callback id while the drawn level glides; none at rest (no idle frames)
         self.bars.set_draw_func(self.draw_bars)
         self.bars.update_property([Gtk.AccessibleProperty.LABEL], [t('a11y.level')])
+        gtk_settings = Gtk.Settings.get_default()
+        if gtk_settings is not None:
+            theme_handler = gtk_settings.connect(voice.theme_notify_signal(), lambda *_: self.bars.queue_draw())
+            self.window.connect(
+                'destroy',
+                lambda *_: gtk_settings.disconnect(theme_handler)
+                if gtk_settings.handler_is_connected(theme_handler) else None)
         self.test_button = Gtk.ToggleButton(label=t('test.start'), css_classes=['voice-test'])
         self.test_button.set_size_request(TEST_BUTTON_WIDTH, -1)
         self.test_button.connect('toggled', self.test_toggled)

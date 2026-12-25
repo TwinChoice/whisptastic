@@ -356,43 +356,65 @@ def key_words(text):
     return box
 
 
+def has_color_scheme(provider=None, settings=None):
+    """True on GTK 4.20+, where @media (prefers-color-scheme) follows the desktop portal."""
+    if (Gtk.get_major_version(), Gtk.get_minor_version()) < (4, 20) or not hasattr(Gtk, 'InterfaceColorScheme'):
+        return False
+    settings = Gtk.Settings.get_default() if settings is None else settings
+    if settings is None or not hasattr(settings.props, 'gtk_interface_color_scheme'):
+        return False
+    return provider is None or hasattr(provider.props, 'prefers_color_scheme')
+
+
 def theme():
-    """'dark' or 'light' as the desktop reports it (portal colour scheme, GTK 4.20+)."""
+    """'dark' or 'light' from the portal colour scheme (GTK 4.20+) or the GTK dark-theme setting."""
     settings = Gtk.Settings.get_default()
-    try:
+    if has_color_scheme(settings=settings):
         return 'dark' if settings.props.gtk_interface_color_scheme == Gtk.InterfaceColorScheme.DARK else 'light'
-    except AttributeError:
-        return 'dark' if settings is not None and settings.props.gtk_application_prefer_dark_theme else 'light'
+    return 'dark' if settings is not None and settings.props.gtk_application_prefer_dark_theme else 'light'
+
+
+def theme_notify_signal():
+    """GtkSettings notify signal that fires when theme() changes on this GTK version."""
+    return 'notify::gtk-interface-color-scheme' if has_color_scheme() else 'notify::gtk-application-prefer-dark-theme'
 
 
 STYLE = []  # the one CSS provider; kept alive for the property binding
 
 
 def resolve_css(css, mode):
-    """voice.css for GTK below 4.16, which knows neither var() nor the colour-scheme @media: without
-    this it drops every themed rule and the window has no background."""
+    """Resolve @media (prefers-color-scheme: light) and CSS variables for GTK below 4.20.
+    GTK 4.16-4.19 ignores @media (keeping dark rules even when theme() is light) and GTK below 4.16 drops var()."""
     light = r'@media \(prefers-color-scheme: light\) \{((?:[^{}]|\{[^{}]*\})*)\}'
     css = re.sub(light, r'\1' if mode == 'light' else '', css)
-    declaration = r'^\s*(--[a-z]+):\s*([^;]+);\n'
+    declaration = r'^[ \t]*(--[a-z0-9-]+):[ \t]*([^;]+);[ \t]*\r?\n?'
     tokens = dict(re.findall(declaration, css, re.M))  # the light block comes later and wins
-    return re.sub(r'var\((--[a-z]+)\)', lambda m: tokens[m[1]], re.sub(declaration, '', css, flags=re.M))
+    return re.sub(r'var\((--[a-z0-9-]+)\)', lambda m: tokens[m[1]], re.sub(declaration, '', css, flags=re.M))
 
 
 def install_style(display):
     """Load voice.css once. A CssProvider resolves @media (prefers-color-scheme) from its own property,
-    which does not follow the desktop by itself: bind it to the portal-backed GTK setting."""
+    which does not follow the desktop by itself: bind it to the portal-backed GTK setting on GTK 4.20+,
+    and load the resolved light or dark stylesheet on older GTK."""
     if STYLE:
         return
     provider = Gtk.CssProvider()
     settings = Gtk.Settings.get_default()
-    if hasattr(provider.props, 'prefers_color_scheme') and hasattr(settings.props, 'gtk_interface_color_scheme'):
+    path = Path(__file__).with_name('voice.css')
+    if has_color_scheme(provider, settings):
         settings.bind_property('gtk-interface-color-scheme', provider, 'prefers-color-scheme',
                                GObject.BindingFlags.SYNC_CREATE)
-    path = Path(__file__).with_name('voice.css')
-    if (Gtk.get_major_version(), Gtk.get_minor_version()) < (4, 16):
-        provider.load_from_string(resolve_css(path.read_text(), theme()))
-    else:
         provider.load_from_path(str(path))
+    else:
+        raw_css = path.read_text()
+        provider.load_from_string(resolve_css(raw_css, theme()))
+        if settings is not None:
+            def reload_style(obj, _pspec):
+                if provider not in STYLE:
+                    obj.disconnect(handler)
+                    return
+                provider.load_from_string(resolve_css(raw_css, theme()))
+            handler = settings.connect('notify::gtk-application-prefer-dark-theme', reload_style)
     # Own symbolic icons live in icons/ (only there, so no other file of the app can shadow a theme icon).
     Gtk.IconTheme.get_for_display(display).add_search_path(str(Path(__file__).with_name('icons')))
     Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
@@ -936,7 +958,13 @@ class VoiceWindow:
         self.present_state(t('state.ready'), '')
         if settings.get('start_view') == 'pill':
             self.toggle_view('pill')
-        Gtk.Settings.get_default().connect('notify::gtk-interface-color-scheme', self.theme_changed)
+        gtk_settings = Gtk.Settings.get_default()
+        if gtk_settings is not None:
+            theme_handler = gtk_settings.connect(theme_notify_signal(), self.theme_changed)
+            self.window.connect(
+                'destroy',
+                lambda *_: gtk_settings.disconnect(theme_handler)
+                if gtk_settings.handler_is_connected(theme_handler) else None)
 
         keys = Gtk.EventControllerKey()
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
