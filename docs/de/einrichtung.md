@@ -69,10 +69,17 @@ Standardmodell (`parakeet-compact`).
 
 ```sh
 git clone https://github.com/TwinChoice/whisptastic.git &&
-cd whisptastic
+cd whisptastic &&
+./install.sh
+```
+
+Das ist die ganze Installation. `./install.sh` repariert sie auch und darf beliebig oft laufen; bei Konflikten, oder
+wenn sich das Fenster nicht öffnet, ist der Exit-Code nicht 0. Die folgenden Befehle sind für einzelne Aufgaben, führe
+also nur den aus, den du brauchst:
+
+```sh
 ./install.sh --self-test           # Unit-Tests dieses Ordners, installiert nichts
 ./install.sh --check               # nur prüfen, ändert nichts (unterscheidet Erstinstallation von unvollständig/defekt; Exit-Code 1 bis fertig)
-./install.sh                       # installieren oder reparieren, darf beliebig oft laufen (Exit != 0 bei Konflikten oder wenn sich das Fenster nicht öffnet)
 ./install.sh --list-models         # Modellkatalog und was installiert ist
 ./install.sh --model whisper-turbo # weiteres Katalogmodell laden
 ./install.sh --shell-integration   # optional: einfaches claude, codex, ... startet mit Diktat (siehe Shell-Integration)

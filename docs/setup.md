@@ -66,10 +66,16 @@ first fetch, the `whisper.cpp` **v1.9.5** compile step, and about **416 MB** for
 
 ```sh
 git clone https://github.com/TwinChoice/whisptastic.git &&
-cd whisptastic
+cd whisptastic &&
+./install.sh
+```
+
+That is the whole installation. `./install.sh` also repairs it and is safe to run again; it exits non-zero on conflicts
+or if the window does not open. The commands below are for single tasks, so run only the one you need:
+
+```sh
 ./install.sh --self-test           # unit tests of this folder, installs nothing
 ./install.sh --check               # report only, changes nothing (distinguishes fresh install from incomplete/broken; exit 1 until ready)
-./install.sh                       # install or repair, safe to run again (exits non-zero on conflicts or if the window does not open)
 ./install.sh --list-models         # model catalog and what is installed
 ./install.sh --model whisper-turbo # download another catalog model
 ./install.sh --shell-integration   # optional: plain claude, codex, ... start with dictation (see Shell integration)
