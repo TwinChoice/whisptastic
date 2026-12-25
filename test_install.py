@@ -1041,6 +1041,60 @@ class InstallerEngineAndDownloadTests(unittest.TestCase):
                 self.assertFalse((sb.home / '.local/share/whisptastic/voice.py').exists(),
                                  'program files must not be copied when model download fails')
 
+    def _use_dropping_curl(self, sb, body):
+        """A stand-in curl that keeps -C and --max-filesize like the real one; body sets data and code per connection."""
+        log = sb.root / 'connections'
+        _write_exec(sb.fakebin / 'curl', f'''#!/usr/bin/python3
+import pathlib, sys
+args = sys.argv[1:]
+out = pathlib.Path(args[args.index('-o') + 1])
+good = pathlib.Path({str(sb.fakebin / 'default.bin')!r}).read_bytes()
+have = out.stat().st_size if '-C' in args and out.exists() else 0
+log = pathlib.Path({str(log)!r})
+nth = len(log.read_text().splitlines()) + 1 if log.exists() else 1
+with log.open('a') as f:
+    print(have, args[args.index('--max-filesize') + 1], file=f)
+{body}
+with out.open('ab' if have else 'wb') as f:
+    f.write(data)
+sys.exit(code)
+''')
+        return lambda: [tuple(map(int, line.split())) for line in log.read_text().splitlines()]
+
+    def test_dropped_download_continues_where_it_stopped(self):
+        """Source: the maintainer's request to cut what makes users wait; a drop used to throw the partial file away."""
+        size = len(self.sb.default_model_bytes)
+        part = size // 4 + 1
+        connections = self._use_dropping_curl(self.sb, f'''
+data = good[have:have + {part}]
+code = (18, 56, 92, 0)[nth - 1]''')
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(connections(), [(n * part, size - n * part) for n in range(4)])
+        models_dir = self.sb.home / '.local/share/whisptastic/models'
+        self.assertEqual((models_dir / 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin').read_bytes(), self.sb.default_model_bytes)
+        self.assertFalse(list(models_dir.glob('.download.*')))
+
+    def test_continued_download_that_cannot_finish_fails_and_leaves_nothing(self):
+        """Source: the maintainer's request to cut what makes users wait, without endless tries or an unchecked model."""
+        cases = {
+            'no further byte': ("data = good[:5] if nth == 1 else b''; code = 56", 2),
+            'one byte each time': ('data = good[have:have + 1]; code = 18', 5),
+            'another error': ('data = good[have:have + 5]; code = 22', 1),
+            'wrong bytes': ("data = good[:5] if nth == 1 else b'X' * (len(good) - have); code = 18 if nth == 1 else 0", 2),
+            'short but reported complete': ('data = good[have:have + 5]; code = 18 if nth == 1 else 0', 2),
+        }
+        for name, (body, tries) in cases.items():
+            with self.subTest(name):
+                sb = InstallerSandbox()
+                self.addCleanup(sb.cleanup)
+                connections = self._use_dropping_curl(sb, body)
+                res = sb.run_install()
+                self.assertNotEqual(res.returncode, 0, res.stdout)
+                self.assertEqual(len(connections()), tries)
+                self.assertEqual(list((sb.home / '.local/share/whisptastic/models').iterdir()), [])
+                self.assertFalse((sb.home / '.local/share/whisptastic/voice.py').exists())
+
     def test_tampered_own_engine_dir_aborts_without_deleting(self):
         res1 = self.sb.run_install()
         self.assertEqual(res1.returncode, 0, res1.stdout + res1.stderr)

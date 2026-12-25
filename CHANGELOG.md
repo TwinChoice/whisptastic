@@ -59,6 +59,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   could not read; now that file stays beside it as `settings.json.broken`. A linked `settings.json` stays a link.
 - A script named `claude` or `herdr` that calls `whisptastic-agent` no longer starts it over and over. It stops with a
   message that names the script.
+- **A model download continues after a dropped connection** in the same run, up to four times,
+  instead of failing at the first one.
 - Relay cleanup keeps waiting text when the system cannot check whether its relay is still running.
 - On GTK older than 4.16, such as on Ubuntu 24.04, the window draws with its background and colours again.
 - **Skipped quiet parts are no longer silent.** The window warns when it skips a very quiet part of a long recording;

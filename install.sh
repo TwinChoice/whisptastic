@@ -1896,6 +1896,21 @@ else
   ok "switched $ENGINE_CURRENT -> $ENGINE_NAME"
 fi
 
+fetch_model() {  # fetch_model ID FILE: a dropped connection continues where it stopped, up to 5 in all
+  local have=0 size rc try
+  for try in 1 2 3 4 5; do
+    rc=0
+    # The limit is what is still missing: curl counts it per connection. Only curl writes to the log, because a
+    # redirected function would send the Ctrl+C message there too.
+    curl -sSL --fail --proto '=https' --proto-redir '=https' --max-filesize $((MODEL_BYTES[$1] - have)) \
+      -C - -o "$2" "${MODEL_URL[$1]}" >> "$BUILD_LOG" 2>&1 || rc=$?
+    size=$(stat -c %s -- "$2" 2>/dev/null || echo 0)
+    [[ $rc == @(18|56|92) ]] && ((size > have && size < MODEL_BYTES[$1])) || break
+    have=$size
+  done
+  return "$rc"
+}
+
 step
 opt_legacy=()
 opt_missing=()
@@ -1961,8 +1976,7 @@ for id in "${MODEL_IDS[@]}"; do
     model_mb=$(((MODEL_BYTES[$id] + 500000) / 1000000))
     long_step_begin "Downloading $id" file "$dir/$model" "${MODEL_BYTES[$id]}" \
       "$id: downloading ~${model_mb} MB"
-    if ! run_logged curl -sSL --fail --proto '=https' --proto-redir '=https' --max-filesize "${MODEL_BYTES[$id]}" \
-         -o "$dir/$model" "${MODEL_URL[$id]}"; then
+    if ! { fetch_model "$id" "$dir/$model" || run_logged false; }; then  # run_logged false shows the end of the log
       rm -rf -- "$dir"; fail "$id: download failed."
     fi
     if [[ $(stat -c %s -- "$dir/$model") != "${MODEL_BYTES[$id]}" ]] \
