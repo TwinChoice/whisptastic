@@ -101,7 +101,9 @@ Was es macht:
 4. Lädt das Standardmodell in einen leeren Ordner unter `~/.local/share/whisptastic/models/`, prüft genaue Größe und
    SHA256 gegen `models.json` und verschiebt es erst dann schreibgeschützt an seinen Platz (eine bereits vorhandene
    SHA256-geprüfte Kopie unter `~/.local/src/whisper.cpp/models/` wird unverändert übernommen). Eine falsche Prüfsumme
-   bricht ab.
+   bricht ab. Muss die Engine gebaut werden, beginnt dieser Download schon in Schritt 3, sobald der Commit geprüft ist,
+   und Schritt 4 wartet auf den Rest. Scheitert er dort, lädt Schritt 4 neu. Scheitert der Build, bleibt ein fertiges
+   Modell erhalten, ein unfertiges wird entfernt, die schon geladenen Daten sind dann verloren.
 5. Kopiert das Programm nach `~/.local/share/whisptastic/` (abweichende Dateien einer älteren Installation ohne Manifest
    werden vorher nach `~/.local/share/whisptastic/.bak.<Zeitstempel>/` gesichert).
 6. Legt `whisptastic`, `whisptastic-agent`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` und `pi-voice` in

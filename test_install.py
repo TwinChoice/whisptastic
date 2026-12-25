@@ -1097,12 +1097,13 @@ code = (18, 56, 92, 0)[nth - 1]''')
 
     def test_continued_download_that_cannot_finish_fails_and_leaves_nothing(self):
         """Source: the maintainer's request to cut what makes users wait, without endless tries or an unchecked model."""
+        # connections during the build, plus those of the model stage, which starts again from nothing
         cases = {
-            'no further byte': ("data = good[:5] if nth == 1 else b''; code = 56", 2),
-            'one byte each time': ('data = good[have:have + 1]; code = 18', 5),
-            'another error': ('data = good[have:have + 5]; code = 22', 1),
-            'wrong bytes': ("data = good[:5] if nth == 1 else b'X' * (len(good) - have); code = 18 if nth == 1 else 0", 2),
-            'short but reported complete': ('data = good[have:have + 5]; code = 18 if nth == 1 else 0', 2),
+            'no further byte': ("data = good[:5] if nth == 1 else b''; code = 56", 2 + 1),
+            'one byte each time': ('data = good[have:have + 1]; code = 18', 5 + 5),
+            'another error': ('data = good[have:have + 5]; code = 22', 1 + 1),
+            'wrong bytes': ("data = good[:5] if nth == 1 else b'X' * (len(good) - have); code = 18 if nth == 1 else 0", 2 + 1),
+            'short but reported complete': ('data = good[have:have + 5]; code = 18 if nth == 1 else 0', 2 + 1),
         }
         for name, (body, tries) in cases.items():
             with self.subTest(name):
@@ -2020,6 +2021,131 @@ exit 1
         self.assertIn('fatal error: simulated missing header', log_text)
         engine_root = self.sb.home / '.local/share/whisptastic/engine'
         self.assertFalse(list(engine_root.glob('.staging-*')))
+
+    # The model downloads while the engine builds, so that a first install waits less (request of the maintainer).
+
+    def _overlap(self, build, curl):
+        """Run `build` once in the first compile step, after curl has started, and `curl` in each download."""
+        sb, root = self.sb, self.sb.root
+        self.models = sb.home / '.local/share/whisptastic/models'
+        self.model = self.models / 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+        self.curl_pids = root / 'curl-pids'
+        common = f'''#!/usr/bin/python3
+import os, pathlib, signal, sys, time
+root, model, pids = map(pathlib.Path, {[str(root), str(self.model), str(self.curl_pids)]!r})
+def wait_for(path):
+    end = time.monotonic() + 8
+    while not path.exists():
+        if time.monotonic() > end:
+            sys.exit(f'{{path.name}} did not appear')
+        time.sleep(0.02)
+'''
+        (sb.fakebin / 'cmake').rename(sb.fakebin / 'cmake-ok')
+        _write_exec(sb.fakebin / 'cmake', common + f'''
+if '--build' in sys.argv and not (root / 'built').exists():
+    wait_for(pids)
+    {build}
+    (root / 'built').touch()
+os.execv({str(sb.fakebin / 'cmake-ok')!r}, sys.argv)
+''')
+        _write_exec(sb.fakebin / 'curl', common + f'''
+out = pathlib.Path(sys.argv[sys.argv.index('-o') + 1])
+good = pathlib.Path({str(sb.fakebin / 'default.bin')!r}).read_bytes()
+out.write_bytes(good[:9])
+with pids.open('a') as f:
+    print(os.getpid(), file=f)
+print('curl-noise', file=sys.stderr, flush=True)
+{curl}
+''')
+
+    def _assert_download_gone(self):
+        for pid in self.curl_pids.read_text(encoding='utf-8').split():
+            with self.assertRaises(ProcessLookupError, msg='curl still runs'):
+                os.kill(int(pid), 0)
+        self.assertEqual(list(self.models.iterdir()), [])
+
+    def test_model_downloads_during_the_build_and_only_once(self):
+        self._overlap('pass', "wait_for(root / 'built'); time.sleep(0.5); out.write_bytes(good)")
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(len(self.curl_pids.read_text(encoding='utf-8').split()), 1)
+        self.assertEqual(list(self.models.iterdir()), [self.model])
+        self.assertEqual(self.model.read_bytes(), self.sb.default_model_bytes)
+        self.assertEqual(stat.S_IMODE(self.model.stat().st_mode), 0o444)
+        self.assertIn('parakeet-compact: still downloading', res.stdout)
+        log = self.sb.home / '.local/share/whisptastic/engine/build.log'
+        self.assertNotIn('curl-noise', log.read_text(encoding='utf-8'))
+
+    def test_a_build_that_ends_early_ends_the_model_download(self):
+        for build, code in (('sys.exit(1)', 1), ('os.kill(os.getppid(), signal.SIGTERM)', 143),
+                            ('os.kill(os.getppid(), signal.SIGHUP)', 129)):
+            with self.subTest(build=build):
+                self.sb = InstallerSandbox()
+                self.addCleanup(self.sb.cleanup)
+                self._overlap(build, 'time.sleep(15)')
+                # a run under nohup hands an ignored SIGHUP down, and bash cannot trap a signal ignored at its start
+                self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_DFL))
+                res = self.sb.run_install()
+                self.assertEqual(res.returncode, code, res.stdout + res.stderr)
+                self._assert_download_gone()
+
+    def test_ctrl_c_during_the_build_ends_the_model_download(self):
+        self._overlap('time.sleep(15)', 'time.sleep(15)')
+        out, meta = self._run_in_pty_session([], ctrlc_marker=self.curl_pids)
+        self.assertEqual(meta['termsig'], signal.SIGINT, out)
+        self.assertEqual(meta['survivors'], [])
+        self.assertIn('Interrupted in stage 3/8, Speech engine (CPU build).', re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', out))
+        self._assert_download_gone()
+
+    def test_ctrl_c_after_the_model_arrived_does_not_say_that_nothing_changed(self):
+        self._overlap('time.sleep(15)', 'out.write_bytes(good)')
+        out, meta = self._run_in_pty_session([], ctrlc_marker=self.model)
+        self.assertEqual(meta['termsig'], signal.SIGINT, out)
+        self.assertIn('Partly updated', out)
+        self.assertNotIn('Nothing was switched over', out)
+        self.assertEqual(list(self.models.iterdir()), [self.model])
+
+    def test_a_corrupt_model_from_the_build_time_is_discarded_and_downloaded_again(self):
+        # discarded while the build still runs: up to 460 MB would otherwise lie next to the build files
+        self._overlap('''wait_for(root / 'bad')
+    end = time.monotonic() + 3
+    while list(model.parent.iterdir()):
+        if time.monotonic() > end:
+            sys.exit('the bad download is still there')
+        time.sleep(0.02)''', '''
+if (root / 'bad').exists():
+    out.write_bytes(good)
+else:
+    out.write_bytes(b'X' + good[1:])
+    (root / 'bad').touch()
+''')
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(len(self.curl_pids.read_text(encoding='utf-8').split()), 2)
+        self.assertEqual(self.model.read_bytes(), self.sb.default_model_bytes)
+
+    def test_a_connection_dropped_during_the_build_continues_there(self):
+        self._overlap("wait_for(root / 'dropped')", """
+missing = int(sys.argv[sys.argv.index('--max-filesize') + 1])
+if not (root / 'dropped').exists():
+    (root / 'dropped').touch()
+    sys.exit(18)
+if missing != len(good) - 9:
+    sys.exit(22)
+out.write_bytes(good)
+""")
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.model.read_bytes(), self.sb.default_model_bytes)
+        self.assertNotIn('trying again', res.stdout)
+
+    def test_a_finished_model_outlives_a_failed_build(self):
+        self._overlap("wait_for(model); (root / 'built').touch(); sys.exit(1)", 'out.write_bytes(good)')
+        self.assertEqual(self.sb.run_install().returncode, 1)
+        self.assertEqual(self.model.read_bytes(), self.sb.default_model_bytes)
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(len(self.curl_pids.read_text(encoding='utf-8').split()), 1)
 
     def test_check_writes_nothing_to_home(self):
         """--check must never create or modify any file under $HOME (including build.log)."""

@@ -16,7 +16,7 @@
 #
 # What it does: checks system packages and file ownership conflicts before modifying anything,
 # builds whisper.cpp v1.9.5 in Whisptastic's own versioned engine directory (CPU and, if possible, Vulkan)
-# and switches to it only after a successful build, downloads the Parakeet model and verifies its size and
+# and switches to it only after a successful build, downloads the Parakeet model meanwhile and verifies its size and
 # SHA256 before first use, installs program files, launchers, icon, start menu entry and Pi/OMP extensions
 # (recording all managed files in a manifest), migrates proven old herdr-voice files, then opens the installed
 # window from the menu entry and through the relay. If it does not open, the replaced files go back byte for byte.
@@ -81,6 +81,7 @@ TMP_PATHS=()
 PROGRESS_PID=
 INTERRUPTED=0
 SWITCHED_ANY=0
+PREFETCH_TARGET=  # the model file that start_prefetch may put in place
 BUILD_LOG="$ENGINE_ROOT/build.log"
 BUILD_LOG_INIT=0
 
@@ -92,8 +93,17 @@ stop_progress_printer() {
   fi
 }
 
+stop_prefetch() {
+  local p
+  p=$(jobs -pr)  # the model download of start_prefetch, even when stopped before its PID was saved
+  if [[ -n $p ]]; then
+    kill $p 2>/dev/null || true
+    wait $p 2>/dev/null || true
+  fi
+}
 cleanup_tmp() {
   stop_progress_printer
+  stop_prefetch
   local p
   for p in "${TMP_PATHS[@]+"${TMP_PATHS[@]}"}"; do
     [[ -n $p && -e $p ]] && rm -rf -- "$p"
@@ -586,6 +596,8 @@ on_int() {
   INTERRUPTED=1
   trap - INT
   stop_progress_printer
+  stop_prefetch  # before the message, which says whether the model has arrived
+  [[ -n $PREFETCH_TARGET && -e $PREFETCH_TARGET ]] && SWITCHED_ANY=1
   local detail="" stage_desc
   [[ -n ${CURRENT_SUBSTEP:-} ]] && detail=" ($CURRENT_SUBSTEP)"
   if ((STAGE_INDEX > 0)); then
@@ -1806,6 +1818,59 @@ if ((CHECK && FRESH_INSTALL)); then
   exit 1
 fi
 
+fetch_model() {  # fetch_model ID FILE: a dropped connection continues where it stopped, up to 5 in all
+  local have=0 size rc try cmd
+  for try in 1 2 3 4 5; do
+    rc=0
+    # The limit is what is still missing: curl counts it per connection.
+    cmd=(curl -sSL --fail --proto '=https' --proto-redir '=https' --max-filesize $((MODEL_BYTES[$1] - have))
+      -C - -o "$2" "${MODEL_URL[$1]}")
+    if ((BASHPID == $$)); then
+      # Only curl writes to the log: a redirected function would send the Ctrl+C message there too.
+      "${cmd[@]}" >> "$BUILD_LOG" 2>&1 || rc=$?
+    else
+      # In the job of start_prefetch curl is a job of its own, so that a signal ends it at once.
+      "${cmd[@]}" &
+      wait $! || rc=$?
+    fi
+    size=$(stat -c %s -- "$2" 2>/dev/null || echo 0)
+    [[ $rc == @(18|56|92) ]] && ((size > have && size < MODEL_BYTES[$1])) || break
+    have=$size
+  done
+  return "$rc"
+}
+
+model_intact() {  # model_intact ID FILE: size and SHA256 as in models.json
+  [[ $(stat -c %s -- "$2") == "${MODEL_BYTES[$1]}" ]] \
+    && [[ $(sha256sum -- "$2" | cut -d' ' -f1) == "${MODEL_SHA[$1]}" ]]
+}
+
+# Downloads the default model while the engine builds. The job checks and moves the file itself, so a finished model
+# outlives a failed build. If anything here fails, the model stage downloads as if this had never run.
+PREFETCH_PID=
+start_prefetch() {
+  local id=$REQUIRED_MODEL dir="$MODELS_DIR/.download.build.$$"
+  local model=${MODEL_FILE[$id]}
+  local path="$MODELS_DIR/$model" legacy="$LEGACY_WHISPER/models/$model"
+  [[ ! -e $path && ! -L $path ]] || return 0
+  if [[ -f $legacy && ! -L $legacy ]] && model_intact "$id" "$legacy"; then return 0; fi
+  mkdir -p -- "$MODELS_DIR" 2>/dev/null || return 0
+  rm -rf -- "$MODELS_DIR"/.download.* || return 0
+  TMP_PATHS+=("$dir")  # before the folder exists, so that a signal in between leaves nothing
+  mkdir -- "$dir" 2>/dev/null || return 0
+  PREFETCH_FILE="$dir/$model"
+  PREFETCH_TARGET=$path
+  (
+    # Ctrl+C reaches no background command, so on_int ends this job with SIGTERM
+    trap 'kill $(jobs -p) 2>/dev/null; wait; exit 1' TERM HUP
+    fetch_model "$id" "$PREFETCH_FILE" && model_intact "$id" "$PREFETCH_FILE" && chmod 444 -- "$PREFETCH_FILE" \
+      && mv -- "$PREFETCH_FILE" "$path" && rmdir -- "$dir" && exit
+    rm -rf -- "$dir"  # now, not at the end of the build, which may need the space
+    exit 1
+  ) >/dev/null 2>&1 &
+  PREFETCH_PID=$!
+}
+
 step
 if verify_engine_dir "$WHISPER_DIR"; then
   ok "whisper.cpp $WHISPER_TAG verified (commit ${WHISPER_COMMIT:0:12})"
@@ -1872,6 +1937,7 @@ else
   status=$(git -C "$stage" status --porcelain 2>/dev/null || echo dirty)
   [[ -z $status ]] || fail "Fresh whisper.cpp checkout is not clean. Stopping before building."
   long_step_done "source $tag downloaded, commit ${WHISPER_COMMIT:0:12} verified" 0
+  start_prefetch
   long_step_begin "CPU build" log "" 0 "CPU build started"
   run_logged cmake -S "$stage" -B "$stage/build" -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF \
     || fail "CPU configure failed (see $BUILD_LOG)"
@@ -1901,22 +1967,20 @@ else
   ok "switched $ENGINE_CURRENT -> $ENGINE_NAME"
 fi
 
-fetch_model() {  # fetch_model ID FILE: a dropped connection continues where it stopped, up to 5 in all
-  local have=0 size rc try
-  for try in 1 2 3 4 5; do
-    rc=0
-    # The limit is what is still missing: curl counts it per connection. Only curl writes to the log, because a
-    # redirected function would send the Ctrl+C message there too.
-    curl -sSL --fail --proto '=https' --proto-redir '=https' --max-filesize $((MODEL_BYTES[$1] - have)) \
-      -C - -o "$2" "${MODEL_URL[$1]}" >> "$BUILD_LOG" 2>&1 || rc=$?
-    size=$(stat -c %s -- "$2" 2>/dev/null || echo 0)
-    [[ $rc == @(18|56|92) ]] && ((size > have && size < MODEL_BYTES[$1])) || break
-    have=$size
-  done
-  return "$rc"
-}
-
 step
+if [[ -n $PREFETCH_PID ]]; then
+  if [[ -n $(jobs -pr) ]]; then
+    long_step_begin "Downloading $REQUIRED_MODEL" file "$PREFETCH_FILE" "${MODEL_BYTES[$REQUIRED_MODEL]}" \
+      "$REQUIRED_MODEL: still downloading"
+  fi
+  prefetched=0
+  wait "$PREFETCH_PID" && prefetched=1
+  PREFETCH_PID=
+  stop_progress_printer
+  CURRENT_SUBSTEP=
+  ((LIVE_PROGRESS)) && printf '\r\033[K'
+  if ((prefetched)); then SWITCHED_ANY=1; else info "$REQUIRED_MODEL: background download failed, trying again"; fi
+fi
 opt_legacy=()
 opt_missing=()
 for id in "${MODEL_IDS[@]}"; do
@@ -1927,17 +1991,14 @@ for id in "${MODEL_IDS[@]}"; do
   [[ $id == "$REQUIRED_MODEL" ]] && wanted=1
   for w in "${WANTED[@]+"${WANTED[@]}"}"; do [[ $w == "$id" ]] && wanted=1; done
   if [[ -f "$path" && ! -L "$path" ]]; then
-    if [[ $(stat -c %s -- "$path") == "${MODEL_BYTES[$id]}" ]] \
-       && [[ $(sha256sum -- "$path" | cut -d' ' -f1) == "${MODEL_SHA[$id]}" ]]; then
+    if model_intact "$id" "$path"; then
       ok "$id (SHA256 verified)"
     else
       fail "$id: checksum or size wrong in $path. Do not use the file; inspect or remove it and rerun $RERUN"
     fi
   elif [[ -L "$path" ]]; then
     fail "$path is a symlink; refusing to overwrite or use it"
-  elif [[ -f "$legacy_path" && ! -L "$legacy_path" ]] \
-       && [[ $(stat -c %s -- "$legacy_path") == "${MODEL_BYTES[$id]}" ]] \
-       && [[ $(sha256sum -- "$legacy_path" | cut -d' ' -f1) == "${MODEL_SHA[$id]}" ]]; then
+  elif [[ -f "$legacy_path" && ! -L "$legacy_path" ]] && model_intact "$id" "$legacy_path"; then
     if ((CHECK)); then
       if ((wanted)); then
         todo "$id: copy verified file from $LEGACY_WHISPER"
@@ -1954,8 +2015,7 @@ for id in "${MODEL_IDS[@]}"; do
         "$id: copying ${model_mb} MB from $LEGACY_WHISPER"
       run_logged cp -- "$legacy_path" "$dir/$model" \
         || { rm -rf -- "$dir"; fail "$id: copy from $legacy_path failed"; }
-      if [[ $(stat -c %s -- "$dir/$model") != "${MODEL_BYTES[$id]}" ]] \
-         || [[ $(sha256sum -- "$dir/$model" | cut -d' ' -f1) != "${MODEL_SHA[$id]}" ]]; then
+      if ! model_intact "$id" "$dir/$model"; then
         rm -rf -- "$dir"
         fail "$id: verification failed while copying from $legacy_path"
       fi
@@ -1984,8 +2044,7 @@ for id in "${MODEL_IDS[@]}"; do
     if ! { fetch_model "$id" "$dir/$model" || run_logged false; }; then  # run_logged false shows the end of the log
       rm -rf -- "$dir"; fail "$id: download failed."
     fi
-    if [[ $(stat -c %s -- "$dir/$model") != "${MODEL_BYTES[$id]}" ]] \
-       || [[ $(sha256sum -- "$dir/$model" | cut -d' ' -f1) != "${MODEL_SHA[$id]}" ]]; then
+    if ! model_intact "$id" "$dir/$model"; then
       rm -rf -- "$dir"; fail "$id: size or checksum wrong, download discarded."
     fi
     chmod 444 -- "$dir/$model"; mv -- "$dir/$model" "$path"; SWITCHED_ANY=1; rmdir -- "$dir"

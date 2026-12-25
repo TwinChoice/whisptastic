@@ -97,6 +97,9 @@ What it does:
 4. Downloads the default model into an empty folder under `~/.local/share/whisptastic/models/`, checks exact size and
    SHA256 against `models.json` and only then moves it read-only into place (reusing an existing SHA256-verified copy
    from `~/.local/src/whisper.cpp/models/` without modifying it if present). A wrong checksum stops the script.
+   When the engine has to be built, this download already starts in step 3, once the commit is verified, and step 4
+   waits for the rest. If it fails there, step 4 downloads again. If the build fails, a finished model is kept and an
+   unfinished one is removed, so the data already loaded is lost.
 5. Copies the program to `~/.local/share/whisptastic/` (backing up differing files of an older pre-manifest install into
    `~/.local/share/whisptastic/.bak.<timestamp>/`).
 6. Installs `whisptastic`, `whisptastic-agent`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` and `pi-voice` to
