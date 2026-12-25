@@ -47,6 +47,7 @@ WARM_KEEP_MEMORY = 1024 ** 3
 WARM_READY = b'\nProcessing file: -\n'  # on stderr, when the engine starts to read stdin
 WARM_PIPE_BYTES = 1024 * 1024  # the most an unprivileged pipe may hold; the longest piece (32 s) fits in whole
 STOP_SECONDS = 1.0  # recorder shutdown after EOF on its control pipe (prlimit, bwrap, bash, pw-record)
+NO_SIGNAL_SECONDS = 1.5  # no first samples for this long after the start = no signal
 STALL_SECONDS = 1.5  # no new audio for this long while recording = device lost
 FRAME_SAMPLES = RATE // 40  # 25 ms level frames
 FRAME_BYTES = FRAME_SAMPLES * 2
@@ -1260,7 +1261,8 @@ class Audio:
             if bwrap_userns_blocked(diagnostic):
                 raise VoiceError(t('error.sandbox_userns'))
             failed = any(s in diagnostic for s in (b'[e]', b'error', b'failed'))
-            if not failed and added == 0 and elapsed < 0.25 and code in (1, 143):
+            # before the first samples (a Bluetooth headset needs up to seconds) nothing was lost: too short, not broken
+            if not failed and added == 0 and elapsed < NO_SIGNAL_SECONDS and code in (0, 1, 143):
                 self.open_segment = False
                 return False
             # pw-cat 1.6.11 sets exit status 1 on intentional termination unless drained.

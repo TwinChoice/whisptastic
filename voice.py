@@ -25,8 +25,8 @@ from hotkey import RIGHT_CTRL_HOLD_MS, right_ctrl_dictation
 import i18n
 import keytest
 import sound
-from backend import (AlreadyOpen, Audio, HOLD_SECONDS, RATE, SilentRecording, VoiceError, audio_inventory, engine_options,
-                     harden_process, lock_runtime, microphone_choices, resolve_microphone, runtime_dir)
+from backend import (AlreadyOpen, Audio, HOLD_SECONDS, NO_SIGNAL_SECONDS, RATE, SilentRecording, VoiceError,
+                     audio_inventory, engine_options, harden_process, lock_runtime, microphone_choices, resolve_microphone, runtime_dir)
 
 os.environ['GDK_BACKEND'] = 'wayland'
 os.environ['GTK_IM_MODULE'] = 'simple'
@@ -2218,7 +2218,7 @@ class VoiceWindow:
                     return True
                 self.audio.check_capture()
                 elapsed = time.monotonic() - self.audio.started
-                if elapsed >= 1.5 and not self.audio.size_since_start:
+                if elapsed >= NO_SIGNAL_SECONDS and not self.audio.size_since_start:
                     raise VoiceError(t('error.no_signal'))
                 self.elapsed.set_text(clock(total))
                 if total >= HOLD_SECONDS - LIMIT_WARNING and self.capture_live and not self.close_pending():
