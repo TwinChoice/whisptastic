@@ -1135,6 +1135,7 @@ class Audio:
         self.control = None
         self.diagnostics = None
         self.progress_reader = ProgressReader()
+        self.engine_errors = b''  # the start of what the recognizer wrote to stderr
         self.segments = 0
         self.open_segment = False  # a take was started and is neither counted nor dropped yet
         self.offset = 44
@@ -1540,6 +1541,7 @@ class Audio:
 
     def run_engine(self):
         self.progress_reader = ProgressReader()
+        self.engine_errors = b''
         self.started = time.monotonic()
         self.warm_run = self.use_warm()
         if self.warm_run:
@@ -1582,6 +1584,8 @@ class Audio:
             chunk = os.read(self.proc.stderr.fileno(), 8192)
         except BlockingIOError:
             chunk = b''
+        if len(self.engine_errors) < 4096:
+            self.engine_errors += chunk
         value = self.progress_reader.feed(chunk)
         if len(self.pieces) > 1:
             return (100 * self.piece + (value or 0)) // len(self.pieces)
@@ -1606,6 +1610,9 @@ class Audio:
         if (code or not os.fstat(self.out.fileno()).st_size) and folder_full(self.wav.fileno()):
             raise VoiceError(t('error.no_space'))
         if code:
+            self.progress()  # what it wrote since the last look
+            if bwrap_userns_blocked(self.engine_errors):
+                raise VoiceError(t('error.sandbox_userns'))  # the CPU retry would fail the same way
             language, options = self.attempt or (None, {})
             if options.get('gpu'):
                 # Graphics driver or Vulkan failed (e.g. after a Mesa update): retry once on the CPU.
