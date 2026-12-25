@@ -953,6 +953,7 @@ def still_ending(seconds=0):
 
 
 def kill(proc):
+    still_ending()  # closes the pidfds of earlier ones, which nothing else does with processor-only recognition
     if proc.poll() is None:
         # In its first milliseconds bubblewrap has not set up --die-with-parent yet, and the sandbox would outlive it.
         # Its child is the first process of the sandbox, which ends with that one. A child started only now is still in

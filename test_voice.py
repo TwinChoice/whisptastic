@@ -518,6 +518,21 @@ class KillTests(unittest.TestCase):
         ended, _, _ = select.select([proc.stdout], [], [], 5)
         self.assertTrue(ended, 'the second child still runs')  # it holds the other end of the pipe
 
+    def test_ended_takes_leave_no_files_open(self):
+        """A fault the review of this repair found: one open file per discarded take, up to the limit of the process."""
+        def end_one():
+            proc = backend.spawn(['/usr/bin/sh', '-c', 'sleep 20 & echo started; wait'], stdout=subprocess.PIPE)
+            with proc.stdout:
+                self.assertEqual(proc.stdout.readline(), b'started\n')
+                backend.kill(proc)
+                proc.stdout.read()  # until the child is gone too
+
+        end_one()
+        before = len(os.listdir('/proc/self/fd'))
+        for _ in range(5):
+            end_one()
+        self.assertLessEqual(len(os.listdir('/proc/self/fd')), before)
+
 
 class ModelCatalogTests(unittest.TestCase):
     """models.json is the single source for selectable models, the info card and install.sh."""
