@@ -1730,6 +1730,7 @@ class VoiceWindow:
         self.payload = None
         self.last_progress = None
         self.meter.reset()
+        self.meter.queue_draw()
         try:
             self.close_audio()
             self.audio = Audio(self.runtime)

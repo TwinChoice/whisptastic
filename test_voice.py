@@ -1663,6 +1663,14 @@ class UiTests(unittest.TestCase):
         self.w.present_state('Pausiert', '')
         self.assertEqual(self.redrawn_by(lambda: self.tick_at(start + 0.2))[0], [False, False])
 
+    def test_a_discard_right_after_a_pause_clears_the_level_bars(self):
+        self.w.audio = backend.Audio(backend.runtime_dir())
+        self.w.runtime = backend.runtime_dir()
+        self.w.state = 'pause'
+        self.w.meter.push(-20.0)
+        self.assertEqual(self.redrawn_by(self.w.reset)[1], [True, True])
+        self.assertEqual(max(self.w.meter.levels), 0.0)
+
     def test_state_matrix(self):
         w = self.w
         w.state = 'pause'
