@@ -5928,7 +5928,8 @@ keytest.run_test("ctrl+space")
         proc = subprocess.Popen([sys.executable, '-B', '-c', script], env=env, stdin=slave,
                                 stdout=slave, stderr=slave, start_new_session=True)
         try:
-            seen = self.read_until(master, b'\r\n', answer=True)
+            seen = self.read_until(master, b'\x1b[>1u', answer=True)
+            seen = self.read_until(master, b'\r\n', seen)  # both, whichever the terminal gets first
             self.assertIn(b'\x1b[>1u', seen)
             self.assertIn(b'\r\n', seen)
             proc.send_signal(signal.SIGTERM)
@@ -6009,12 +6010,14 @@ keytest.run_test("ctrl+space")
         # split over reads in both directions
         self.assertEqual(self.feed(W(), [b'ab\x1b[', b'?u'], [b'\x1b[?6', b'2c']), [None, 'unsupported'])
         self.assertEqual(self.feed(W(), [b'\x1b[?u'], [b'\x1b[?1', b'u\x1b[?62c']), [None, 'supported'])
-        # no question, no verdict; typing before the answer changes nothing; one verdict only; ask after verdict ignored
+        # no question, no verdict; typing before the answer changes nothing; one verdict only
         self.assertEqual(self.feed(W(), [b'hello'], [b'\x1b[?62c']), [None])
         self.assertEqual(self.feed(W(), [b'\x1b[?u'], [b'abc', b'\x1b[?62c', b'\x1b[?62c']),
                          [None, 'unsupported', None])
-        self.assertEqual(self.feed(W(), [b'\x1b[?u', b'\x1b[?u'], [b'\x1b[?62c', b'\x1b[?0u']),
-                         ['unsupported', None])
+        # a second question after the verdict gets no second one
+        watch = W()
+        self.assertEqual(self.feed(watch, [b'\x1b[?u\x1b[c'], [b'\x1b[?62c']), ['unsupported'])
+        self.assertEqual(self.feed(watch, [b'\x1b[?u\x1b[c'], [b'\x1b[?0u\x1b[?62c']), [None])
         # an earlier DA1 question is answered first: that answer does not decide
         self.assertEqual(self.feed(W(), [b'\x1b[c', b'\x1b[?u\x1b[c'], [b'\x1b[?62c', b'\x1b[?1u\x1b[?62c']),
                          [None, 'supported'])
@@ -10499,6 +10502,14 @@ class RelayProtocolTests(unittest.TestCase):
         for view in (delivering, late, busy, editor, refused, aider, failed):
             self.assertTrue(view.title and (view is delivering or view.detail))
             self.assertNotIn('{', view.title + view.detail)
+
+    def test_a_notification_takes_its_title_from_the_first_line(self):
+        """The clean-interface plan: the title says what happened, the body the way out."""
+        with patch.object(relay.subprocess, 'run') as run:
+            relay._notify('what happened\nthe way out')
+            relay._notify('only one line')
+        self.assertEqual([call.args[0][-2:] for call in run.call_args_list],
+                         [['what happened', 'the way out'], ['Whisptastic', 'only one line']])
 
 
 class RelayWindowTests(unittest.TestCase):
