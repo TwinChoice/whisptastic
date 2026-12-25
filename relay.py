@@ -1701,7 +1701,7 @@ class Relay:
             self.window = None
 
     def end_windows(self):
-        """Before this relay stops or ends: close every window and wait until it is gone (about 60 ms). Afterwards nobody
+        """Before this relay stops or ends: close every window and wait until it is gone (about 0.1 s). Afterwards nobody
         could kill one that hangs with the microphone on."""
         self.close_window()
         windows = list(self.closing)

@@ -137,14 +137,15 @@ nur lesbar.
   zu blockieren: Ein Fenster, das nicht liest, gilt als geschlossen, dann übernimmt eine Desktop-Meldung. Das Fenster
   läuft in eigener Sitzung, <kbd>Strg+Z</kbd> im Agenten kann es also nicht mit gehaltener Mikrofon-Sperre anhalten; Sperre und
   Mikrofon gibt es ab, sobald der Text draußen ist. Bevor das Relay anhält (<kbd>Strg+Z</kbd>) oder endet, schließt es das
-  Fenster, wartet, bis es weg ist, und beendet eines, das 1,2 s lang hängt, hart. Nur ein Fenster, das hängt, während das
-  Relay selbst hart beendet wird, kann weiter aufnehmen, höchstens 15 Minuten lang.
+  Fenster, wartet, bis es weg ist, und beendet eines, das 1,2 s lang hängt, hart. Ein Fenster, das hängt, während das Relay
+  weiterläuft, kann bis dahin weiter aufnehmen, ebenso eines, dessen Relay in diesem Moment hart beendet wird, aber
+  höchstens etwa 15 Minuten lang.
 - **Bereites Fenster:** Nach einem Diktat startet das Relay einen Fensterprozess für das nächste (`voice.py --spare`). Bis
   zur Diktiertaste zeigt er nichts auf dem Bildschirm, öffnet kein Mikrofon und hält keine Sperre, kein Audio und keinen
   Text. Der Tastendruck schickt ihm eine Zeile (`open`, `tap` oder `hold`), er antwortet mit einem Byte, bevor er die
   Diktat-Sperre nimmt. Haben sich seit seinem Start eine Programmdatei, die Einstellungen oder eine Datei in
-  `~/.config/gtk-4.0` geändert, beendet ihn das Relay hart, ohne ihm die Zeile zu schicken. Hat sich die Sprache des
-  Desktops geändert, endet er von selbst ohne Antwort. In beiden Fällen, und wenn innerhalb von 0,2 s keine Antwort kommt,
+  `~/.config/gtk-4.0` (außer in verlinkten Unterordnern) geändert, beendet ihn das Relay hart, ohne ihm die Zeile zu
+  schicken. Hat sich die Sprache des Desktops geändert, endet er von selbst ohne Antwort. In beiden Fällen, und wenn innerhalb von 0,2 s keine Antwort kommt,
   ist er weg, bevor das Relay ein neues Fenster startet. Er dient einem Diktat und endet mit dem Relay (auch wenn dieses
   hart beendet wird) oder nach 10 Minuten.
 - **Fehlerton:** `/usr/bin/pw-play` spielt eine von drei mitgelieferten `.oga`-Dateien, außerhalb von bubblewrap. Es
