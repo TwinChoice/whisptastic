@@ -1862,6 +1862,9 @@ class Relay:
             try:  # an editor that took it but never confirmed (it died): the text comes back, it is never lost
                 if not os.path.lexists(path):
                     os.rename(claim, path)
+            except FileNotFoundError:
+                self.report(RelayState.DONE)  # the editor confirmed it between the check above and here
+                return
             except OSError:
                 pass
             try:  # close the window: from now on only the next Ctrl+Alt+V offers it, never the user's own editor key
