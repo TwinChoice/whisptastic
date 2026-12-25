@@ -93,6 +93,9 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   threads equal cores from 4 up, while keeping 2 on 1 core / 2 threads and 3 on 2 cores / 4 threads); saved higher
   values are capped in use without rewriting `settings.json`.
 - Relay cleanup keeps waiting text when the system cannot check whether its relay is still running.
+- **<kbd>Ctrl+Z</kbd> gives the shell back at once beside a program that keeps printing.** A download or log that the
+  agent left running could keep the relay reading for as long as it printed, so the shell prompt never came. The relay
+  now stops after the agent's own last output and passes the rest on after `fg`.
 - **An agent's last output is no longer cut off on a slow terminal**, such as over a slow SSH link. The end of what it
   printed before exiting, often the codes that switch terminal modes back, could be dropped.
 - **The dictation window closes promptly after handing text to a terminal agent** even while the relay's start-up or

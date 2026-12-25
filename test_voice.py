@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """No microphone, terminal injection, clipboard, or model network calls in these tests."""
 import array
+import contextlib
 import errno
 import fcntl
 import io
@@ -7320,6 +7321,40 @@ class RelayDrainTests(unittest.TestCase):
         with patch.object(r, 'write_out', slow_terminal):
             r.drain()
         self.assertEqual(bytes(written), output)
+
+
+class RelaySuspendTests(unittest.TestCase):
+    """Relay.suspend(), Ctrl+Z: the shell gets the terminal back after the agent's last output."""
+
+    def test_a_program_that_keeps_printing_does_not_hold_the_terminal(self):
+        import bridge
+        relay = load_relay()
+        r = relay.Relay('Claude Code', ['/bin/true'], bridge.AGENTS['claude'].key)
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        tty.setraw(slave)
+        os.set_blocking(master, False)
+        os.set_blocking(slave, False)
+        r.master, r.pid = master, 999999999
+        # the agent's last redraw and its way out of the alternate screen, more than one read of the master
+        last = b''.join(b'%07d ' % n for n in range(1400)) + b'\x1b[?1049l\x1b[?25h'
+        self.assertEqual(os.write(slave, last), len(last))
+        written = bytearray()
+
+        def terminal(data):  # the program left running has printed more by the time the terminal took this
+            written.extend(data)
+            if len(written) > 1 << 20:
+                self.fail('suspend() still reads after 1 MiB')
+            with contextlib.suppress(BlockingIOError):
+                while os.write(slave, b'downloading ... 42%\r' * 200):
+                    pass
+        with patch.object(r, 'write_out', terminal), patch.object(r, 'raw'), patch.object(r, 'restore'), \
+                patch.object(r, 'send'), patch.object(relay.os, 'killpg') as stop, \
+                patch.object(relay.termios, 'tcgetattr'), patch.object(relay, 'window_size', return_value=None):
+            r.suspend()
+        self.assertEqual(bytes(written[:len(last)]), last)
+        stop.assert_called_once_with(os.getpgrp(), signal.SIGTSTP)
 
 
 class RelayLifecycleBaselineTests(unittest.TestCase):

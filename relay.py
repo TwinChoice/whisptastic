@@ -52,6 +52,7 @@ CTRL_G = AGENTS['claude'].key  # editor key of launchers that still pass a host 
 ESCAPE_WAIT = 0.03  # a lone ESC at the end of a read waits this long for the rest of a key sequence
 DRAIN_SECONDS = 0.5  # how long the relay waits for more output after the agent exited, at most (Relay.drain)
 DRAIN_BYTES = 256 * 1024  # and how much it reads at most: far more than a pseudo terminal holds
+SUSPEND_BYTES = 64 * 1024  # read at most this before Ctrl+Z stops the relay: a Linux pty holds about 20 KiB
 PASTE_START, PASTE_END = b'\x1b[200~', b'\x1b[201~'
 CSI = re.compile(rb'\x1b\[([0-9:;]*)([\x40-\x7e])')
 PRIVATE_MODE = re.compile(rb'\x1b\[\?([0-9;]*)([hl])')
@@ -1413,8 +1414,11 @@ class Relay:
         self.close_window()
         if self.dictation is not None:
             self.dictation.close()
-        while select.select([self.master], [], [], 0)[0] and self.from_agent():
-            pass  # the agent's last output (leave alt screen, key modes) before the shell prompt
+        # The agent's last output (leave alt screen, key modes) goes out before the shell prompt. The pty already holds it,
+        # ahead of anything printed later, so the limit only cuts off a program that keeps printing: that waits until fg.
+        enough = self.received + SUSPEND_BYTES
+        while self.received < enough and select.select([self.master], [], [], 0)[0] and self.from_agent():
+            pass
         self.rctrl_at, self.rctrl_hold, self.let_go_at = None, False, None
         self.write_out(self.flags.narrow_terminal())  # the shell gets the terminal as the agent left it
         self.leave_service()
