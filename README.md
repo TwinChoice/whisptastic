@@ -29,7 +29,7 @@
 </div>
 
 <div align="center">
-  <img alt="Whisptastic silent demo: tap <kbd>Right Ctrl</kbd> in Konsole running a stand-in terminal session, record a test voice on a virtual microphone, tap again to transcribe locally, and leave the draft waiting before Enter" src="docs/assets/demo-en.gif" width="820">
+  <img alt="Whisptastic silent demo: tap Right Ctrl in Konsole running a stand-in terminal session, record a test voice on a virtual microphone, tap again to transcribe locally, and leave the draft waiting before Enter" src="docs/assets/demo-en.gif" width="820">
   <br><sub>Tap <kbd>Right Ctrl</kbd>, speak while the terminal stays visible, and tap again to transcribe locally. Where <kbd>Right Ctrl</kbd> does not arrive, <kbd>Ctrl+Space</kbd> opens the window. The editable draft lands in the input field and waits for your own <kbd>Enter</kbd>. (Real recording in Konsole in a sandbox with a stand-in terminal session, scripted key presses and a synthetic test voice on a virtual microphone.)</sub>
 </div>
 
