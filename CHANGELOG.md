@@ -180,6 +180,14 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - `--no-shell-integration` also reaches the startup files of a shell with its own `ZDOTDIR` or `XDG_CONFIG_HOME`.
 - `right-ctrl-service remove` finishes when the program folder is already gone.
 - The next finished install removes the copies an installer killed with `kill -9` left behind.
+- A launcher started from a shell inside another agent keeps your own editor for <kbd>Ctrl+G</kbd>.
+- The language of the desktop now wins over the language of its formats: an English desktop with German formats stays
+  English.
+- **Open file** in Settings also opens a dictionary that is not UTF-8 or too big, so you can repair it.
+- Settings keeps saying why a dictionary is not used, says when a deleted entry could not be saved, and shows the
+  warning about the desktop shortcut only once.
+- The keyboard focus ring stays visible with the pointer on a button, and shows on the selected drop-down row.
+- Odd data from PipeWire no longer stops the microphone list.
 
 ## [1.17.0] - 2026-12-21
 

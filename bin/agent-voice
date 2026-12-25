@@ -32,8 +32,8 @@ if [[ ! -d "$runtime" || ! -O "$runtime" || $(stat -c %a -- "$runtime") != 700 |
   printf 'No private tmpfs runtime directory (XDG_RUNTIME_DIR) available.\n' >&2
   exit 1
 fi
-# A copy of a launcher earlier in PATH under the harness' name would call itself forever: stop at once.
-[[ " ${WHISPTASTIC_AGENT_VOICE:-} " != *" $name "* ]] || { printf '%s-voice would call itself, check PATH.\n' "$name" >&2; exit 1; }
+# A shell inside the harness, or a copy of a launcher in PATH under its name, which would call itself forever.
+[[ " ${WHISPTASTIC_AGENT_VOICE:-} " != *" $name "* ]] || { printf '%s-voice is already running here. Use a new terminal, or remove a copy of it that PATH finds as %s.\n' "$name" "$program" >&2; exit 1; }
 # The harness from PATH, never a Whisptastic launcher or forwarder in the program folder (bin, shims).
 own_bin=$(readlink -m -- "$share/bin") own_shims=$(readlink -m -- "$share/shims")
 binary=

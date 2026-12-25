@@ -2677,7 +2677,7 @@ class InstallerReleaseTests(unittest.TestCase):
 
 def _drive(argv, env, answers, timeout=90):
     """Run argv on a pseudo terminal that knows the kitty keyboard protocol. answers: (text to wait for, bytes to
-    type), used in order. Returns (exit code, everything shown)."""
+    type, or signal.SIGINT to send it to the whole terminal job), used in order. Returns (exit code, everything shown)."""
     pid, fd = pty.fork()
     if pid == 0:
         os.execve(argv[0], argv, env)
@@ -2688,7 +2688,10 @@ def _drive(argv, env, answers, timeout=90):
     try:
         while time.monotonic() < deadline:
             if due is not None and time.monotonic() >= due[0]:
-                os.write(fd, due[1])
+                if due[1] == signal.SIGINT:
+                    os.killpg(pid, signal.SIGINT)
+                else:
+                    os.write(fd, due[1])
                 due = None
             if not select.select([fd], [], [], 0.1)[0]:
                 continue
@@ -2877,6 +2880,32 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn('The new extra key is', result.stdout)
         self.assertEqual(json.loads(settings.read_text(encoding='utf-8'))['dictation_key'], 'super+space')
+
+    def terminal_env(self):
+        return {'HOME': str(self.sb.home), 'PATH': f'{self.sb.home}/.local/bin:{self.sb.fakebin}:/usr/bin:/bin',
+                'LANG': 'C.UTF-8', 'SHELL': '/usr/bin/bash', 'TERM': 'xterm-256color', 'NO_COLOR': '1',
+                'XDG_RUNTIME_DIR': str(self.sb.runtime), **self.env}
+
+    def test_the_shell_question_is_not_asked_after_it_was_turned_off(self):
+        """--no-shell-integration is an answer: a later run must not offer it again with yes on Enter."""
+        off = self.sb.run_install('--no-shell-integration', extra_env={'SHELL': '/usr/bin/bash'})
+        self.assertEqual(off.returncode, 0, off.stdout + off.stderr)
+        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')], self.terminal_env(),
+                             [(b'Press [Right Ctrl] now', b'\x1b[57448;5u\x1b[57448;5:3u'), (b'[Y/n]', b'n\r')])
+        self.assertEqual(code, 0, shown)
+        self.assertIn('[Right Ctrl] works here', shown)
+        self.assertNotIn('[Y/n]', shown)
+
+    def test_an_interrupt_at_a_last_question_says_that_everything_is_installed(self):
+        """Every file is in place and the window has opened by then: nothing is partly updated.
+
+        Interrupted while bash waits for the key check: at the [Y/n] question bash 5.3 can lose a signal that comes
+        between its prompt and its read()."""
+        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')], self.terminal_env(),
+                             [(b'Press [Right Ctrl] now', signal.SIGINT)])
+        self.assertEqual(code, -signal.SIGINT, shown)
+        self.assertIn('Everything is installed', shown)
+        self.assertNotIn('Partly updated', shown)
 
     def test_dumb_terminal_skips_the_key_check_without_escape_sequences(self):
         """A dumb terminal gets a plain explanation without an interactive key check."""

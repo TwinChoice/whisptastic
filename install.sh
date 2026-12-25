@@ -85,6 +85,7 @@ TMP_PATHS=()
 PROGRESS_PID=
 INTERRUPTED=0
 SWITCHED_ANY=0
+INSTALL_DONE=0  # installed and opened: only questions are left
 PREFETCH_TARGET=  # the model file that start_prefetch may put in place
 BUILD_LOG="$ENGINE_ROOT/build.log"
 BUILD_LOG_INIT=0
@@ -539,6 +540,7 @@ step() {
 # From stage 5 until the opening check has passed, every file is copied before it changes (keep), so a failed
 # check, an error or Ctrl+C puts the earlier version back.
 STATE_DIR="$HOME/.local/state/whisptastic"
+ANSWER_FILE="$STATE_DIR/shell-integration-answer"
 KEPT_PATHS=()
 declare -A KEPT=()
 MOVED_FROM=
@@ -630,6 +632,9 @@ on_int() {
   printf '\n\n  %sstop%s  Interrupted in %s.\n' "$CE_STOP" "$CE_RST" "$stage_desc" >&2
   if ((CHECK)); then
     printf '        Check stopped; nothing was modified.\n' >&2
+  elif ((INSTALL_DONE)); then
+    printf '        Everything is installed, only the questions at the end were cut short.\n' >&2
+    printf '        Run %s again to get them back.\n' "$RERUN" >&2
   elif [[ -n $KEEP_DIR ]]; then
     restore_previous
     if ((RESTORED)); then
@@ -1740,6 +1745,10 @@ if [[ $SHELL_INT == off ]]; then
   probe_shell_state
   shell_integration
   save_manifest
+  if ((!CHECK)); then  # turning it off answers the question a later install would ask
+    mkdir -p -- "$STATE_DIR"
+    printf 'no\n' > "$ANSWER_FILE"
+  fi
   close_stage
   if ((CHECK || TODOS)); then
     printf '\n%sSummary%s\n' "$C_H" "$C_RST"
@@ -3093,7 +3102,6 @@ check_key() {
   else KEY=none; info "$(key_block 'Ctrl+Alt+V') did not open it either"; fi
 }
 
-ANSWER_FILE="$STATE_DIR/shell-integration-answer"
 ask_shell_integration() {
   local answer=
   read -r -p "$(key_block 'Right Ctrl') for plain claude and codex too? [Y/n] " answer || return 0
@@ -3116,6 +3124,7 @@ ask_shell_integration() {
 
 if [[ $WINDOW == opened && -t 0 && -t 1 ]] && ((!CHECK)); then
   STAGE_DIRECT=1  # notes about a key press belong under its prompt
+  INSTALL_DONE=1
   if [[ ${TERM:-} == dumb ]]; then
     info "Key not checked: run $RERUN again in a normal terminal to check it."
   elif [[ -n ${WHISPTASTIC_RELAY:-} ]]; then

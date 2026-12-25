@@ -724,13 +724,20 @@ window.voice-window .voice-no-titlebar {
 
 /* Unified keyboard focus ring (WCAG 2.4.7): visible on keyboard nav only */
 .voice-window button:focus-visible,
+.voice-window button:focus-visible:hover, /* outweighs button:focus:hover above */
 .voice-window dropdown > button:focus-visible,
 .voice-window switch:focus-visible,
 .voice-window spinbutton:focus-within:focus-visible,
 .voice-window popover row:focus-visible,
+.voice-window popover row:selected:focus-visible, /* outweighs row:selected:focus above */
 .voice-window list.voice-mic-list > row:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+/* Inside the row: the list around it clips a ring drawn outside. */
+.voice-window popover row:focus-visible,
+.voice-window popover row:selected:focus-visible {
+  outline-offset: -2px;
 }
 .voice-window button.voice-expander:focus-visible {
   outline: 2px solid var(--accent);

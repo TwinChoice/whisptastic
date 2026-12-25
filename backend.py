@@ -481,12 +481,13 @@ def parse_inventory(objects):
         kind = str(obj.get('type', ''))
         info = obj.get('info') if isinstance(obj.get('info'), dict) else {}
         props = info.get('props') if isinstance(info.get('props'), dict) else {}
-        if kind.endswith(':Device'):
+        if kind.endswith(':Device') and isinstance(obj.get('id'), (int, str)):
             devices[obj.get('id')] = (props, info.get('params') if isinstance(info.get('params'), dict) else {})
         elif kind.endswith(':Node'):
             nodes.append(props)
-        elif kind.endswith(':Metadata') and (obj.get('props') or {}).get('metadata.name') == 'default':
-            for entry in obj.get('metadata') or []:
+        elif (kind.endswith(':Metadata') and isinstance(obj.get('props'), dict)
+              and obj['props'].get('metadata.name') == 'default' and isinstance(obj.get('metadata'), list)):
+            for entry in obj['metadata']:
                 if isinstance(entry, dict) and entry.get('key') == 'default.audio.source':
                     value = entry.get('value')
                     default = value.get('name') if isinstance(value, dict) else None
@@ -495,18 +496,20 @@ def parse_inventory(objects):
         name = props.get('node.name')
         if props.get('media.class') != 'Audio/Source' or not isinstance(name, str) or not NODE_NAME.fullmatch(name):
             continue
-        device_props = devices.get(props.get('device.id'), ({}, {}))[0]
+        device_id = props.get('device.id') if isinstance(props.get('device.id'), (int, str)) else None
+        device_props = devices.get(device_id, ({}, {}))[0]
         merged = {**device_props, **props}
         priority = props.get('priority.session')
         microphones.append(Microphone(name, display_text(props.get('node.description')) or name, _kind(merged),
                                       priority if isinstance(priority, int) else 0))
-        with_source.add(props.get('device.id'))
+        with_source.add(device_id)
     idle = []
     for device_id, (props, params) in devices.items():
         if device_id in with_source or _kind(props) != 'bluetooth':
             continue
         name = display_text(props.get('device.description')) or t('bus.bluetooth_device')
-        profiles = [p for p in params.get('EnumProfile') or [] if isinstance(p, dict)]
+        offered = params.get('EnumProfile')
+        profiles = [p for p in offered if isinstance(p, dict)] if isinstance(offered, list) else []
         if any(p.get('name') in HEADSET_PROFILES and p.get('available') != 'no' for p in profiles):
             idle.append(t('note.headset_profile', name=name))
         elif props.get('device.form-factor') in HEADSET_FORM_FACTORS:
@@ -1651,6 +1654,10 @@ class Audio:
                 proc, self.proc = self.proc, None
                 try:
                     kill(proc)
+                except VoiceError:
+                    if self.open_segment:
+                        self.proc = proc  # a recorder that will not end may still write: keep() must find it again
+                    raise
                 finally:
                     if proc.stderr is not None:
                         proc.stderr.close()

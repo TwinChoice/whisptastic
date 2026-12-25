@@ -55,11 +55,12 @@ function uiLanguage() {
   const saved = settings().ui_language;
   if (saved === 'de' || saved === 'en') return saved;
   // Same order as i18n.system_language(): environment, then the Plasma and system locale files.
-  const candidates = [process.env.LC_ALL, process.env.LC_MESSAGES, process.env.LANG, process.env.LANGUAGE];
+  const candidates = [process.env.LANGUAGE, process.env.LC_ALL, process.env.LC_MESSAGES, process.env.LANG];
   for (const [file, keys] of [[join(homedir(), '.config/plasma-localerc'), ['LANGUAGE=', 'LANG=']],
     [join(homedir(), '.config/locale.conf'), ['LANG=']], ['/etc/locale.conf', ['LANG=']], ['/etc/default/locale', ['LANG=']]]) {
-    for (const line of (readSmall(file) ?? '').split('\n').slice(0, 50)) {
-      if (keys.some((k) => line.startsWith(k))) candidates.push(line.split('=')[1].trim().replace(/"/g, ''));
+    const lines = (readSmall(file) ?? '').split('\n').slice(0, 50);
+    for (const key of keys) {
+      for (const line of lines.filter((l) => l.startsWith(key))) candidates.push(line.split('=')[1].trim().replace(/"/g, ''));
     }
   }
   const locale = candidates.map((v) => (v || '').split(':')[0])

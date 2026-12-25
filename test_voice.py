@@ -334,6 +334,26 @@ class BackendTests(unittest.TestCase):
         finally:
             audio.close()
 
+    def test_a_recorder_that_will_not_end_is_never_taken_for_a_finished_recording(self):
+        """It may still write into the recording; once it has ended, every sample it wrote is kept."""
+        audio = backend.Audio(backend.runtime_dir())
+        self.addCleanup(audio.close)
+        audio.wav.write(b'\x01\x00' * 16000)
+        audio.offset, audio.open_segment, audio.started = 44, True, time.monotonic() - 1
+        recorder = Mock(pid=2 ** 22 + 1, stderr=None)  # above the largest process id: nothing real is signalled
+        recorder.poll.return_value = None
+        recorder.wait.side_effect = subprocess.TimeoutExpired('pw-record', 1)
+        audio.proc, audio.control = recorder, Mock()
+        audio.diagnostics = backend.anonymous_file(audio.path)
+        with patch.object(backend.os, 'killpg'):
+            for step in (audio.stop, audio.keep, audio.keep):
+                with self.assertRaisesRegex(backend.VoiceError, 'hängt'):
+                    step()
+        audio.wav.write(b'\x02\x00' * 100)  # what it still wrote before it ended
+        recorder.wait.side_effect, recorder.poll.return_value = None, -9
+        self.assertTrue(audio.keep())
+        self.assertEqual((audio.size, audio.segments), (32200, 1))
+
     def test_gpu_failure_is_retried_on_the_cpu(self):
         audio = backend.Audio(backend.runtime_dir())
         commands, stdins = [], []
@@ -1453,6 +1473,22 @@ class KeyStateTests(unittest.TestCase):
             self.assertEqual(backend.audio_inventory().microphones, [])
         with self.assertRaisesRegex(backend.VoiceError, 'Mikrofon nicht nutzbar'):
             backend.Audio.start(Mock(proc=None, out=None), 'bad name')
+
+    def test_inventory_skips_parts_of_the_wrong_type(self):
+        """Audio devices can report anything: one odd object must not take the microphones with it."""
+        odd = [
+            {'type': 'PipeWire:Interface:Metadata', 'props': {'metadata.name': 'default'}, 'metadata': 5},
+            {'type': 'PipeWire:Interface:Metadata', 'props': ['default']},
+            {'id': 302, 'type': 'PipeWire:Interface:Device', 'info': {
+                'props': {'device.api': 'bluez5'}, 'params': {'EnumProfile': 5}}},
+            {'id': [303], 'type': 'PipeWire:Interface:Device', 'info': {}},
+            {'type': 'PipeWire:Interface:Node', 'info': {'props': {
+                'media.class': 'Audio/Source', 'node.name': 'alsa_input.odd', 'device.id': [304]}}},
+        ]
+        inv = backend.parse_inventory(self.pipewire() + odd)
+        self.assertLessEqual({m.name for m in backend.parse_inventory(self.pipewire()).microphones},
+                             {m.name for m in inv.microphones})
+        self.assertEqual(inv.default, 'alsa_input.usb-mic')
 
     def test_mic_test_traffic_light(self):
         import settings_window
@@ -2793,6 +2829,48 @@ class SettingsChoiceTests(unittest.TestCase):
         self.assertEqual(d.status.get_text(), 'Datei nicht schreibbar')
         launcher.new.assert_not_called()
 
+    def test_open_file_hands_a_dictionary_that_needs_repair_to_the_editor(self):
+        # docs/usage.md: Open file is where a dictionary that is not used gets repaired.
+        d = self.dictionary_window()
+        for label, data in (('too large', b'Codex\n' * 20000), ('not UTF-8', b'M\xfcnchen\n')):
+            with self.subTest(label), patch.object(self.sw.Gtk, 'FileLauncher') as launcher:
+                self.words_path.write_bytes(data)
+                d.open_file()
+                launcher.new.return_value.launch.assert_called_once_with(d.window, None, d.opened)
+                self.assertEqual(self.words_path.read_bytes(), data)
+        self.words_path.unlink()
+        os.mkfifo(self.words_path)  # an editor would wait on it for ever
+        with patch.object(self.sw.Gtk, 'FileLauncher') as launcher:
+            d.open_file()
+        launcher.new.assert_not_called()
+
+    def test_the_settings_row_keeps_saying_why_the_dictionary_is_not_used(self):
+        # Slop audit: opening the dictionary window turned the reason into "no entries".
+        self.words_path.write_bytes(b'M\xfcnchen\n')
+        s = self.settings_window()
+        d = self.sw.DictionaryWindow(s)
+        self.addCleanup(d.close)
+        self.assertEqual(s.dict_sub.get_text(), 'Nicht genutzt: kein UTF-8')
+
+    def test_a_delete_that_cannot_be_written_says_so(self):
+        # Slop audit: it was reported as a change from outside.
+        self.words_path.write_text('Codex\n')
+        d = self.dictionary_window()
+        folder = self.words_path.parent
+        folder.chmod(0o500)
+        self.addCleanup(folder.chmod, 0o700)
+        d.remove(d.words.entries[0][0])
+        self.assertEqual(d.status.get_text(), 'Datei nicht schreibbar')
+        self.assertEqual([word for _i, _heard, word in d.words.entries], ['Codex'])
+
+    def test_two_answers_about_the_desktop_shortcut_warn_once(self):
+        # Every look at the key row asks the desktop again, and a slow first answer may arrive after the second.
+        s = self.settings_window()
+        name = hotkey.configured(s.settings)
+        for _ in range(2):
+            s.show_desktop_owner(name, 'KRunner')
+        self.assertEqual(s.key_sub.get_text().count('KRunner'), 1)
+
 
 class RecorderStandIn(backend.Audio):
     """The real recording file and level analysis. No recorder process: the test writes what pw-record would."""
@@ -3057,6 +3135,15 @@ class HarnessExtensionTests(unittest.TestCase):
                 settings.write_text(json.dumps({'ui_language': saved} if saved else {}))
                 self.assertTrue(self.run_extension('describe', LANG=lang)['description'].startswith(want))
 
+    def test_the_desktop_language_beats_german_formats(self):
+        # i18n.system_language() has the same rule: German formats do not make an English desktop German.
+        plasma = self.home / '.config/plasma-localerc'
+        plasma.parent.mkdir(parents=True)
+        plasma.write_text('[Formats]\nLANG=de_DE.UTF-8\n\n[Translations]\nLANGUAGE=en_US\n')
+        for env in ({'LANG': 'C.UTF-8'}, {'LANG': 'de_DE.UTF-8', 'LANGUAGE': 'en_US'}):
+            with self.subTest(env=env):
+                self.assertTrue(self.run_extension('describe', **env)['description'].startswith('Local dictation'))
+
 
 class WindowProcessTests(unittest.TestCase):
     """voice.py as its own process with a real GTK main loop, as the launcher starts it."""
@@ -3302,6 +3389,14 @@ class LevelDisplayTests(unittest.TestCase):
         self.assertGreater(meter.peak, meter.level)  # peak marker holds above the falling bar
 
 
+def _children(widget):
+    child = widget.get_first_child()
+    while child is not None:
+        yield child
+        yield from _children(child)
+        child = child.get_next_sibling()
+
+
 class StyleTests(unittest.TestCase):
     def test_gtk_without_css_variables_still_gets_the_light_background(self):
         """Ubuntu 24.04 ships GTK 4.14, which drops every rule that uses var(): no window background."""
@@ -3323,6 +3418,73 @@ class StyleTests(unittest.TestCase):
         css = Path(voice.__file__).with_name('voice.css').read_text()
         for state in ('', ':hover', ':active', ':selected'):
             self.assertIn(f'.voice-window dropdown > button row{state}', css)
+
+    def accent_pixels(self, widget, wanted=-1):
+        """Pixels in the accent colour on and just around the widget, waiting up to five seconds for more than
+        `wanted`: a popover draws on its own surface, some frames after the window has drawn the new state."""
+        from gi.repository import Graphene
+        root = widget.get_native()
+        accent = [round(255 * part) for part in voice.PALETTE[voice.theme()]['accent'][:3]]
+        deadline, count = time.monotonic() + 5, -1
+        while count <= wanted and time.monotonic() < deadline:
+            frames_seen(widget, 2)
+            inside, box = widget.compute_bounds(root)
+            snapshot = voice.Gtk.Snapshot()
+            voice.Gtk.WidgetPaintable.new(root).snapshot(snapshot, root.get_width(), root.get_height())
+            node = snapshot.to_node()
+            if not inside or node is None:  # not drawn yet
+                continue
+            area = Graphene.Rect().init(box.get_x() - 6, box.get_y() - 6, box.get_width() + 12, box.get_height() + 12)
+            downloader = voice.Gdk.TextureDownloader.new(root.get_renderer().render_texture(node, area))
+            downloader.set_format(voice.Gdk.MemoryFormat.R8G8B8A8)
+            data = downloader.download_bytes()[0].get_data()
+            count = sum(all(abs(data[i + c] - accent[c]) <= 6 for c in range(3)) and data[i + 3] == 255
+                        for i in range(0, len(data), 4))
+        return count
+
+    def styled_window(self, child):
+        display = voice.Gdk.Display.get_default()
+        patcher = patch('voice.STYLE', [])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        voice.install_style(display)
+        self.addCleanup(voice.Gtk.StyleContext.remove_provider_for_display, display, voice.STYLE[0])
+        window = voice.Gtk.Window(child=child, css_classes=['voice-window'])
+        self.addCleanup(window.destroy)
+        window.present()
+        require_frames(self, window, 4, 'The styled window')
+        return window
+
+    def test_the_focus_ring_stays_while_the_pointer_rests_on_the_control(self):
+        """WCAG 2.4.7: keyboard focus stays visible."""
+        button = voice.Gtk.Button(label='Edit …', margin_top=20, margin_bottom=20, margin_start=20, margin_end=20)
+        other = voice.Gtk.Button(label='Close')
+        box = voice.Gtk.Box()
+        box.append(other)
+        box.append(button)
+        window = self.styled_window(box)
+        button.set_state_flags(voice.Gtk.StateFlags.PRELIGHT, False)
+        other.grab_focus()
+        self.assertEqual(self.accent_pixels(button), 0)  # the pointer alone draws no ring
+        button.grab_focus()
+        window.set_focus_visible(True)
+        self.assertGreater(self.accent_pixels(button, button.get_width()), button.get_width())
+
+    def test_the_selected_drop_down_row_shows_the_focus_ring(self):
+        """WCAG 2.4.7: a drop-down opened with the keyboard shows which row has the focus."""
+        drop = voice.Gtk.DropDown.new_from_strings(['Pause', 'Finish', 'Hold'])
+        window = self.styled_window(voice.Gtk.Box(halign=voice.Gtk.Align.START, valign=voice.Gtk.Align.START))
+        window.get_child().append(drop)
+        window.set_default_size(300, 300)
+        frames_seen(window, 2)
+        popover = next(child for child in _children(drop) if isinstance(child, voice.Gtk.Popover))
+        popover.popup()
+        frames_seen(window, 4)
+        row = next(child for child in _children(popover) if child.get_css_name() == 'row')
+        popover.set_focus_child(None)
+        row.grab_focus()
+        window.set_focus_visible(True)
+        self.assertGreater(self.accent_pixels(row, row.get_width()), row.get_width())
 
     def test_resolved_css_parses_without_errors(self):
         raw = Path(voice.__file__).with_name('voice.css').read_text()
@@ -3526,6 +3688,17 @@ class LanguageTests(unittest.TestCase):
                 patch.object(i18n, 'read_small', return_value=b'[Formats]\nLANG=de_DE.UTF-8\n'):
             self.assertEqual(i18n.system_language(), 'de')
         with patch.dict(os.environ, {'LANG': 'en_GB.UTF-8'}):
+            self.assertEqual(i18n.system_language(), 'en')
+
+    def test_the_desktop_language_beats_german_formats(self):
+        """A desktop set to English with German formats (LANG) must stay English."""
+        plasma = b'[Formats]\nLANG=de_DE.UTF-8\n\n[Translations]\nLANGUAGE=en_US\n'
+        with patch.dict(os.environ, {'LANG': 'de_DE.UTF-8', 'LC_ALL': '', 'LC_MESSAGES': '', 'LANGUAGE': 'en_US'}), \
+                patch.object(i18n, 'read_small', return_value=None):
+            self.assertEqual(i18n.system_language(), 'en')
+        with patch.dict(os.environ, {'LANG': 'C.UTF-8', 'LC_ALL': '', 'LC_MESSAGES': '', 'LANGUAGE': ''}), \
+                patch.object(i18n, 'read_small',
+                             side_effect=lambda path, _limit: plasma if path.name == 'plasma-localerc' else None):
             self.assertEqual(i18n.system_language(), 'en')
 
     def test_system_language_reads_the_debian_locale_file(self):
@@ -7044,7 +7217,8 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
         for f in ('start_relay.py', 'relay.py', 'bridge.py', 'backend.py', 'hotkey.py', 'keyservice.py', 'keytest.py', 'i18n.py',
                   'dictionary.py'):
             (share / f).symlink_to(here / f)
-        (share / 'bin/whisptastic-agent').symlink_to(here / 'bin/whisptastic-agent')
+        for launcher in ('whisptastic-agent', 'codex-voice', 'agent-voice'):
+            (share / 'bin' / launcher).symlink_to(here / 'bin' / launcher)
         fakes = base / 'bin'
         fakes.mkdir()
         env = private_env(self, base)
@@ -7094,6 +7268,39 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
                                         capture_output=True, text=True, timeout=60)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(f'whisptastic-agent would call itself: {wrapper} starts it again.', result.stderr)
+
+    def test_inside_another_launcher_the_users_editor_stays(self):
+        """docs/usage.md: the agent's editor key still opens your own editor, also in an agent started from a shell
+        inside another one."""
+        base, share, fakes, env = self.home()
+        out = base / 'editor'
+        for name in ('claude', 'codex'):
+            (fakes / name).write_text(f'#!/usr/bin/bash\nprintf %s "$WHISPTASTIC_USER_EDITOR" > {out}\n')
+            (fakes / name).chmod(0o755)
+        for outer in ('agent-editor', 'codex-editor', 'draft-editor --agent=aider'):
+            for launcher in (['whisptastic-agent', 'claude'], ['codex-voice']):
+                with self.subTest(outer=outer, launcher=launcher[0]):
+                    out.unlink(missing_ok=True)
+                    result = subprocess.run(
+                        [str(share / 'bin' / launcher[0]), *launcher[1:]], stdin=subprocess.DEVNULL,
+                        env={**env, 'VISUAL': f'{share}/{outer}', 'WHISPTASTIC_USER_EDITOR': 'emacs -nw'},
+                        capture_output=True, text=True, timeout=20)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(out.read_text(), 'emacs -nw')
+
+    def test_a_launcher_inside_one_of_its_kind_says_that_it_already_runs(self):
+        """Slop audit: the refusal named only PATH, although the usual cause is a shell inside the agent."""
+        base, share, fakes, env = self.home()
+        for name, launcher, mark in (('codex-voice', ['codex-voice'], {'WHISPTASTIC_CODEX_VOICE': '1'}),
+                                     ('aider-voice', ['agent-voice', 'aider'], {'WHISPTASTIC_AGENT_VOICE': ' aider'})):
+            program = fakes / name.removesuffix('-voice')
+            program.write_text('#!/usr/bin/bash\n')
+            program.chmod(0o755)
+            with self.subTest(name):
+                result = subprocess.run([str(share / 'bin' / launcher[0]), *launcher[1:]], env={**env, **mark},
+                                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(f'{name} is already running here.', result.stderr)
 
     def test_claude_started_from_a_claude_session_still_starts(self):
         """The guard against such a wrapper must not refuse a real Claude that starts another from its own shell."""

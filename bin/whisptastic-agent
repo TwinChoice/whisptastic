@@ -65,7 +65,13 @@ mv -- "$work/.lock.new" "$work/.lock"
 # TMPDIR: Claude puts its draft file there. Its tools inherit it, so they write into the same private folder in RAM.
 export TMPDIR="$work" WHISPTASTIC_CLAUDE_TMP="$work"
 # The editor the user had: agent-editor opens it for the user's own Ctrl+G.
-export WHISPTASTIC_USER_EDITOR="${VISUAL:-${EDITOR:-}}"
+# Inside another Whisptastic launcher $VISUAL is one of ours already, the user's editor is then the one it saved.
+user=${VISUAL:-${EDITOR:-}}
+read -r first _ <<< "$user" || true
+case ${first##*/} in
+  agent-editor|codex-editor|draft-editor) ;;
+  *) export WHISPTASTIC_USER_EDITOR="$user" ;;
+esac
 export VISUAL="$HOME/.local/share/whisptastic/agent-editor" EDITOR="$HOME/.local/share/whisptastic/agent-editor"
 umask "$user_umask"  # files Claude writes into a project keep their usual modes
 /usr/bin/python3 -EsB "$HOME/.local/share/whisptastic/start_relay.py" --agent claude -- "$program" "$@"

@@ -437,15 +437,15 @@ _current = ['en']
 
 def system_language():
     """'de' or 'en' from the desktop locale; harness processes run with LANG=C, so files count too."""
-    candidates = [os.environ.get(name, '') for name in ('LC_ALL', 'LC_MESSAGES', 'LANG', 'LANGUAGE')]
+    candidates = [os.environ.get(name, '') for name in ('LANGUAGE', 'LC_ALL', 'LC_MESSAGES', 'LANG')]
     for path, keys in ((Path.home() / '.config/plasma-localerc', ('LANGUAGE=', 'LANG=')),
                        (Path.home() / '.config/locale.conf', ('LANG=',)),  # systemd, per user (GNOME)
                        (Path('/etc/locale.conf'), ('LANG=',)),  # systemd: Fedora, Arch
                        (Path('/etc/default/locale'), ('LANG=',))):  # Debian, Ubuntu
         raw = read_small(path, MAX_SETTINGS)
-        for line in (raw or b'').decode('utf-8', errors='replace').splitlines()[:50]:
-            if line.startswith(keys):
-                candidates.append(line.split('=', 1)[1].strip().strip('"'))
+        lines = (raw or b'').decode('utf-8', errors='replace').splitlines()[:50]
+        for key in keys:  # by key, not by line: Plasma writes the LANG of its formats above the LANGUAGE of its texts
+            candidates += [line.split('=', 1)[1].strip().strip('"') for line in lines if line.startswith(key)]
     for value in candidates:
         value = value.split(':')[0].lower()
         if value and not value.startswith(('c.', 'posix')) and value not in ('c',):

@@ -477,6 +477,7 @@ def main():
             for m in prev.get('models', []):
                 existing[m['id']] = m
         selected = [m for m in BENCH_MODELS if not args.models or m['id'] in args.models]
+        wrote = False
         for m in selected:
             model_path = locate_model(m, args.cache_dir)
             if model_path is None:
@@ -491,7 +492,9 @@ def main():
             existing[m['id']] = res
             ordered = [existing[x['id']] for x in BENCH_MODELS if x['id'] in existing]
             write_outputs(ordered, manifest, hw, args.threads)
-        print(f'\nWrote {RESULTS_JSON} and {RESULTS_CSV}', flush=True)
+            wrote = True
+        print(f'\nWrote {RESULTS_JSON} and {RESULTS_CSV}' if wrote else '\nNo model ran, the results are unchanged.',
+              flush=True)
 
 
 if __name__ == '__main__':

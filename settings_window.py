@@ -397,9 +397,10 @@ class DictionaryWindow:
         return False
 
     def reload(self, words=None, status=None):
+        summary = words
         if words is None:
             try:
-                words = dictionary.Dictionary(dictionary.read())
+                words = summary = dictionary.Dictionary(dictionary.read())
             except dictionary.DictionaryError as exc:
                 words, status = dictionary.Dictionary(), t(exc.args[0])
         self.words = words
@@ -424,7 +425,7 @@ class DictionaryWindow:
             status = t('dict.invalid_lines', lines=', '.join(map(str, words.invalid[:5]))) if words.invalid else ''
         self.status.set_text(status)
         voice.point_at_controls(self.list)
-        self.settings.show_dictionary_summary(words)
+        self.settings.show_dictionary_summary(summary)  # None reads again, and names why the file is not used
 
     def add(self):
         try:
@@ -443,8 +444,11 @@ class DictionaryWindow:
     def remove(self, index):
         try:
             words = dictionary.remove(index, self.words.lines[index])
-        except (dictionary.DictionaryError, OSError):
+        except dictionary.DictionaryError:
             words = None
+        except OSError:
+            self.status.set_text(t('dict.unwritable'))
+            return
         if words is None:
             self.reload(status=t('dict.changed'))  # changed outside meanwhile: show the file as it is now
             return
@@ -973,8 +977,9 @@ class SettingsWindow:
 
     def show_desktop_owner(self, name, owner):
         if name == hotkey.configured(self.settings) and not self.recording_key and self.window.get_visible():
-            notes = filter(None, (t('key.warn_desktop', owner=owner), self.key_sub.get_text()))
-            set_sub(self.key_sub, ' · '.join(notes))
+            warning, shown = t('key.warn_desktop', owner=owner), self.key_sub.get_text()
+            if warning not in shown:  # an earlier look at the key row may have answered already
+                set_sub(self.key_sub, ' · '.join(filter(None, (warning, shown))))
         return False
 
     def show_dictionary_summary(self, words=None):

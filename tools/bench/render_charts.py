@@ -88,7 +88,7 @@ def render_svg(models_by_id, lang, theme_name):
     height = top_y + len(rows) * row_h + 18
 
     max_rtf = max(r['runs']['cpu']['rtf'] for r in rows)
-    max_wer = max(r['runs']['gpu']['wer_combined_pct'] for r in rows)
+    max_wer = max(r['runs'].get('gpu', r['runs']['cpu'])['wer_combined_pct'] for r in rows)
     rtf_bar_max = 240.0
     wer_bar_max = 175.0
 
@@ -110,17 +110,19 @@ def render_svg(models_by_id, lang, theme_name):
         val_fill = t['text'] if is_def else t['muted']
 
         cpu_rtf = r['runs']['cpu']['rtf']
-        gpu_rtf = r['runs']['gpu']['rtf']
-        wer_comb = r['runs']['gpu']['wer_combined_pct']
-        wer_de = r['runs']['gpu']['languages']['de']['wer_pct']
-        wer_en = r['runs']['gpu']['languages']['en']['wer_pct']
+        gpu = r['runs'].get('gpu')  # none when measured without a graphics card
+        scored = gpu or r['runs']['cpu']
+        wer_comb = scored['wer_combined_pct']
+        wer_de = scored['languages']['de']['wer_pct']
+        wer_en = scored['languages']['en']['wer_pct']
 
         sub_parts = []
         if is_def:
             sub_parts.append(s['default'])
         elif not r['in_catalog']:
             sub_parts.append(s['candidate'])
-        sub_parts.append(f'{s["gpu"]} {fmt(gpu_rtf, 2, s["dec"])}x')
+        if gpu:
+            sub_parts.append(f'{s["gpu"]} {fmt(gpu["rtf"], 2, s["dec"])}x')
         sub_parts.append(f'{s["de"]} {fmt(wer_de, 1, s["dec"])}% · {s["en"]} {fmt(wer_en, 1, s["dec"])}%')
         subtitle = ' · '.join(sub_parts)
 

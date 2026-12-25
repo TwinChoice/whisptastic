@@ -266,9 +266,13 @@ def remove(index, line, path=None):
 def ensure(path=None):
     """Creates the file with its explanation if it is missing, so it can be opened in an editor."""
     path = PATH if path is None else path
-    if read(path) == '':
-        if not path.exists():
-            write(HEADER, path)
+    try:
+        read(path)
+    except DictionaryError as exc:
+        if exc.args[0] not in ('dict.too_big', 'dict.not_utf8'):
+            raise  # not a normal file: an editor would wait on a pipe for ever
+    if not path.exists():
+        write(HEADER, path)
 
 
 class DictionaryError(Exception):
