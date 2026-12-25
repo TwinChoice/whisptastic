@@ -38,13 +38,13 @@ main() {
   for cmd in bash curl tar gzip sha256sum; do
     command -v "$cmd" >/dev/null 2>&1 || die "$cmd is missing, install it and run the command again."
   done
-  [[ ${HOME:-} == /* ]] || die "HOME is not set."
+  [[ ${HOME:-} == /* ]] || die "HOME is not set to an absolute path. Set it to your home folder and run the command again."
 
   if [[ -f $HOME/.local/share/whisptastic/VERSION ]]; then
     read -r installed < "$HOME/.local/share/whisptastic/VERSION" || true
   fi
   if [[ $installed =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] && is_newer "$installed" "$version"; then
-    die "Whisptastic $installed is installed, which is newer than this release $version."
+    die "Whisptastic $installed is installed, which is newer than this release $version. Keep it, or use the get-whisptastic.sh of a newer release to update."
   fi
 
   mkdir -p -- "$HOME/.cache/whisptastic"
@@ -54,12 +54,12 @@ main() {
   cd -- "$work"
   printf 'Fetching Whisptastic %s\n' "$version"
   curl -q -fsSL --proto '=https' --proto-redir '=https' --max-filesize "$size" \
-    -o "$work/$archive" "$releases/download/v$version/$archive" || die "the download of $archive failed."
-  [[ $(stat -c %s -- "$work/$archive") == "$size" ]] || die "$archive has the wrong size."
-  printf '%s  %s\n' "$sha256" "$work/$archive" | sha256sum --check --status || die "$archive has the wrong SHA-256."
+    -o "$work/$archive" "$releases/download/v$version/$archive" || die "the download of $archive failed. Check your connection to github.com and run the command again."
+  [[ $(stat -c %s -- "$work/$archive") == "$size" ]] || die "$archive has the wrong size, so it was not unpacked. Run the command again; if it happens again, report it on GitHub."
+  printf '%s  %s\n' "$sha256" "$work/$archive" | sha256sum --check --status || die "$archive has the wrong SHA-256, so it was not unpacked. Run the command again; if it happens again, do not install it and report it on GitHub under Security > Report a vulnerability."
   mkdir -- "$work/source"
-  tar -xzf "$work/$archive" --no-same-owner --strip-components=1 -C "$work/source" || die "$archive cannot be unpacked."
-  [[ -f $work/source/install.sh ]] || die "$archive holds no install.sh."
+  tar -xzf "$work/$archive" --no-same-owner --strip-components=1 -C "$work/source" || die "$archive cannot be unpacked. Check the free space in your home folder and run the command again."
+  [[ -f $work/source/install.sh ]] || die "$archive holds no install.sh, so this release cannot be installed. Report it on GitHub."
   cd -- "$work/source"
 
   export WHISPTASTIC_RERUN="curl -fsSL $releases/latest/download/get-whisptastic.sh | bash -s --"

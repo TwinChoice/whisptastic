@@ -17,6 +17,7 @@ import re
 import select
 import shutil
 import signal
+import socket
 import stat
 import struct
 import subprocess
@@ -867,6 +868,8 @@ printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 498
         self.assertNotEqual(res.returncode, 0)
         self.assertTrue(link.is_symlink())
         self.assertEqual(real_target.read_text(encoding='utf-8'), 'original-dotfile-content\n')
+        self.assertIn('Move or remove it yourself, then run ./install.sh again', res.stderr)
+        self.assertIn('Resolve them and run ./install.sh again.', res.stderr)
 
     def test_own_old_files_upgrade_cleanly_and_write_manifest(self):
         # Historical launchers (including later entries in the case table: opencode-voice, aider-voice).
@@ -1231,12 +1234,15 @@ class InstallerEngineAndDownloadTests(unittest.TestCase):
         self.assertFalse(list(engine_root.glob('.staging-*')), 'failed staging build dir must be cleaned up')
 
     def test_corrupted_and_aborted_download_leave_no_partial_and_preserve_install(self):
-        for mode in ('fail', 'corrupt', 'truncate'):
+        unchecked = 'download discarded. Run ./install.sh again; if it happens again, report it on GitHub.'
+        for mode, said in (('fail', 'build.log). Check your internet connection, then run ./install.sh again.'),
+                           ('corrupt', unchecked), ('truncate', unchecked)):
             with self.subTest(mode=mode):
                 sb = InstallerSandbox()
                 self.addCleanup(sb.cleanup)
                 res = sb.run_install(extra_env={'FAKE_CURL_MODE': mode})
                 self.assertNotEqual(res.returncode, 0, f'curl mode {mode} must fail')
+                self.assertIn(said, res.stderr)
                 models_dir = sb.home / '.local/share/whisptastic/models'
                 self.assertFalse((models_dir / 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin').exists())
                 self.assertFalse(list(models_dir.glob('.download.*')) if models_dir.exists() else [])
@@ -1637,6 +1643,7 @@ class InstallerStatusAndUxTests(unittest.TestCase):
         self.assertNotEqual(res.returncode, 0)
         self.assertIn('Missing:', res.stderr)
         self.assertIn('cmake', res.stderr)
+        self.assertIn('Then run ./install.sh again.', res.stderr)
 
     def test_interrupted_install_leftovers_cleaned_on_rerun(self):
         sb = InstallerSandbox(test_passes=True)
@@ -2394,6 +2401,7 @@ exit 1
         self.assertIn('fatal error: simulated missing header', res.stderr)
         self.assertIn('~/.local/share/whisptastic/engine/build.log', res.stderr)
         self.assertIn('ERROR', res.stderr)
+        self.assertIn('such as a missing package or a full disk, then run ./install.sh again', res.stderr)
         self.assertNotIn('cmake-diag-line-24', res.stdout)
         self.assertNotIn('ERROR', res.stdout)
 
@@ -2639,12 +2647,16 @@ class InstallerReleaseTests(unittest.TestCase):
         """The archive's size and SHA-256 are checked before anything from it runs."""
         name = f'whisptastic-{self.version}.tar.gz'
         data = (self.dist / name).read_bytes()
-        for label, changed, reason in (('longer', data + b'x', 'wrong size'),
-                                       ('one byte', data[:-1] + bytes([data[-1] ^ 1]), 'wrong SHA-256')):
+        for label, changed, reason in (
+                ('longer', data + b'x', 'wrong size, so it was not unpacked. Run the command again'),
+                ('one byte', data[:-1] + bytes([data[-1] ^ 1]),
+                 'wrong SHA-256, so it was not unpacked. Run the command again; if it happens again, do not install it'),
+                ('gone', None, 'Check your connection to github.com and run the command again.')):
             with self.subTest(label):
                 release = self.root / f'release-{label[0]}'
                 release.mkdir()
-                (release / name).write_bytes(changed)
+                if changed is not None:
+                    (release / name).write_bytes(changed)
                 res = self._get(release=release)
                 self.assertNotEqual(res.returncode, 0)
                 self.assertIn(reason, res.stderr.decode())
@@ -2672,6 +2684,7 @@ class InstallerReleaseTests(unittest.TestCase):
 
         self.assertNotEqual(res.returncode, 0)
         self.assertIn('newer than this release', res.stderr.decode())
+        self.assertIn('Keep it, or use the get-whisptastic.sh of a newer release', res.stderr.decode())
         self.assertEqual(_home_state(self.home), {'.local/share/whisptastic/VERSION': b'1.99.0-dev\n'})
 
 
@@ -2836,6 +2849,7 @@ class InstallerOpeningCheckTests(unittest.TestCase):
                 out = res.stdout + res.stderr
                 self.assertEqual(res.returncode, 1, out)
                 self.assertIn('FAIL  the window did not open', out)
+                self.assertIn('Read it, then run ./install.sh again.', out)
                 self.assertIn('is back in place', out)
                 self.assertEqual(res.stderr.splitlines()[-1], '1.99.0 was not installed.')
                 self.assertEqual(_home_state(self.sb.home), before)
@@ -3168,7 +3182,7 @@ class InstallerShellIntegrationTests(unittest.TestCase):
     def test_both_options_at_once_are_refused(self):
         res = self.sb.run_install('--shell-integration', '--no-shell-integration')
         self.assertEqual(res.returncode, 2)
-        self.assertIn('exclude each other', res.stderr)
+        self.assertIn('exclude each other, pass only one of them', res.stderr)
         self.assertFalse((self.sb.home / '.local/share/whisptastic').exists())
         self.assertEqual(self.bashrc.read_text(encoding='utf-8'), self.BASHRC)
 
@@ -3195,6 +3209,7 @@ class InstallerShellIntegrationTests(unittest.TestCase):
         res = self.sb.run_install('--no-shell-integration', extra_env={'SHELL': '/bin/bash'})
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn(f'TODO  {self.disp(self.bashrc)} cannot be read or is not a regular file', res.stdout)
+        self.assertIn('Fix or remove it, then run ./install.sh --no-shell-integration', res.stdout)
         self.assertEqual(os.readlink(self.bashrc), str(target))
 
     def test_stage1_python_checks_ignore_pythonpath(self):
@@ -3211,7 +3226,8 @@ class InstallerShellIntegrationTests(unittest.TestCase):
             with self.subTest(HOME=bad_home):
                 res = self.sb.run_install('--check', extra_env={'HOME': bad_home})
                 self.assertEqual(res.returncode, 1)
-                self.assertIn('HOME is not set to an absolute path', res.stderr)
+                self.assertIn('HOME is not set to an absolute path. Set it to your home folder and run '
+                              './install.sh again.', res.stderr)
 
     def test_x11_without_wayland_reports_no_wayland_session(self):
         """An X11 session without WAYLAND_DISPLAY is reported as missing Wayland, not headless."""
@@ -3437,7 +3453,7 @@ exit 0
         os.symlink(self.aa_src, self.aa_dst)
         code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')], self._env(), [])
         self.assertEqual(code, 0, shown)
-        self.assertIn('broken symlink', shown)
+        self.assertIn(f'{self.aa_dst} is a broken symlink: remove it, then run ./install.sh again', shown)
         self.assertNotIn('Run it now?', shown)
         self.assertNotIn('sudo tee', shown)
         self.assertFalse(self.asked.exists())
@@ -3580,6 +3596,134 @@ def _readme_verify_snippet(path):
     if len(matches) != 1:
         raise AssertionError(f'{path.name}: expected 1 sh snippet with gh attestation verify, found {len(matches)}')
     return matches[0]
+
+
+class InstallerNextStepTests(unittest.TestCase):
+    """Source: the maintainer's installer message check; a first user learns what failed and what to do next."""
+
+    def setUp(self):
+        self.sb = InstallerSandbox()
+        self.addCleanup(self.sb.cleanup)
+        self.data = self.sb.home / '.local/share/whisptastic'
+
+    def said(self, *args, code=1, **env):
+        res = self.sb.run_install(*args, extra_env=env)
+        self.assertEqual(res.returncode, code, res.stdout + res.stderr)
+        return res.stdout + res.stderr
+
+    def test_an_unusable_option_names_the_command_that_lists_the_models(self):
+        rerun = 'curl -fsSL https://example.invalid/get.sh | bash -s --'
+        for args, said in ((('--model',), f'--model needs an id, see {rerun} --list-models'),
+                           (('--model', 'nope'), f'Unknown model: nope (see {rerun} --list-models)')):
+            with self.subTest(args=args):
+                self.assertIn(said, self.said(*args, code=2, WHISPTASTIC_RERUN=rerun))
+
+    def test_a_home_path_the_menu_entry_cannot_hold(self):
+        self.assertIn('Install as a user whose home folder path has none of them.',
+                      self.said(HOME=f'{self.sb.home}/a$b'))
+
+    def test_self_test_outside_a_source_folder(self):
+        (self.sb.src / 'test_voice.py').unlink()
+        self.assertIn('Run it from a clone of the repository, or leave out --self-test to install.',
+                      self.said('--self-test'))
+
+    def test_a_broken_model_catalog(self):
+        catalog = self.sb.src / 'models.json'
+        entries = json.loads(catalog.read_text(encoding='utf-8'))
+        for entry in entries['models']:
+            entry.pop('default', None)
+        for text in ('not json', json.dumps(entries)):
+            with self.subTest(text=text[:8]):
+                catalog.write_text(text, encoding='utf-8')
+                self.assertIn('Get a fresh copy of Whisptastic and run ./install.sh again.', self.said())
+
+    def test_a_source_folder_with_a_file_gone(self):
+        for name in ('voice.py', 'bin/whisptastic'):
+            with self.subTest(name=name):
+                source = self.sb.src / name
+                data = source.read_bytes()
+                source.unlink()
+                self.assertIn(f'{name}. Get a fresh copy of Whisptastic and run ./install.sh again', self.said())
+                source.write_bytes(data)
+
+    def test_a_link_or_folder_where_a_file_or_folder_belongs(self):
+        elsewhere = self.sb.root / 'elsewhere'
+        elsewhere.mkdir()
+        for path in (self.data, self.data / 'engine', self.data / 'models'):
+            with self.subTest(path=path.name):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.symlink_to(elsewhere)
+                self.assertIn('Move or remove it yourself, then run ./install.sh again', self.said())
+                path.unlink()
+        for path, said in ((self.data / 'voice.py', 'exists and is not a regular file; refusing to overwrite it. '
+                                                    'Move or remove it yourself'),
+                           (self.data / 'engine/build.log', 'Remove the link, then run ./install.sh again'),
+                           (self.data / 'models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin',
+                            'refusing to overwrite or use it. Remove the link, then run ./install.sh again')):
+            with self.subTest(path=path.name):
+                shutil.rmtree(self.data, ignore_errors=True)
+                path.parent.mkdir(parents=True)
+                if path.name == 'voice.py':
+                    path.mkdir()
+                else:
+                    path.symlink_to(elsewhere / 'gone')
+                self.assertIn(said, self.said())
+
+    def test_an_engine_source_that_cannot_be_used(self):
+        for env, said in (({'FAKE_GIT_FAIL': '1'}, 'Check your connection to github.com, then run ./install.sh again'),
+                          ({'FAKE_GIT_COMMIT': '0' * 40},
+                           'report it on GitHub under Security > Report a vulnerability.'),
+                          ({'FAKE_GIT_DIRTY': '1'},
+                           'Stopping before building. Run ./install.sh again; if it happens again, report it')):
+            with self.subTest(env=env):
+                self.assertIn(said, self.said(**env))
+
+    def test_an_engine_build_that_leaves_a_file_out(self):
+        cmake = self.sb.fakebin / 'cmake'
+        cmake.write_text(cmake.read_text(encoding='utf-8').replace('parakeet-cli whisper-cli', 'parakeet-cli'),
+                         encoding='utf-8')
+        self.assertIn('build.log). Run ./install.sh again; if it happens again, report it on GitHub', self.said())
+
+    def test_a_failed_bubblewrap_probe(self):
+        os_release = self.sb.root / 'os-release'
+        os_release.write_text('ID=fedora\n', encoding='utf-8')
+        script = self.sb.src / 'install.sh'
+        script.write_text(script.read_text(encoding='utf-8').replace('. /etc/os-release ', f'. {os_release} '),
+                          encoding='utf-8')
+        for error, said in (('setting up uid map: Permission denied',
+                             'Allow unprivileged user namespaces for bubblewrap on your system, then run '),
+                            ('execvp: No such file or directory',
+                             'Fix what keeps bubblewrap from running, then run ')):
+            with self.subTest(error=error):
+                _write_exec(self.sb.fakebin / 'bwrap', f'#!/usr/bin/bash\necho "bwrap: {error}" >&2\nexit 1\n')
+                self.assertIn(said + './install.sh again', self.said('--check'))
+
+    def test_a_window_that_does_not_open_under_check(self):
+        (self.sb.src / 'bin/whisptastic').write_text('#!/usr/bin/bash\nexit 7\n', encoding='utf-8')
+        self.said(code=0)  # no display yet, so nothing is opened
+        with socket.socket(socket.AF_UNIX) as display:
+            display.bind(str(self.sb.runtime / 'wayland-test'))
+            out = self.said('--check')
+        self.assertIn('Run ./install.sh to repair. To see the whole error, start ~/.local/bin/whisptastic in a '
+                      'terminal.', out)
+
+    def test_an_old_herdr_binding_that_stays(self):
+        config = self.sb.home / '.config/herdr/config.toml'
+        config.parent.mkdir(parents=True)
+        config.write_text(f'[[keys.command]]\nkey = "ctrl+alt+v"\ncommand = "{self.data}/claude-editor --overlay"\n',
+                          encoding='utf-8')
+        _write_exec(self.sb.fakebin / 'herdr', '#!/usr/bin/bash\nexit 1\n')
+        self.assertIn('previous state restored. Delete the [[keys.command]] entry that runs claude-editor there '
+                      'yourself', self.said(code=0))
+
+    def test_a_startup_file_that_cannot_be_written(self):
+        folder = self.sb.home / 'zsh'
+        folder.mkdir()
+        (folder / '.zshrc').write_text('export A=1\n', encoding='utf-8')
+        folder.chmod(0o500)
+        self.addCleanup(folder.chmod, 0o700)
+        self.assertIn('Check that you may write to it, then run ./install.sh --shell-integration',
+                      self.said('--shell-integration', code=0, ZDOTDIR=str(folder), SHELL='/bin/bash'))
 
 
 class ReleaseWorkflowTests(unittest.TestCase):
