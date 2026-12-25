@@ -1218,7 +1218,9 @@ class Relay:
             due = min((d for d in (self.keys.deadline(), self.flags.deadline(), self.rctrl_due(), self.service_due())
                        if d), default=None)
             busy = self.phase in POLL_PHASES or bool(self.closing)
-            timeout = max(0.0, due - time.monotonic()) if due else (0.25 if busy else None)
+            timeout = max(0.0, due - time.monotonic()) if due else None
+            if busy:
+                timeout = 0.25 if timeout is None else min(timeout, 0.25)
             want_write = [self.master] if self.to_agent else []
             service = [self.service.sock] if self.service.sock else []
             try:

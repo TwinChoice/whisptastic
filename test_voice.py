@@ -5345,6 +5345,183 @@ class RelayHandoverTests(unittest.TestCase):
         self.window.close.assert_called_once()
         dictation.close.assert_called_once()  # a window still recording: its own session would keep it open
 
+    def drive_loop(self, now_box, on_select):
+        """Run Relay.loop with a fake monotonic clock and select.select, returning the timeouts passed to select."""
+        self.r.master = 99
+        self.r.signals = []
+        self.r.write_out = lambda _data: None
+        timeouts = []
+
+        def fake_select(_r, _w, _x, timeout=None):
+            timeouts.append(timeout)
+            return on_select(timeout, timeouts)
+
+        with patch.object(self.relay.time, 'monotonic', side_effect=lambda: now_box[0]), \
+                patch.object(self.relay.keyservice.time, 'monotonic', side_effect=lambda: now_box[0]), \
+                patch.object(self.relay.select, 'select', side_effect=fake_select), \
+                patch.object(self.r, 'follow_service'), \
+                patch.object(self.r, 'drain'):
+            self.r.loop(98)
+        return timeouts
+
+    def test_handover_polls_during_initial_service_timer_and_keeps_idle_and_esc_waits(self):
+        now = [100.5]
+        self.r.service_at = 100.0 + self.relay.SERVICE_AFTER
+        path = self.pending()
+        with patch.object(self.relay.time, 'monotonic', side_effect=lambda: now[0]):
+            self.r.deliver(path)
+        self.r.to_agent.clear()
+        done_at = []
+
+        def on_select(timeout, seen):
+            if self.bridge.RelayState.DONE in self.sent():
+                if not done_at:
+                    done_at.append(now[0])
+                    now[0] = self.r.service_at + 1.0  # past SERVICE_AFTER so the next round checks idle
+                    return [], [], []
+                self.r.status = 0
+                return [], [], []
+            self.assertIsNotNone(timeout)
+            if path.exists() and now[0] + timeout >= 100.55:
+                path.unlink()  # draft written 50 ms after delivery began
+            now[0] += timeout
+            if len(seen) >= 20:
+                self.r.status = 0
+            return [], [], []
+
+        timeouts = self.drive_loop(now, on_select)
+        self.assertAlmostEqual(timeouts[0], 0.25, places=6)
+        self.assertEqual(done_at, [100.75])
+        self.assertIsNone(timeouts[-1])
+
+        for busy in (False, True):
+            self.r.status = None
+            now[0] = 100.5
+            self.r.service_at = 103.0
+            if busy:
+                esc_path = self.pending()
+                with patch.object(self.relay.time, 'monotonic', side_effect=lambda: now[0]):
+                    self.r.deliver(esc_path)
+                self.r.to_agent.clear()
+            with patch.object(self.relay.time, 'monotonic', side_effect=lambda: now[0]):
+                self.r.keys.feed(b'\x1b')
+
+            def one_round(timeout, _seen):
+                self.r.status = 0
+                return [], [], []
+
+            esc_timeouts = self.drive_loop(now, one_round)
+            self.assertAlmostEqual(esc_timeouts[0], self.relay.ESCAPE_WAIT, places=6, msg=busy)
+            self.r.keys.flush()
+            self.r.delivery = None
+
+    def test_handover_close_late_and_not_taken_are_not_delayed_by_key_service_retry(self):
+        now = [200.0]
+        self.r.service_at = 100.0
+        self.r.keys.focus.wanted = True
+        self.r.service.sock = None
+        self.r.service.wait = self.relay.keyservice.RETRY_MAX
+        with patch.object(self.relay.keyservice.time, 'monotonic', side_effect=lambda: now[0]):
+            self.r.service.refused()
+        path = self.pending()
+        with patch.object(self.relay.time, 'monotonic', side_effect=lambda: now[0]):
+            self.r.deliver(path)
+        self.r.to_agent.clear()
+        done_at = []
+
+        def on_close(timeout, seen):
+            if self.bridge.RelayState.DONE in self.sent():
+                done_at.append(now[0])
+                self.r.status = 0
+                return [], [], []
+            if path.exists() and now[0] + timeout >= 200.05:
+                path.unlink()
+            now[0] += timeout
+            if len(seen) >= 20:
+                self.r.status = 0
+            return [], [], []
+
+        timeouts = self.drive_loop(now, on_close)
+        self.assertAlmostEqual(timeouts[0], 0.25, places=6)
+        self.assertEqual(done_at, [200.25])
+
+        for retry_wait in (8.0, self.relay.keyservice.RETRY_MAX):
+            with self.subTest(retry_wait=retry_wait):
+                self.r.status = None
+                self.r.delivery = None
+                self.r.reported = None
+                self.r.alert = False
+                self.window.send.reset_mock()
+                now[0] = 300.0
+                self.r.service.wait = retry_wait
+                with patch.object(self.relay.keyservice.time, 'monotonic', side_effect=lambda: now[0]):
+                    self.r.service.refused()
+                pending = self.pending()
+                events = {}
+                orig_send = self.window.send
+
+                def record(state, reason=None):
+                    events.setdefault(state, now[0] - 300.0)
+                    return orig_send(state, reason)
+
+                self.window.send = record
+                try:
+                    with patch.object(self.relay.time, 'monotonic', side_effect=lambda: now[0]):
+                        self.r.deliver(pending)
+                    self.r.to_agent.clear()
+
+                    def on_unresponsive(timeout, seen):
+                        if self.bridge.RelayState.NOT_TAKEN in events or len(seen) >= 50:
+                            self.r.status = 0
+                            return [], [], []
+                        now[0] += timeout
+                        return [], [], []
+
+                    nt_timeouts = self.drive_loop(now, on_unresponsive)
+                finally:
+                    self.window.send = orig_send
+                self.assertAlmostEqual(nt_timeouts[0], 0.25, places=6)
+                self.assertEqual(events.get(self.bridge.RelayState.LATE), self.relay.LATE_SECONDS)
+                self.assertEqual(events.get(self.bridge.RelayState.NOT_TAKEN), self.relay.FAIL_SECONDS)
+
+    def test_waiting_handover_and_closing_window_poll_during_service_retry(self):
+        now = [400.0]
+        self.r.service_at = 100.0
+        self.r.keys.focus.wanted = True
+        self.r.service.sock = None
+        self.r.service.wait = 16.0
+        with patch.object(self.relay.keyservice.time, 'monotonic', side_effect=lambda: now[0]):
+            self.r.service.refused()
+        path = self.pending()
+        delivered_at = []
+        with patch.object(self.r, 'blocked', side_effect=lambda: 'editor' if now[0] < 400.3 else None):
+            with patch.object(self.relay.time, 'monotonic', side_effect=lambda: now[0]):
+                self.r.deliver(path)
+            self.assertEqual(self.r.phase, self.relay.RelayPhase.WAITING)
+
+            def on_wait(timeout, seen):
+                if self.r.delivery is not None:
+                    delivered_at.append(now[0])
+                    self.r.status = 0
+                    return [], [], []
+                now[0] += timeout
+                if len(seen) >= 20:
+                    self.r.status = 0
+                return [], [], []
+
+            wait_timeouts = self.drive_loop(now, on_wait)
+        self.assertAlmostEqual(wait_timeouts[0], 0.25, places=6)
+        self.assertEqual(delivered_at, [400.5])
+        self.assertEqual(bytes(self.r.to_agent), self.r.editor_key)
+
+        self.r.status = None
+        self.r.delivery = None
+        self.r.waiting = None
+        self.r.to_agent.clear()
+        self.r.closing = [self.fake_window()]
+        close_timeouts = self.drive_loop(now, lambda _t, _s: (setattr(self.r, 'status', 0), ([], [], []))[1])
+        self.assertAlmostEqual(close_timeouts[0], 0.25, places=6)
+
 
 class AgentVoiceLauncherTests(unittest.TestCase):
     """bin/agent-voice with a fake harness: private TMPDIR, our editor, the user's editor kept, OpenCode's extra key."""

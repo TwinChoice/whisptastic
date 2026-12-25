@@ -78,6 +78,9 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   message that names the script.
 - **A model download continues after a dropped connection** in the same run, up to four times,
   instead of failing at the first one.
+- **The dictation window closes promptly after handing text to a terminal agent** even while the relay's start-up or
+  Right Ctrl service retry timer is pending, instead of waiting for that timer to expire before checking delivery or
+  showing late and not-taken notices.
 - Relay cleanup keeps waiting text when the system cannot check whether its relay is still running.
 - **An agent's last output is no longer cut off on a slow terminal**, such as over a slow SSH link. The end of what it
   printed before exiting, often the codes that switch terminal modes back, could be dropped.
