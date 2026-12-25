@@ -4750,6 +4750,8 @@ class DictationTests(unittest.TestCase):
     @staticmethod
     def end(d):
         """Kill a window the test left running, reap it and close both pipes."""
+        if d.child is None:
+            return
         if d.child.poll() is None:
             d.child.kill()
         d.child.wait()
