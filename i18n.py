@@ -409,6 +409,7 @@ STRINGS = {
                      'de': 'Diktat fehlgeschlagen\nNichts eingefügt. Neu diktieren.'},
     # Dictation window after the text went to the relay (voice.py --relay)
     'window.delivering': {'en': 'Inserting …', 'de': 'Wird eingefügt …'},
+    'detail.agent_gone': {'en': '{agent} ended · Enter copies the text', 'de': '{agent} ist beendet · Enter kopiert'},
     'window.late': {'en': '{agent} is slow to take the text …', 'de': '{agent} hat den Text noch nicht …'},
     'window.waiting': {'en': 'Waiting for {agent}', 'de': 'Wartet auf {agent}'},
     'window.waiting.busy': {'en': 'Text still comes if you press ×', 'de': 'Der Text kommt auch, wenn du × drückst'},

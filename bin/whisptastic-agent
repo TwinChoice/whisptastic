@@ -52,10 +52,11 @@ pending="$runtime/whisptastic-pending"  # before 1.10.0 undelivered texts of the
 for old in "$runtime"/whisptastic-claude.* "$runtime"/herdr-voice-claude.*; do  # herdr-voice: name before 1.7.0
   [[ -d "$old" && ! -L "$old" && -O "$old" && -f "$old/.lock" && ! -L "$old/.lock" ]] || continue
   # only succeeds when no process holds the lock
-  flock -n "$old/.lock" rm -rf -- "$old" "$pending/${old##*/}" || true
+  flock -n "$old/.lock" sh -c 'chmod -R u+w -- "$1" 2>/dev/null; rm -rf -- "$@"' sh "$old" "$pending/${old##*/}" || true
 done
 work=$(mktemp -d -- "$runtime/whisptastic-claude.XXXXXXXX")
-trap 'rm -rf -- "$work" "$pending/${work##*/}"' EXIT
+# chmod first: a tool may leave a read-only folder behind (a Go module cache), which rm cannot empty.
+trap 'chmod -R u+w -- "$work" 2>/dev/null || true; rm -rf -- "$work" "$pending/${work##*/}"' EXIT
 # Take the lock under a temporary name first: the clean-up above in a parallel launcher only looks at ".lock",
 # so it can never see this folder with a free lock.
 exec 9>"$work/.lock.new"

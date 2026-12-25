@@ -68,7 +68,7 @@ remove_service() {
   if ! installed; then echo "Right Ctrl service not installed"; return; fi
   systemctl disable --now --quiet "$UNIT" || true  # half installed or stopped by hand: the files still go
   rm -f -- "$UNIT_FILE" "$PROGRAM_DIR/keyservice.py"
-  rmdir --ignore-fail-on-non-empty -- "$PROGRAM_DIR"
+  [[ ! -d $PROGRAM_DIR ]] || rmdir --ignore-fail-on-non-empty -- "$PROGRAM_DIR"
   systemctl daemon-reload
   echo "Right Ctrl service removed"
 }

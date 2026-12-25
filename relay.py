@@ -944,16 +944,19 @@ def remove_stale():
         dead = {entry.name[:-len('.live')]: entry.path for entry in entries
                 if entry.name.endswith('.live') and RELAY_ID.fullmatch(entry.name[:-len('.live')])
                 and not locked(entry.path, error_is_locked=True)}
+        alive = {entry.name[:-len('.live')] for entry in entries if entry.name.endswith('.live')
+                 and entry.path not in dead.values()}
         for entry in entries:
             name = entry.name
             temp = name.startswith('.') and RELAY_ID.fullmatch(name[1:].split('.', 1)[0])  # crash in write_pending
             lock = name.endswith('.editor') and RELAY_ID.fullmatch(name[:-len('.editor')])
             claim = name.endswith(TAKING) and RELAY_ID.fullmatch(name[:-len(TAKING)])  # editor died while writing
-            # abs() below: a clock set back a little (NTP) must not make a text that was just stored look stale
             age = time.time() - entry.stat(follow_symlinks=False).st_mtime
             owner = temp or lock or claim
             relay_id = owner.group() if owner else name
-            if (RELAY_ID.fullmatch(name) or owner) and (relay_id in dead or abs(age) > KEEP_SECONDS):
+            # Age only counts without a live lock, and abs() keeps a fresh text after the clock was set back a little (NTP).
+            if (RELAY_ID.fullmatch(name) or owner) and (
+                    relay_id in dead or relay_id not in alive and abs(age) > KEEP_SECONDS):
                 if (lock or claim) and locked(entry.path):
                     continue  # an editor is open or writing right now
                 os.unlink(entry.path)
@@ -1213,6 +1216,8 @@ class Relay:
                 self.write_out(self.flags.narrow_terminal())
                 self.leave_service()
                 self.restore()
+                if self.status is not None:
+                    self.release_windows()
                 self.drop_pending()
                 self.end_windows()
         finally:
@@ -1634,7 +1639,7 @@ class Relay:
             path = pending_path(self.relay_id, create=True)
             fresh = False
             if os.path.lexists(path):
-                fresh = abs(time.time() - os.lstat(path).st_mtime) <= KEEP_SECONDS
+                fresh = time.time() - os.lstat(path).st_mtime <= KEEP_SECONDS  # negative: the clock was set back
                 if not fresh:
                     os.unlink(path)  # too old to offer again
         except (OSError, VoiceError):
@@ -1697,6 +1702,8 @@ class Relay:
                     self.report(RelayState.FAILED)  # offered by a window that ran before: nothing is left to hand over
                     continue
             if not text or self.status is not None:
+                if text and self.window is not None:
+                    self.window.agent_ended()
                 self.close_window()
                 continue
             self.last_text = text
@@ -1719,6 +1726,18 @@ class Relay:
         key = NOTICES.get((state, reason))
         if key:
             notify(t(key, keys=keytest.dictation_keys(brackets=True)))
+
+    def release_windows(self):
+        """The agent ended: a window still dictating, or holding a text the agent never took, stays on its own."""
+        if self.dictation is not None:
+            self.dictation.agent_ended()
+        try:
+            path = pending_path(self.relay_id)
+            untaken = os.path.lexists(path) or os.path.lexists(taking_path(path))
+        except (OSError, VoiceError):
+            return
+        if untaken and self.window is not None:
+            self.window.agent_ended()
 
     def close_window(self):
         self.alert = False

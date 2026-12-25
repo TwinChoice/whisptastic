@@ -4466,6 +4466,61 @@ class HotkeyTests(unittest.TestCase):
         self.assertEqual(json.loads(out), {'before': 'my draft', 'windows': 1,
                                            'editor': 'my draft\n\nMove the meeting to Friday.'})
 
+    def test_harness_keeps_a_finished_text_across_a_new_session(self):
+        """Audit finding 8: /new, /resume and /reload load the extension again; the kept text must still arrive."""
+        script = """
+            const { registerVoice } = await import('./harness.mjs');
+            let command, shutdown, editor = '', leaf = 'a1';
+            const pi = { on(_, f) { shutdown = f; }, registerShortcut() {},
+              registerCommand(_, c) { command = c.handler; } };
+            const ctx = { mode: 'tui', isIdle: () => true, hasPendingMessages: () => false,
+              sessionManager: { getSessionId: () => 's1', getLeafId: () => leaf },
+              ui: { getEditorText: () => editor, setEditorText: (t) => { editor = t; }, notify() {},
+                custom: async () => { leaf = 'b2'; return { text: 'Move the meeting to Friday.' }; } } };
+            registerVoice(pi, 'pi', () => false, (s) => s);
+            await command('', ctx);
+            shutdown();
+            registerVoice(pi, 'pi', () => false, (s) => s);
+            await command('', ctx);
+            console.log(JSON.stringify(editor));
+        """
+        out = subprocess.run(['node', '--input-type=module', '-e', script], cwd=Path(__file__).parent,
+                             capture_output=True, text=True, timeout=20, check=True).stdout
+        self.assertEqual(json.loads(out), 'Move the meeting to Friday.')
+
+    def test_harness_esc_goes_to_the_window_which_decides(self):
+        """Audit finding 7: Esc in the Pi terminal no longer ends the window itself; a held key counts once."""
+        script = """
+            const { registerVoice } = await import('./harness.mjs');
+            import { mkdirSync, writeFileSync, chmodSync } from 'node:fs';
+            const bin = process.env.HOME + '/.local/bin';
+            mkdirSync(bin, { recursive: true });
+            writeFileSync(bin + '/whisptastic', '#!/usr/bin/bash\\nread -r line; printf %s "$line" >"$HOME/got"\\n'
+              + 'read -r -t 1 more; printf %s "$more" >>"$HOME/got"; exit 1\\n');
+            chmodSync(bin + '/whisptastic', 0o700);
+            let command; const notices = [];
+            const pi = { on() {}, registerShortcut() {}, registerCommand(_, c) { command = c.handler; } };
+            const ctx = { mode: 'tui', isIdle: () => true, hasPendingMessages: () => false,
+              sessionManager: { getSessionId: () => 's1', getLeafId: () => 'a1' },
+              ui: { getEditorText: () => '', setEditorText() {}, notify: (t) => notices.push(t),
+                custom: (build) => new Promise((done) => {
+                  const view = build(null, null, null, done);
+                  view.handleInput('\\x1b');
+                  view.handleInput('\\x1b[27;1:2u');
+                }) } };
+            registerVoice(pi, 'pi', (key, name) => name === 'escape' && key.startsWith('\\x1b'), (s) => s);
+            await command('', ctx);
+            const { readFileSync } = await import('node:fs');
+            console.log(JSON.stringify([readFileSync(process.env.HOME + '/got', 'utf8'), notices]));
+        """
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home)
+        out = subprocess.run(['node', '--input-type=module', '-e', script], cwd=Path(__file__).parent,
+                             env={**os.environ, 'HOME': str(home), 'LANG': 'C.UTF-8', 'LC_ALL': 'en_US.UTF-8'},
+                             capture_output=True, text=True, timeout=20, check=True).stdout
+        self.assertEqual(json.loads(out), ['esc', ['Dictation cancelled.']])
+
+
     def test_gnome_accelerators(self):
         import hotkey
         self.assertEqual(list(hotkey.gnome_accels("['<Super>space', 'XF86Keyboard']")),
@@ -5159,6 +5214,18 @@ class RelayGuardTests(unittest.TestCase):
         out2, _ = keys.feed(b'M')
         self.assertEqual(out + out2, b'')
 
+    def test_a_clock_set_back_keeps_the_waiting_text_of_a_living_relay(self):
+        """Audit finding 9: another relay's clean-up removed it and the first relay reported it as delivered."""
+        import bridge
+        path = bridge.pending_path(self.r.relay_id, create=True)
+        self.r.hold_live_lock()
+        self.addCleanup(self.r.drop_pending)
+        bridge.write_pending(path, b'Please update the release notes.')
+        now = time.time() - 120
+        with patch.object(self.relay.time, 'time', return_value=now):
+            self.relay.remove_stale()
+        self.assertTrue(path.exists())
+
 
 class RelayEndToEndTests(unittest.TestCase):
     """The real relay on a pseudo terminal: key taken, Whisptastic (fake) asked, Ctrl+G sent, text handed over."""
@@ -5542,6 +5609,31 @@ class DictationTests(unittest.TestCase):
         self.assertTrue(d.poll())  # close() never waits
         time.sleep(1.3)
         self.assertTrue(self.wait_gone(d, 1))
+
+    def test_a_window_outlives_the_ended_agent(self):
+        """Card answer: when the agent ends mid-dictation the window stays. It is told so, and closing the dictation
+        afterwards, as the ending relay does, leaves it running."""
+        self.fake(f'signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))\n'
+                  f'open({str(self.log)!r}, "wb").write(sys.stdin.buffer.read())\n'
+                  'time.sleep(30)\n')
+        d = self.start()
+        os.write(self.parent_w, b'x')  # the pidfd of an ended agent turns readable
+        self.assertIsNone(d.read_text(self.parent_r))
+        os.read(self.parent_r, 1)
+        d.close()
+        end = time.monotonic() + 3
+        while time.monotonic() < end and not (self.log.exists() and self.log.stat().st_size):
+            time.sleep(0.02)
+        self.assertEqual(self.log.read_bytes(), b'{"state": "agent_gone"}\n')
+        self.assertTrue(d.poll())
+
+    def test_a_dictation_paused_overnight_still_arrives(self):
+        """Audit finding 6, docs/usage.md: paused recordings do not expire."""
+        self.fake('time.sleep(0.5)\nprint(\'{"version": 1, "text": "Good morning."}\', flush=True)\ntime.sleep(30)\n')
+        d = self.start()
+        clock = iter([0.0])
+        with patch.object(self.bridge.time, 'monotonic', side_effect=lambda: next(clock, 9 * 3600.0)):
+            self.assertEqual(d.read_text(self.parent_r), b'Good morning.')
 
 
 class SpareWindowTests(unittest.TestCase):
@@ -6876,7 +6968,7 @@ class AgentVoiceLauncherTests(unittest.TestCase):
     def test_refusals(self):
         result, seen = self.launch('claude')
         self.assertEqual((result.returncode, seen), (2, None))
-        result, seen = self.launch('aider', WHISPTASTIC_AGENT_VOICE='1')
+        result, seen = self.launch('aider', WHISPTASTIC_AGENT_VOICE=' aider')
         self.assertEqual((result.returncode, seen), (1, None))
         result, seen = self.launch('aider', PATH='/usr/bin')
         self.assertEqual((result.returncode, seen), (127, None))
@@ -6899,6 +6991,22 @@ class AgentVoiceLauncherTests(unittest.TestCase):
         self.launch('aider')
         self.assertFalse(dead.exists())
         self.assertTrue(live.exists())
+
+    def test_a_read_only_folder_left_behind_goes_with_the_session(self):
+        """Audit finding 10, docs/setup.md: the private folder and the text in it are removed when the session ends."""
+        (self.bin / 'aider').write_text('#!/usr/bin/bash\nmkdir "$TMPDIR/mod"\necho "said" >"$TMPDIR/mod/draft.md"\n'
+                                        'chmod 500 "$TMPDIR/mod"\n')
+        result, _ = self.launch('aider')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(list(Path(self.env['XDG_RUNTIME_DIR']).glob('whisptastic-aider.*')), [])
+
+    def test_another_agent_may_start_inside_a_session(self):
+        """Audit finding 15: aider inside OpenCode is no call to itself; the same one two levels down still is."""
+        result, seen = self.launch('aider', WHISPTASTIC_AGENT_VOICE=' opencode')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        inner = seen['env']['WHISPTASTIC_AGENT_VOICE']
+        result, seen = self.launch('opencode', WHISPTASTIC_AGENT_VOICE=inner)
+        self.assertEqual((result.returncode, seen), (1, None))
 
 
 def time_now():
@@ -6942,6 +7050,19 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
         self.assertEqual(seen['tmp_mode'], '0o700')
         self.assertRegex(Path(seen['tmp']).name, r'^whisptastic-claude\.[A-Za-z0-9]{8}$')
         self.assertFalse(Path(seen['tmp']).exists())
+
+    def test_claude_session_folder_goes_with_a_read_only_folder_in_it(self):
+        """Audit finding 10: a Go module cache left in TMPDIR kept the folder and turned exit 0 into 1."""
+        base, share, fakes, env = self.home()
+        claude = fakes / 'claude'
+        claude.write_text('#!/usr/bin/bash\nmkdir "$TMPDIR/mod"\necho said >"$TMPDIR/mod/draft.md"\n'
+                          'chmod 500 "$TMPDIR/mod"\n')
+        claude.chmod(0o755)
+        result = subprocess.run([str(share / 'bin/whisptastic-agent'), 'claude'], env=env, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(list(Path(env['XDG_RUNTIME_DIR']).glob('whisptastic-claude.*')), [])
+
 
     def test_a_wrapper_that_starts_the_launcher_stops_with_a_message(self):
         """~/bin/claude may be `exec whisptastic-agent claude "$@"`: the launcher ends that loop and names the script."""
@@ -7414,6 +7535,45 @@ class RelayWindowTests(unittest.TestCase):
         for argv in (['voice.py', '--relay'], ['voice.py', '--host', 'OMP', '--relay']):
             with patch('sys.argv', argv), patch.object(voice, 'harden_process'):
                 self.assertEqual(voice.main(), 2, argv)
+
+    def test_an_ended_agent_leaves_a_recording_to_copy(self):
+        """Card answer: the window keeps the paused recording and says that finishing copies it."""
+        self.w.state = voice.WindowState.PAUSE
+        self.w.payload = None
+        self.send({'state': 'agent_gone'})
+        os.close(self.in_w)  # the relay is gone
+        self.in_w = None
+        self.assertTrue(self.w.tick())
+        self.assertTrue(self.w.tick())
+        self.assertIsNone(self.w.args.host)
+        self.assertEqual(self.w.detail.get_text(), 'OpenCode ist beendet · Enter kopiert')
+
+    def test_an_ended_agent_closes_a_window_with_nothing_said(self):
+        self.w.state, self.w.payload = voice.WindowState.PAUSE, None
+        self.w.audio = SimpleNamespace(segments=0, size=0, close=Mock())
+        self.send({'state': 'agent_gone'})
+        self.assertFalse(self.w.tick())
+        self.assertEqual(self.w.state, 'closed')
+
+    def test_a_text_the_ended_agent_never_took_is_offered_to_copy(self):
+        self.assertTrue(self.w.tick())  # hands the text to the relay
+        self.send({'state': 'agent_gone'})
+        self.assertTrue(self.w.tick())
+        self.assertEqual(self.w.state, 'preview')
+        buffer = self.w.preview_text.get_buffer()
+        self.assertEqual(buffer.get_text(*buffer.get_bounds(), False), 'Hallo Welt')
+
+    def test_an_esc_from_the_pi_terminal_asks_before_a_long_recording_goes(self):
+        """Audit finding 7: from 30 s of audio a second Esc within 2.5 s discards, in the terminal as in the window."""
+        self.w.args = SimpleNamespace(host='Pi', language='de', relay=False)
+        self.w.state, self.w.payload = voice.WindowState.PAUSE, None
+        self.w.audio = SimpleNamespace(segments=1, size=31 * voice.RATE * 2, close=Mock())
+        os.write(self.in_w, b'esc\n')
+        self.assertTrue(self.w.tick())
+        self.assertEqual(self.w.state, 'pause')
+        os.write(self.in_w, b'esc\n')
+        self.assertFalse(self.w.tick())
+        self.assertEqual(self.w.state, 'closed')
 
 
 class SoundTests(unittest.TestCase):
@@ -8075,8 +8235,8 @@ class RelayProtocolStateBaselineTests(unittest.TestCase):
     def test_all_relay_states_and_two_wait_reasons_are_defined(self):
         self.assertEqual(
             voice.RELAY_STATES,
-            ('delivering', 'waiting', 'late', 'not_taken', 'failed', 'done', 'again', 'rctrl_tap', 'rctrl_release',
-             'rctrl_pause'),
+            ('delivering', 'waiting', 'late', 'not_taken', 'failed', 'done', 'again', 'agent_gone', 'rctrl_tap',
+             'rctrl_release', 'rctrl_pause'),
         )
         self.assertEqual(voice.RELAY_REASONS, ('busy', 'editor'))
 
@@ -11705,6 +11865,14 @@ socket.socket(socket.AF_UNIX).bind(sys.argv[1])' {str(self.root / 'run/whisptast
             *['daemon-reload', 'enable --quiet whisptastic-keys.service', 'restart whisptastic-keys.service',
               'is-active --quiet whisptastic-keys.service'] * 2,
             'disable --now --quiet whisptastic-keys.service', 'daemon-reload'])
+
+    def test_remove_finishes_when_the_program_folder_is_already_gone(self):
+        """Audit finding 14: only the unit file is left (an install stopped between its two copies)."""
+        self.assertEqual(self.script('install').returncode, 0)
+        shutil.rmtree(self.program.parent)
+        result = self.script('remove')
+        self.assertEqual((result.returncode, result.stderr), (0, ''))
+        self.assertFalse(self.unit.exists())
 
     def test_a_system_without_systemd_is_left_alone(self):
         shutil.rmtree(self.root / 'run')

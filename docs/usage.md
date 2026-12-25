@@ -76,6 +76,9 @@ beside the Space setting lists all keys of the window.
 - A double tap or double click starts one recording: a stop within 0.4 s of a hands-free start (<kbd>Right Ctrl</kbd>,
   <kbd>Space</kbd>, <kbd>Enter</kbd> or the record button) is ignored. Letting go of a held key always ends the recording.
 - The draft is appended to text that is already in the input field, with one blank line in between.
+- If an agent behind a terminal launcher ends or crashes while you are dictating, the window stays. <kbd>Enter</kbd> transcribes and
+  copies the text to the clipboard; if the window does not have the focus, press **Copy all**. <kbd>Esc</kbd> discards it as usual.
+  A window with nothing recorded closes.
 - Text that would start with `/`, `!` or `#` gets `Dictation: ` in front, so dictated text never runs as a command.
 - In `whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` and `pi-voice` the window stays after <kbd>Enter</kbd> until the editor
   wrote the draft file (final display in the target program depends on the target reading that file back): "Inserting …"
@@ -86,7 +89,8 @@ beside the Space setting lists all keys of the window.
   the error inserts the text. An error closes after 30 s. In Aider, <kbd>Ctrl+Space</kbd> opens Whisptastic instead of typing a plain space; while an editor you opened from the agent is open, <kbd>Ctrl+Space</kbd> goes to that editor and <kbd>Ctrl+Alt+V</kbd> still opens Whisptastic.
 - In Pi and OMP the window closes at once after <kbd>Enter</kbd>; the extension then waits for the process to exit, checks that the
   session and input field have not changed (if they did, it keeps the text and the next use of dictation inserts it), inserts the draft without sending it, and confirms
-  insertion in the chat. <kbd>Ctrl+Z</kbd> in the agent closes the window; a recording still running is discarded, a finished text
+  insertion in the chat. <kbd>Esc</kbd> in the terminal does what <kbd>Esc</kbd> in the window does, so a long recording
+  asks for a second press. <kbd>Ctrl+Z</kbd> in the agent closes the window; a recording still running is discarded, a finished text
   is offered again by the next dictation key.
 - **Last dictation again.** The relay of the terminal agents keeps the last dictated text in its memory (only there,
   see [security.md](security.md)). When a dictation went wrong in the agent (draft discarded, wrong prompt), open the

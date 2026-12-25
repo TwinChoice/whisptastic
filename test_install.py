@@ -1697,6 +1697,40 @@ class InstallerStatusAndUxTests(unittest.TestCase):
         self.assertIn('whisptastic-agent', broken.stdout)
         self.assertNotRegex(broken.stdout.lower(), r'not installed yet')
 
+class InstallerRepeatRunTests(unittest.TestCase):
+    """Audit findings 11 and 12."""
+
+    def setUp(self):
+        self.sb = InstallerSandbox()
+        self.addCleanup(self.sb.cleanup)
+        first = self.sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+
+    def test_a_second_installer_stops_while_one_runs(self):
+        import fcntl
+        (self.sb.fakebin / 'flock').unlink()  # the real one: this test is about the lock
+        fd = os.open(self.sb.home, os.O_RDONLY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        before = _home_state(self.sb.home)
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn('Another Whisptastic install is running.', res.stderr)
+        self.assertEqual(_home_state(self.sb.home), before)
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        self.assertEqual(self.sb.run_install().returncode, 0)
+
+    def test_an_update_works_after_the_home_folder_was_renamed(self):
+        (self.sb.src / 'VERSION').write_text('1.99.0\n', encoding='utf-8')
+        renamed = self.sb.root / 'renamed'
+        self.sb.home.rename(renamed)
+        for home in (str(renamed), f'{renamed}/'):
+            self.sb.home = renamed
+            res = self.sb.run_install(extra_env={'HOME': home})
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertNotIn('CONFLICT', res.stdout + res.stderr)
+        self.assertEqual((renamed / '.local/share/whisptastic/VERSION').read_text(), '1.99.0\n')
+
 
 class InstallerClaudeVoiceRenameTests(unittest.TestCase):
     """claude-voice became whisptastic-agent and claude-editor agent-editor: own old files are replaced,
@@ -2806,6 +2840,17 @@ class InstallerOpeningCheckTests(unittest.TestCase):
                 self.assertEqual(res.stderr.splitlines()[-1], '1.99.0 was not installed.')
                 self.assertEqual(_home_state(self.sb.home), before)
 
+    def test_a_finished_update_removes_the_copies_of_a_killed_run(self):
+        """Audit finding 16: kill -9 left previous.* copies for good."""
+        left = self.sb.home / '.local/state/whisptastic/previous.Killed'
+        left.mkdir()
+        (left / '0').write_text('old program file')
+        (self.sb.src / 'VERSION').write_text('1.99.0\n', encoding='utf-8')
+        res = self.sb.run_install(extra_env=self.env)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(list(left.parent.glob('previous.*')), [])
+
+
     def test_approved_update_announces_new_default_once_when_no_key_was_saved(self):
         (self.sb.home / '.local/state/whisptastic/ctrl-space-notice').unlink()
         (self.sb.src / 'VERSION').write_text('1.99.0\n', encoding='utf-8')
@@ -3000,6 +3045,24 @@ class InstallerShellIntegrationTests(unittest.TestCase):
         self.assertIn(f'shell integration removed from {self.disp(self.bashrc)}', out)
         self.assertEqual(self.bash_finds('claude'), 'file')
         self.assertNotIn('TODO', self.install('--check'))
+
+    def test_taking_it_out_reaches_files_of_another_shells_settings(self):
+        """Audit finding 13: installed with ZDOTDIR and XDG_CONFIG_HOME set, removed from a shell without them."""
+        home = self.sb.home
+        (home / 'zsh').mkdir()
+        zshrc = home / 'zsh/.zshrc'
+        zshrc.write_text(self.ZSHRC + '\n', encoding='utf-8')
+        (home / 'xdg/fish').mkdir(parents=True)
+        fish = home / 'xdg/fish/conf.d/whisptastic.fish'
+        env = {'SHELL': '/bin/bash', 'ZDOTDIR': str(home / 'zsh'), 'XDG_CONFIG_HOME': str(home / 'xdg')}
+        res = self.sb.run_install('--shell-integration', extra_env=env)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn(self.START, zshrc.read_text(encoding='utf-8'))
+        self.assertTrue(fish.exists())
+        self.install('--no-shell-integration')
+        self.assertEqual(zshrc.read_text(encoding='utf-8'), self.ZSHRC + '\n')
+        self.assertFalse(fish.exists())
+
 
     def test_without_the_option_startup_files_stay_as_they_are(self):
         out = self.install()

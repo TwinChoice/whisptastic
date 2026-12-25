@@ -166,6 +166,20 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - The installer names a full disk, a failed download leaves no folder behind, and one user's terminals cannot keep
   another user from the Right Ctrl service.
 - Starting Whisptastic no longer prints the `GLib.unix_signal_add is deprecated` warning.
+- **A dictation is no longer lost when the agent ends or crashes.** The window behind a terminal launcher stays, and
+  Enter copies the text to the clipboard. Before, the recording disappeared without a message.
+- A paused recording no longer expires after 8 hours.
+- **Esc in the Pi or OMP terminal asks before it discards a long recording**, as Esc in the window does.
+- Pi and OMP also keep a text they could not insert when you start a new session or switch to another one.
+- Setting the clock back no longer deletes the waiting text of a running terminal agent.
+- A read-only folder left in an agent's temporary folder no longer keeps that folder, with its text, after the session,
+  or changes the agent's exit status.
+- `aider-voice` and `opencode-voice` start inside another agent's session instead of refusing to "call itself".
+- A second installer started while one runs now stops with a message.
+- The update works after your home folder was renamed.
+- `--no-shell-integration` also reaches the startup files of a shell with its own `ZDOTDIR` or `XDG_CONFIG_HOME`.
+- `right-ctrl-service remove` finishes when the program folder is already gone.
+- The next finished install removes the copies an installer killed with `kill -9` left behind.
 
 ## [1.17.0] - 2026-12-21
 

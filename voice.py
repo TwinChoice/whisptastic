@@ -169,7 +169,9 @@ WINDOW_TRANSITIONS = {
         WindowState.PAUSE, WindowState.HANDED, WindowState.PREVIEW,
         WindowState.ERROR, WindowState.CLOSED,
     }),
-    WindowState.HANDED: frozenset({WindowState.HANDED, WindowState.ERROR, WindowState.CLOSED}),
+    WindowState.HANDED: frozenset({
+        WindowState.HANDED, WindowState.PREVIEW, WindowState.ERROR, WindowState.CLOSED,
+    }),
     WindowState.PREVIEW: frozenset({WindowState.ERROR, WindowState.CLOSED}),
     WindowState.ERROR: frozenset({WindowState.PAUSE, WindowState.ERROR, WindowState.CLOSED}),
     WindowState.CLOSED: frozenset({WindowState.CLOSED}),
@@ -800,6 +802,8 @@ class VoiceWindow:
     start_gesture = None  # --start-right-ctrl until the window has shown and started recording
     recording_since = float('-inf')  # time.monotonic() of the last start
     open_check = False  # --open-check: the installer's window, which closes after its first frame
+    ended_agent = None  # the name of the agent that ended while this window stays (agent_ended)
+    recorded = 0.0  # length of the handed-over recording
     mode_note_until = None  # until then the footer names the Space mode
 
     @property
@@ -1415,6 +1419,8 @@ class VoiceWindow:
         self.kicker.remove_css_class('voice-ask')
         self.kicker.set_text(title.upper())
         self.elapsed.set_text(clock(seconds))
+        if not detail and self.ended_agent and self.state in RECORD_OR_PAUSE:
+            detail = t('detail.agent_gone', agent=self.ended_agent)
         self.detail.set_text(detail)
         self.wave_stack.set_visible_child_name('progress' if style == 'processing' else 'wave')
         self.wave_stack.set_visible(style not in ('failed', 'alert'))  # nothing moves there, the reason counts
@@ -2039,7 +2045,7 @@ class VoiceWindow:
                 self.quiet_skipped = getattr(audio, 'quiet_skipped', False) is True
                 if self.quiet_skipped:
                     self.warn(t('warn.quiet_piece'), 'quiet_piece')
-                    if self.args.host:
+                    if self.args.host or self.ended_agent:  # the copy's own line replaces the warning
                         from relay import notify
                         notify(t('notify.quiet_piece'))
             except Exception as exc:  # noqa: BLE001 - keep the recording on any failure
@@ -2094,8 +2100,19 @@ class VoiceWindow:
             return True
         if getattr(self.args, 'relay', False):
             return self.read_relay()
-        # EOF (or any data) revokes the private pipe, including on harness SIGKILL.
-        return not select.select([self.in_fd], [], [], 0)[0]
+        if not select.select([self.in_fd], [], [], 0)[0]:
+            return True
+        # "esc" is an Esc the harness saw in its terminal: it asks like Esc here. EOF or anything else revokes the
+        # private pipe, including on harness SIGKILL.
+        try:
+            data = os.read(self.in_fd, RelayInput.BUFFER)
+        except OSError:
+            return False
+        if not data or data.replace(b'esc\n', b''):
+            return False
+        if self.state != WindowState.CLOSED:
+            self.request_close()
+        return self.state != WindowState.CLOSED
 
     def read_relay(self):
         """--relay: EOF means the relay is gone (also on SIGKILL). Before handover, AGAIN and terminal key lines
@@ -2115,12 +2132,41 @@ class VoiceWindow:
                 if state == RelayState.AGAIN:
                     self.again_offered = True  # the relay holds the last dictation: key R may ask for it
                     self.refresh_again()
+                elif state == RelayState.AGENT_GONE:
+                    self.agent_ended()
+                    return True  # the pipe's end follows and no longer counts
                 elif state in TERMINAL_KEYS:
                     if not self.handed:
                         self.terminal_key(state)
                 elif self.handed and self.state == 'handed':
                     self.show_relay(state, reason)
         return True
+
+    def agent_ended(self):
+        """The relay's agent is gone. What was said stays in this window, which now works without an agent: finishing
+        copies the text to the clipboard. A window with nothing to keep closes."""
+        host = self.args.host
+        self.args.host, self.args.relay = None, False
+        self.again_offered, self.start_gesture = False, None
+        if self.handed:
+            if self.state != WindowState.HANDED or self.payload is None:  # None: only the last text was asked for
+                self.finish()
+                return
+            self.ended_agent, self.handed = host, False
+            if self.layered:
+                LayerShell.set_keyboard_mode(self.window, LayerShell.KeyboardMode.ON_DEMAND)
+            self.close_button.set_tooltip_text(t('tip.close'))
+            self.show_preview(self.payload)
+            return
+        if (self.state in (WindowState.PAUSE, WindowState.ERROR) and self.pending_action is None
+                and not self.total_seconds()):
+            self.finish()
+            return
+        self.ended_agent = host
+        self.refresh_again()
+        if self.state == WindowState.RECORD and self.record_key == TERMINAL_HOLD:
+            self.pause()  # the release of a hold that began in the terminal reaches nobody any more
+        self.warn(t('detail.agent_gone', agent=host), 'agent_gone')
 
     def again_ready(self):
         """The last dictation of the relay can be asked for: offered by the relay, floating layer (the handover needs
@@ -2271,6 +2317,9 @@ class VoiceWindow:
                         self.finish(0)
                     else:
                         self.show_preview(self.payload)
+                        # without the keyboard Wayland refuses the copy: the Copy button stays
+                        if self.ended_agent and self.window.is_active():
+                            self.copy(self.payload)
             elif self.state == 'handed' and self.deadline is None:
                 now = time.monotonic()
                 if now - self.last_pulse >= 0.17:
@@ -2288,7 +2337,7 @@ class VoiceWindow:
     def show_preview(self, text):
         self._transition(WindowState.PREVIEW)
         self.deadline = time.monotonic() + PREVIEW_SECONDS
-        self.present_state(t('status.ready'), '', 'finished', self.total_seconds())
+        self.present_state(t('status.ready'), '', 'finished', self.total_seconds() or self.recorded)
         self.toggle_view('studio')
         self.wave_stack.set_visible(False)
         self.detail.set_text(t('warn.quiet_piece') if getattr(self, 'quiet_skipped', False) else '')

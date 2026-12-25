@@ -115,9 +115,12 @@ cleanup_tmp() {
   return 0  # under set -e a false last test in the EXIT trap would turn success into exit 1
 }
 KEEP_DIR=  # set while an earlier version can still be put back, see keep()
+LOCK_FD=   # set once this run holds the install lock
+unlock() { [[ -z $LOCK_FD ]] || flock -u "$LOCK_FD"; }
 on_exit() {
   [[ -z $KEEP_DIR ]] || restore_previous
   cleanup_tmp
+  unlock
 }
 trap on_exit EXIT
 trap 'exit 129' HUP
@@ -591,6 +594,8 @@ restore_previous() {
   if [[ -n $MOVED_TO && -d $MOVED_TO && ! -e $MOVED_FROM ]]; then mv -- "$MOVED_TO" "$MOVED_FROM" || failed=1; fi
   refresh_menu_caches
   if ((failed)); then
+    local unrestored="$STATE_DIR/unrestored.${dir##*.}"  # a name no later run removes
+    mv -- "$dir" "$unrestored" && dir=$unrestored
     printf 'Not every file could be put back. The earlier copies are in %s\n' "$dir" >&2
     return 0
   fi
@@ -643,6 +648,7 @@ on_int() {
   fi
   # Re-raising SIGINT bypasses bash's EXIT trap, so run cleanup before terminating by signal.
   cleanup_tmp
+  unlock
   trap - EXIT
   kill -INT $$
 }
@@ -894,6 +900,18 @@ hash_files() {
 
 declare -A MANIFEST_MAP=()
 MANIFEST_DIRTY=0
+# One installer at a time, or two interleave their files. The lock is on the home folder itself, so taking it creates
+# nothing. unlock releases it for children that inherited the descriptor and may outlive this run.
+if ((! CHECK)) && command -v flock >/dev/null 2>&1; then
+  exec {LOCK_FD}< "$HOME"
+  locked=0
+  flock -n -E 75 "$LOCK_FD" || locked=$?
+  if ((locked == 75)); then
+    printf 'Another Whisptastic install is running. Wait for it to finish, then run %s again.\n' "$RERUN" >&2
+    exit 1
+  fi
+fi
+
 if [[ -f $MANIFEST && ! -L $MANIFEST ]]; then
   while IFS= read -r line; do
     [[ $line =~ ^([0-9a-f]{64})[[:space:]][[:space:]](.+)$ ]] || continue
@@ -901,6 +919,23 @@ if [[ -f $MANIFEST && ! -L $MANIFEST ]]; then
     MANIFEST_MAP[${BASH_REMATCH[2]}]+="${MANIFEST_MAP[${BASH_REMATCH[2]}]:+ }${BASH_REMATCH[1]}"
   done < "$MANIFEST"
 fi
+
+# The manifest lists whole paths. After the home folder was renamed (or HOME got a trailing slash) they name the old
+# one, and every file would look foreign. The content hash still has to match, so only the names are moved.
+suffix=/.local/share/whisptastic/VERSION
+for listed in "${!MANIFEST_MAP[@]}"; do
+  [[ $listed == /*"$suffix" && $listed != "$HOME$suffix" ]] || continue
+  old_home=${listed%"$suffix"}
+  for path in "${!MANIFEST_MAP[@]}"; do
+    [[ $path == "$old_home"/.* ]] || continue
+    moved=$HOME${path#"$old_home"}
+    [[ $moved != "$path" ]] || continue
+    hashes=${MANIFEST_MAP[$path]}
+    unset "MANIFEST_MAP[$path]"
+    MANIFEST_MAP[$moved]+="${MANIFEST_MAP[$moved]:+ }$hashes"
+    MANIFEST_DIRTY=1
+  done
+done
 
 manifest_matches() {  # manifest_matches <path> [its hash, if already known]
   local path=$1 sha=${2:-} REPLY
@@ -1074,6 +1109,26 @@ ZSH_RC="${ZDOTDIR:-$HOME}/.zshrc"
 FISH_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/fish"
 [[ $FISH_DIR == /* ]] || FISH_DIR="$HOME/.config/fish"
 FISH_CONF="$FISH_DIR/conf.d/whisptastic.fish"
+# Every startup file that got the integration, one per line: a later shell may lack the ZDOTDIR or XDG_CONFIG_HOME it
+# was installed with, and --no-shell-integration still has to reach it.
+SHELL_FILES="$HOME/.local/state/whisptastic/shell-files"
+RC_FILES=("$BASH_RC" "$ZSH_RC")
+FISH_ELSEWHERE=()
+if [[ -f $SHELL_FILES && ! -L $SHELL_FILES ]]; then
+  while IFS= read -r line; do
+    case $line in
+      /*/.zshrc | /*/.bashrc) [[ $line == "$BASH_RC" || $line == "$ZSH_RC" ]] || RC_FILES+=("$line") ;;
+      /*/fish/conf.d/whisptastic.fish) [[ $line == "$FISH_CONF" ]] || FISH_ELSEWHERE+=("$line") ;;
+    esac
+  done < "$SHELL_FILES"
+fi
+note_shell_file() {
+  ((!CHECK)) || return 0
+  [[ -f $SHELL_FILES ]] && grep -qxF -- "$1" "$SHELL_FILES" && return 0
+  mkdir -p -- "$STATE_DIR"
+  keep "$SHELL_FILES"
+  printf '%s\n' "$1" >> "$SHELL_FILES"
+}
 
 emit_rc_block() {
   cat <<'EOF'
@@ -1574,7 +1629,7 @@ probe_shell_state() {
   SHELL_ON=0
   RC_STATE=()
   local rc
-  for rc in "$BASH_RC" "$ZSH_RC"; do
+  for rc in "${RC_FILES[@]}"; do
     RC_STATE[$rc]=$(rc_block state "$rc" 2>/dev/null) || RC_STATE[$rc]=unreadable
     [[ ${RC_STATE[$rc]} == current || ${RC_STATE[$rc]} == outdated ]] && SHELL_ON=1
   done
@@ -1597,11 +1652,11 @@ probe_shell_state() {
 shell_integration() {
   SHELL_ACTIVE=0  # a startup file or the fish file loads the integration now
   SHELL_FOUND=0   # a shell to add it to
-  local rc state wanted backup
-  for rc in "$BASH_RC" "$ZSH_RC"; do
+  local rc state wanted backup conf
+  for rc in "${RC_FILES[@]}"; do
     state=${RC_STATE[$rc]}
     wanted=0  # a startup file that is there, or the login shell's
-    if [[ $SHELL_INT == on ]]; then
+    if [[ $SHELL_INT == on && ( $rc == "$BASH_RC" || $rc == "$ZSH_RC" ) ]]; then
       [[ -f $rc ]] && wanted=1
       [[ $rc == "$BASH_RC" && $LOGIN_SHELL == bash ]] && wanted=1
       [[ $rc == "$ZSH_RC" && $LOGIN_SHELL == zsh ]] && wanted=1
@@ -1622,11 +1677,15 @@ shell_integration() {
       if backup=$(rc_block remove "$rc"); then changed "shell integration removed from $rc (backup: $backup)"
       else todo "could not remove the shell integration from $rc"; fi
     elif ((wanted)); then
-      if [[ $state == current ]]; then ok "shell integration in $rc"; SHELL_ACTIVE=1; continue; fi
+      if [[ $state == current ]]; then
+        note_shell_file "$rc"
+        ok "shell integration in $rc"; SHELL_ACTIVE=1; continue
+      fi
       if ((CHECK)); then todo "shell integration missing or outdated in $rc"; continue; fi
       keep "$(realpath -m -- "$rc")"
       if ! backup=$(rc_block add "$rc"); then todo "could not add the shell integration to $rc"; continue; fi
       SHELL_ACTIVE=1
+      note_shell_file "$rc"
       if [[ -n $backup ]]; then changed "shell integration added to $rc (backup: $backup)"
       else changed "shell integration added to $rc (new file)"; fi
     fi
@@ -1645,8 +1704,19 @@ shell_integration() {
     SHELL_FOUND=1
     put fish_conf 644 "$FISH_CONF" < <(emit_fish_conf)
     # put leaves it missing or different under --check
-    [[ -f $FISH_CONF && $(file_sha256 "$FISH_CONF") == "$(emit_fish_conf | sha256sum | cut -d' ' -f1)" ]] && SHELL_ACTIVE=1
+    if [[ -f $FISH_CONF && $(file_sha256 "$FISH_CONF") == "$(emit_fish_conf | sha256sum | cut -d' ' -f1)" ]]; then
+      note_shell_file "$FISH_CONF"
+      SHELL_ACTIVE=1
+    fi
   fi
+  for conf in "${FISH_ELSEWHERE[@]+"${FISH_ELSEWHERE[@]}"}"; do
+    [[ $SHELL_INT == off && -f $conf && ! -L $conf ]] && manifest_matches "$conf" || continue
+    if ((CHECK)); then todo "$conf (removed with --no-shell-integration)"; continue; fi
+    drop "$conf"
+    unset "MANIFEST_MAP[$conf]"
+    MANIFEST_DIRTY=1
+    changed "$conf removed"
+  done
   if [[ $SHELL_INT == on ]] && ((!SHELL_FOUND)); then
     info "no startup file for bash, zsh or fish found (login shell: ${LOGIN_SHELL:-unknown}), shell integration not added"
   elif ((SHELL_ACTIVE)) && [[ $SHELL_INT == on ]] && ((!CHECK)); then

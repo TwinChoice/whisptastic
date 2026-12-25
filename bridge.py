@@ -98,6 +98,7 @@ class RelayState(TextEnum):
     FAILED = 'failed'
     DONE = 'done'
     AGAIN = 'again'  # a last dictation is on offer (key R)
+    AGENT_GONE = 'agent_gone'  # the agent ended: the window stays and copies the text to the clipboard
     # Right Ctrl and Esc in the terminal while the window has no keyboard yet (it opens, or the compositor kept the
     # focus in the terminal). The window acts on them only before the handover (ignored once handed over).
     RCTRL_TAP = 'rctrl_tap'  # Right Ctrl tapped alone: as a tap in the window (start or finish hands-free)
@@ -223,6 +224,7 @@ class Dictation:
         self.closed = False  # close() came first (Ctrl+Z while the window was still starting)
         self.spare = None  # a Spare that may become this window
         self._starting = False
+        self.released = False  # agent_ended(): the window is on its own, close() leaves it
         # start() runs on the relay's dictation thread while the main loop may already send (a Right Ctrl release):
         # lines sent before the window exists wait here and go out right after it started.
         self.lock = threading.Lock()
@@ -269,6 +271,13 @@ class Dictation:
                 self._starting = False
                 self._start_done.notify_all()
 
+    def agent_ended(self):
+        """Tell the window and let it go: it keeps what was said, so close() must not end it afterwards."""
+        with self.lock:
+            if self.child is not None and self.child.poll() is None and self._write_locked(RelayState.AGENT_GONE):
+                self.released = True
+                self._drop_input_locked()
+
     def read_text(self, parent):
         """The cleaned text, AGAIN if the window asked for the last text once more, or None if the dictation was
         cancelled or the harness (pidfd parent) ended."""
@@ -277,10 +286,10 @@ class Dictation:
         out = self.child.stdout
         try:
             chunks = bytearray()
-            deadline = time.monotonic() + 8 * 3600  # paused dictations no longer time out in Whisptastic
-            while time.monotonic() < deadline:
+            while True:  # no deadline: a paused recording does not expire
                 ready, _, _ = select.select([parent, out], [], [], 0.25)
                 if parent in ready:
+                    self.agent_ended()
                     return None
                 if out not in ready:
                     continue
@@ -297,7 +306,6 @@ class Dictation:
                 if self.child.wait(timeout=2) != 0 or not chunks:
                     return None
                 return self.parse(chunks)
-            return None
         finally:
             out.close()
 
@@ -333,6 +341,8 @@ class Dictation:
                 pass
 
     def _close_locked(self):
+        if self.released:
+            return
         self.closed = True
         self.early.clear()
         self._drop_input_locked()

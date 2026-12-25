@@ -110,11 +110,14 @@ function keyLabel(name, de) {
     .join('+');
 }
 
+// Survives session switches and extension reloads (/new, /resume, /reload), which load this module again.
+const HELD = Symbol.for('whisptastic.held');
+
 export function registerVoice(pi, host, matchesKey, truncateToWidth, command = 'voice') {
   let cancelActive;
   let disposed = false;
-  // A finished text that could not go in, kept in this process's memory only until the next use inserts it.
-  let held;
+  // Finished texts that could not go in, kept in this process's memory only until the next use inserts them.
+  const held = (globalThis[HELD] ??= new Map());
   pi.on('session_shutdown', () => {
     disposed = true;
     cancelActive?.();
@@ -130,9 +133,9 @@ export function registerVoice(pi, host, matchesKey, truncateToWidth, command = '
       ctx.ui.notify(T().busy, 'warning');
       return;
     }
-    if (held) {
-      const text = held;
-      held = undefined;
+    if (held.has(command)) {
+      const text = held.get(command);
+      held.delete(command);
       return insert(ctx, ctx.ui.getEditorText(), text);
     }
     // Preserve an existing draft; don't replace it if an outside action changed it.
@@ -149,6 +152,7 @@ export function registerVoice(pi, host, matchesKey, truncateToWidth, command = '
       });
       let finished = false;
       let rejected;
+      let escaped = false;
       let killTimer;
       let bytes = 0;
       const chunks = [];
@@ -181,7 +185,7 @@ export function registerVoice(pi, host, matchesKey, truncateToWidth, command = '
       child.once('close', (code) => {
         if (finished) return;
         if (rejected) return finish(rejected);
-        if (code !== 0) return finish({ notice: code === 1 ? T().ended : T().failed });
+        if (code !== 0) return finish({ notice: code !== 1 ? T().failed : escaped ? T().cancelled : T().ended });
         try {
           const { version, text } = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
           if (version !== 1 || typeof text !== 'string' || !text.trim() ||
@@ -194,7 +198,12 @@ export function registerVoice(pi, host, matchesKey, truncateToWidth, command = '
       return {
         render: (width) => [truncateToWidth(T().help, width)],
         handleInput: (key) => {
-          if (matchesKey(key, 'escape') || matchesKey(key, 'ctrl+c')) cancelActive?.();
+          if (matchesKey(key, 'ctrl+c')) return cancelActive?.();
+          // The window decides, so a long recording takes a second press. A held key (kitty repeat) is one press.
+          if (matchesKey(key, 'escape') && !/:2[u~]$/.test(key)) {
+            escaped = true;
+            child.stdin.write('esc\n');
+          }
         },
         invalidate() {},
         dispose() { if (!finished) cancelActive?.(); },
@@ -205,7 +214,7 @@ export function registerVoice(pi, host, matchesKey, truncateToWidth, command = '
     if ('notice' in reply) return ctx.ui.notify(reply.notice, 'info');
     if (ctx.sessionManager.getSessionId() !== session || ctx.sessionManager.getLeafId() !== leaf ||
         !ctx.isIdle() || ctx.hasPendingMessages() || ctx.ui.getEditorText() !== draft) {
-      held = reply.text;
+      held.set(command, reply.text);
       ctx.ui.notify(T().changed, 'warning');
       return;
     }
