@@ -453,9 +453,12 @@ def fill_draft(draft, produce):
                 extra = extra[draft.write(extra):]
             draft.truncate(end)
         except OSError:
-            draft.seek(len(kept))
-            draft.write(initial[len(kept):])  # over bytes that were there before, so a full disk cannot refuse it
-            draft.truncate(len(initial))
+            try:  # cut first: a full copy-on-write disk (btrfs) also refuses to write the old line ends back
+                draft.truncate(len(kept))
+                draft.seek(len(kept))
+                draft.write(initial[len(kept):])
+            except OSError:
+                pass  # only line ends are missing; half a dictation would be inserted again by the retry
             raise
         return True
     finally:

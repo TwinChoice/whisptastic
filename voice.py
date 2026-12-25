@@ -798,6 +798,7 @@ class VoiceWindow:
     asked = None  # (state line, detail) under a pending "discard?" question
     right_ctrl_enabled = True
     start_gesture = None  # --start-right-ctrl until the window has shown and started recording
+    recording_since = float('-inf')  # time.monotonic() of the last start
     open_check = False  # --open-check: the installer's window, which closes after its first frame
     mode_note_until = None  # until then the footer names the Space mode
 
@@ -1256,7 +1257,7 @@ class VoiceWindow:
                 if is_rctrl and self.state == WindowState.RECORD:
                     self.pause()
             elif (state == RelayState.RCTRL_TAP and self.right_ctrl_enabled and self.pending_action is None
-                  and self.input_ready()):  # an earlier tap belongs to the double click that opened the window
+                  and self.input_ready() and not self.double_click()):  # before that, a double click opened the window
                 if self.right_ctrl.tapped_recording and self.state == WindowState.RECORD:
                     self.pause()
                     if self.state == WindowState.PAUSE and self.audio.segments:
@@ -1280,6 +1281,12 @@ class VoiceWindow:
                 except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
                     self.recover(exc)
         return False
+
+    def double_click(self):
+        """A stop right after a hands-free start is the second half of a double click and leaves the recording running.
+        Never true for a hold: its release always ends it."""
+        return (self.state == WindowState.RECORD and self.record_key is None
+                and time.monotonic() - self.recording_since < ACTIVATION_GRACE)
 
     def input_ready(self):
         """Input counts only once the window is visible and the activation grace has passed."""
@@ -1553,7 +1560,7 @@ class VoiceWindow:
 
     def click_record(self):
         """Pill button: same as Space in the pause mode (start, pause, continue)."""
-        if self.pending_action is not None or self.audio is None or not self.input_ready():
+        if self.pending_action is not None or self.audio is None or not self.input_ready() or self.double_click():
             return
         self.right_ctrl.clear_press()
         self.right_ctrl.tapped_recording = False
@@ -1826,7 +1833,8 @@ class VoiceWindow:
                     self.right_ctrl.limit_stopped = False
                     self.right_ctrl.begin_stop(code)
                 elif self.right_ctrl.tapped_recording and self.state == WindowState.RECORD:
-                    self.right_ctrl.begin_stop(code)
+                    if not self.double_click():
+                        self.right_ctrl.begin_stop(code)
                 elif self.state == WindowState.PAUSE and self.audio.segments == 0:
                     token = self.right_ctrl.begin_hold(code, time.monotonic())
                     self.right_ctrl.timer_id = GLib.timeout_add(
@@ -1841,6 +1849,8 @@ class VoiceWindow:
             elif key == Gdk.KEY_space and self.space_mode == 'hold' and self.state == 'record':
                 self.pause()  # started by the pill button: Space stops it
             elif key in ENTER or (key == Gdk.KEY_space and self.space_mode in ('tap', 'pause')):
+                if self.double_click():
+                    return True
                 # Start or stop on key-down; transcribe on the matching key-up.
                 was_recording = self.state == 'record'
                 if was_recording:
@@ -1986,6 +1996,7 @@ class VoiceWindow:
     def start_recording(self, keycode, start_key=None):
         self.audio.start(self.microphone())
         self.record_key = keycode
+        self.recording_since = time.monotonic()
         self.close_guard.disarm()
         self._transition(WindowState.RECORD)
         self.quiet_ticks = 0

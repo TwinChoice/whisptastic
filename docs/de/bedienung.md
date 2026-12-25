@@ -78,6 +78,8 @@ In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeiche
   pausiert das Fenster und behält das Aufgenommene. <kbd>Enter</kbd> verarbeitet es, nach einem Fehlschlag auch erneut; <kbd>Esc</kbd> oder
   <kbd>⌫</kbd> verwirft es.
 - Nach 2 s fast ohne Signal (unter −72 dBFS) sagt Whisptastic Bescheid: „Kein Signal · Mikrofon stumm?“ (stumm oder Verstärkung auf null).
+- Doppeltippen oder Doppelklicken startet eine Aufnahme: Ein Stopp binnen 0,4 s nach einem freihändigen Start (rechte
+  <kbd>Strg</kbd>, <kbd>Space</kbd>, <kbd>Enter</kbd> oder Aufnahmeknopf) zählt nicht. Eine gehaltene Taste loszulassen beendet die Aufnahme immer.
 - Der Entwurf wird an Text angehängt, der schon im Eingabefeld steht, mit genau einer Leerzeile dazwischen.
 - Text, der mit `/`, `!` oder `#` anfangen würde, bekommt `Diktat: ` davor. So wird Diktiertes nie als Befehl ausgeführt.
 - In `whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` und `pi-voice` bleibt das Fenster nach <kbd>Enter</kbd> offen, bis der

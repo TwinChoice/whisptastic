@@ -73,6 +73,8 @@ beside the Space setting lists all keys of the window.
 - If the microphone is lost (device unplugged, PipeWire restarted, signal gone) or speech recognition fails, the window
   pauses and keeps what was recorded. <kbd>Enter</kbd> transcribes it, again after a failure; <kbd>Esc</kbd> or <kbd>Backspace</kbd> discards it.
 - After 2 s of almost no signal (below −72 dBFS) Whisptastic says so: “No signal · microphone muted?” (muted, or gain at zero).
+- A double tap or double click starts one recording: a stop within 0.4 s of a hands-free start (<kbd>Right Ctrl</kbd>,
+  <kbd>Space</kbd>, <kbd>Enter</kbd> or the record button) is ignored. Letting go of a held key always ends the recording.
 - The draft is appended to text that is already in the input field, with one blank line in between.
 - Text that would start with `/`, `!` or `#` gets `Dictation: ` in front, so dictated text never runs as a command.
 - In `whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` and `pi-voice` the window stays after <kbd>Enter</kbd> until the editor

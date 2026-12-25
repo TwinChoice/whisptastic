@@ -1006,6 +1006,7 @@ class KeyStateTests(unittest.TestCase):
         self.w.audio.stop.assert_not_called()
         self.assertEqual(self.w.state, 'record')
         self.w.audio.segments = 1
+        self.w.recording_since -= voice.ACTIVATION_GRACE  # well past a double click
         self.down(space)
         self.down(space)
         self.w.audio.stop.assert_called_once()
@@ -1051,6 +1052,7 @@ class KeyStateTests(unittest.TestCase):
         self.assertEqual(self.w.state, 'record')
         self.assertIsNone(self.w.record_key)
         self.w.audio.segments = 1
+        self.w.recording_since -= voice.ACTIVATION_GRACE  # well past a double click
         self.down(enter)
         self.down(enter)
         self.w.audio.stop.assert_called_once()
@@ -1103,6 +1105,7 @@ class KeyStateTests(unittest.TestCase):
         self.up(space)
         self.assertEqual(self.w.state, 'record')
         self.w.audio.segments = 1
+        self.w.recording_since -= voice.ACTIVATION_GRACE  # well past a double click
         self.down(space)
         self.up(space)
         self.assertEqual(self.w.state, 'pause')
@@ -1111,6 +1114,7 @@ class KeyStateTests(unittest.TestCase):
         self.up(space)
         self.assertEqual((self.w.state, self.w.audio.start.call_count), ('record', 2))
         self.w.audio.segments = 2
+        self.w.recording_since -= voice.ACTIVATION_GRACE  # well past a double click
         self.down(enter)
         self.up(enter)
         self.w.audio.transcribe.assert_called_once_with('de', voice.engine_options({}), ANY)
@@ -1123,6 +1127,7 @@ class KeyStateTests(unittest.TestCase):
         self.down(space)
         self.up(space)
         self.w.audio.segments = 1
+        self.w.recording_since -= voice.ACTIVATION_GRACE  # well past a double click
         self.down(space)
         self.down(enter)
         self.up(space)
@@ -1477,6 +1482,7 @@ class KeyStateTests(unittest.TestCase):
         self.w.click_record()
         self.assertEqual(self.w.state, 'record')
         self.w.audio.start.assert_called_once_with('test-mic')
+        self.w.recording_since -= voice.ACTIVATION_GRACE  # well past a double click
         self.w.click_record()
         self.assertEqual(self.w.state, 'pause')
         self.w.pending_action = (1, 'start', voice.Gdk.KEY_space)
@@ -5346,16 +5352,21 @@ class DraftBridgeTests(unittest.TestCase):
 
     def test_a_draft_that_cannot_grow_stays_as_it_was(self):
         """Asked for: a dictation never damages what was typed. The disk is full after a part of the text."""
-        path = self.draft(b'vorher\n\n\n')
-
         class FullDisk(io.FileIO):
+            full = False
+
             def write(self, data):
-                if self.tell() >= 9:
+                if self.full and copy_on_write or self.tell() >= 9:
+                    self.full = True
                     raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
                 return super().write(bytes(data)[:9 - self.tell()])
-        with FullDisk(path, 'r+') as draft, self.assertRaises(OSError):
-            self.bridge.fill_draft(draft, lambda parent: b'Hallo Welt')
-        self.assertEqual(path.read_bytes(), b'vorher\n\n\n')
+        # btrfs also refuses bytes that were there before: only the line ends may go, never half a dictation stay
+        for copy_on_write, left in ((False, b'vorher\n\n\n'), (True, b'vorher')):
+            path = self.draft(b'vorher\n\n\n')
+            with FullDisk(path, 'r+') as draft, self.assertRaises(OSError) as caught:
+                self.bridge.fill_draft(draft, lambda parent: b'Hallo Welt')
+            self.assertEqual(caught.exception.errno, errno.ENOSPC)
+            self.assertEqual(path.read_bytes(), left)
 
     def test_empty_or_cancelled_dictation_changes_nothing(self):
         self.assertEqual(self.fill(self.draft(b'vorher'), lambda parent: None), b'vorher')
@@ -8598,7 +8609,7 @@ class KeptRecordingTests(MockWindowTestCase):
 
     def test_finishing_just_after_the_microphone_was_lost_keeps_the_take(self):
         self.key(voice.Gdk.KEY_space)
-        self.now += 0.3
+        self.now += voice.ACTIVATION_GRACE
         self.recorder.poll.return_value = 1
         self.key(voice.Gdk.KEY_Return)
         self.assert_kept_and_transcribed()
@@ -9315,6 +9326,7 @@ class RightCtrlDictationTests(MockWindowTestCase):
         self.assertIsNone(self.w.record_key)
 
         self.w.audio.segments = 1
+        self.now += voice.ACTIVATION_GRACE
         self.w.press(None, self.RCTRL, self.RCTRL_CODE, 0)
         self.w.audio.stop.assert_not_called()
         self.w.audio.transcribe.assert_not_called()
@@ -9330,6 +9342,7 @@ class RightCtrlDictationTests(MockWindowTestCase):
         self.now += 0.090
         self.w.release(None, self.RCTRL, self.RCTRL_CODE, voice.Gdk.ModifierType.CONTROL_MASK)
         self.w.audio.segments = 1
+        self.now += voice.ACTIVATION_GRACE
         self.w.press(None, self.RCTRL, self.RCTRL_CODE, 0)
         self.w.press(None, voice.Gdk.KEY_c, 54, voice.Gdk.ModifierType.CONTROL_MASK)
         self.w.release(None, voice.Gdk.KEY_c, 54, voice.Gdk.ModifierType.CONTROL_MASK)
@@ -9663,6 +9676,7 @@ class RightCtrlUiTests(unittest.TestCase):
         self.w.studio_record.emit('clicked')
         self.assertEqual(self.w.state, voice.WindowState.RECORD)
         self.w.audio.segments = 1
+        self.w.recording_since -= voice.ACTIVATION_GRACE  # well past a double click
         self.w.record_button.emit('clicked')
         self.assertEqual(self.w.state, voice.WindowState.PAUSE)
 
@@ -9686,6 +9700,7 @@ class RightCtrlUiTests(unittest.TestCase):
             self.w.release(None, voice.Gdk.KEY_Control_R, 105, voice.Gdk.ModifierType.CONTROL_MASK)
             self.assertEqual(self.w.state, voice.WindowState.RECORD)
             self.w.audio.segments = 1
+            now[0] += voice.ACTIVATION_GRACE
             self.w.press(None, voice.Gdk.KEY_Control_R, 105, 0)
             self.w.release(None, voice.Gdk.KEY_Control_R, 105, voice.Gdk.ModifierType.CONTROL_MASK)
         self.assertEqual(self.w.state, voice.WindowState.TRANSCRIBE)
@@ -9727,6 +9742,7 @@ class RightCtrlUiTests(unittest.TestCase):
                     self.assertTrue(win.right_ctrl.tapped_recording)
                     win.activated_at = 0.0
                     win.shown_at = 0.0
+                    win.recording_since -= voice.ACTIVATION_GRACE
                     win.press(None, voice.Gdk.KEY_Control_R, 105, 0)
                     win.release(None, voice.Gdk.KEY_Control_R, 105, voice.Gdk.ModifierType.CONTROL_MASK)
                 else:
@@ -10857,6 +10873,34 @@ class TerminalRightCtrlWindowTests(MockWindowTestCase):
             self.w.audio.stop.assert_not_called()
             self.assertEqual(self.w.state, voice.WindowState.RECORD, shown)
 
+    def test_a_double_click_in_the_open_window_leaves_one_recording(self):
+        """Asked for: double clicks. In a window that is open and ready, whatever starts the recording hands-free."""
+        def key(value, code):
+            self.w.press(None, value, code, 0)
+            self.now += 0.05
+            self.w.release(None, value, code, 0)
+
+        starts = {'Right Ctrl': lambda: key(self.RCTRL, self.RCTRL_CODE),
+                  'Right Ctrl in the terminal': lambda: self.relay('rctrl_tap'),
+                  'Enter': lambda: key(voice.Gdk.KEY_Return, 36),
+                  'Space': lambda: key(voice.Gdk.KEY_space, 65),
+                  'button': self.w.click_record}
+        self.w.show_now()
+        for name, press in starts.items():
+            with self.subTest(name):
+                self.w.state, self.w.audio.segments = voice.WindowState.PAUSE, 0
+                self.w.right_ctrl.reset_all()
+                self.w.audio.reset_mock()
+                self.now += 10
+                press()
+                self.now += 0.15
+                press()
+                self.w.audio.start.assert_called_once()
+                self.w.audio.stop.assert_not_called()
+                self.now += 1.0
+                press()  # a press of its own still stops it
+                self.w.audio.stop.assert_called_once()
+
     def test_a_tap_in_the_terminal_never_records_while_the_window_is_hidden(self):
         """The microphone only runs while the dictation window shows it; Settings opens in its place."""
         self.w.show_now()
@@ -10872,6 +10916,7 @@ class TerminalRightCtrlWindowTests(MockWindowTestCase):
     def test_a_tap_records_at_once_and_the_next_tap_in_the_window_transcribes(self):
         self.opened('tap')
         self.w.audio.segments = 1
+        self.now += voice.ACTIVATION_GRACE
         self.w.press(None, self.RCTRL, self.RCTRL_CODE, 0)
         self.w.release(None, self.RCTRL, self.RCTRL_CODE, voice.Gdk.ModifierType.CONTROL_MASK)
         self.w.audio.transcribe.assert_called_once_with('de', voice.engine_options({}), ())

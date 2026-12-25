@@ -82,7 +82,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   are now written to disk before the installer counts them as complete, so a power cut cannot leave broken ones behind.
 - **A dictation window that hangs no longer records on after <kbd>Ctrl+Z</kbd> or the end of the agent.** The terminal relay
   waits until the window is gone, and kills one that does not close within 1.2 s, before it stops or ends itself.
-- **A double tap of Right Ctrl starts one recording.** The second tap used to cancel the first.
+- **A double tap or double click starts one recording.** The second one used to stop what the first had started. Now a
+  stop within 0.4 seconds of a hands-free start is ignored; letting go of a held key always ends the recording.
 - **A second dictation no longer pauses the first.** Opened in another terminal, it took the keyboard and stayed for
   30 seconds; now a notification says that Whisptastic is already open. A window that shows an error no longer keeps
   other terminals from dictating.
@@ -93,7 +94,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   transcribes.
 - A recording stopped before the microphone delivered sound is called too short instead of incomplete, and speech
   recognition that the system's sandbox rules block now names the fix.
-- The draft is separated from earlier text by exactly one blank line, and a draft that cannot be written stays as it was.
+- The draft is separated from earlier text by exactly one blank line, and when the disk is full, no part
+  of a dictation stays behind.
 - **Nothing records while the dictation window is hidden.** With Settings open in its place, a tap of Right Ctrl in the
   terminal started the microphone unseen.
 - **A typing mistake in `settings.json` no longer costs all settings.** The next change in the app replaced a file it
