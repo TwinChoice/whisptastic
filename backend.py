@@ -1580,10 +1580,12 @@ class Audio:
     def progress(self):
         if self.proc is None:
             return None
-        try:
-            chunk = os.read(self.proc.stderr.fileno(), 8192)
+        chunk = b''
+        try:  # a full pipe holds the recognizer up: take all of it, but never more than 1 MiB in one go
+            while len(chunk) < 1 << 20 and (part := os.read(self.proc.stderr.fileno(), 65536)):
+                chunk += part
         except BlockingIOError:
-            chunk = b''
+            pass
         if len(self.engine_errors) < 4096:
             self.engine_errors += chunk
         value = self.progress_reader.feed(chunk)
