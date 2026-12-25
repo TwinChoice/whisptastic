@@ -1814,6 +1814,8 @@ class VoiceWindow:
             return True
         try:
             if self.pending_action is not None:
+                if key in ENTER and self.pending_action[1] == 'none' and self.state == 'pause' and self.audio.segments:
+                    self.pending_action = (code, 'transcribe', key)  # Enter pressed before Space, which paused, was let go
                 return True
             if key == Gdk.KEY_Control_R:
                 if (not self.right_ctrl_enabled or not self.window.get_visible()
