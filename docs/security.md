@@ -101,7 +101,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   per kind of terminal that already got the notice that it cannot send the extra key, at most 64 lines. It holds
   terminal names like `vte+tmux`, nothing you typed. `whisptastic --key-test` prints only printable characters of what
   arrived, so escape sequences never reach your screen.
-- `whisptastic-agent claude`, `opencode-voice` and `aider-voice` point `TMPDIR` at a private folder in the same memory, because
+- `whisptastic-agent claude`, `opencode-voice`, `aider-voice`, `agy-voice` and `pi-voice` point `TMPDIR` at a private folder in the same memory, because
   the agent writes its draft file there. Programs the agent runs inherit it. `opencode-voice` starts OpenCode with a
   private server (`--standalone`) that ends with the session, so OpenCode's background service never keeps that folder
   or the relay's environment. `$XDG_RUNTIME_DIR` is small (usually 10 % of RAM), so a build with very large

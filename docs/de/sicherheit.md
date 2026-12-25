@@ -107,7 +107,7 @@ nur lesbar.
   Zeile pro Terminalart, die den Hinweis schon bekam, dass sie die Zusatztaste nicht senden kann, höchstens 64 Zeilen.
   Darin stehen Terminalnamen wie `vte+tmux`, nichts Getipptes. `whisptastic --key-test` zeigt vom Angekommenen nur
   druckbare Zeichen, Escape-Sequenzen erreichen deinen Bildschirm nie.
-- `whisptastic-agent claude`, `opencode-voice` und `aider-voice` setzen `TMPDIR` auf einen privaten Ordner im selben Speicher,
+- `whisptastic-agent claude`, `opencode-voice`, `aider-voice`, `agy-voice` und `pi-voice` setzen `TMPDIR` auf einen privaten Ordner im selben Speicher,
   weil der Agent dort seine Entwurfsdatei ablegt. Programme, die der Agent startet, erben ihn. `opencode-voice` startet
   OpenCode mit einem privaten Server (`--standalone`), der mit der Sitzung endet. So behält OpenCodes Hintergrunddienst
   weder diesen Ordner noch die Umgebung des Relays. `$XDG_RUNTIME_DIR` ist klein (meist 10 % des RAM), ein Build mit

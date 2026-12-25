@@ -178,7 +178,7 @@ Every supported coding tool receives text through its own official draft path. W
 **Honest handover limits:**
 
 - **Claude Code, Codex, OpenCode, Aider, and Antigravity CLI (PTY relay + external editor):** On a floating Wayland layer (`gtk4-layer-shell`), the window stays open after <kbd>Enter</kbd> until the external-editor adapter confirms that the **draft file was written** (this confirms the file write, not that the target TUI finished rendering it afterwards). If a dialog blocks the editor key or Aider is busy running a command or yes/no prompt, Whisptastic warns (with your chosen error sound) and keeps the text ready for 10 minutes on the next dictation key. Press <kbd>R</kbd> in a fresh window to offer the relay's last dictation again. Without layer-shell (for example on GNOME), the window closes right after <kbd>Enter</kbd> and desktop notifications report handover errors.
-- **Pi and OMP (extensions via `setEditorText()`):** The Whisptastic window closes right after <kbd>Enter</kbd>. Once the process exits, the extension checks that the session is still idle and the draft unchanged. If anything changed in between, it **does not insert** and shows a chat notice instead of overwriting your text; using dictation again inserts that text. On success it shows a confirmation notice in the chat (*"Dictation inserted. Not sent."*).
+- **Pi and OMP (extensions via `setEditorText()`):** The Whisptastic window closes right after <kbd>Enter</kbd>. Once the process exits, the extension checks that the session is still idle and the draft unchanged. If anything changed in between, it **does not insert** and shows a chat notice instead of overwriting your text; using dictation again inserts that text. On success it shows a confirmation notice in the chat (*"Inserted, not sent."*).
 
 <table>
   <tr>
@@ -312,9 +312,9 @@ First step for almost any issue: `./install.sh --check` (reports missing package
 
 | Problem | Cause and fix |
 | --- | --- |
-| *"Hardly any signal"* or red mic test | Microphone is muted (hardware switch/LED) or input gain is at zero. |
+| *"No signal · microphone muted?"* or red mic test | Microphone is muted (hardware switch/LED) or input gain is at zero. |
 | <kbd>Ctrl+Space</kbd> or <kbd>Ctrl+Alt+V</kbd> does nothing | Tool was started without its `*-voice` launcher (including `--resume`) and without the shell integration, or desktop/terminal/input method (such as Fcitx 5) intercepted the key. Run `whisptastic --key-test`, use <kbd>Ctrl+Alt+V</kbd>, or pick another key in Settings. |
-| *"Not taken"* in window or notification | A dialog was open in the tool. Press <kbd>Esc</kbd> to close it, then trigger dictation again (draft waits up to 10 min). |
+| *"Text not taken"* in window or notification | A dialog was open in the tool. Press <kbd>Esc</kbd> to close it, then trigger dictation again (draft waits up to 10 min). |
 | *"Waiting for Aider"* | Aider is answering, running a command, or asking `(Y)es/(N)o`. Answer or let it finish, and the draft inserts at the next prompt. |
 | Slow recognition, CPU at 100 % | GPU disabled in Settings, non-AMD GPU, or Vulkan build missing (check `./install.sh --check`). |
 

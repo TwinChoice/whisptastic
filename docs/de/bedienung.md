@@ -119,6 +119,7 @@ nach einem Tippfehler von Hand, gelten die Standardwerte. Die nächste Änderung
 | `space_mode` | `"pause"`, `"tap"`, `"hold"` | `"pause"` |
 | `dictation_key` | Tastenname (`"ctrl+space"`, `"super+space"`, …) oder `""` für keine | `"ctrl+space"` (<kbd>Strg+Leertaste</kbd>, <kbd>Strg+Alt+V</kbd> geht immer) |
 | `right_ctrl_dictation` | `true`, `false` | `true`, rechte <kbd>Strg</kbd> allein im aktiven Diktierfenster und im Terminal eines Agenten, der mit einem Starter läuft (Tippen oder Halten ab 250 ms) |
+| `spoken_symbols` | `true`, `false` | `true`, wandelt gesprochene Zeichenwörter wie „Schrägstrich“ in `/` um |
 | `start_view` | `"studio"` (Standard), `"pill"` (Mini) | `"studio"` |
 | `placement` | `"top"`, `"center"`, `"bottom"`, `"last"` | `"last"`, wo du es zuletzt hingezogen hast |
 | `position` | 0 bis 1, waagerechte Mitte als Anteil der Bildschirmbreite | `0.5` |

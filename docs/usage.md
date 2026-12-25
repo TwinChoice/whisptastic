@@ -113,6 +113,7 @@ a new one. Rows show a second line only when there is something to say, and **i*
 | `space_mode` | `"pause"`, `"tap"`, `"hold"` | `"pause"` |
 | `dictation_key` | key name (`"ctrl+space"`, `"super+space"`, …) or `""` for none | `"ctrl+space"` (<kbd>Ctrl+Space</kbd>, <kbd>Ctrl+Alt+V</kbd> always works too) |
 | `right_ctrl_dictation` | `true`, `false` | `true`, <kbd>Right Ctrl</kbd> alone in the active dictation window and in the terminal of an agent started with a launcher (tap or hold from 250 ms) |
+| `spoken_symbols` | `true`, `false` | `true`, turns spoken symbol words such as "slash" into `/` |
 | `start_view` | `"studio"` (standard), `"pill"` (mini) | `"studio"` |
 | `placement` | `"top"`, `"center"`, `"bottom"`, `"last"` | `"last"`, where you dragged it last |
 | `position` | 0 to 1, horizontal centre as share of the screen width | `0.5` |

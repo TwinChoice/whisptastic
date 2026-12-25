@@ -178,7 +178,7 @@ Jedes unterstützte Coding-Tool erhält den Text über seinen eigenen offizielle
 **Ehrliche Grenzen der Übergabe:**
 
 - **Claude Code, Codex, OpenCode, Aider und Antigravity CLI (PTY-Relay + externer Editor):** Auf einer schwebenden Wayland-Ebene (`gtk4-layer-shell`) bleibt das Fenster nach <kbd>Enter</kbd> offen, bis der Editor-Adapter bestätigt, dass die **Entwurfsdatei geschrieben wurde** (das belegt das Schreiben der Datei, noch nicht die spätere Darstellung in der Ziel-Oberfläche). Blockiert ein Dialog die Editor-Taste oder ist Aider mit einem Befehl bzw. einer `(Y)es/(N)o`-Rückfrage beschäftigt, warnt Whisptastic (mit wählbarem Fehlerton) und hält den Text 10 Minuten lang für das nächste Diktatkürzel bereit. Mit <kbd>R</kbd> im frisch geöffneten Fenster lässt sich das letzte Diktat des Relays noch einmal anbieten. Ohne Layer-Shell (etwa unter GNOME) schließt das Fenster direkt nach <kbd>Enter</kbd> und Desktop-Benachrichtigungen melden Übergabefehler.
-- **Pi und OMP (Erweiterungen über `setEditorText()`):** Das Whisptastic-Fenster schließt direkt nach <kbd>Enter</kbd>. Erst nach dem Prozessende prüft die Erweiterung, ob die Sitzung noch frei und der Entwurf unverändert ist. Hat sich dazwischen etwas geändert, **fügt sie nichts ein** und meldet es im Chat, statt Text zu überschreiben; die nächste Diktat-Nutzung fügt diesen Text ein. Bei Erfolg erscheint eine Bestätigung im Chat (*„Diktat eingefügt. Nicht gesendet.“*).
+- **Pi und OMP (Erweiterungen über `setEditorText()`):** Das Whisptastic-Fenster schließt direkt nach <kbd>Enter</kbd>. Erst nach dem Prozessende prüft die Erweiterung, ob die Sitzung noch frei und der Entwurf unverändert ist. Hat sich dazwischen etwas geändert, **fügt sie nichts ein** und meldet es im Chat, statt Text zu überschreiben; die nächste Diktat-Nutzung fügt diesen Text ein. Bei Erfolg erscheint eine Bestätigung im Chat (*„Eingefügt, nicht gesendet.“*).
 
 <table>
   <tr>
@@ -312,9 +312,9 @@ Erster Schritt bei fast jedem Problem: `./install.sh --check` (zeigt fehlende Pa
 
 | Problem | Ursache und Lösung |
 | --- | --- |
-| *„Kaum Signal“* oder roter Mikrofontest | Mikrofon stummgeschaltet (Hardware-Schalter/LED) oder Eingangspegel auf Null. |
+| *„Kein Signal · Mikrofon stumm?“* oder roter Mikrofontest | Mikrofon stummgeschaltet (Hardware-Schalter/LED) oder Eingangspegel auf Null. |
 | <kbd>Strg+Leertaste</kbd> oder <kbd>Strg+Alt+V</kbd> bewirkt nichts | Tool wurde ohne `*-voice`-Starter (auch bei `--resume`) und ohne Shell-Integration gestartet oder Desktop/Terminal/Eingabemethode (z. B. Fcitx 5) fängt die Taste ab. `whisptastic --key-test` ausführen, <kbd>Strg+Alt+V</kbd> nutzen oder in den Einstellungen eine andere Taste wählen. |
-| *„Nicht übernommen“* im Fenster oder als Hinweis | Im Tool war ein Dialog offen. <kbd>Esc</kbd> schließt ihn, danach Diktatkürzel erneut drücken (Entwurf wartet bis 10 Min.). |
+| *„Text nicht übernommen“* im Fenster oder als Hinweis | Im Tool war ein Dialog offen. <kbd>Esc</kbd> schließt ihn, danach Diktatkürzel erneut drücken (Entwurf wartet bis 10 Min.). |
 | *„Wartet auf Aider“* | Aider antwortet, führt einen Befehl aus oder stellt eine `(Y)es/(N)o`-Frage. Frage beantworten bzw. Befehl abwarten, dann folgt der Entwurf am nächsten Prompt. |
 | Langsame Erkennung, CPU bei 100 % | GPU in den Einstellungen deaktiviert, keine AMD-GPU oder Vulkan-Build fehlt (`./install.sh --check` prüfen). |
 
