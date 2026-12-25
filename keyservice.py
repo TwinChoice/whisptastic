@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -IB
-# Copyright (C) 2026 LabHali
+# Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The Right Ctrl service: tells the relay about Right Ctrl in terminals that never report it (GNOME Terminal, xterm).
 

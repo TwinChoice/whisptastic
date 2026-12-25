@@ -1,4 +1,4 @@
-# Copyright (C) 2026 LabHali
+# Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Whisptastic shell integration for fish, the counterpart of shell-init.sh. ./install.sh --shell-integration writes
 # conf.d/whisptastic.fish, which sources this file, ./install.sh --no-shell-integration removes it. Plain claude,

@@ -2,7 +2,7 @@
 
 **English** · [Deutsch](#deutsch)
 
-Whisptastic itself is licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**, Copyright (C) 2026 LabHali (see [`LICENSE`](LICENSE)). It bundles **no** third-party code and **no** model weights.
+Whisptastic itself is licensed under the **GNU General Public License v3.0 or later (`GPL-3.0-or-later`)**, Copyright (C) 2026 TwinChoice (see [`LICENSE`](LICENSE)). It bundles **no** third-party code and **no** model weights.
 The only bundled third-party files are three error sounds (under `CC-BY-SA-4.0`, see below). Everything else below is downloaded on your own machine from the original source or is part of the operating system. The respective project licenses apply. System fonts referenced by name (`Cantarell`, `JetBrains Mono`) are **not** bundled.
 
 | Component | Source | License | Use |
@@ -39,7 +39,7 @@ names are only used to describe what Whisptastic works with.
 
 ## Deutsch
 
-Whisptastic selbst steht unter der **GNU General Public License v3.0 oder neuer (`GPL-3.0-or-later`)**, Copyright (C) 2026 LabHali (siehe [`LICENSE`](LICENSE)). Es enthält **keinen** fremden Code und **keine** Modellgewichte.
+Whisptastic selbst steht unter der **GNU General Public License v3.0 oder neuer (`GPL-3.0-or-later`)**, Copyright (C) 2026 TwinChoice (siehe [`LICENSE`](LICENSE)). Es enthält **keinen** fremden Code und **keine** Modellgewichte.
 Mitgeliefert sind nur drei fremde Fehlertöne (unter `CC-BY-SA-4.0`, siehe unten). Alles andere wird auf dem eigenen Rechner aus der Originalquelle geladen oder ist Teil des Betriebssystems. Es gelten die Lizenzen der jeweiligen Projekte. Nur per Namen referenzierte Systemschriften (`Cantarell`, `JetBrains Mono`) werden **nicht** mitgeliefert.
 
 | Bestandteil | Woher | Lizenz | Nutzung |

@@ -12,7 +12,7 @@
   <p>
     <a href="CHANGELOG.md"><img alt="Version 1.17.0" src="https://img.shields.io/badge/version-1.17.0-0096d6?style=flat"></a>
     <a href="docs/setup.md"><img alt="Docs" src="https://img.shields.io/badge/docs-setup%20%26%20usage-2ea44f?style=flat&logo=readthedocs&logoColor=white"></a>
-    <a href="https://github.com/LabHali/whisptastic/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/LabHali/whisptastic/actions/workflows/tests.yml/badge.svg?branch=main"></a>
+    <a href="https://github.com/TwinChoice/whisptastic/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/TwinChoice/whisptastic/actions/workflows/tests.yml/badge.svg?branch=main"></a>
     <img alt="Platform Linux (Wayland & PipeWire)" src="https://img.shields.io/badge/platform-Linux%20(Wayland)-2563eb?style=flat&logo=linux&logoColor=white">
     <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat"></a>
   </p>
@@ -38,7 +38,7 @@
 One command, as your normal user (never with `sudo`):
 
 ```sh
-curl -fsSL https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh | bash
+curl -fsSL https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh | bash
 ```
 
 It fetches the latest release, checks its size and SHA-256 and runs its installer; the same command updates. The last
@@ -50,8 +50,8 @@ dictation too.
 To verify and read the script before it runs (requires the GitHub CLI `gh` for the provenance check):
 
 ```sh
-curl -fsSLO https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh &&
-gh attestation verify get-whisptastic.sh --repo LabHali/whisptastic &&
+curl -fsSLO https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh &&
+gh attestation verify get-whisptastic.sh --repo TwinChoice/whisptastic &&
 less get-whisptastic.sh &&
 bash get-whisptastic.sh
 ```
@@ -73,7 +73,7 @@ If system packages are missing, the installer shows the exact command and runs i
 **From source** (needs git; `./install.sh --check` only reports, `./install.sh --self-test` runs the unit tests):
 
 ```sh
-git clone https://github.com/LabHali/whisptastic.git &&
+git clone https://github.com/TwinChoice/whisptastic.git &&
 cd whisptastic &&
 ./install.sh
 ```
@@ -326,7 +326,7 @@ More fixes (Bluetooth HFP profiles, OpenCode Ctrl+V timing, PyGObject upstream w
 **Update:** run the install command again:
 
 ```sh
-curl -fsSL https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh | bash
+curl -fsSL https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh | bash
 ```
 
 From source: `cd whisptastic && git pull && ./install.sh`. Then run `/reload` in Pi, restart OMP, and restart any sessions started with a `*-voice` launcher or through the shell integration.
@@ -372,7 +372,7 @@ Bug reports, ideas, and desktop/hardware test reports are welcome as issues in p
 
 ## License and credits
 
-Whisptastic is free and open-source software licensed under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`), © 2026 LabHali. You may use, modify, fork, and distribute it freely, including at work and in commercial projects. Anyone who distributes modified versions must publish their source code under the same license. The name *Whisptastic* and its logo belong to the maintainer. Please rename forks so users can tell them apart.
+Whisptastic is free and open-source software licensed under the [GNU General Public License v3.0 or later](LICENSE) (`GPL-3.0-or-later`), © 2026 TwinChoice. You may use, modify, fork, and distribute it freely, including at work and in commercial projects. Anyone who distributes modified versions must publish their source code under the same license. The name *Whisptastic* and its logo belong to the maintainer. Please rename forks so users can tell them apart.
 
 Whisptastic is an independent project, not affiliated with or endorsed by Anthropic, OpenAI, NVIDIA, Google, KDE, or the makers of OpenCode, Aider, Ollama, Pi, OMP, Cursor, or Herdr. Their names are only used to describe what Whisptastic works with. `whisper.cpp` and the model weights are not bundled. `install.sh` downloads them from the original sources. Their licenses and the attribution for NVIDIA Parakeet (`CC-BY-4.0`) are listed in [THIRD_PARTY.md](THIRD_PARTY.md). The three error sounds in `sounds/` come unchanged from KDE's Ocean sound theme and remain under `CC-BY-SA-4.0` (© 2023 Guilherme Marçal Silva), see [THIRD_PARTY.md](THIRD_PARTY.md).
 
@@ -387,5 +387,5 @@ Developed with the help of Claude Code (Anthropic).
   &nbsp;&middot;&nbsp;
   <a href="CHANGELOG.md">Changelog</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/LabHali/whisptastic/issues">Issues</a>
+  <a href="https://github.com/TwinChoice/whisptastic/issues">Issues</a>
 </p>

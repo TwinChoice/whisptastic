@@ -1,4 +1,4 @@
-// Copyright (C) 2026 LabHali
+// Copyright (C) 2026 TwinChoice
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { spawn } from 'node:child_process';
 import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';

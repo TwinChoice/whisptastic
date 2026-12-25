@@ -1,4 +1,4 @@
-# Copyright (C) 2026 LabHali
+# Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Automated data-safety and lifecycle tests for install.sh and backend path resolution.
 
@@ -254,9 +254,9 @@ for ((i=0; i<${{#args[@]}}; i++)); do
 done
 url="${{args[-1]}}"
 for ((i=0; i<${{#args[@]}}; i++)); do
-  if [[ ${{args[i]}} == https://github.com/LabHali/whisptastic/releases/* ]]; then url=${{args[i]}}; fi
+  if [[ ${{args[i]}} == https://github.com/TwinChoice/whisptastic/releases/* ]]; then url=${{args[i]}}; fi
 done
-if [[ $url == https://github.com/LabHali/whisptastic/releases/* ]]; then
+if [[ $url == https://github.com/TwinChoice/whisptastic/releases/* ]]; then
   exec cp -- "$FAKE_RELEASE_DIR/${{url##*/}}" "$out"
 fi
 mode=${{FAKE_CURL_MODE:-ok}}
@@ -2888,7 +2888,7 @@ for ((i=0; i<${{#args[@]}}; i++)); do
     -o) out=${{args[i+1]}} ;;
     -*O*) remote_name=1 ;;
   esac
-  [[ ${{args[i]}} == https://github.com/LabHali/whisptastic/releases/* ]] && url=${{args[i]}}
+  [[ ${{args[i]}} == https://github.com/TwinChoice/whisptastic/releases/* ]] && url=${{args[i]}}
 done
 if [[ -n $url ]]; then
   [[ -z $out && $remote_name == 1 ]] && out=${{url##*/}}
@@ -2919,7 +2919,7 @@ exit "${{FAKE_GH_FAIL:-0}}"
                                      capture_output=True, timeout=60, start_new_session=True)
                 self.assertNotEqual(res.returncode, 0)
                 self.assertEqual(gh_log.read_text(encoding='utf-8').splitlines(),
-                                 ['attestation verify get-whisptastic.sh --repo LabHali/whisptastic'])
+                                 ['attestation verify get-whisptastic.sh --repo TwinChoice/whisptastic'])
                 self.assertEqual(_home_state(home_fail), {})
 
             with self.subTest(readme=readme_name, check='verified-attestation-installs'):
@@ -2939,7 +2939,7 @@ exit "${{FAKE_GH_FAIL:-0}}"
                                      capture_output=True, timeout=60, start_new_session=True)
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
                 self.assertEqual(gh_log.read_text(encoding='utf-8').splitlines(),
-                                 ['attestation verify get-whisptastic.sh --repo LabHali/whisptastic'])
+                                 ['attestation verify get-whisptastic.sh --repo TwinChoice/whisptastic'])
                 launcher = subprocess.run([str(home_ok / '.local/bin/whisptastic'), '--version'],
                                           capture_output=True, text=True, timeout=30,
                                           env={'HOME': str(home_ok), 'PATH': '/usr/bin'})

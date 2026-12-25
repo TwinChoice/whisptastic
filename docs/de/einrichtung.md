@@ -45,7 +45,7 @@ verarbeiten. Details dazu, was im Speicher bleibt, was auf Platte landet und was
 ## Ein Befehl
 
 ```sh
-curl -fsSL https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh | bash
+curl -fsSL https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh | bash
 ```
 
 `get-whisptastic.sh` gehört zu einem Release: Es nennt dessen Version, Größe und SHA-256, verweigert root und eine
@@ -54,7 +54,7 @@ schaut nie in den Ordner, in dem du den Befehl getippt hast, und startet `instal
 führt nichts aus. Vorher lesen:
 
 ```sh
-curl -fsSLO https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh &&
+curl -fsSLO https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh &&
 less get-whisptastic.sh &&
 bash get-whisptastic.sh
 ```
@@ -68,7 +68,7 @@ Internetzugang für den Erstbezug, der Kompilier-Schritt für `whisper.cpp` **v1
 Standardmodell (`parakeet-compact`).
 
 ```sh
-git clone https://github.com/LabHali/whisptastic.git &&
+git clone https://github.com/TwinChoice/whisptastic.git &&
 cd whisptastic
 ./install.sh --self-test           # Unit-Tests dieses Ordners, installiert nichts
 ./install.sh --check               # nur prüfen, ändert nichts (unterscheidet Erstinstallation von unvollständig/defekt; Exit-Code 1 bis fertig)
@@ -452,6 +452,9 @@ cd whisptastic &&
 git pull &&
 ./install.sh
 ```
+
+Wenn du das Repository vor der Umbenennung des Kontos geklont hast, stelle zuerst das Remote-Ziel um:
+`git remote set-url origin https://github.com/TwinChoice/whisptastic.git`.
 
 Danach in Pi `/reload`, OMP und die mit einem `*-voice`-Starter oder über die Shell-Integration gestarteten Agenten neu
 starten. Eine eingeschaltete Shell-Integration bleibt an und wird aufgefrischt, Shells, die danach aufgehen, nutzen die

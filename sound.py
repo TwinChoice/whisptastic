@@ -1,4 +1,4 @@
-# Copyright (C) 2026 LabHali
+# Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Error sound of the dictation window: three KDE Ocean sounds, shipped unchanged in sounds/ (CC-BY-SA-4.0, see
 THIRD_PARTY.md and LICENSES/). The setting "error_sound" picks one of them or none; the file path is only ever

@@ -1,4 +1,4 @@
-# Copyright (C) 2026 LabHali
+# Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Whisptastic shell integration for bash and zsh. ./install.sh --shell-integration sources this file from ~/.bashrc
 # and ~/.zshrc, ./install.sh --no-shell-integration takes that out again. Plain claude, codex, agy, opencode and aider

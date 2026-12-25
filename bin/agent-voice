@@ -1,5 +1,5 @@
 #!/usr/bin/bash
-# Copyright (C) 2026 LabHali
+# Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Opt-in launcher for harnesses that write their draft into $TMPDIR: agent-voice NAME [ARGS...], NAME opencode,
 # aider, agy or pi (bridge.AGENTS). opencode-voice, aider-voice, agy-voice and pi-voice call it. The harness runs

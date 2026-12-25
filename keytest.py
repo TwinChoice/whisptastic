@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -EsB
-# Copyright (C) 2026 LabHali
+# Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Does the extra dictation key reach programs in this terminal? `whisptastic --key-test` answers it.
 

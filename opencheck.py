@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -EsB
-# Copyright (C) 2026 LabHali
+# Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The installer's last stage: does the installed Whisptastic really open, and does the dictation key arrive?
 

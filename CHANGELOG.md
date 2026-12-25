@@ -31,6 +31,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ### Changed
 
+- **GitHub repository moved to `TwinChoice/whisptastic`.** Existing source clones should update their remote
+  (`git remote set-url origin https://github.com/TwinChoice/whisptastic.git`) before running `git pull`.
 - **Cleaner windows with far less text.** One line says what is going on, the footer shows only the keys that work at
   that moment, and Space modes are chosen in Settings or with M. Settings shows a second line only when there is
   something to say, help cards are short and a new one lists all keys of the window. Warnings about losing audio or
@@ -724,34 +726,34 @@ First release.
 - Settings: microphone with live test, model, GPU (AMD/Vulkan), threads, Space mode, language (English/German).
 - `install.sh` with `--check` and `--herdr`.
 
-[Unreleased]: https://github.com/LabHali/whisptastic/compare/v1.17.0...HEAD
-[1.17.0]: https://github.com/LabHali/whisptastic/compare/v1.16.0...v1.17.0
-[1.16.0]: https://github.com/LabHali/whisptastic/compare/v1.13.2...v1.16.0
-[1.15.0]: https://github.com/LabHali/whisptastic/compare/v1.13.2...v1.16.0
-[1.14.2]: https://github.com/LabHali/whisptastic/compare/v1.13.2...v1.16.0
-[1.14.1]: https://github.com/LabHali/whisptastic/compare/v1.13.2...v1.16.0
-[1.14.0]: https://github.com/LabHali/whisptastic/compare/v1.13.2...v1.16.0
-[1.13.2]: https://github.com/LabHali/whisptastic/compare/v1.13.1...v1.13.2
-[1.13.1]: https://github.com/LabHali/whisptastic/compare/v1.13.0...v1.13.1
-[1.13.0]: https://github.com/LabHali/whisptastic/compare/v1.12.1...v1.13.0
-[1.12.1]: https://github.com/LabHali/whisptastic/compare/v1.12.0...v1.12.1
-[1.12.0]: https://github.com/LabHali/whisptastic/compare/v1.11.0...v1.12.0
-[1.11.0]: https://github.com/LabHali/whisptastic/compare/v1.10.1...v1.11.0
-[1.10.1]: https://github.com/LabHali/whisptastic/compare/v1.10.0...v1.10.1
-[1.10.0]: https://github.com/LabHali/whisptastic/compare/v1.9.1...v1.10.0
-[1.9.1]: https://github.com/LabHali/whisptastic/compare/v1.9.0...v1.9.1
-[1.9.0]: https://github.com/LabHali/whisptastic/compare/v1.8.0...v1.9.0
-[1.8.0]: https://github.com/LabHali/whisptastic/compare/v1.7.0...v1.8.0
-[1.7.0]: https://github.com/LabHali/whisptastic/compare/v1.6.2...v1.7.0
-[1.6.2]: https://github.com/LabHali/whisptastic/compare/v1.6.1...v1.6.2
-[1.6.1]: https://github.com/LabHali/whisptastic/compare/v1.6.0...v1.6.1
-[1.6.0]: https://github.com/LabHali/whisptastic/compare/v1.5.0...v1.6.0
-[1.5.0]: https://github.com/LabHali/whisptastic/compare/v1.4.0...v1.5.0
-[1.4.0]: https://github.com/LabHali/whisptastic/compare/v1.3.1...v1.4.0
-[1.3.1]: https://github.com/LabHali/whisptastic/compare/v1.3.0...v1.3.1
-[1.3.0]: https://github.com/LabHali/whisptastic/compare/v1.2.0...v1.3.0
-[1.2.0]: https://github.com/LabHali/whisptastic/compare/v1.1.1...v1.2.0
-[1.1.1]: https://github.com/LabHali/whisptastic/compare/v1.1.0...v1.1.1
-[1.1.0]: https://github.com/LabHali/whisptastic/compare/v1.0.1...v1.1.0
-[1.0.1]: https://github.com/LabHali/whisptastic/compare/v1.0.0...v1.0.1
-[1.0.0]: https://github.com/LabHali/whisptastic/releases/tag/v1.0.0
+[Unreleased]: https://github.com/TwinChoice/whisptastic/compare/v1.17.0...HEAD
+[1.17.0]: https://github.com/TwinChoice/whisptastic/compare/v1.16.0...v1.17.0
+[1.16.0]: https://github.com/TwinChoice/whisptastic/compare/v1.13.2...v1.16.0
+[1.15.0]: https://github.com/TwinChoice/whisptastic/compare/v1.13.2...v1.16.0
+[1.14.2]: https://github.com/TwinChoice/whisptastic/compare/v1.13.2...v1.16.0
+[1.14.1]: https://github.com/TwinChoice/whisptastic/compare/v1.13.2...v1.16.0
+[1.14.0]: https://github.com/TwinChoice/whisptastic/compare/v1.13.2...v1.16.0
+[1.13.2]: https://github.com/TwinChoice/whisptastic/compare/v1.13.1...v1.13.2
+[1.13.1]: https://github.com/TwinChoice/whisptastic/compare/v1.13.0...v1.13.1
+[1.13.0]: https://github.com/TwinChoice/whisptastic/compare/v1.12.1...v1.13.0
+[1.12.1]: https://github.com/TwinChoice/whisptastic/compare/v1.12.0...v1.12.1
+[1.12.0]: https://github.com/TwinChoice/whisptastic/compare/v1.11.0...v1.12.0
+[1.11.0]: https://github.com/TwinChoice/whisptastic/compare/v1.10.1...v1.11.0
+[1.10.1]: https://github.com/TwinChoice/whisptastic/compare/v1.10.0...v1.10.1
+[1.10.0]: https://github.com/TwinChoice/whisptastic/compare/v1.9.1...v1.10.0
+[1.9.1]: https://github.com/TwinChoice/whisptastic/compare/v1.9.0...v1.9.1
+[1.9.0]: https://github.com/TwinChoice/whisptastic/compare/v1.8.0...v1.9.0
+[1.8.0]: https://github.com/TwinChoice/whisptastic/compare/v1.7.0...v1.8.0
+[1.7.0]: https://github.com/TwinChoice/whisptastic/compare/v1.6.2...v1.7.0
+[1.6.2]: https://github.com/TwinChoice/whisptastic/compare/v1.6.1...v1.6.2
+[1.6.1]: https://github.com/TwinChoice/whisptastic/compare/v1.6.0...v1.6.1
+[1.6.0]: https://github.com/TwinChoice/whisptastic/compare/v1.5.0...v1.6.0
+[1.5.0]: https://github.com/TwinChoice/whisptastic/compare/v1.4.0...v1.5.0
+[1.4.0]: https://github.com/TwinChoice/whisptastic/compare/v1.3.1...v1.4.0
+[1.3.1]: https://github.com/TwinChoice/whisptastic/compare/v1.3.0...v1.3.1
+[1.3.0]: https://github.com/TwinChoice/whisptastic/compare/v1.2.0...v1.3.0
+[1.2.0]: https://github.com/TwinChoice/whisptastic/compare/v1.1.1...v1.2.0
+[1.1.1]: https://github.com/TwinChoice/whisptastic/compare/v1.1.0...v1.1.1
+[1.1.0]: https://github.com/TwinChoice/whisptastic/compare/v1.0.1...v1.1.0
+[1.0.1]: https://github.com/TwinChoice/whisptastic/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/TwinChoice/whisptastic/releases/tag/v1.0.0

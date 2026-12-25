@@ -12,7 +12,7 @@
   <p>
     <a href="CHANGELOG.md"><img alt="Version 1.17.0" src="https://img.shields.io/badge/version-1.17.0-0096d6?style=flat"></a>
     <a href="docs/de/einrichtung.md"><img alt="Doku" src="https://img.shields.io/badge/doku-einrichtung%20%26%20bedienung-2ea44f?style=flat&logo=readthedocs&logoColor=white"></a>
-    <a href="https://github.com/LabHali/whisptastic/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/LabHali/whisptastic/actions/workflows/tests.yml/badge.svg?branch=main"></a>
+    <a href="https://github.com/TwinChoice/whisptastic/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/TwinChoice/whisptastic/actions/workflows/tests.yml/badge.svg?branch=main"></a>
     <img alt="Plattform Linux (Wayland & PipeWire)" src="https://img.shields.io/badge/platform-Linux%20(Wayland)-2563eb?style=flat&logo=linux&logoColor=white">
     <a href="LICENSE"><img alt="Lizenz: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat"></a>
   </p>
@@ -38,7 +38,7 @@
 Ein Befehl, als normaler Benutzer (nie mit `sudo`):
 
 ```sh
-curl -fsSL https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh | bash
+curl -fsSL https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh | bash
 ```
 
 Er holt das neueste Release, prüft Größe und SHA-256 und startet dessen Installer; derselbe Befehl aktualisiert. Die
@@ -50,8 +50,8 @@ einfaches `claude` und `codex` mit Diktat starten sollen. Die Ausgabe des Instal
 Das Skript vorher prüfen und lesen (für die Herkunftsprüfung wird die GitHub-CLI `gh` benötigt):
 
 ```sh
-curl -fsSLO https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh &&
-gh attestation verify get-whisptastic.sh --repo LabHali/whisptastic &&
+curl -fsSLO https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh &&
+gh attestation verify get-whisptastic.sh --repo TwinChoice/whisptastic &&
 less get-whisptastic.sh &&
 bash get-whisptastic.sh
 ```
@@ -73,7 +73,7 @@ Fehlen Systempakete, zeigt der Installer den genauen Befehl und führt ihn erst 
 **Aus dem Quellcode** (braucht git; `./install.sh --check` prüft nur, `./install.sh --self-test` startet die Unit-Tests):
 
 ```sh
-git clone https://github.com/LabHali/whisptastic.git &&
+git clone https://github.com/TwinChoice/whisptastic.git &&
 cd whisptastic &&
 ./install.sh
 ```
@@ -326,7 +326,7 @@ Weitere Lösungen (Bluetooth-HFP-Profil, OpenCode-Strg+V-Timing, Upstream-PyGObj
 **Aktualisieren:** den Installationsbefehl erneut ausführen:
 
 ```sh
-curl -fsSL https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh | bash
+curl -fsSL https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh | bash
 ```
 
 Aus dem Quellcode: `cd whisptastic && git pull && ./install.sh`. Danach in Pi `/reload` ausführen, OMP neu starten und Sitzungen mit `*-voice`-Starter oder über die Shell-Integration neu starten.
@@ -372,7 +372,7 @@ Fehlerberichte, Ideen und Desktop-/Hardware-Testberichte sind als Issue in eigen
 
 ## Lizenz und Danksagung
 
-Whisptastic ist freie Open-Source-Software unter der [GNU General Public License v3.0 oder neuer](LICENSE) (`GPL-3.0-or-later`), © 2026 LabHali. Du darfst sie frei nutzen, ändern, forken und weitergeben, auch im Job und in kommerziellen Projekten. Wer geänderte Versionen weitergibt, muss deren Quelltext unter derselben Lizenz veröffentlichen. Der Name *Whisptastic* und das Logo gehören dem Maintainer. Forks bitte umbenennen, damit Nutzer sie unterscheiden können.
+Whisptastic ist freie Open-Source-Software unter der [GNU General Public License v3.0 oder neuer](LICENSE) (`GPL-3.0-or-later`), © 2026 TwinChoice. Du darfst sie frei nutzen, ändern, forken und weitergeben, auch im Job und in kommerziellen Projekten. Wer geänderte Versionen weitergibt, muss deren Quelltext unter derselben Lizenz veröffentlichen. Der Name *Whisptastic* und das Logo gehören dem Maintainer. Forks bitte umbenennen, damit Nutzer sie unterscheiden können.
 
 Whisptastic ist ein unabhängiges Projekt und nicht mit Anthropic, OpenAI, NVIDIA, Google, KDE oder den Machern von OpenCode, Aider, Ollama, Pi, OMP, Cursor oder Herdr verbunden oder von ihnen unterstützt. Ihre Namen dienen nur dazu zu beschreiben, womit Whisptastic zusammenarbeitet. `whisper.cpp` und die Modellgewichte sind nicht enthalten, `install.sh` lädt sie aus den Originalquellen. Ihre Lizenzen und die Namensnennung für NVIDIA Parakeet (`CC-BY-4.0`) stehen in [THIRD_PARTY.md](THIRD_PARTY.md). Die drei Fehlertöne in `sounds/` stammen unverändert aus KDEs Ocean-Klangthema und stehen weiter unter `CC-BY-SA-4.0` (© 2023 Guilherme Marçal Silva), siehe [THIRD_PARTY.md](THIRD_PARTY.md).
 
@@ -387,5 +387,5 @@ Entwickelt mit Hilfe von Claude Code (Anthropic).
   &nbsp;&middot;&nbsp;
   <a href="CHANGELOG.md">Changelog</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/LabHali/whisptastic/issues">Issues</a>
+  <a href="https://github.com/TwinChoice/whisptastic/issues">Issues</a>
 </p>
