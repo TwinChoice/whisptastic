@@ -285,8 +285,12 @@ class BackendTests(unittest.TestCase):
                 audio.offset, audio.open_segment = audio.wav.tell(), True
                 audio.started = audio.grew_at = voice.time.monotonic() - after
                 audio.diagnostics, audio.control = backend.anonymous_file(audio.path), Mock()
-                audio.proc = Mock(stderr=None)
-                audio.proc.poll.return_value, audio.proc.wait.return_value = None, 1
+                audio.proc = Mock(stderr=None, **{'poll.return_value': None})
+
+                def ended(timeout, proc=audio.proc):
+                    proc.poll.return_value = 1
+                    return 1
+                audio.proc.wait.side_effect = ended
                 if short:
                     self.assertFalse(audio.stop(), after)
                 else:
@@ -6341,7 +6345,7 @@ class RelayHandoverTests(unittest.TestCase):
             self.r.escape_at = start  # what the loop notes when it hands the Esc to the agent
             self.r.check_delivery()
             self.assertEqual(bytes(self.r.to_agent), b'')
-            start += self.relay.ESCAPE_GAP
+            start += self.relay.ESCAPE_GAP + 0.001  # the bare gap can round to just below it
             self.r.check_delivery()
         self.assertEqual(bytes(self.r.to_agent), b'\x07')
         self.assertEqual(self.sent(), ['delivering'])
@@ -9095,6 +9099,8 @@ class EarlyPiecesWindowTests(KeptRecordingTests):
     def setUp(self):
         super().setUp()
         self.w.runtime = backend.runtime_dir()
+        self.w.lock = os.open(os.devnull, os.O_RDONLY)  # stands for the runtime lock the window holds
+        self.addCleanup(lambda: self.w.release_lock())
         self.addCleanup(lambda: self.w.close_audio())
         self.engine_codes = [0, None]  # first piece finishes early, second is still at work
         self.key(voice.Gdk.KEY_space)
