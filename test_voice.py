@@ -4414,13 +4414,14 @@ open({str(log)!r}, 'wb').write(seen)
         os.close(fd)
         self.assertEqual(log.read_bytes(), b'a\x18\x0bb\x07[Hallo Meta]\x18@s ')
 
-    def test_a_program_that_keeps_printing_after_the_agent_exited_does_not_keep_the_relay(self):
+    def relay_ends_beside(self, leftover):
+        """The agent exits with 3 and leaves a program behind that runs leftover forever."""
         base = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, base)
         agent = base / 'agent.py'
-        agent.write_text('import os, signal\nsignal.signal(signal.SIGHUP, signal.SIG_IGN)\n'
+        agent.write_text('import os, signal, time\nsignal.signal(signal.SIGHUP, signal.SIG_IGN)\n'
                          'if os.fork():\n    os._exit(3)\n'
-                         'while True:\n    os.write(1, b"x" * 1024)\n')
+                         f'while True:\n    {leftover}\n')
         fd, slave = os.openpty()
         self.addCleanup(os.close, fd)
         proc = subprocess.Popen(['/usr/bin/python3', '-EsB', str(Path(__file__).resolve().parent / 'relay.py'),
@@ -4437,6 +4438,12 @@ open({str(log)!r}, 'wb').write(seen)
                 except OSError:
                     break
         self.assertEqual(proc.wait(timeout=10), 3)
+
+    def test_a_program_that_keeps_printing_after_the_agent_exited_does_not_keep_the_relay(self):
+        self.relay_ends_beside('os.write(1, b"x" * 1024)')
+
+    def test_a_spinner_left_behind_by_the_agent_does_not_keep_the_relay(self):
+        self.relay_ends_beside('os.write(1, b"x" * 100); time.sleep(0.04)')
 
 
 def load_codex_editor():
