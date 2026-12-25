@@ -1384,13 +1384,13 @@ compile_modules() {
   local -a modules=()
   local -A wanted=()
   if [[ -L $cache || (-e $cache && ! -d $cache) ]]; then
-    info "kept $cache (not a folder); Python compiles at every start"
+    info "kept $cache (not a folder); Python may compile at every start"
     return 0
   fi
   if [[ -d $cache ]]; then
     ((CHECK)) || chmod 700 -- "$cache" 2>/dev/null || true  # fails on a folder root left behind
     if [[ ! -r $cache || ! -w $cache || ! -x $cache ]]; then
-      info "kept $cache (no permission to change it); Python compiles at every start"
+      info "kept $cache (no permission to change it); Python may compile at every start"
       return 0
     fi
   fi
@@ -1416,7 +1416,7 @@ for name in names:
   while IFS= read -r path; do
     wanted[$path]=1
     if pyc_blocked "$path"; then
-      info "kept $path (not a readable file); Python compiles this module at every start"
+      info "kept $path (not a readable file); Python may compile this module at every start"
       continue
     fi
     put pyc 600 "$path" < "$out/${path##*/}"

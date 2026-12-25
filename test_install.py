@@ -1160,7 +1160,7 @@ exec /usr/bin/chmod "$@"
         self.addCleanup(cache.chmod, 0o700)
         before = _home_state(cache)
 
-        self.update_around('__pycache__ (no permission to change it); Python compiles at every start')
+        self.update_around('__pycache__ (no permission to change it); Python may compile at every start')
 
         self.assertEqual(_home_state(cache), before)
 
