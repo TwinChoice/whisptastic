@@ -46,7 +46,7 @@ nur lesbar.
 - **Netzwerk und Abschottung.** `install.sh` lädt whisper.cpp von GitHub und Modelle von Hugging Face. Wie bei
   jedem Download sehen diese Anbieter deine IP-Adresse. Aufnahme und Erkennung laufen ohne Netzwerk; Agent, Geräteabfrage und Tonwiedergabe liegen außerhalb dieser Sandboxen.
 - **Audio, Diagnose, Transkript** nutzen namenlose `0600`-Dateien (`O_TMPFILE`) in `$XDG_RUNTIME_DIR`, also im
-  Arbeitsspeicher (tmpfs). Whisper schreibt außerdem kurz eine benannte Ergebnisdatei in sein privates Sandbox-tmpfs. Solange eine lange Aufnahme mit einem Parakeet-Modell läuft, liegen Kopien ihrer fertigen
+  Arbeitsspeicher (tmpfs). Whisper schreibt außerdem kurz eine benannte Ergebnisdatei in sein privates Sandbox-tmpfs. Solange eine lange Aufnahme mit einem Parakeet-Modell oder einem Whisper-Modell auf der Grafikkarte läuft, liegen Kopien ihrer fertigen
   Stücke und deren Texte zusätzlich in namenlosen Dateien im Speicher und im Speicher von Whisptastic. Wie jeder Speicher kann er im Swap landen, wenn dein System auf die Platte auslagert. Spätestens mit dem Prozessende sind sie weg. Keine Logs mit Transkripten. Aider führt im Projektordner einen eigenen
   Eingabe- und Chatverlauf (`.aider.input.history`, `.aider.chat.history.md`), diktierter Text eingeschlossen, wie
   getippter. Aiders `--input-history-file` und `--chat-history-file` legen fest, wo sie landen.

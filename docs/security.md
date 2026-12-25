@@ -44,7 +44,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
 - **Network and isolation.** `install.sh` downloads whisper.cpp from GitHub and models from Hugging Face. Like any
   download, those providers see your IP address. Recording and recognition run without network access; the agent, device queries and sound playback are outside those sandboxes.
 - **Audio, diagnostics, transcript** use nameless `0600` files (`O_TMPFILE`) in `$XDG_RUNTIME_DIR`, which is
-  in memory (tmpfs). Whisper also briefly writes a named result file in its private sandbox tmpfs. While a long recording runs with a Parakeet model, copies of its finished pieces and their texts
+  in memory (tmpfs). Whisper also briefly writes a named result file in its private sandbox tmpfs. While a long recording runs with a Parakeet model or a Whisper model on the graphics card, copies of its finished pieces and their texts
   are in nameless in-memory files and in the memory of Whisptastic too. Like any memory, it can end up in swap if your system swaps to disk. They are gone when the process ends at the latest. No logs with transcripts. Aider keeps its own input and chat
   history in the project folder (`.aider.input.history`, `.aider.chat.history.md`), dictated text included, as with
   typed text. Aider's `--input-history-file` and `--chat-history-file` set where they go.

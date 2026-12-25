@@ -65,12 +65,16 @@ In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeiche
   Lies ein langes Diktat deshalb durch, bevor du es abschickst.
   Wird ein sehr leiser Teil übersprungen, sagt das Fenster Bescheid; geht der Text an einen Agenten, auch eine
   Desktop-Benachrichtigung.
-- Mit den Parakeet-Modellen werden fertige Stücke schon während der Aufnahme erkannt, nach einer langen Aufnahme wartest
-  du also nur noch auf das letzte. Ein Stück, das beim Stopp gerade erkannt wird, wird erst fertig erkannt; scheitert das
-  oder dauert es länger als 15 Sekunden auf der Grafikkarte oder eine Minute auf dem Prozessor und länger als jedes
-  frühere Stück, wird es noch einmal erkannt. Scheitert ein Stück während der Aufnahme oder ändern sich inzwischen
-  Einstellungen, wird die ganze Aufnahme ohne Meldung nach dem Stopp erkannt; kommt es nicht nach, nur der Rest.
-  Whisper-Modelle beginnen erst nach dem Stopp.
+- Mit den Parakeet-Modellen und mit Whisper-Modellen auf der Grafikkarte werden fertige Stücke schon während der Aufnahme
+  erkannt, nach einer langen Aufnahme wartest du also nur noch auf das letzte. Ein Stück, das beim Stopp gerade erkannt
+  wird, wird erst fertig erkannt; scheitert das oder dauert es länger als eine Minute (15 Sekunden mit Parakeet auf der
+  Grafikkarte) und länger als jedes frühere Stück, wird es noch einmal erkannt. Scheitert ein Stück während der Aufnahme
+  oder ändern sich inzwischen Einstellungen, wird die ganze Aufnahme ohne Meldung nach dem Stopp erkannt; kommt es nicht
+  nach, nur der Rest.
+- Auf dem Prozessor beginnen Whisper-Modelle erst nach dem Stopp, weil sie langsamer sein können, als du sprichst. Auf der
+  Grafikkarte belegen Whisper Small und Turbo beim Erkennen 800 bis 900 MB Grafikspeicher, den eine integrierte Grafik vom selben
+  Arbeitsspeicher nimmt. Sind weniger als 2 GB Arbeitsspeicher verfügbar, beginnt kein Stück vorzeitig; unter 1 GB wartet
+  der Rest auf den Stopp.
 - Mit einem Parakeet-Modell auf der Grafikkarte lädt eine Erkennung schon beim Start der Aufnahme und wartet auf den
   Stopp, kurze Diktate sind dadurch schneller fertig. Sie belegt etwa 120 MB Arbeitsspeicher und 500 bis 900 MB
   Grafikspeicher, den eine integrierte Grafik vom selben Arbeitsspeicher nimmt. Sie endet nach einer Minute Pause,
