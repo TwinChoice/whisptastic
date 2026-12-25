@@ -158,30 +158,50 @@ class Spare:
     ANSWER_SECONDS = 0.2  # a waiting window answers in about 2 ms, a busy or swapped-out one later
 
     def __init__(self, host):
+        self.lock = threading.Lock()
+        self.cancelled = False
         self.files = window_files()  # before the start: a file replaced while the window loads counts as changed
         self.child = launch_window('--host', host, '--relay', '--spare')
+
+    def cancel(self):
+        """Kill a spare whose take() may still wait in another thread, leaving pipes open for that thread to close."""
+        with self.lock:
+            self.cancelled = True
+            if self.child.poll() is None:
+                self.child.kill()
 
     def take(self, right_ctrl):
         """The process, now the window of this key press, or None: then it has been ended and a fresh one is needed."""
         out = self.child.stdout
         try:
-            if self.files == window_files():
-                os.write(self.child.stdin.fileno(), self.START[right_ctrl])
-                if select.select([out], [], [], self.ANSWER_SECONDS)[0] and os.read(out.fileno(), 1) == self.ACK:
-                    return self.child
+            same = self.files == window_files()
+            with self.lock:
+                ok = same and not self.cancelled
+                if ok:
+                    os.write(self.child.stdin.fileno(), self.START[right_ctrl])
+            if ok and select.select([out], [], [], self.ANSWER_SECONDS)[0] and os.read(out.fileno(), 1) == self.ACK:
+                with self.lock:
+                    if not self.cancelled:
+                        return self.child
         except OSError:
             pass  # it ended meanwhile
         self.end()
         return None
 
     def end(self):
-        self.child.kill()
-        self.child.stdin.close()
-        self.child.stdout.close()
-        try:
-            self.child.wait(timeout=1)
-        except subprocess.TimeoutExpired:
-            pass  # stuck inside the kernel: with SIGKILL pending it never gets to run its own code again
+        with self.lock:
+            self.cancelled = True
+            if self.child.poll() is None:
+                self.child.kill()
+            for pipe in (self.child.stdin, self.child.stdout):
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+            try:
+                self.child.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass  # stuck inside the kernel: with SIGKILL pending it never gets to run its own code again
 
 
 class Dictation:
@@ -194,7 +214,6 @@ class Dictation:
     """
     KILL_AFTER = 1.2  # s after close() before a window that ignores SIGTERM is killed (by poll)
     stderr = subprocess.DEVNULL  # the installer's opening check keeps the window's errors
-    spare = None  # a Spare that may become this window
     AGAIN = object()  # the window's reply when the user asked for the last dictation again (no text in it)
 
     def __init__(self):
@@ -202,9 +221,12 @@ class Dictation:
         self.fd = None  # write end of the window's stdin, None once closed
         self.kill_at = None
         self.closed = False  # close() came first (Ctrl+Z while the window was still starting)
+        self.spare = None  # a Spare that may become this window
+        self._starting = False
         # start() runs on the relay's dictation thread while the main loop may already send (a Right Ctrl release):
         # lines sent before the window exists wait here and go out right after it started.
         self.lock = threading.Lock()
+        self._start_done = threading.Condition(self.lock)
         self.early = []
 
     def extra_args(self):
@@ -212,25 +234,46 @@ class Dictation:
 
     def start(self, host, relay=True, right_ctrl=None):
         """right_ctrl: 'tap' or 'hold' when Right Ctrl in the terminal opened it: the window records at once."""
-        spare, self.spare = self.spare, None
-        child = spare.take(right_ctrl) if spare is not None else None
-        if child is None:
-            child = launch_window('--host', host, *(['--relay'] if relay else []),
-                                  *([f'--start-right-ctrl={right_ctrl}'] if right_ctrl else []), *self.extra_args(),
-                                  stderr=self.stderr)
         with self.lock:
-            self.child = child
-            self.fd = child.stdin.fileno()
-            early, self.early = self.early, []
             if self.closed:
-                self._close_locked()
-            else:
-                for state, reason in early:
-                    self._write_locked(state, reason)
+                return
+            self._starting = True
+            spare = self.spare
+        try:
+            child = None
+            if spare is not None:
+                child = spare.take(right_ctrl)
+                if child is None:
+                    with self.lock:
+                        self.spare = None
+            if child is None:
+                with self.lock:
+                    if self.closed:
+                        return
+                child = launch_window('--host', host, *(['--relay'] if relay else []),
+                                      *([f'--start-right-ctrl={right_ctrl}'] if right_ctrl else []), *self.extra_args(),
+                                      stderr=self.stderr)
+            with self.lock:
+                self.spare = None
+                self.child = child
+                self.fd = child.stdin.fileno()
+                early, self.early = self.early, []
+                if self.closed:
+                    self._close_locked()
+                else:
+                    for state, reason in early:
+                        self._write_locked(state, reason)
+        finally:
+            with self.lock:
+                self.spare = None
+                self._starting = False
+                self._start_done.notify_all()
 
     def read_text(self, parent):
         """The cleaned text, AGAIN if the window asked for the last text once more, or None if the dictation was
         cancelled or the harness (pidfd parent) ended."""
+        if self.child is None:
+            return None
         out = self.child.stdout
         try:
             chunks = bytearray()
@@ -293,6 +336,8 @@ class Dictation:
         self.closed = True
         self.early.clear()
         self._drop_input_locked()
+        if self.spare is not None and self._starting:
+            self.spare.cancel()
         if self.child is not None and self.child.poll() is None:
             self.child.terminate()
             if self.kill_at is None:
@@ -327,9 +372,16 @@ class Dictation:
             return True
 
     def close(self):
-        """End the window now, without waiting: EOF and SIGTERM, SIGKILL later through poll()."""
+        """End the window now (EOF and SIGTERM, SIGKILL later through poll()); wait only if start() is mid-handoff."""
+        spare = None
         with self.lock:
+            if self.spare is not None and not self._starting:
+                spare, self.spare = self.spare, None
             self._close_locked()
+            while self._starting:
+                self._start_done.wait()
+        if spare is not None:
+            spare.end()
 
 
 LIMIT = 1024 * 1024  # larger drafts are left untouched

@@ -2380,13 +2380,26 @@ class VoiceWindow:
     def wait_for_key(self):
         """--spare: wait unseen for the relay's start line. False if this process must not become the window: the relay is
         gone, no key came for SPARE_SECONDS, or the language changed. The answer goes out before run() takes the lock."""
-        GLib.io_add_watch(self.in_fd, GLib.PRIORITY_DEFAULT, GLib.IOCondition.IN | GLib.IOCondition.HUP,
-                          lambda *_: self.loop.quit())
-        idle = GLib.timeout_add_seconds(SPARE_SECONDS, self.loop.quit)
-        self.loop.run()
+        fired = set()
+
+        def wake(name, *_):
+            fired.add(name)
+            self.loop.quit()
+            return GLib.SOURCE_REMOVE
+
+        watch = GLib.io_add_watch(self.in_fd, GLib.PRIORITY_DEFAULT,
+                                  GLib.IOCondition.IN | GLib.IOCondition.HUP | GLib.IOCondition.ERR,
+                                  lambda *_: wake('io'))
+        idle = GLib.timeout_add_seconds(SPARE_SECONDS, wake, 'idle')
+        try:
+            self.loop.run()
+        finally:
+            if 'io' not in fired:
+                GLib.source_remove(watch)
+            if 'idle' not in fired:
+                GLib.source_remove(idle)
         if not select.select([self.in_fd], [], [], 0)[0]:
             return False
-        GLib.source_remove(idle)
         gestures = {line: gesture for gesture, line in Spare.START.items()}
         line = os.read(self.in_fd, 16)
         if line not in gestures or i18n.language() != i18n.resolve(i18n.configured()):

@@ -4991,6 +4991,43 @@ for line in sys.stdin:
             term.proc.send_signal(signal.SIGKILL if killed else signal.SIGTERM)
             self.assertTrue(select.select([gone], [], [], 10)[0], killed)
 
+    def test_closing_a_dictation_before_start_ends_its_spare_and_starts_nothing(self):
+        spare = self.spare(self.ANSWERS)
+        window = self.bridge.Dictation()
+        window.spare = spare
+        window.close()
+        self.assertFalse(Path(f'/proc/{spare.child.pid}').exists())  # ended and reaped before start() runs
+        window.start('Codex', right_ctrl='tap')
+        self.assertIsNone(window.child)
+        self.assertFalse((self.base / 'log').exists())
+        agent = os.pidfd_open(os.getpid())
+        self.addCleanup(os.close, agent)
+        self.assertIsNone(window.read_text(agent))
+
+    def test_closing_a_dictation_during_spare_handoff_kills_spare_before_returning(self):
+        # Relay.suspend() calls close() before SIGTSTP stops the relay; the spare must be dead before close() returns.
+        import threading
+        spare = self.spare('os.read(0, 16); time.sleep(60)')
+        window = self.bridge.Dictation()
+        window.spare = spare
+        wrote = threading.Event()
+        real_select = self.bridge.select.select
+
+        def observe_select(r, w, x, timeout=None):
+            wrote.set()
+            return real_select(r, w, x, timeout)
+
+        with patch.object(self.bridge.select, 'select', observe_select):
+            worker = threading.Thread(target=window.start, args=('Codex',), kwargs={'right_ctrl': 'tap'})
+            worker.start()
+            self.assertTrue(wrote.wait(timeout=5))
+            window.close()
+            self.assertFalse(Path(f'/proc/{spare.child.pid}').exists())
+            self.assertIsNone(window.child)
+            worker.join(timeout=5)
+            self.assertFalse(worker.is_alive())
+        self.assertFalse((self.base / 'log').exists())
+
 
 class SpareWaitTests(unittest.TestCase):
     """Asked for: until the key press the spare maps nothing and takes no lock, and it answers only as the window a fresh
@@ -5039,6 +5076,42 @@ class SpareWaitTests(unittest.TestCase):
         os.close(self.line)
         self.assertFalse(self.w.wait_for_key())
         self.assertFalse(self.answered())
+
+    def test_idle_timeout_as_key_arrives_removes_stdin_watch_without_warning(self):
+        # When SPARE_SECONDS fires as the start line arrives, wait_for_key() must remove its stdin watch cleanly
+        # without touching the expired idle source, so later relay lines in run() do not quit the loop.
+        import warnings
+        self.addCleanup(os.close, self.line)
+        orig_quit = self.w.loop.quit
+
+        def quit_and_arrive():
+            orig_quit()
+            os.write(self.line, b'tap\n')
+
+        with warnings.catch_warnings(record=True) as caught, patch.object(voice, 'SPARE_SECONDS', 0):
+            warnings.simplefilter('always')
+            self.w.loop.quit = quit_and_arrive
+            try:
+                accepted = self.w.wait_for_key()
+            finally:
+                self.w.loop.quit = orig_quit
+        self.assertTrue(accepted)
+        self.assertEqual(os.read(self.answer, 16), b'\x06')
+        self.assertEqual(self.w.start_gesture, 'tap')
+        self.assertFalse([w for w in caught if 'Source ID' in str(w.message)])
+
+        # Next relay line (e.g. {"state": "again"} on dictation 2+) must not trigger a leaked io_add_watch.
+        os.write(self.line, b'{"state": "again"}\n')
+        reached_idle = []
+
+        def on_idle():
+            reached_idle.append(True)
+            self.w.loop.quit()
+            return False
+
+        voice.GLib.idle_add(on_idle)
+        self.w.loop.run()
+        self.assertEqual(reached_idle, [True])
 
 
 class CodexEditorTests(unittest.TestCase):
