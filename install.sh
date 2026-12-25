@@ -145,6 +145,8 @@ INTERRUPTED=0
 SWITCHED_ANY=0
 INSTALL_DONE=0  # installed and opened: only questions are left
 PREFETCH_TARGET=  # the model file that start_prefetch may put in place
+ACTIVE_DOWNLOAD_ID=
+ACTIVE_DOWNLOAD_FILE=
 BUILD_LOG="$ENGINE_ROOT/build.log"
 BUILD_LOG_INIT=0
 
@@ -167,6 +169,11 @@ stop_prefetch() {
 cleanup_tmp() {
   stop_progress_printer
   stop_prefetch
+  if [[ -n ${ACTIVE_DOWNLOAD_ID:-} && -n ${ACTIVE_DOWNLOAD_FILE:-} ]]; then
+    save_partial "$ACTIVE_DOWNLOAD_ID" "$ACTIVE_DOWNLOAD_FILE"
+    ACTIVE_DOWNLOAD_ID=
+    ACTIVE_DOWNLOAD_FILE=
+  fi
   local p
   for p in "${TMP_PATHS[@]+"${TMP_PATHS[@]}"}"; do
     [[ -n $p && -e $p ]] && rm -rf -- "$p"
@@ -751,6 +758,7 @@ step() {
 # check, an error or Ctrl+C puts the earlier version back.
 STATE_DIR="$HOME/.local/state/whisptastic"
 ANSWER_FILE="$STATE_DIR/shell-integration-answer"
+PARTIAL_DIR="$STATE_DIR/partial"
 INSTALL_LOCK_FD=
 
 acquire_install_lock() {
@@ -2701,8 +2709,48 @@ put_model() {  # put_model FILE PATH: on disk first, or a power cut can leave an
   chmod 444 -- "$1" && sync -- "$1" && mv -- "$1" "$2"
 }
 
+partial_path() { printf '%s/%s.part' "$PARTIAL_DIR" "$1"; }
+
+# Keeps incomplete bytes outside $MODELS_DIR so a rerun resumes without ever leaving unverified files in models/.
+load_partial() {
+  local id=$1 dest=$2 p size
+  p=$(partial_path "$id")
+  [[ -d $PARTIAL_DIR && ! -L $PARTIAL_DIR && -f $p && ! -L $p ]] || return 1
+  size=$(stat -c %s -- "$p" 2>/dev/null || echo 0)
+  if ((size > 0 && size < MODEL_BYTES[$id])); then
+    mv -f -- "$p" "$dest" 2>/dev/null || return 1
+    rmdir -- "$PARTIAL_DIR" 2>/dev/null || true
+    return 0
+  fi
+  rm -f -- "$p" 2>/dev/null || true
+  rmdir -- "$PARTIAL_DIR" 2>/dev/null || true
+  return 1
+}
+
+save_partial() {
+  local id=$1 src=$2 p size
+  [[ -f $src && ! -L $src ]] || return 0
+  size=$(stat -c %s -- "$src" 2>/dev/null || echo 0)
+  ((size > 0 && size < MODEL_BYTES[$id])) || return 0
+  [[ ! -L $STATE_DIR && ( ! -e $STATE_DIR || -d $STATE_DIR ) ]] || return 0
+  mkdir -p -- "$STATE_DIR" 2>/dev/null || return 0
+  [[ ! -L $PARTIAL_DIR && ( ! -e $PARTIAL_DIR || -d $PARTIAL_DIR ) ]] || return 0
+  mkdir -p -- "$PARTIAL_DIR" 2>/dev/null || return 0
+  p=$(partial_path "$id")
+  [[ ! -L $p && ( ! -e $p || -f $p ) ]] || return 0
+  chmod 600 -- "$src" 2>/dev/null || true
+  mv -f -- "$src" "$p" 2>/dev/null || true
+}
+
+drop_partial() {
+  local p
+  p=$(partial_path "$1")
+  [[ -f $p && ! -L $p ]] && rm -f -- "$p" 2>/dev/null || true
+  rmdir -- "$PARTIAL_DIR" 2>/dev/null || true
+}
+
 # Downloads the default model while the engine builds. The job checks and moves the file itself, so a finished model
-# outlives a failed build. If anything here fails, the model stage downloads as if this had never run.
+# outlives a failed build. Partial bytes from a dropped connection are kept outside models/ for stage 4 to resume.
 PREFETCH_PID=
 start_prefetch() {
   local id=$REQUIRED_MODEL dir="$MODELS_DIR/.download.build.$$"
@@ -2719,10 +2767,30 @@ start_prefetch() {
   (
     [[ -z ${INSTALL_LOCK_FD:-} ]] || exec {INSTALL_LOCK_FD}>&-
     # Ctrl+C reaches no background command, so on_int ends this job with SIGTERM
-    trap 'kill $(jobs -p) 2>/dev/null; wait; exit 1' TERM HUP
-    fetch_model "$id" "$PREFETCH_FILE" && model_intact "$id" "$PREFETCH_FILE" \
-      && put_model "$PREFETCH_FILE" "$path" && rmdir -- "$dir" && exit
-    rm -rf -- "$dir"  # now, not at the end of the build, which may need the space
+    trap 'kill $(jobs -p) 2>/dev/null; wait; rm -rf -- "$dir"; exit 1' TERM HUP
+    resumed=0
+    load_partial "$id" "$PREFETCH_FILE" && resumed=1
+    rc=0
+    fetch_model "$id" "$PREFETCH_FILE" || rc=$?
+    if ((rc == 0)); then
+      if model_intact "$id" "$PREFETCH_FILE"; then
+        drop_partial "$id"
+        put_model "$PREFETCH_FILE" "$path" && rmdir -- "$dir" && exit 0
+      elif ((resumed)); then
+        rm -f -- "$PREFETCH_FILE"
+        if fetch_model "$id" "$PREFETCH_FILE" && model_intact "$id" "$PREFETCH_FILE"; then
+          drop_partial "$id"
+          put_model "$PREFETCH_FILE" "$path" && rmdir -- "$dir" && exit 0
+        fi
+      fi
+      drop_partial "$id"
+      rm -rf -- "$dir"  # now, not at the end of the build, which may need the space
+      exit 1
+    fi
+    if [[ $rc == @(6|7|18|28|35|52|56|92) ]]; then
+      save_partial "$id" "$PREFETCH_FILE"
+    fi
+    rm -rf -- "$dir"
     exit 1
   ) >/dev/null 2>&1 &
   PREFETCH_PID=$!
@@ -2899,15 +2967,48 @@ for id in "${MODEL_IDS[@]}"; do
     rm -rf -- "$MODELS_DIR"/.download.*  # partial downloads of an interrupted earlier run
     dir=$(mktemp -d "$MODELS_DIR/.download.XXXXXX")
     TMP_PATHS+=("$dir")
+    resumed=0
+    load_partial "$id" "$dir/$model" && resumed=1
     model_mb=$(((MODEL_BYTES[$id] + 500000) / 1000000))
     long_step_begin "Downloading $id" file "$dir/$model" "${MODEL_BYTES[$id]}" \
       "$id: downloading ~${model_mb} MB"
-    if ! { fetch_model "$id" "$dir/$model" || run_logged false; }; then  # run_logged false shows the end of the log
+    ACTIVE_DOWNLOAD_ID=$id
+    ACTIVE_DOWNLOAD_FILE="$dir/$model"
+    dl_rc=0
+    fetch_model "$id" "$dir/$model" || dl_rc=$?
+    ACTIVE_DOWNLOAD_ID=
+    ACTIVE_DOWNLOAD_FILE=
+    if ((dl_rc != 0)); then
+      if [[ $dl_rc == @(6|7|18|28|35|52|56|92) ]]; then
+        save_partial "$id" "$dir/$model"
+      fi
+      run_logged false || true  # shows the end of the log
       rm -rf -- "$dir"; fail "$id: download failed (see $BUILD_LOG). Check your internet connection, then run $RERUN again."
     fi
     if ! model_intact "$id" "$dir/$model"; then
-      rm -rf -- "$dir"; fail "$id: size or checksum wrong, download discarded. Run $RERUN again; if it happens again, report it on GitHub."
+      if ((resumed)); then
+        # Saved partial from an earlier interrupted run did not match; retry once fresh from byte 0.
+        rm -f -- "$dir/$model"
+        ACTIVE_DOWNLOAD_ID=$id
+        ACTIVE_DOWNLOAD_FILE="$dir/$model"
+        dl_rc=0
+        fetch_model "$id" "$dir/$model" || dl_rc=$?
+        ACTIVE_DOWNLOAD_ID=
+        ACTIVE_DOWNLOAD_FILE=
+        if ((dl_rc != 0)); then
+          if [[ $dl_rc == @(6|7|18|28|35|52|56|92) ]]; then
+            save_partial "$id" "$dir/$model"
+          fi
+          run_logged false || true
+          rm -rf -- "$dir"; fail "$id: download failed (see $BUILD_LOG). Check your internet connection, then run $RERUN again."
+        fi
+      fi
+      if ! model_intact "$id" "$dir/$model"; then
+        drop_partial "$id"
+        rm -rf -- "$dir"; fail "$id: size or checksum wrong, download discarded. Run $RERUN again; if it happens again, report it on GitHub."
+      fi
     fi
+    drop_partial "$id"
     put_model "$dir/$model" "$path"; SWITCHED_ANY=1; rmdir -- "$dir"
     long_step_done "$id downloaded and verified"
   fi
