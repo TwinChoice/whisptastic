@@ -431,6 +431,9 @@ git pull &&
 ./install.sh
 ```
 
+If you cloned the repository before the owner rename, point your remote at the new address first:
+`git remote set-url origin https://github.com/TwinChoice/whisptastic.git`.
+
 Then `/reload` in Pi, restart OMP and the agents you started with a `*-voice` launcher or through the shell
 integration. A shell integration you turned on stays on and is refreshed, shells opened afterwards use the new version.
 

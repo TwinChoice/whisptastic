@@ -31,6 +31,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ### Changed
 
+- **GitHub repository moved to `TwinChoice/whisptastic`.** Existing source clones should update their remote
+  (`git remote set-url origin https://github.com/TwinChoice/whisptastic.git`) before running `git pull`.
 - **Cleaner windows with far less text.** One line says what is going on, the footer shows only the keys that work at
   that moment, and Space modes are chosen in Settings or with M. Settings shows a second line only when there is
   something to say, help cards are short and a new one lists all keys of the window. Warnings about losing audio or

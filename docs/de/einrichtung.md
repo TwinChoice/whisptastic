@@ -453,6 +453,9 @@ git pull &&
 ./install.sh
 ```
 
+Wenn du das Repository vor der Umbenennung des Kontos geklont hast, stelle zuerst das Remote-Ziel um:
+`git remote set-url origin https://github.com/TwinChoice/whisptastic.git`.
+
 Danach in Pi `/reload`, OMP und die mit einem `*-voice`-Starter oder über die Shell-Integration gestarteten Agenten neu
 starten. Eine eingeschaltete Shell-Integration bleibt an und wird aufgefrischt, Shells, die danach aufgehen, nutzen die
 neue Version.
