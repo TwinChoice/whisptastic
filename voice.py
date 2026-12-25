@@ -1987,6 +1987,7 @@ class VoiceWindow:
         self.warned.clear()
         self.present_state(t('state.recording'), '', 'recording', seconds=self.total_seconds())
         self.warn(self.recording_hint, 'microphone')
+        self.audio.start_early(self.args.language, engine_options(load_settings()), dictation_words())
 
     def pause(self):
         recorded = self.audio.stop()
@@ -2190,6 +2191,8 @@ class VoiceWindow:
             self.mode_note_until = None
             self.update_footer()
         try:
+            if self.state in RECORD_OR_PAUSE and self.audio is not None:
+                self.audio.step_early()
             if self.state == 'record':
                 total = self.total_seconds()
                 if total >= HOLD_SECONDS - 0.5:

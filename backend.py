@@ -970,17 +970,24 @@ def clean_text(raw, words=None, speech=True):
     return text
 
 
+def next_cut(fd, start, size):
+    """Where the piece from `start` ends: in the quietest 300 ms near its end. None if the rest is the last piece.
+    Audio recorded later never moves a cut, so a piece can be recognized while the recording runs."""
+    second = RATE * 2
+    if size - start <= (PIECE_SECONDS + 2) * second:
+        return None
+    first = start + (PIECE_SECONDS - CUT_SECONDS) * second
+    levels = [window_rms(os.pread(fd, WINDOW_BYTES, 44 + first + i))
+              for i in range(0, CUT_SECONDS * second, WINDOW_BYTES)]
+    quietest = min(range(1, len(levels) - 1), key=lambda i: sum(levels[i - 1:i + 2]))
+    return first + quietest * WINDOW_BYTES + WINDOW_BYTES // 2
+
+
 def split_at_pauses(fd, size):
     """(start, end) sample byte offsets covering `size` bytes of the recording, each at most PIECE_SECONDS (the last
     one up to 2 s more, so no scrap of a word remains) and cut in the quietest 300 ms near the end of a piece."""
-    second = RATE * 2
     pieces, start = [], 0
-    while size - start > (PIECE_SECONDS + 2) * second:
-        first = start + (PIECE_SECONDS - CUT_SECONDS) * second
-        levels = [window_rms(os.pread(fd, WINDOW_BYTES, 44 + first + i))
-                  for i in range(0, CUT_SECONDS * second, WINDOW_BYTES)]
-        quietest = min(range(1, len(levels) - 1), key=lambda i: sum(levels[i - 1:i + 2]))
-        end = first + quietest * WINDOW_BYTES + WINDOW_BYTES // 2
+    while (end := next_cut(fd, start, size)) is not None:
         pieces.append((start, end))
         start = end
     pieces.append((start, size))
@@ -1064,6 +1071,11 @@ class Audio:
         self.attempt = None
         self.closed_size = 0
         self.first_data_at = None
+        self.early_on = False  # finished pieces are recognized while recording, one at a time
+        self.early = None  # (language, options) they are recognized with
+        self.early_texts = {}  # (start, end) -> (language, options, text)
+        self.early_at = 0  # where the next one starts
+        self.early_piece = self.early_proc = self.early_out = None
 
     def start(self, target):
         assert self.proc is None and self.out is None
@@ -1198,6 +1210,8 @@ class Audio:
     def keep(self):
         """After a fault: end a running recorder or recognizer and keep every recorded sample, also those of the take
         that failed. True if there is audio to transcribe."""
+        self.early_on = False  # until the next take: the recognizer may be what failed
+        self.end_early()
         try:
             self.close_process()
         except VoiceError:
@@ -1218,23 +1232,99 @@ class Audio:
                 self.segments += 1
         return self.segments > 0
 
+    @staticmethod
+    def engine_attempt(language, options, words):
+        options = dict(options or DEFAULT_ENGINE)
+        options.pop('prompt', None)
+        if words is not None:
+            options['prompt'] = words.prompt()
+        return language, options
+
+    def start_early(self, language, options=None, words=None):
+        """Let step_early() recognize the finished pieces of this take, with what transcribe() is expected to get."""
+        attempt = self.engine_attempt(language, options, words)
+        if attempt != self.early:
+            self.end_early()
+            self.early, self.early_at = attempt, 0
+            self.early_texts.clear()
+        self.early_on = True
+
+    def step_early(self):
+        """One short step beside the recorder. A failure here is never shown: transcribe() does the piece again."""
+        if not self.early_on:
+            return
+        try:
+            if self.early_proc is not None:
+                self.collect_early()
+            elif self.early_piece is not None:
+                self.run_early()
+            else:
+                end = next_cut(self.wav.fileno(), self.early_at, self.size)
+                self.early_piece = None if end is None else (self.early_at, end)
+        except (VoiceError, OSError):
+            self.early_on = False
+            self.end_early()
+
+    def run_early(self):
+        start, end = self.early_piece
+        language, options = self.early
+        data = os.pread(self.wav.fileno(), end - start, 44 + start)
+        # transcribe() may leave out these pieces, and only the whole recording tells which
+        if data.count(0) == len(data) or (ENGINES.get(options['model']) == 'whisper'
+                                          and not reaches_quiet_rms(self.wav.fileno(), start, end)):
+            self.early_at, self.early_piece = end, None
+            return
+        self.early_options = self.piece_options(options, self.early_piece)
+        # not in the runtime folder: the space there belongs to the recorder
+        self.early_out = os.fdopen(os.memfd_create('voice'), 'w+b', buffering=0)
+        with os.fdopen(os.memfd_create('voice'), 'w+b', buffering=0) as piece:
+            piece.write(wave_header(len(data)))
+            if piece.write(data) != len(data):
+                raise OSError('Incomplete nameless file write')
+            piece.seek(0)
+            self.early_proc = spawn(limited(transcriber_command(language, self.early_options), ENGINE_FILE_LIMIT),
+                                    stdin=piece, stdout=self.early_out)
+        self.early_started = time.monotonic()
+
+    def collect_early(self):
+        code = self.early_proc.poll()
+        if code is None and time.monotonic() - self.early_started < TRANSCRIBE_SECONDS:
+            return
+        if code == 0:
+            self.early_out.seek(0)
+            self.early_texts[self.early_piece] = (self.early[0], self.early_options,
+                                                  self.early_out.read(MAX_TEXT + 1))
+        self.early_at = self.early_piece[1]
+        self.end_early()
+
+    def end_early(self):
+        proc, self.early_proc, self.early_piece = self.early_proc, None, None
+        if proc is not None:
+            try:
+                kill(proc)
+            except VoiceError:
+                self.early_on = False  # it only reads its own copy, but never start a second one beside it
+        if self.early_out is not None:
+            self.early_out.close()
+            self.early_out = None
+
     def transcribe(self, language, options=None, words=None):
         """words: dictionary.Dictionary, its hint goes to Whisper and its replacements onto the transcript."""
         assert self.proc is None and self.out is None
         if self.size > MAX_AUDIO or not self.size or not self.segments:
             raise VoiceError(t('error.invalid_audio'))
+        self.early_on = False
+        if self.early_proc is not None and self.early_proc.poll() is not None:
+            self.collect_early()
+        self.end_early()
         self.wav.seek(44)
         heard = any(window_rms(block) for block in iter(lambda: self.wav.read(WINDOW_BYTES), b''))
         self.wav.seek(0, os.SEEK_END)  # a later take is appended at the end, never over the recording
         if not heard:
             raise SilentRecording(t('error.silent'))
         os.pwrite(self.wav.fileno(), wave_header(self.size), 0)
-        options = dict(options or DEFAULT_ENGINE)
-        options.pop('prompt', None)
-        if words is not None:
-            options['prompt'] = words.prompt()
         self.words = words
-        self.attempt = (language, options)
+        self.attempt = language, options = self.engine_attempt(language, options, words)
         pieces = split_at_pauses(self.wav.fileno(), self.size)
         self.quiet_skipped = False
         if len(pieces) > 1:
@@ -1251,18 +1341,32 @@ class Audio:
                 kept.append((start, end))
             pieces, self.quiet_skipped = (kept, quiet_skipped) if kept else (non_silent, False)
         self.pieces, self.piece, self.texts = pieces, 0, []
+        self.use_early()
         self.run_engine()
 
-    def piece_options(self):
-        options = self.attempt[1]
+    def use_early(self):
+        """Pass over pieces already recognized the way they would be now. The last piece always goes to the engine."""
+        while self.piece + 1 < len(self.pieces):
+            piece = self.pieces[self.piece]
+            *way, heard = self.early_texts.get(piece, (None,))
+            if way != [self.attempt[0], self.piece_options(self.attempt[1], piece)]:
+                return
+            self.add_text(heard)
+            self.piece += 1
+
+    def add_text(self, heard):
+        if not annotation_only(heard):
+            self.texts.append(heard.strip())
+
+    def piece_options(self, options, piece):
         # Whisper tends to write a prompt out as the transcript when it hears almost nothing: no hint then. Each piece
         # is judged by itself, and self.attempt keeps the hint for the others.
-        if options.get('prompt') and not reaches_quiet_rms(self.wav.fileno(), *self.pieces[self.piece]):
+        if options.get('prompt') and not reaches_quiet_rms(self.wav.fileno(), *piece):
             return {**options, 'prompt': None}
         return options
 
     def run_engine(self):
-        language, options = self.attempt[0], self.piece_options()
+        language, options = self.attempt[0], self.piece_options(self.attempt[1], self.pieces[self.piece])
         self.out = anonymous_file(self.path)
         self.progress_reader = ProgressReader()
         recording = self.open_piece()
@@ -1325,13 +1429,13 @@ class Audio:
         self.out.seek(0)
         heard = self.out.read(MAX_TEXT + 1)
         if len(self.pieces) > 1:
-            if not annotation_only(heard):
-                self.texts.append(heard.strip())
+            self.add_text(heard)
             if self.piece + 1 < len(self.pieces):
                 self.piece += 1
                 self.close_process()
                 self.out.close()
                 self.out = None
+                self.use_early()
                 self.run_engine()
                 return None
             heard = b' '.join(self.texts)
@@ -1357,6 +1461,9 @@ class Audio:
                 self.diagnostics = None
 
     def close(self):
+        self.early_on = False
+        self.end_early()
+        self.early_texts.clear()
         try:
             self.close_process()
         finally:

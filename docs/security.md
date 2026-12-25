@@ -42,7 +42,8 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
 - **Network only during setup.** `install.sh` downloads whisper.cpp from GitHub and models from Hugging Face. Like any
   download, those providers see your IP address. Dictation itself never uses the network.
 - **Audio, diagnostics, transcript** only exist as nameless `0600` files (`O_TMPFILE`) in `$XDG_RUNTIME_DIR`, which is
-  in memory (tmpfs). Like any memory, it can end up in swap if your system swaps to disk. They are gone when the process ends at the latest. No logs with transcripts. Aider keeps its own input and chat
+  in memory (tmpfs). While a long recording runs, copies of its finished pieces and their texts are in nameless
+  in-memory files and in the memory of Whisptastic too. Like any memory, it can end up in swap if your system swaps to disk. They are gone when the process ends at the latest. No logs with transcripts. Aider keeps its own input and chat
   history in the project folder (`.aider.input.history`, `.aider.chat.history.md`), dictated text included, as with
   typed text. Aider's `--input-history-file` and `--chat-history-file` set where they go.
 - One exception for the terminal agents (Claude Code, Codex, OpenCode, Aider): between the end of a dictation and the
