@@ -1427,12 +1427,14 @@ class Relay:
         self.write_out(self.flags.narrow_terminal())  # the shell gets the terminal as the agent left it
         self.leave_service()
         self.restore()
+        stopped_at = time.monotonic()
         old = signal.signal(signal.SIGTSTP, signal.SIG_DFL)
         try:
             os.killpg(os.getpgrp(), signal.SIGTSTP)  # stops the launcher and this relay; fg continues both
         except OSError:
             os.kill(os.getpid(), signal.SIGSTOP)
         signal.signal(signal.SIGTSTP, old)
+        self.resume_delivery(time.monotonic() - stopped_at)
         self.attrs = termios.tcgetattr(0)
         self.raw()
         self.follow_right_ctrl()
@@ -1443,6 +1445,18 @@ class Relay:
             except OSError:
                 pass
         self.send(signal.SIGCONT)
+
+    def resume_delivery(self, away):
+        """The agent reads the editor key only now: the time spent stopped does not count, for the relay's deadline and
+        for the editor, which accepts only a fresh file (bridge.take_pending)."""
+        if self.delivery is None:
+            return
+        path, deadline, start = self.delivery
+        self.delivery = (path, deadline + away, start + away)
+        try:
+            os.utime(path, follow_symlinks=False)
+        except OSError:
+            pass  # taken already
 
     def user_input(self, data):
         """One read from the user's terminal."""
