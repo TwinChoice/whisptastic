@@ -1392,6 +1392,7 @@ write_engine_stamp() {
     )
   } > "$tmp"
   chmod 600 -- "$tmp"
+  sync -f -- "$tmp"  # the whole filesystem: a stamp that outlives the files it lists blocks every later run
   mv -f -- "$tmp" "$dir/.whisptastic-build.sha256"
 }
 
@@ -1413,7 +1414,9 @@ verify_engine_dir() {
   grep -qxF "# whisptastic-engine commit=$WHISPER_COMMIT" "$stamp" || return 1
   commit=$(git -C "$dir" rev-parse 'HEAD^{commit}' 2>/dev/null || echo unknown)
   [[ $commit == "$WHISPER_COMMIT" ]] || return 1
-  status=$(git -C "$dir" status --porcelain -- ':!build' ':!build-vulkan' ':!.whisptastic-build.sha256' 2>/dev/null || echo dirty)
+  status=$(git -C "$dir" status --porcelain -- \
+    ':!build' ':!build-vulkan' ':!.whisptastic-build.sha256' \
+    ':!/.build-vulkan.tmp.*' ':!/.whisptastic-build.tmp.*' 2>/dev/null || echo dirty)
   [[ -z $status ]] || return 1
   for f in "${ENGINE_CPU_FILES[@]}"; do
     verify_engine_artifact "$dir" "$f" || return 1
@@ -1845,6 +1848,10 @@ model_intact() {  # model_intact ID FILE: size and SHA256 as in models.json
     && [[ $(sha256sum -- "$2" | cut -d' ' -f1) == "${MODEL_SHA[$1]}" ]]
 }
 
+put_model() {  # put_model FILE PATH: on disk first, or a power cut can leave an empty model that blocks every later run
+  chmod 444 -- "$1" && sync -- "$1" && mv -- "$1" "$2"
+}
+
 # Downloads the default model while the engine builds. The job checks and moves the file itself, so a finished model
 # outlives a failed build. If anything here fails, the model stage downloads as if this had never run.
 PREFETCH_PID=
@@ -1863,8 +1870,8 @@ start_prefetch() {
   (
     # Ctrl+C reaches no background command, so on_int ends this job with SIGTERM
     trap 'kill $(jobs -p) 2>/dev/null; wait; exit 1' TERM HUP
-    fetch_model "$id" "$PREFETCH_FILE" && model_intact "$id" "$PREFETCH_FILE" && chmod 444 -- "$PREFETCH_FILE" \
-      && mv -- "$PREFETCH_FILE" "$path" && rmdir -- "$dir" && exit
+    fetch_model "$id" "$PREFETCH_FILE" && model_intact "$id" "$PREFETCH_FILE" \
+      && put_model "$PREFETCH_FILE" "$path" && rmdir -- "$dir" && exit
     rm -rf -- "$dir"  # now, not at the end of the build, which may need the space
     exit 1
   ) >/dev/null 2>&1 &
@@ -1873,6 +1880,8 @@ start_prefetch() {
 
 step
 if verify_engine_dir "$WHISPER_DIR"; then
+  # interrupted earlier GPU build or stamp write
+  ((CHECK)) || rm -rf -- "$WHISPER_DIR"/.build-vulkan.tmp.* "$WHISPER_DIR"/.whisptastic-build.tmp.*
   ok "whisper.cpp $WHISPER_TAG verified (commit ${WHISPER_COMMIT:0:12})"
   if [[ ! -L $ENGINE_CURRENT || $(readlink -- "$ENGINE_CURRENT") != "$ENGINE_NAME" ]]; then
     if ((CHECK)); then
@@ -1893,9 +1902,8 @@ if verify_engine_dir "$WHISPER_DIR"; then
     todo "GPU build (Vulkan) missing (dependencies are there)"
     [[ -z ${STAGE_FIRST_OPEN[STAGE_INDEX]:-} ]] && STAGE_FIRST_OPEN[STAGE_INDEX]="build GPU (Vulkan)"
   else
-    vstage="$WHISPER_DIR/.build-vulkan.tmp.$$"
+    vstage=$(mktemp -d "$WHISPER_DIR/.build-vulkan.tmp.XXXXXX")
     TMP_PATHS+=("$vstage")
-    rm -rf -- "$vstage"
     long_step_begin "GPU build (Vulkan)" log "" 0 "GPU build (Vulkan) started"
     run_logged cmake -S "$WHISPER_DIR" -B "$vstage" -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF \
       || fail "GPU build (Vulkan) configure failed (see $BUILD_LOG)"
@@ -2019,8 +2027,7 @@ for id in "${MODEL_IDS[@]}"; do
         rm -rf -- "$dir"
         fail "$id: verification failed while copying from $legacy_path"
       fi
-      chmod 444 -- "$dir/$model"
-      mv -- "$dir/$model" "$path"
+      put_model "$dir/$model" "$path"
       SWITCHED_ANY=1
       rmdir -- "$dir"
       long_step_done "$id copied and verified (original kept)"
@@ -2047,7 +2054,7 @@ for id in "${MODEL_IDS[@]}"; do
     if ! model_intact "$id" "$dir/$model"; then
       rm -rf -- "$dir"; fail "$id: size or checksum wrong, download discarded."
     fi
-    chmod 444 -- "$dir/$model"; mv -- "$dir/$model" "$path"; SWITCHED_ANY=1; rmdir -- "$dir"
+    put_model "$dir/$model" "$path"; SWITCHED_ANY=1; rmdir -- "$dir"
     long_step_done "$id downloaded and verified"
   fi
 done

@@ -110,6 +110,19 @@ class InstallerSandbox:
         assert text.count('/sys/class/drm/') == 1, 'install.sh reads the graphics cards elsewhere'
         script.write_text(text.replace('/sys/class/drm/', f'{self.cards}/'), encoding='utf-8')
 
+    def use_stand_in_gpu_packages(self):
+        """The packages for the GPU build are there, whatever the computer the tests run on has."""
+        package = self.root / 'gpu-package'
+        package.touch()
+        script = self.src / 'install.sh'
+        text = script.read_text(encoding='utf-8')
+        for path in ('/usr/include/vulkan/vulkan.h', '/usr/include/spirv/unified1/spirv.hpp',
+                     '"$LIB_DIR/libvulkan.so"', '/usr/share/vulkan/icd.d/radeon_icd.x86_64.json'):
+            assert text.count(path) == 1, f'install.sh looks for {path} elsewhere'
+            text = text.replace(path, str(package))
+        script.write_text(text, encoding='utf-8')
+        _write_exec(self.fakebin / 'glslc', '#!/usr/bin/bash\n')
+
     def _populate_src(self, test_passes=True):
         # Copy all files install.sh installs from the real worktree.
         copy_files = [
@@ -1127,6 +1140,179 @@ code = (18, 56, 92, 0)[nth - 1]''')
         self.assertTrue(v195.is_dir(), 'tampered engine dir must not be deleted')
         self.assertNotIn('Delete that folder', res2.stdout + res2.stderr)
 
+    def _install_real_git_engine(self, sb, *, drop_vulkan=False):
+        """Install CPU and GPU engine into sb, in a real git checkout whose status the real git reads."""
+        sb.use_stand_in_gpu_packages()
+        first = sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        engine_dir = sb.home / f'.local/share/whisptastic/engine/whisper.cpp-v1.9.5-{WHISPER_COMMIT[:12]}'
+
+        shutil.rmtree(engine_dir / '.git')
+        (engine_dir / 'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.14)\n', encoding='utf-8')
+        (engine_dir / 'src').mkdir()
+        (engine_dir / 'src/whisper.cpp').write_text('// stub\n', encoding='utf-8')
+        git = ['/usr/bin/git', '-C', str(engine_dir), '-c', 'user.name=test', '-c', 'user.email=test@example.invalid']
+        git_env = {'HOME': str(sb.home), 'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8'}
+        for args in (['init', '-q'], ['add', 'CMakeLists.txt', 'src'], ['commit', '-qm', 'init']):
+            subprocess.run([*git, *args], env=git_env, check=True)
+
+        # Only status, which has to read the exclude patterns for real; a clone must never reach the network.
+        (sb.fakebin / 'git').rename(sb.root / 'git')
+        _write_exec(sb.fakebin / 'git', f'''#!/usr/bin/bash
+[[ ${{1:-}} == -C && ${{3:-}} == status ]] && exec /usr/bin/git "$@"
+exec {sb.root}/git "$@"
+''')
+
+        if drop_vulkan:
+            shutil.rmtree(engine_dir / 'build-vulkan')
+            stamp = engine_dir / '.whisptastic-build.sha256'
+            kept = [line for line in stamp.read_text(encoding='utf-8').splitlines() if 'build-vulkan/' not in line]
+            stamp.write_text('\n'.join(kept) + '\n', encoding='utf-8')
+
+        return engine_dir
+
+    def test_killed_gpu_build_recovers_on_rerun(self):
+        engine_dir = self._install_real_git_engine(self.sb, drop_vulkan=True)
+        stamp = engine_dir / '.whisptastic-build.sha256'
+        gpu_lib = engine_dir / 'build-vulkan/bin/libggml-vulkan.so.0'
+
+        (self.sb.fakebin / 'cmake').rename(self.sb.root / 'cmake')
+        marker = self.sb.root / 'vulkan-cmake-started'
+        _write_exec(self.sb.fakebin / 'cmake', f'''#!/usr/bin/bash
+set -eu
+[[ $3 == -B ]]
+printf 'partial-cache\\n' > "$4/CMakeCache.txt"
+: > {marker}
+exec /usr/bin/sleep 30
+''')
+        env = {
+            'HOME': str(self.sb.home),
+            'PATH': f'{self.sb.fakebin}:{self.sb.home}/.local/bin:/usr/bin:/bin',
+            'LANG': 'C.UTF-8',
+            'XDG_RUNTIME_DIR': str(self.sb.runtime),
+            'WAYLAND_DISPLAY': 'wayland-test',
+        }
+        proc = subprocess.Popen(
+            ['/usr/bin/bash', str(self.sb.src / 'install.sh')],
+            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+        )
+        try:
+            deadline = time.monotonic() + 15
+            while not marker.exists() and time.monotonic() < deadline:
+                self.assertIsNone(proc.poll(), 'installer exited before starting Vulkan cmake')
+                time.sleep(0.05)
+            self.assertTrue(marker.exists(), 'Vulkan cmake did not start within 15s')
+        finally:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=10)
+
+        leftovers = list(engine_dir.glob('.build-vulkan.tmp.*'))
+        self.assertEqual(len(leftovers), 1, f'expected one leftover temp build dir after SIGKILL, got {leftovers}')
+        self.assertTrue((leftovers[0] / 'CMakeCache.txt').is_file())
+
+        (self.sb.root / 'cmake').rename(self.sb.fakebin / 'cmake')
+        # A power cut cannot be tested, but the order that survives one can: engine on disk, then the stamp.
+        flushed = self.sb.root / 'engine-flushed-before-stamp'
+        _write_exec(self.sb.fakebin / 'sync', f'''#!/usr/bin/bash
+[[ $1 == -f && -f {gpu_lib} ]] && ! grep -q build-vulkan/ {stamp} && : > {flushed}
+exec /usr/bin/sync "$@"
+''')
+
+        chk = self.sb.run_install('--check')
+        self.assertEqual(chk.returncode, 1, chk.stdout + chk.stderr)
+        self.assertNotIn('CONFLICT', chk.stdout + chk.stderr)
+        self.assertIn('GPU build (Vulkan) missing', chk.stdout)
+        self.assertTrue(leftovers[0].is_dir(), '--check must not delete leftover temp dir')
+
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertNotIn('CONFLICT', res.stdout + res.stderr)
+        self.assertEqual(list(engine_dir.glob('.build-vulkan.tmp.*')), [])
+        self.assertEqual(list(engine_dir.glob('.whisptastic-build.tmp.*')), [])
+        self.assertTrue(gpu_lib.is_file())
+        self.assertIn('build-vulkan/bin/libggml-vulkan.so.0', stamp.read_text(encoding='utf-8'))
+        self.assertTrue(flushed.exists(), 'the engine files must be on disk before the stamp lists them')
+
+        chk_after = self.sb.run_install('--check')
+        self.assertEqual(chk_after.returncode, 0, chk_after.stdout + chk_after.stderr)
+
+    def test_stale_engine_temp_leftovers_cleaned_on_rerun(self):
+        # Covers old PID-named build leftovers, crashed write_engine_stamp temp files,
+        # and cleanup even when no new GPU build needs to run.
+        for drop_vulkan in (True, False):
+            with self.subTest(drop_vulkan=drop_vulkan):
+                sb = InstallerSandbox()
+                self.addCleanup(sb.cleanup)
+                engine_dir = self._install_real_git_engine(sb, drop_vulkan=drop_vulkan)
+
+                stale_vdir = engine_dir / '.build-vulkan.tmp.42424'
+                (stale_vdir / 'bin').mkdir(parents=True)
+                (stale_vdir / 'bin/partial.o').write_bytes(b'partial')
+                stale_stamp = engine_dir / '.whisptastic-build.tmp.Ab12Cd'
+                stale_stamp.write_text('# partial stamp\n', encoding='utf-8')
+
+                chk = sb.run_install('--check')
+                self.assertNotIn('CONFLICT', chk.stdout + chk.stderr)
+                self.assertTrue(stale_vdir.is_dir(), '--check must not modify engine dir')
+                self.assertTrue(stale_stamp.is_file(), '--check must not modify engine dir')
+
+                res = sb.run_install()
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertFalse(stale_vdir.exists(), 'stale .build-vulkan.tmp.* dir must be removed on rerun')
+                self.assertFalse(stale_stamp.exists(), 'stale .whisptastic-build.tmp.* file must be removed on rerun')
+                self.assertTrue((engine_dir / 'build-vulkan/bin/libggml-vulkan.so.0').is_file())
+
+    def test_engine_dir_tampering_and_nested_temp_names_still_conflict(self):
+        # One nested name per case: together, one would hide that the other is wrongly ignored.
+        for case, planted in (
+            ('modified tracked file next to a leftover', '.build-vulkan.tmp.12345'),
+            ('nested build name', 'src/.build-vulkan.tmp.12345'),
+            ('nested stamp name', 'src/.whisptastic-build.tmp.AbCdEf'),
+        ):
+            with self.subTest(case=case):
+                sb = InstallerSandbox()
+                self.addCleanup(sb.cleanup)
+                engine_dir = self._install_real_git_engine(sb)
+                if case.startswith('modified'):
+                    (engine_dir / 'CMakeLists.txt').write_text('tampered\n', encoding='utf-8')
+                kept = engine_dir / planted
+                kept.write_text('keep\n', encoding='utf-8')
+
+                res = sb.run_install()
+                self.assertNotEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertIn('CONFLICT', res.stdout + res.stderr)
+                self.assertTrue(kept.exists(), f'conflicting engine dir must stay untouched: {kept}')
+
+    def test_models_are_on_disk_before_they_get_their_name(self):
+        # A name without its data after a power cut reads as a damaged model, which stops every later run.
+        models = self.sb.home / '.local/share/whisptastic/models'
+        default, optional = 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin', 'ggml-small.bin'
+        log = self.sb.root / 'synced'
+        _write_exec(self.sb.fakebin / 'sync', f'''#!/usr/bin/bash
+file=${{@: -1}}
+[[ $file == *.bin && ! -e {models}/${{file##*/}} ]] && printf '%s\\n' "${{file##*/}}" >> {log}
+exec /usr/bin/sync "$@"
+''')
+        legacy = self.sb.home / '.local/src/whisper.cpp/models'
+
+        def install(name, *args):
+            log.write_text('', encoding='utf-8')
+            res = self.sb.run_install(*args)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertTrue((models / name).is_file())
+            self.assertEqual(log.read_text(encoding='utf-8').split(), [name])
+            return res.stdout
+
+        with self.subTest('download during the engine build'):
+            install(default)
+        with self.subTest('download in the model stage'):
+            install(optional, '--model', 'whisper-small')
+        with self.subTest('copy from an older whisper.cpp'):
+            (models / default).unlink()
+            legacy.mkdir(parents=True)
+            (legacy / default).write_bytes(self.sb.default_model_bytes)
+            self.assertIn('copied and verified', install(default))
+
     def test_backend_prefers_own_engine_and_models_with_legacy_fallback(self):
         with tempfile.TemporaryDirectory() as tmp:
             h = Path(tmp)
@@ -1151,16 +1337,7 @@ class InstallerGraphicsCardTests(unittest.TestCase):
     def setUp(self):
         self.sb = InstallerSandbox()
         self.addCleanup(self.sb.cleanup)
-        package = self.sb.root / 'gpu-package'
-        package.touch()
-        script = self.sb.src / 'install.sh'
-        text = script.read_text(encoding='utf-8')
-        for path in ('/usr/include/vulkan/vulkan.h', '/usr/include/spirv/unified1/spirv.hpp',
-                     '"$LIB_DIR/libvulkan.so"', '/usr/share/vulkan/icd.d/radeon_icd.x86_64.json'):
-            self.assertEqual(text.count(path), 1, path)
-            text = text.replace(path, str(package))
-        script.write_text(text, encoding='utf-8')
-        _write_exec(self.sb.fakebin / 'glslc', '#!/usr/bin/bash\n')
+        self.sb.use_stand_in_gpu_packages()
         self.calls = self.sb.root / 'cmake.log'
         self.calls.touch()
         (self.sb.fakebin / 'cmake').rename(self.sb.root / 'cmake')

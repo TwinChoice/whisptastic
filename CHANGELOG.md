@@ -58,6 +58,9 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 - On GTK versions older than 4.20 (including 4.16 to 4.19), the window stylesheet now resolves to the same light or
   dark theme as the drawn waveform, live dot and settings level meter.
+- **A killed GPU engine build no longer blocks the next installer run.** Leftover temporary GPU build and stamp files
+  inside the engine folder are removed on the next run instead of stopping with a conflict. The engine and the models
+  are now written to disk before the installer counts them as complete, so a power cut cannot leave broken ones behind.
 - **Nothing records while the dictation window is hidden.** With Settings open in its place, a tap of Right Ctrl in the
   terminal started the microphone unseen.
 - **A typing mistake in `settings.json` no longer costs all settings.** The next change in the app replaced a file it
