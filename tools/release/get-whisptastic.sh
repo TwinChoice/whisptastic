@@ -1,10 +1,10 @@
 #!/usr/bin/bash
-# Copyright (C) 2026 LabHali
+# Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Fetches one Whisptastic release, checks its size and SHA-256 and runs its install.sh. tools/release/pack.sh
 # fills in the three values of the release it is published with.
 #
-#   curl -fsSL https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh | bash
+#   curl -fsSL https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh | bash
 #   ... | bash -s -- --shell-integration      options go to install.sh
 #
 # Everything sits in functions and the last line is one group, so a download cut off anywhere runs nothing.
@@ -24,7 +24,7 @@ is_newer() {
 
 main() {
   local version='@VERSION@' size='@SIZE@' sha256='@SHA256@'
-  local releases=https://github.com/LabHali/whisptastic/releases
+  local releases=https://github.com/TwinChoice/whisptastic/releases
   local archive="whisptastic-$version.tar.gz" installed='' cmd part path='' status=0
   local -a parts=()
 

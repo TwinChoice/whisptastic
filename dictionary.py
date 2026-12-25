@@ -1,4 +1,4 @@
-# Copyright (C) 2026 LabHali
+# Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Personal dictionary: words Whisptastic should spell your way.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/bash
-# Copyright (C) 2026 LabHali
+# Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Opt-in Claude launcher. Claude runs behind Whisptastic's terminal relay: Ctrl+Alt+V dictates while the
 # conversation stays visible, in any terminal. The text reaches the draft through Claude's own external editor

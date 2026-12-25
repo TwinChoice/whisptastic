@@ -1,5 +1,5 @@
 #!/usr/bin/bash
-# Copyright (C) 2026 LabHali
+# Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Whisptastic launcher. gtk4-layer-shell must be loaded before libwayland so Whisptastic can float above the
 # chat as an overlay layer; voice.py drops LD_PRELOAD again at once, so no child process inherits it.

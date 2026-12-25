@@ -1,5 +1,5 @@
 #!/usr/bin/bash
-# Copyright (C) 2026 LabHali
+# Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 # pack.sh VERSION OUTDIR: the three files of a release, made from the committed HEAD: the archive (with VERSION and
 # COMMIT written for this release, without tests), its checksum file and get-whisptastic.sh naming both.

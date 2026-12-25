@@ -43,7 +43,7 @@ Elsewhere, for example on GNOME, it opens as a normal window.
 ## One command
 
 ```sh
-curl -fsSL https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh | bash
+curl -fsSL https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh | bash
 ```
 
 `get-whisptastic.sh` belongs to one release: it names that release's version, size and SHA-256, refuses root and a
@@ -52,7 +52,7 @@ looks at the folder you typed the command in, and runs `install.sh`. A download 
 it first:
 
 ```sh
-curl -fsSLO https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh &&
+curl -fsSLO https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh &&
 less get-whisptastic.sh &&
 bash get-whisptastic.sh
 ```
@@ -65,7 +65,7 @@ Prerequisites for the first install: `git`, system Python (`/usr/bin/python3`), 
 first fetch, the `whisper.cpp` **v1.9.5** compile step, and about **416 MB** for the default model (`parakeet-compact`).
 
 ```sh
-git clone https://github.com/LabHali/whisptastic.git &&
+git clone https://github.com/TwinChoice/whisptastic.git &&
 cd whisptastic
 ./install.sh --self-test           # unit tests of this folder, installs nothing
 ./install.sh --check               # report only, changes nothing (distinguishes fresh install from incomplete/broken; exit 1 until ready)

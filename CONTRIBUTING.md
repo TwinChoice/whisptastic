@@ -22,7 +22,7 @@ Security issues go privately through **Security › Report a vulnerability**, ne
 [SECURITY.md](SECURITY.md).
 
 The code is licensed under the [GNU General Public License v3.0 or later (`GPL-3.0-or-later`)](LICENSE),
-Copyright (C) 2026 LabHali. Pull requests are not accepted, but you are free to use, modify, fork and redistribute it
+Copyright (C) 2026 TwinChoice. Pull requests are not accepted, but you are free to use, modify, fork and redistribute it
 under the terms of the GPL-3.0-or-later (please use a different name and logo for forks so users can tell them apart).
 
 ## Deutsch
@@ -46,6 +46,6 @@ Kurze Fehlermeldungen und die Ausgabe von `./install.sh --check` sind in Ordnung
 Sicherheitslücken nur privat über **Security › Report a vulnerability** melden, siehe [SECURITY.md](SECURITY.md).
 
 Der Code steht unter der [GNU General Public License v3.0 oder neuer (`GPL-3.0-or-later`)](LICENSE),
-Copyright (C) 2026 LabHali. Pull Requests werden nicht angenommen, du darfst das Projekt aber unter den Bedingungen der
+Copyright (C) 2026 TwinChoice. Pull Requests werden nicht angenommen, du darfst das Projekt aber unter den Bedingungen der
 GPL-3.0-or-later frei nutzen, ändern, forken und weitergeben (bitte für Forks einen anderen Namen und ein anderes Logo
 verwenden, damit Nutzer sie unterscheiden können).

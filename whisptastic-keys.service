@@ -1,4 +1,4 @@
-# Copyright (C) 2026 LabHali
+# Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Installed by right-ctrl-service. Reads the keyboards and tells the terminal in front about Right Ctrl, nothing else
 # (keyservice.py). It can see every key, so it gets nothing it could pass them on with: no network, no system bus, no home

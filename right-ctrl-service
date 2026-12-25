@@ -1,5 +1,5 @@
 #!/bin/bash
-# Copyright (C) 2026 LabHali
+# Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The Right Ctrl service, optional: with it Right Ctrl alone also starts a dictation in terminals that never report the
 # key (GNOME Terminal, xterm). It reads the keyboards as a system service and passes on nothing but Right Ctrl, see

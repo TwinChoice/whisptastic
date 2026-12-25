@@ -1,5 +1,5 @@
 #!/usr/bin/bash
-# Copyright (C) 2026 LabHali
+# Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 # ci-install.sh DIST: in a throwaway container, install the release packed in DIST as a new user with its own
 # get-whisptastic.sh and let its last stage open the window on a headless screen. The release is not published
@@ -21,7 +21,7 @@ args=("\$@")
 for ((i = 0; i < \${#args[@]}; i++)); do
   case \${args[i]} in
     -o) out=\${args[i + 1]} ;;
-    https://github.com/LabHali/whisptastic/releases/*) url=\${args[i]} ;;
+    https://github.com/TwinChoice/whisptastic/releases/*) url=\${args[i]} ;;
   esac
 done
 [[ -n \$url ]] || exec /usr/bin/curl "\$@"
@@ -40,7 +40,7 @@ weston=\$!
 trap 'kill "\$weston" 2>/dev/null || true; rm -rf -- "\$XDG_RUNTIME_DIR"' EXIT
 for _ in \$(seq 100); do [[ -S \$XDG_RUNTIME_DIR/wayland-ci ]] && break; sleep 0.1; done
 status=0
-curl -fsSL https://github.com/LabHali/whisptastic/releases/latest/download/get-whisptastic.sh | bash \\
+curl -fsSL https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh | bash \\
   > $work/install.log 2>&1 || status=\$?
 cat $work/install.log
 if ((status)); then cat "\$HOME/.local/state/whisptastic/open.log" 2>/dev/null || true; exit "\$status"; fi
