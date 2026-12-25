@@ -1213,7 +1213,8 @@ class VoiceWindow:
 
     def start_from_terminal(self):
         """--start-right-ctrl: a tap records hands-free (the next tap transcribes), a hold records until Right Ctrl is let
-        go. Once, when the window is first shown; a release (or Esc) that came first leaves it paused."""
+        go. Once, when the window is first shown; a release (or Esc) that came first leaves it paused, a second tap (a
+        double click) does not."""
         if self.start_gesture is not None and getattr(self.args, 'relay', False) and self.in_fd is not None:
             if not self.read_relay():
                 self.finish()
@@ -1253,14 +1254,13 @@ class VoiceWindow:
                 self.right_ctrl.reset_all()
                 if is_rctrl and self.state == WindowState.RECORD:
                     self.pause()
-            elif state == RelayState.RCTRL_TAP and self.right_ctrl_enabled and self.pending_action is None:
-                if self.start_gesture == 'tap':
-                    self.start_gesture = None  # tapped twice before the window was shown: nothing to record
-                elif self.right_ctrl.tapped_recording and self.state == WindowState.RECORD:
+            elif (state == RelayState.RCTRL_TAP and self.right_ctrl_enabled and self.pending_action is None
+                  and self.input_ready()):  # an earlier tap belongs to the double click that opened the window
+                if self.right_ctrl.tapped_recording and self.state == WindowState.RECORD:
                     self.pause()
                     if self.state == WindowState.PAUSE and self.audio.segments:
                         self.transcribe()
-                elif (self.input_ready() and self.window.get_visible()  # hidden while the settings are open
+                elif (self.window.get_visible()  # hidden while the settings are open
                       and self.state == WindowState.PAUSE and self.audio is not None and self.audio.segments == 0):
                     self.start_recording(None, Gdk.KEY_Control_R)
                     self.right_ctrl.tapped_recording = True
