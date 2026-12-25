@@ -127,7 +127,13 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(audio.size, 3200)
         audio.close()  # closing twice is harmless
 
+    def without_process_group(self):
+        patcher = patch('backend.os.killpg')  # a stand-in process has none
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def stopping_audio(self, seconds, started_ago, first_data_ago, wait):
+        self.without_process_group()
         audio = backend.Audio(backend.runtime_dir())
         audio.offset = audio.wav.tell()
         audio.wav.write(bytes(int(seconds * backend.RATE) * 2))
@@ -185,6 +191,7 @@ class BackendTests(unittest.TestCase):
             audio.close()
 
     def test_lost_release(self):
+        self.without_process_group()
         audio = backend.Audio(backend.runtime_dir())
         audio.proc = Mock()
         audio.proc.poll.return_value = None
@@ -469,6 +476,22 @@ class BackendTests(unittest.TestCase):
         self.assertIn('Lampe', backend.clean_text(stdout))
         self.assertEqual(backend.ProgressReader().feed(stderr), 100)
         self.assertNotIn(b'Lampe', stderr)
+
+
+class KillTests(unittest.TestCase):
+    def test_a_sandbox_killed_right_after_its_start_leaves_nothing_running(self):
+        """Defect: a recognizer ended within about 10 ms of its start recognized the discarded audio to the end. In
+        that time bubblewrap has not set up --die-with-parent yet, so the sandbox here goes without it."""
+        box = [arg for arg in backend.box() if arg != '--die-with-parent']
+        proc = backend.spawn([*box, *backend.readonly('/usr', '/usr'), '--symlink', 'usr/lib', '/lib',
+                              '--symlink', 'usr/lib64', '/lib64', '/usr/bin/sh', '-c', 'echo started; exec sleep 20'],
+                             stdout=subprocess.PIPE)
+        self.addCleanup(proc.stdout.close)
+        self.assertEqual(proc.stdout.readline(), b'started\n')
+        backend.kill(proc)
+        ended, _, _ = select.select([proc.stdout], [], [], 5)
+        self.assertTrue(ended, 'the program in the sandbox still runs')  # it holds the other end of the pipe
+        self.assertEqual(proc.stdout.read(), b'')
 
 
 class ModelCatalogTests(unittest.TestCase):
@@ -7808,10 +7831,10 @@ class EarlyPiecesTests(unittest.TestCase):
         self.assertEqual(self.given, pieces[:2])
         self.assertEqual(self.finish(), (text, pieces))
 
-    def test_a_gpu_failure_early_or_at_stop_falls_back_to_cpu_for_all_pieces(self):
+    def test_after_a_gpu_failure_the_cpu_does_what_it_does_without_early_texts(self):
         gpu_options = {**self.OPTIONS, 'gpu': True}
-        text, pieces = self.after_the_stop(self.TALK, options=self.OPTIONS)
-        for when, codes, want_early in (('early', [1, 1], 1), ('at stop', [0, 0, 0, 0, 1], 4)):
+        text, pieces = self.after_the_stop(self.TALK)
+        for when, codes, early, redone in (('early', [1, 1], 1, pieces), ('last piece', [0, 0, 0, 0, 1], 4, pieces[4:])):
             with self.subTest(when):
                 self.given.clear()
                 self.used_gpu.clear()
@@ -7819,11 +7842,21 @@ class EarlyPiecesTests(unittest.TestCase):
                 audio = self.new_audio()
                 audio.start_early('en', gpu_options)
                 self.record(self.TALK, audio)
-                self.assertEqual(len(self.given), want_early)
+                self.assertEqual(len(self.given), early)
                 got_text, after = self.finish(audio, options=gpu_options)
-                self.assertEqual(got_text, text)
-                self.assertEqual(after[-len(pieces):], pieces)
-                self.assertEqual(self.used_gpu, [True] * (want_early + 1) + [False] * len(pieces))
+                self.assertEqual((got_text, after[1:]), (text, redone))
+                self.assertEqual(self.used_gpu, [True] * (early + 1) + [False] * len(redone))
+
+    def test_a_muted_end_keeps_the_early_texts(self):
+        speech = self.TALK[:len(self.after_the_stop(self.TALK)[1][0]) * 2]
+        for name, muted in (('short', 10), ('longer than a piece', 45)):
+            with self.subTest(name):
+                samples = speech + bytes(muted * len(self.VOICE))
+                text, pieces = self.after_the_stop(samples)
+                audio = self.new_audio()
+                audio.start_early('en', self.OPTIONS)
+                self.record(samples, audio)
+                self.assertEqual(self.finish(audio), (text, pieces[-1:]))
 
     def test_a_hanging_recognizer_is_ended_and_drops_all_early_texts(self):
         text, pieces = self.after_the_stop(self.TALK)

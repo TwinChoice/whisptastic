@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import resource
+import signal
 import stat
 import struct
 import subprocess
@@ -908,7 +909,15 @@ def spawn(args, *, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=s
 
 def kill(proc):
     if proc.poll() is None:
-        proc.kill()  # bubblewrap's --die-with-parent also kills the sandbox process tree
+        # In its first milliseconds bubblewrap has not set up --die-with-parent yet, and the sandbox would outlive it.
+        # Its child is the first process of the sandbox, which ends with that one. A child started only now is still in
+        # the process group (it leaves for a session of its own later), and SIGKILL lets bubblewrap start no other.
+        try:
+            for child in Path(f'/proc/{proc.pid}/task/{proc.pid}/children').read_text().split():
+                os.kill(int(child), signal.SIGKILL)
+        except OSError:
+            pass  # already ended
+        os.killpg(proc.pid, signal.SIGKILL)
     try:
         proc.wait(timeout=1)
     except subprocess.TimeoutExpired:
@@ -1367,14 +1376,14 @@ class Audio:
 
     def use_early(self):
         """Take over the early texts if they are those of the first pieces, recognized the way they would be now. The
-        last piece always goes to the engine."""
-        done = len(self.early_texts)
-        if self.early != self.attempt or done >= len(self.pieces) or list(self.early_texts) != self.pieces[:done]:
+        last piece always goes to the engine, also if it was recognized early because only silence follows it."""
+        early = list(self.early_texts)
+        if self.early != self.attempt or early != self.pieces[:len(early)]:
             self.early_texts = {}
             return
-        for heard in self.early_texts.values():
-            self.add_text(heard)
-        self.piece = done
+        for piece in early[:len(self.pieces) - 1]:
+            self.add_text(self.early_texts[piece])
+            self.piece += 1
 
     def add_text(self, heard):
         if not annotation_only(heard):
@@ -1446,9 +1455,6 @@ class Audio:
                 self.close_process()
                 self.out.close()
                 self.out = None
-                if self.early_texts:
-                    self.drop_early()
-                    self.piece, self.texts = 0, []
                 self.attempt = (language, {**options, 'gpu': False})
                 self.run_engine()
                 return None
