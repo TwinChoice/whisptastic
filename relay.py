@@ -44,8 +44,8 @@ import hotkey
 import keyservice
 import keytest
 from bridge import (AGENTS, ALERT_STATES, FAIL_SECONDS, KEEP_SECONDS, LATE_SECONDS, RELAY_ID, TAKE_SECONDS, TAKING,
-                    Dictation, RelayState, TextEnum, WaitReason, editor_lock, live_lock, pending_dir, pending_path, taking_path,
-                    write_pending)
+                    Dictation, RelayState, Spare, TextEnum, WaitReason, editor_lock, live_lock, pending_dir, pending_path,
+                    taking_path, write_pending)
 from i18n import t
 
 CTRL_G = AGENTS['claude'].key  # editor key of launchers that still pass a host name instead of --agent
@@ -1132,6 +1132,8 @@ class Relay:
         self.last_text = None  # the last dictation, kept for "again" in memory only: never written, logged or sent
         self.live = None  # fd of this relay's live lock (bridge.live_lock), taken before it stores a text
         self.closing = []  # closed windows, reaped without waiting
+        self.spare = None  # the next dictation's window (bridge.Spare), started after a dictation
+        self.spare_due = False  # a dictation ran since the last spare
         self.waiting = None  # pending path held back while the user's own editor is open or the agent is busy
         self.waiting_until = 0.0
         self.waiting_reason = None  # 'editor' or 'busy', as last shown in the window
@@ -1203,6 +1205,8 @@ class Relay:
                 self.close_window()
                 if self.dictation is not None:
                     self.dictation.close()
+                if self.spare is not None:
+                    self.spare.end()
         finally:
             if prev_relay is None:
                 os.environ.pop('WHISPTASTIC_RELAY', None)
@@ -1268,6 +1272,7 @@ class Relay:
             self.tend_windows()
             self.handle_results()
             self.check_delivery()
+            self.tend_spare()
             if not alive and self.status is None:
                 self.reap(block=True)
         self.drain()
@@ -1619,6 +1624,7 @@ class Relay:
         self.dictating = True
         self._sync_enter_block()
         self.dictation = Dictation()
+        self.dictation.spare, self.spare = self.spare, None
         threading.Thread(target=self.dictate, args=(self.dictation, right_ctrl), daemon=True).start()
         return True
 
@@ -1650,6 +1656,7 @@ class Relay:
                 return
             self.dictating = False
             self.dictation = None
+            self.spare_due = True
             self.rctrl_hold = False
             self._sync_enter_block()
             if window.child is not None and window.poll():  # not one that Ctrl+Z closed meanwhile
@@ -1700,6 +1707,18 @@ class Relay:
         if self.window is not None and not self.window.poll():
             self.window, self.alert = None, False  # ended by itself (error timeout, Ctrl+Z): no error shown any more
         self.closing = [window for window in self.closing if window.poll()]
+
+    def tend_spare(self):
+        """One spare per dictation, once its window is gone and has saved its settings."""
+        if self.spare is not None and self.spare.child.poll() is not None:
+            self.spare.end()
+            self.spare = None
+        if self.spare_due and self.phase == RelayPhase.IDLE and self.window is None and not self.closing:
+            self.spare_due = False
+            try:
+                self.spare = Spare(self.host)
+            except OSError:
+                pass  # the next dictation starts a fresh window
 
     def editor_open(self):
         """The user's own editor (opened with the editor key, see bridge.take_editor_lock) is still running."""

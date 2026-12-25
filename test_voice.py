@@ -4844,6 +4844,203 @@ class DictationTests(unittest.TestCase):
         self.assertTrue(self.wait_gone(d, 1))
 
 
+class SpareWindowTests(unittest.TestCase):
+    """Asked for: a window process kept ready after a dictation makes the next one start sooner, and whenever it is not
+    exactly what a fresh start would give, it is ended first and a fresh window starts, so two can never record."""
+    # what the window does with its start line, after the launcher's own work
+    WINDOW = """#!/usr/bin/python3
+import os, sys, time
+base = {base!r}
+def log(text):
+    with open(base + '/log', 'a') as f:
+        f.write(text + '\\n')
+if '--spare' in sys.argv:
+    open(base + '/ready', 'w').close()
+    {spare}
+log(' '.join(sys.argv[1:]))
+sys.stdout.write('{{"version": 1, "text": "Hallo"}}\\n')
+sys.stdout.flush()
+for line in sys.stdin:
+    log(line.strip())
+"""
+    ANSWERS = "log(os.read(0, 16).decode().strip()); os.write(1, b'\\x06')"
+
+    def setUp(self):
+        import bridge
+        self.bridge = bridge
+        self.base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.base)
+        for folder in ('.local/bin', '.local/share/whisptastic/icons', '.config/whisptastic'):
+            (self.base / folder).mkdir(parents=True)
+        self.app = self.base / '.local/share/whisptastic'
+        self.settings = self.base / '.config/whisptastic/settings.json'
+        self.settings.write_text('{"ui_language": "de"}')
+        (self.app / 'voice.css').write_text('.voice-window {}')
+        for p in (patch.dict(os.environ, {'HOME': str(self.base)}), patch.object(bridge, 'SETTINGS', self.settings),
+                  patch.object(bridge, '__file__', str(self.app / 'bridge.py'))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def spare(self, behaviour):
+        launcher = self.base / '.local/bin/whisptastic'
+        launcher.write_text(self.WINDOW.format(base=str(self.base), spare=behaviour))
+        launcher.chmod(0o755)
+        for name in ('log', 'ready'):
+            (self.base / name).unlink(missing_ok=True)
+        spare = self.bridge.Spare('Codex')
+        self.addCleanup(DictationTests.end, spare)
+        while not (self.base / 'ready').exists():
+            self.assertIsNone(spare.child.poll())
+        return spare
+
+    def press(self, spare, right_ctrl='hold'):
+        """The dictation after the key, with a Right Ctrl release that came while the window was still starting."""
+        window = self.bridge.Dictation()
+        window.spare = spare
+        window.send(self.bridge.RelayState.RCTRL_RELEASE)
+        window.start('Codex', right_ctrl=right_ctrl)
+        self.addCleanup(DictationTests.end, window)
+        agent = os.pidfd_open(os.getpid())  # an agent that keeps running
+        self.addCleanup(os.close, agent)
+        self.assertEqual(window.read_text(agent), b'Hallo')
+        window.drop_input()
+        window.child.wait(timeout=10)
+        return window, (self.base / 'log').read_text().splitlines()
+
+    def test_the_spare_becomes_the_window_and_gets_the_gesture_before_later_lines(self):
+        for gesture, line in ((None, 'open'), ('tap', 'tap'), ('hold', 'hold')):
+            spare = self.spare(self.ANSWERS)
+            with patch.object(self.bridge.Spare, 'ANSWER_SECONDS', 10):
+                window, log = self.press(spare, gesture)
+            self.assertIs(window.child, spare.child)
+            self.assertEqual(log, [line, '--host Codex --relay --spare', '{"state": "rctrl_release"}'])
+
+    def test_a_spare_that_cannot_answer_is_gone_before_a_fresh_window_starts(self):
+        launch = self.bridge.launch_window
+        for behaviour in ('sys.exit(2)', 'time.sleep(60)', "os.write(1, b'?'); time.sleep(60)", 'SIGSTOP', 'SIGKILL'):
+            with self.subTest(behaviour):
+                spare = self.spare(self.ANSWERS if behaviour.startswith('SIG') else behaviour)
+                if behaviour.startswith('SIG'):
+                    spare.child.send_signal(getattr(signal, behaviour))
+
+                def fresh(*args, **options):
+                    self.assertFalse(Path(f'/proc/{spare.child.pid}').exists())  # ended and reaped
+                    return launch(*args, **options)
+                with patch.object(self.bridge, 'launch_window', fresh):
+                    _, log = self.press(spare)
+                self.assertEqual(log[-2:], ['--host Codex --relay --start-right-ctrl=hold', '{"state": "rctrl_release"}'])
+
+    def test_changed_settings_or_program_files_mean_a_fresh_window(self):
+        def replace(path):  # as save_settings and the installer do; same size and content
+            part = path.with_name('part')
+            shutil.copy2(path, part)
+            os.replace(part, path)
+        for change in (lambda: replace(self.settings), lambda: replace(self.app / 'voice.css'),
+                       lambda: (self.app / 'icons/new.svg').write_text('<svg/>'),
+                       lambda: replace(self.base / '.local/bin/whisptastic')):
+            spare = self.spare(self.ANSWERS)
+            change()
+            window, log = self.press(spare)
+            self.assertIsNot(window.child, spare.child)
+            self.assertEqual(log[0], '--host Codex --relay --start-right-ctrl=hold')  # the spare never got the line
+
+    def test_the_relay_keeps_one_spare_per_dictation_and_ends_it_with_itself(self):
+        relay = load_relay()
+        r = relay.Relay('Codex', ['/bin/true'])
+        with patch.object(relay, 'Spare') as start:
+            r.tend_spare()
+            start.assert_not_called()  # none before the first dictation
+            window = Mock(child=Mock(), poll=Mock(return_value=True))
+            r.results.put((None, None, window))  # cancelled; its window still closes and may save settings
+            r.handle_results()
+            r.tend_spare()
+            start.assert_not_called()
+            window.poll.return_value = False
+            r.tend_windows()
+            r.tend_spare()
+            start.assert_called_once_with('Codex')
+            spare = r.spare
+            spare.child.poll.return_value = 2  # nobody needed it for a while
+            r.tend_spare()
+            r.tend_spare()
+            self.assertIsNone(r.spare)
+            start.assert_called_once()  # the next one comes after the next dictation
+            r.spare = spare
+            with patch.object(relay, 'pending_path', return_value=self.base / 'none'), \
+                    patch.object(relay.threading, 'Thread'), patch.object(relay, 'remove_stale'):
+                r.pressed()
+            self.assertIs(r.dictation.spare, spare)
+            self.assertIsNone(r.spare)
+
+    def test_a_killed_relay_and_a_finished_one_leave_no_spare(self):
+        source = Path(__file__).resolve().parent
+        for killed in (True, False):
+            spare_pid = self.base / 'spare-pid'
+            spare_pid.unlink(missing_ok=True)
+            launcher = self.base / '.local/bin/whisptastic'
+            launcher.write_text(f'#!/bin/sh\necho $$ > {spare_pid}.part\nmv {spare_pid}.part {spare_pid}\n'
+                                + ('read -r line || exit 2\n' if killed else '') + 'exec sleep 60\n')
+            launcher.chmod(0o755)
+            script = (f'import sys; sys.path.insert(0, {str(source)!r}); import relay; r = relay.Relay("Codex", '
+                      '["/usr/bin/sleep", "60"]); r.spare_due = True; sys.exit(r.run())')
+            term = PtyTerminal(self, ['/usr/bin/python3', '-B', '-c', script], private_env(self, self.base))
+            while not spare_pid.exists():
+                self.assertIsNone(term.proc.poll(), term.seen)
+            gone = os.pidfd_open(int(spare_pid.read_text()))
+            self.addCleanup(os.close, gone)
+            term.proc.send_signal(signal.SIGKILL if killed else signal.SIGTERM)
+            self.assertTrue(select.select([gone], [], [], 10)[0], killed)
+
+
+class SpareWaitTests(unittest.TestCase):
+    """Asked for: until the key press the spare maps nothing and takes no lock, and it answers only as the window a fresh
+    start would give."""
+
+    def setUp(self):
+        line_r, self.line = os.pipe()
+        self.answer, answer_w = os.pipe()
+        self.shell = patch.object(voice, 'LayerShell').start()
+        self.probe = patch.object(voice.VoiceWindow, 'measure_free_height').start()
+        self.lock = patch.object(voice, 'lock_runtime').start()
+        patch.object(voice, 'load_settings', return_value={}).start()
+        self.addCleanup(patch.stopall)
+        self.w = voice.VoiceWindow(SimpleNamespace(host='Codex', language='auto', relay=True, start_right_ctrl=None,
+                                                   spare=True))
+        self.addCleanup(self.w.window.destroy)
+        self.w.in_fd, self.w.out_fd = line_r, answer_w
+        for fd in (line_r, self.answer, answer_w):
+            self.addCleanup(os.close, fd)
+
+    def answered(self):
+        return bool(select.select([self.answer], [], [], 0)[0])
+
+    def test_nothing_is_mapped_or_locked_before_the_answer(self):
+        self.addCleanup(os.close, self.line)
+        seen = []
+
+        def key():
+            seen.append((self.w.window.get_mapped(), self.probe.called, self.lock.called, self.answered()))
+            os.write(self.line, b'tap\n')
+        voice.GLib.idle_add(key)
+        self.assertTrue(self.w.wait_for_key())
+        self.assertEqual(seen, [(False, False, False, False)])
+        self.assertEqual(os.read(self.answer, 16), b'\x06')
+        self.assertFalse(self.lock.called)  # run() takes it, after the answer
+        self.probe.assert_called_once()
+        self.assertEqual(self.w.start_gesture, 'tap')
+
+    def test_no_answer_after_the_relay_ended_a_long_wait_or_another_language(self):
+        with patch.object(voice, 'SPARE_SECONDS', 0):
+            self.assertFalse(self.w.wait_for_key())
+        os.write(self.line, b'open\n')
+        other = 'de' if voice.i18n.language() == 'en' else 'en'
+        with patch.object(voice.i18n, 'configured', return_value=other):
+            self.assertFalse(self.w.wait_for_key())
+        os.close(self.line)
+        self.assertFalse(self.w.wait_for_key())
+        self.assertFalse(self.answered())
+
+
 class CodexEditorTests(unittest.TestCase):
     """Codex CLI: Ctrl+G opens $VISUAL with $CODEX_HOME/editor/.tmpXXXXXX.md (measured, codex-cli 0.165.0)."""
 

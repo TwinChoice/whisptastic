@@ -137,6 +137,12 @@ nur lesbar.
   zu blockieren: Ein Fenster, das nicht liest, gilt als geschlossen, dann übernimmt eine Desktop-Meldung. Das Fenster
   läuft in eigener Sitzung, <kbd>Strg+Z</kbd> im Agenten kann es also nicht mit gehaltener Mikrofon-Sperre anhalten; Sperre und
   Mikrofon gibt es ab, sobald der Text draußen ist.
+- **Bereites Fenster:** Nach einem Diktat startet das Relay einen Fensterprozess für das nächste (`voice.py --spare`). Bis
+  zur Diktiertaste zeigt er nichts auf dem Bildschirm, öffnet kein Mikrofon und hält keine Sperre, kein Audio und keinen
+  Text. Der Tastendruck schickt ihm eine Zeile (`open`, `tap` oder `hold`), er antwortet mit einem Byte, bevor er die
+  Diktat-Sperre nimmt. Antwortet er nicht innerhalb von 0,2 s oder haben sich seit seinem Start eine Programmdatei, die
+  Einstellungen oder die Sprache geändert, beendet ihn das Relay hart und startet ein neues Fenster. Er dient einem
+  Diktat und endet mit dem Relay (auch wenn dieses hart beendet wird) oder nach 10 Minuten.
 - **Fehlerton:** `/usr/bin/pw-play` spielt eine von drei mitgelieferten `.oga`-Dateien, außerhalb von bubblewrap. Es
   bekommt einen festen Pfad, gebildet nur aus den drei bekannten Auswahlen (nie aus Text in `settings.json`), keine
   Shell, `/` als Arbeitsordner, aus der Umgebung nur `XDG_RUNTIME_DIR` und `PIPEWIRE_RUNTIME_DIR`, kein Netz, keine

@@ -16,7 +16,8 @@ import stat
 import sys
 import time
 
-from bridge import AGENTS, KEEP_SECONDS, RELAY_REASONS, RELAY_STATES, TERMINAL_KEYS, RelayState, TextEnum, WaitReason
+from bridge import (AGENTS, KEEP_SECONDS, RELAY_REASONS, RELAY_STATES, TERMINAL_KEYS, RelayState, Spare, TextEnum,
+                    WaitReason)
 from i18n import t
 import dictionary
 import opencheck
@@ -61,6 +62,7 @@ MARK = Path(__file__).with_name('whisptastic-mark.svg')
 MARK_SIZE = (40, 22)  # the mark's viewBox is 232.3 x 129.5
 
 COPIED_SECONDS = 45  # s the standalone preview stays open after the whole text was copied; the copy outlives the window
+SPARE_SECONDS = 600  # s a spare window waits before it gives its ~26 MiB back: longer than most agent answers
 PREVIEW_SECONDS = 300  # s without a copy until the standalone preview covers its text, for an unattended screen
 ENTER = (Gdk.KEY_Return, Gdk.KEY_KP_Enter)
 MODIFIERS = (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.ALT_MASK |
@@ -1128,7 +1130,8 @@ class VoiceWindow:
         # Invisible until placed, so it never flashes at the left edge before moving to its spot.
         self.window.set_opacity(HIDDEN_OPACITY)
         self.window.connect('map', self.mapped)
-        self.measure_free_height()
+        if not getattr(self.args, 'spare', False):  # a spare puts nothing on the screen before the key
+            self.measure_free_height()
 
     def measure_free_height(self):
         """Height between the panels (the compositor knows it, GTK does not): a 1 px, input-less,
@@ -2374,6 +2377,26 @@ class VoiceWindow:
             print(keytest.key_blocks(t('copy.kept')), file=sys.stderr, flush=True)
         self.loop.run()
 
+    def wait_for_key(self):
+        """--spare: wait unseen for the relay's start line. False if this process must not become the window: the relay is
+        gone, no key came for SPARE_SECONDS, or the language changed. The answer goes out before run() takes the lock."""
+        GLib.io_add_watch(self.in_fd, GLib.PRIORITY_DEFAULT, GLib.IOCondition.IN | GLib.IOCondition.HUP,
+                          lambda *_: self.loop.quit())
+        idle = GLib.timeout_add_seconds(SPARE_SECONDS, self.loop.quit)
+        self.loop.run()
+        if not select.select([self.in_fd], [], [], 0)[0]:
+            return False
+        GLib.source_remove(idle)
+        gestures = {line: gesture for gesture, line in Spare.START.items()}
+        line = os.read(self.in_fd, 16)
+        if line not in gestures or i18n.language() != i18n.resolve(i18n.configured()):
+            return False
+        self.start_gesture = gestures[line] if self.right_ctrl_enabled else None
+        os.write(self.out_fd, Spare.ACK)
+        if self.layered:
+            self.measure_free_height()
+        return True
+
     def run(self):
         GLib.timeout_add(50, self.tick)
         for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
@@ -2490,8 +2513,10 @@ def main():
     parser.add_argument('--start-right-ctrl', choices=('tap', 'hold'), help=argparse.SUPPRESS)
     # the installer's opening check: show the window, report the first painted frame, close; no microphone
     parser.add_argument('--open-check', action='store_true', help=argparse.SUPPRESS)
+    # the relay's next window: build everything, show nothing, wait for the dictation key
+    parser.add_argument('--spare', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.relay and args.host not in AGENT_HOSTS or args.start_right_ctrl and not args.relay:
+    if args.relay and args.host not in AGENT_HOSTS or (args.start_right_ctrl or args.spare) and not args.relay:
         return 2
     if args.host and not all(stat.S_ISFIFO(os.fstat(fd).st_mode) or stat.S_ISSOCK(os.fstat(fd).st_mode)
                              for fd in (0, 1)):
@@ -2500,7 +2525,8 @@ def main():
         print(t('error.no_display'), file=sys.stderr)
         return 2
     try:
-        return VoiceWindow(args).run()
+        window = VoiceWindow(args)
+        return window.run() if not args.spare or window.wait_for_key() else 2
     except (VoiceError, OSError):
         return 2
 

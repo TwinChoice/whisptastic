@@ -23,6 +23,7 @@ import threading
 import time
 
 from backend import MAX_TEXT, VoiceError, clean_text, runtime_dir
+from i18n import SETTINGS
 
 
 class Agent:
@@ -118,6 +119,71 @@ RELAY_REASONS = tuple(reason.value for reason in WaitReason)
 ALERT_STATES = frozenset({RelayState.NOT_TAKEN, RelayState.FAILED})
 
 
+def launch_window(*args, stderr=subprocess.DEVNULL):
+    home = Path.home()
+    env = {k: os.environ[k] for k in ('XDG_RUNTIME_DIR', 'WAYLAND_DISPLAY', 'XDG_ACTIVATION_TOKEN')
+           if k in os.environ}
+    env.update(HOME=str(home), PATH='/usr/bin', LANG='C.UTF-8')
+    child = subprocess.Popen([str(home / '.local/bin/whisptastic'), *args], env=env, cwd='/', stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=stderr, start_new_session=True)
+    os.set_blocking(child.stdin.fileno(), False)
+    return child
+
+
+def window_files():
+    """State of every file a window reads while it is built: the program, the settings and the user's GTK style."""
+    home, app = Path.home(), Path(__file__).parent
+    paths = [SETTINGS, home / '.local/bin/whisptastic']
+    for folder in (app, app / 'icons', home / '.config/gtk-4.0'):
+        try:
+            paths += folder.iterdir()
+        except OSError:
+            pass
+    found = {}
+    for path in paths:
+        try:
+            info = os.stat(path)
+        except OSError:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            found[path] = info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    return found
+
+
+class Spare:
+    """The next dictation window of a relay, built ahead but not shown (voice.py --spare). Until take() it has no
+    microphone, no lock and no text. It ends by itself when the relay is gone (EOF) or nobody needs it for a while."""
+    START = {None: b'open\n', 'tap': b'tap\n', 'hold': b'hold\n'}  # the relay's one line, by --start-right-ctrl
+    ACK = b'\x06'  # the window's answer, before it takes the dictation lock
+    ANSWER_SECONDS = 0.2  # a waiting window answers in about 2 ms, a busy or swapped-out one later
+
+    def __init__(self, host):
+        self.files = window_files()  # before the start: a file replaced while the window loads counts as changed
+        self.child = launch_window('--host', host, '--relay', '--spare')
+
+    def take(self, right_ctrl):
+        """The process, now the window of this key press, or None: then it has been ended and a fresh one is needed."""
+        out = self.child.stdout
+        try:
+            if self.files == window_files():
+                os.write(self.child.stdin.fileno(), self.START[right_ctrl])
+                if select.select([out], [], [], self.ANSWER_SECONDS)[0] and os.read(out.fileno(), 1) == self.ACK:
+                    return self.child
+        except OSError:
+            pass  # it ended meanwhile
+        self.end()
+        return None
+
+    def end(self):
+        self.child.kill()
+        self.child.stdin.close()
+        self.child.stdout.close()
+        try:
+            self.child.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            pass  # stuck inside the kernel: with SIGKILL pending it never gets to run its own code again
+
+
 class Dictation:
     """The Whisptastic window of one relay dictation (voice.py --host AGENT --relay).
 
@@ -128,6 +194,7 @@ class Dictation:
     """
     KILL_AFTER = 1.2  # s after close() before a window that ignores SIGTERM is killed (by poll)
     stderr = subprocess.DEVNULL  # the installer's opening check keeps the window's errors
+    spare = None  # a Spare that may become this window
     AGAIN = object()  # the window's reply when the user asked for the last dictation again (no text in it)
 
     def __init__(self):
@@ -145,15 +212,12 @@ class Dictation:
 
     def start(self, host, relay=True, right_ctrl=None):
         """right_ctrl: 'tap' or 'hold' when Right Ctrl in the terminal opened it: the window records at once."""
-        home = Path.home()
-        env = {k: os.environ[k] for k in ('XDG_RUNTIME_DIR', 'WAYLAND_DISPLAY', 'XDG_ACTIVATION_TOKEN')
-               if k in os.environ}
-        env.update(HOME=str(home), PATH='/usr/bin', LANG='C.UTF-8')
-        argv = [str(home / '.local/bin/whisptastic'), '--host', host, *(['--relay'] if relay else []),
-                *([f'--start-right-ctrl={right_ctrl}'] if right_ctrl else []), *self.extra_args()]
-        child = subprocess.Popen(argv, env=env, cwd='/', stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                 stderr=self.stderr, start_new_session=True)
-        os.set_blocking(child.stdin.fileno(), False)
+        spare, self.spare = self.spare, None
+        child = spare.take(right_ctrl) if spare is not None else None
+        if child is None:
+            child = launch_window('--host', host, *(['--relay'] if relay else []),
+                                  *([f'--start-right-ctrl={right_ctrl}'] if right_ctrl else []), *self.extra_args(),
+                                  stderr=self.stderr)
         with self.lock:
             self.child = child
             self.fd = child.stdin.fileno()

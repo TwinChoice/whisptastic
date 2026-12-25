@@ -60,7 +60,7 @@ number with `-dev`.
 | `backend.py` | recording, sandboxes, device list, model choice, GPU |
 | `i18n.py` | all visible texts in English and German, language choice |
 | `bridge.py` | shared part of the external-editor adapters: table of terminal agents (`AGENTS`), start Whisptastic, pending text, append to the draft |
-| `relay.py` | terminal relay of the `*-voice` launchers: takes the dictation keys out, presses the agent's editor key after a dictation, waits while the agent is busy; follows the agent's kitty keyboard flags, widens them for Right Ctrl alone and translates other keys back, or listens to the Right Ctrl service where the terminal does not report the key; `--herdr` only passes Right Ctrl alone on to Herdr as F25 |
+| `relay.py` | terminal relay of the `*-voice` launchers: takes the dictation keys out, presses the agent's editor key after a dictation, waits while the agent is busy; keeps one unseen window ready for the next dictation; follows the agent's kitty keyboard flags, widens them for Right Ctrl alone and translates other keys back, or listens to the Right Ctrl service where the terminal does not report the key; `--herdr` only passes Right Ctrl alone on to Herdr as F25 |
 | `keyservice.py`, `whisptastic-keys.service`, `right-ctrl-service` | optional system service that reads Right Ctrl from the keyboards for terminals that never report it: the service and the relay's side of its socket, its systemd unit, and the script that installs, checks and removes it |
 | `hotkey.py` | dictation key names, their terminal encodings, which keys are refused, desktop check |
 | `keytest.py` | `whisptastic --key-test`: measures whether the extra key and Right Ctrl alone reach programs in this terminal, and the relay's one-time notice |

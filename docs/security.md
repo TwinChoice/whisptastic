@@ -131,6 +131,12 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   does not read counts as closed, then a desktop notification takes over. The window runs in its own session, so
   <kbd>Ctrl+Z</kbd> in the agent cannot stop it with the microphone lock held; it gives up the lock and the microphone as soon
   as the text is out.
+- **Ready window:** after a dictation the relay starts one window process for the next one (`voice.py --spare`). Until
+  the dictation key it shows nothing on the screen, opens no microphone and holds no lock, audio or text. The key press
+  sends it one line (`open`, `tap` or `hold`); it answers with one byte before it takes the dictation lock. If it does
+  not answer within 0.2 s, or if a program file, the settings or the language changed since it started, the relay kills
+  it and starts a fresh window. It serves one dictation, and ends with the relay (also when that is killed) or after
+  10 minutes.
 - **Error sound:** `/usr/bin/pw-play` plays one of three bundled `.oga` files, outside bubblewrap. It gets a fixed path
   built only from the three known choices (never from text in `settings.json`), no shell, `/` as working folder,
   only `XDG_RUNTIME_DIR` and `PIPEWIRE_RUNTIME_DIR` from the environment, no network and no user data.

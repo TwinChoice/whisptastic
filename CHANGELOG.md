@@ -55,6 +55,9 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - **Whisptastic and the agent launchers start with less work.** The installer compiles the Python files once instead of
   every start compiling them again. After an upgrade of the system Python they compile at each start, as before, until
   `install.sh` runs again.
+- **The next dictation in an agent starts recording about twice as fast.** After a dictation the terminal relay keeps one
+  unseen window ready, with the microphone off, so fewer first words are lost. It uses about 26 MiB for up to
+  10 minutes.
 - `install.sh` and `./install.sh --check` start far fewer processes and need about half the processor time when little or
   nothing has changed.
 - The installer now probes `bwrap` with the exact sandbox flags from `backend.py`, counts a failure as open, and on

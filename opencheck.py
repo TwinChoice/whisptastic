@@ -175,6 +175,9 @@ def relay_side(log, work, mode, prompt='', expected='rightctrl'):
             if not (work / 'window').exists():  # the launcher could not even be started
                 report(work, 'window', reason_from(log_since(log, offset), 'the window could not be started'))
 
+        def tend_spare(self):
+            pass  # no dictation follows the check
+
     relay.Dictation = CheckDictation
     program = [sys.executable, '-EsB', str(Path(__file__).resolve()), 'standin', mode, str(work), prompt]
     return CheckRelay(HOST, program).run()
