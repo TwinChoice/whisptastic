@@ -3034,7 +3034,7 @@ class SettingsFileTests(unittest.TestCase):
         return path
 
     def test_a_file_with_a_typing_mistake_is_kept_and_a_second_one_too(self):
-        """A trailing comma, then any change in the app, erased every setting."""
+        """A change in the app never costs settings.json written by hand: each unreadable version stays as a backup."""
         first = self.HAND_WRITTEN.replace('"de"\n', '"de",\n')
         second = '{"threads": 4,}'
         path = self.hand_written(first)
@@ -3047,7 +3047,6 @@ class SettingsFileTests(unittest.TestCase):
 
     @unittest.skipIf(os.geteuid() == 0, 'root reads every file')
     def test_a_file_that_cannot_be_read_is_kept(self):
-        """The same loss without a typing mistake."""
         path = self.hand_written(self.HAND_WRITTEN)
         path.chmod(0)
         voice.save_settings(space_mode='tap')
@@ -3056,7 +3055,7 @@ class SettingsFileTests(unittest.TestCase):
         self.assertEqual(backup.read_text(), self.HAND_WRITTEN)
 
     def test_a_linked_file_stays_a_link_and_gets_the_change(self):
-        """A settings.json linked into a dotfiles folder was replaced by a plain file."""
+        """settings.json may be a link into a dotfiles folder: a change goes into the file it points to."""
         path = self.hand_written(self.HAND_WRITTEN)
         real = path.parent.parent / 'dotfiles.json'
         path.rename(real)
@@ -5285,7 +5284,7 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
         self.assertFalse(Path(seen['tmp']).exists())
 
     def test_a_wrapper_that_starts_the_launcher_stops_with_a_message(self):
-        """~/bin/claude with `exec whisptastic-agent claude "$@"` started itself without end."""
+        """~/bin/claude may be `exec whisptastic-agent claude "$@"`: the launcher ends that loop and names the script."""
         for name in ('claude', 'herdr'):
             with self.subTest(name):
                 base, share, fakes, env = self.home()
@@ -8665,7 +8664,7 @@ class TerminalRightCtrlWindowTests(MockWindowTestCase):
         self.assertEqual(self.w.state, voice.WindowState.TRANSCRIBE)
 
     def test_a_tap_in_the_terminal_never_records_while_the_window_is_hidden(self):
-        """With Settings open instead of the dictation window the microphone recorded unseen."""
+        """The microphone only runs while the dictation window shows it; Settings opens in its place."""
         self.w.show_now()
         self.w.shown_at -= voice.ACTIVATION_GRACE
         self.w.window.get_visible.return_value = False

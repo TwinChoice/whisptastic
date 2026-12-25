@@ -2108,8 +2108,8 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         (self.sb.src / 'VERSION').write_text('1.99.0\n', encoding='utf-8')
 
     def test_the_release_check_passes_a_good_install_and_only_that(self):
-        """The check in ci-install.sh looked for words the installer no longer prints, so no release could be
-        published. Its own checks run here on the output of an install that opened and of one that did not."""
+        """ci-install.sh's own checks accept the output of an install that opened and refuse one that did not: a
+        release is published only after they pass."""
         checks = [line for line in (REPO / 'tools/release/ci-install.sh').read_text(encoding='utf-8').splitlines()
                   if line.startswith('grep ')]
         self.assertTrue(checks)
