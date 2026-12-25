@@ -44,17 +44,17 @@ The mic chip at the top opens a menu with all microphones. Switching works betwe
 Chosen in Settings (<kbd>S</kbd>) or with <kbd>M</kbd>, saved for next time. The footer of the window names what <kbd>Space</kbd> does now; the **i**
 beside the Space setting lists all keys of the window.
 
-- **Space pauses** (default): Space starts, Space pauses, Space continues. Only Enter transcribes.
-- **Space finishes**: Space starts, the second Space finishes and transcribes.
-- **Hold Space**: talk while holding Space, release pauses, Enter transcribes.
+- **Space pauses** (default): <kbd>Space</kbd> starts, <kbd>Space</kbd> pauses, <kbd>Space</kbd> continues. Only <kbd>Enter</kbd> transcribes.
+- **Space finishes**: <kbd>Space</kbd> starts, the second <kbd>Space</kbd> finishes and transcribes.
+- **Hold Space**: talk while holding <kbd>Space</kbd>, release pauses, <kbd>Enter</kbd> transcribes.
 
 ## Everyday behaviour
 
 - The live dot pulses once sound really arrives, about 0.2 s after the start. Talk from then on.
-- Keys are ignored for 0.4 s after the window opens, so a Space still being typed into the terminal does not start the mic.
+- Keys are ignored for 0.4 s after the window opens, so a <kbd>Space</kbd> still being typed into the terminal does not start the mic.
 - Switching to another window: recording and transcription go on and the draft still arrives. In **Hold Space** mode
-  and during **Right Ctrl** dictation (hold and hands-free tap), switching windows pauses without auto-transcribing so the microphone never stays open unseen.
-- Max **15 minutes** per dictation. A hint shows 1 minute before. At 15:00 Whisptastic pauses and Enter transcribes.
+  and during <kbd>Right Ctrl</kbd> dictation (hold and hands-free tap), switching windows pauses without auto-transcribing so the microphone never stays open unseen.
+- Max **15 minutes** per dictation. A hint shows 1 minute before. At 15:00 Whisptastic pauses and <kbd>Enter</kbd> transcribes.
   Paused recordings do not expire.
 - A recording longer than about half a minute is recognized piece by piece, cut at pauses. In one pass the default model
   would leave out whole sentences of a long recording, and need far more memory. The recognizer can still skip a
@@ -63,7 +63,7 @@ beside the Space setting lists all keys of the window.
   “Thank you.” A barely audible short final piece can be skipped. Read a long dictation through before you send it.
   When a very quiet part is skipped, the window says so; if the text goes to an agent, a desktop notification says so too.
 - If the microphone is lost (device unplugged, PipeWire restarted, signal gone) or speech recognition fails, the window
-  pauses and keeps what was recorded. Enter transcribes it, again after a failure; Esc or Backspace discards it.
+  pauses and keeps what was recorded. <kbd>Enter</kbd> transcribes it, again after a failure; <kbd>Esc</kbd> or <kbd>Backspace</kbd> discards it.
 - After 2 s of almost no signal (below −72 dBFS) Whisptastic says so: “No signal · microphone muted?” (muted, or gain at zero).
 - The draft is appended to text that is already in the input field, with a blank line in between.
 - Text that would start with `/`, `!` or `#` gets `Dictation: ` in front, so dictated text never runs as a command.
@@ -74,13 +74,13 @@ beside the Space setting lists all keys of the window.
   <kbd>Esc</kbd> no longer reaches the window: close it with × (the text still comes). On a red error, one <kbd>Esc</kbd> closes the agent's
   open dialog (OpenCode's command list, for example) and the window; nothing is inserted, and the dictation key named in
   the error inserts the text. An error closes after 30 s. In Aider, <kbd>Ctrl+Space</kbd> opens Whisptastic instead of typing a plain space; while an editor you opened from the agent is open, <kbd>Ctrl+Space</kbd> goes to that editor and <kbd>Ctrl+Alt+V</kbd> still opens Whisptastic.
-- In Pi and OMP the window closes at once after Enter; the extension then waits for the process to exit, checks that the
+- In Pi and OMP the window closes at once after <kbd>Enter</kbd>; the extension then waits for the process to exit, checks that the
   session and input field have not changed (if they did, it keeps the text and the next use of dictation inserts it), inserts the draft without sending it, and confirms
-  insertion in the chat. Ctrl+Z in the agent closes the window; a recording still running is discarded, a finished text
+  insertion in the chat. <kbd>Ctrl+Z</kbd> in the agent closes the window; a recording still running is discarded, a finished text
   is offered again by the next dictation key.
 - **Last dictation again.** The relay of the terminal agents keeps the last dictated text in its memory (only there,
   see [security.md](security.md)). When a dictation went wrong in the agent (draft discarded, wrong prompt), open the
-  window with the dictation key and press **R** (or the arrow button at the top in standard view) before you record anything: the same
+  window with the dictation key and press <kbd>R</kbd> (or the arrow button at the top in standard view) before you record anything: the same
   text goes into the agent's draft again, with all the usual waiting rules. It is gone when the session ends.
   Without the floating layer the window does not offer it.
 

@@ -86,7 +86,7 @@ nur lesbar.
   Terminals mit bestätigtem Kitty-Tastaturprotokoll bei eingeschaltetem Diktieren mit rechter Strg – <kbd>Rechte Strg</kbd>
   allein). Solange ein vom Agenten geöffneter Editor läuft, geht die Zusatztaste an diesen Editor und <kbd>Strg+Alt+V</kbd> öffnet weiter Whisptastic. Für <kbd>Rechte Strg</kbd> allein bittet das Relay das Terminal vorübergehend zusätzlich zu den Flags des Agenten um
   die Kitty-Tastatur-Flags 2, 8 und 16, übersetzt jede andere Taste zurück in das, was der Agent erbeten hat, und gibt
-  beim Beenden, bei <kbd>Strg+Z</kbd> oder beim Abschalten die Flags des Agenten zurück. Solange es auf <kbd>Rechte Strg</kbd> hört, schaltet
+  beim Beenden, bei <kbd>Strg+Z</kbd> oder beim Abschalten die Flags des Agenten zurück. Solange es auf die rechte <kbd>Strg</kbd> hört, schaltet
   es in diesen Terminals und in denen, die der Dienst für die rechte Strg bedient, außerdem Fokusmeldungen ein (beim
   Beenden wieder aus). Meldet eine solche, dass der Fokus innerhalb von 0,1 s nach dem Verlust zurück ist, egal ob das
   Relay oder der Agent die Meldungen eingeschaltet hat, und ist `DISPLAY` außerhalb von SSH gesetzt, fragt das Relay
@@ -125,14 +125,14 @@ nur lesbar.
   Einhängepunkte erfassen. Darin stehen weder Wörter aus dem Wörterbuch noch gesprochener Text.
 - Live-Pegel und Mikrotest lesen dieselbe Aufnahme. Es gibt keinen zweiten Mikrofonzugriff.
 - **Fensterzustand** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice): Das Relay meldet dem Fenster, wenn ein
-  letztes Diktat bereitliegt (`{"state":"again"}`), reicht vor der Übergabe Terminal-Ereignisse für die rechte Strg und
-  Esc weiter (`rctrl_tap`, `rctrl_release`, `rctrl_pause`) und meldet nach der Textzeile, wie die Übergabe läuft, als JSON-Zeilen auf
+  letztes Diktat bereitliegt (`{"state":"again"}`), reicht vor der Übergabe Terminal-Ereignisse für die rechte <kbd>Strg</kbd> und
+  <kbd>Esc</kbd> weiter (`rctrl_tap`, `rctrl_release`, `rctrl_pause`) und meldet nach der Textzeile, wie die Übergabe läuft, als JSON-Zeilen auf
   dessen stdin (`{"state":"late"}`). Das Fenster nimmt nur zehn bekannte Zustände und zwei Gründe an, höchstens
   256 Byte pro Zeile und 4 KiB pro Lesen; alles andere wird verworfen, Terminal-Tastenzeilen werden nach der Übergabe
   und Übergabezustände davor ignoriert.
   Den Agentennamen, den es zeigt, kennt es aus seinem eigenen `--host`, nie aus diesen Zeilen. Das Relay schreibt, ohne
   zu blockieren: Ein Fenster, das nicht liest, gilt als geschlossen, dann übernimmt eine Desktop-Meldung. Das Fenster
-  läuft in eigener Sitzung, Strg+Z im Agenten kann es also nicht mit gehaltener Mikrofon-Sperre anhalten; Sperre und
+  läuft in eigener Sitzung, <kbd>Strg+Z</kbd> im Agenten kann es also nicht mit gehaltener Mikrofon-Sperre anhalten; Sperre und
   Mikrofon gibt es ab, sobald der Text draußen ist.
 - **Fehlerton:** `/usr/bin/pw-play` spielt eine von drei mitgelieferten `.oga`-Dateien, außerhalb von bubblewrap. Es
   bekommt einen festen Pfad, gebildet nur aus den drei bekannten Auswahlen (nie aus Text in `settings.json`), keine
@@ -142,13 +142,13 @@ nur lesbar.
   `{"version":1,"again":true}`, um das letzte Diktat des Relays erneut anzufordern). Pi und OMP fügen sie mit
   `ctx.ui.setEditorText()` ein. Die Terminal-Agenten lesen sie aus ihrer Datei für den externen Editor. Abschicken ist
   immer deine Taste.
-- Solange Whisptastic offen ist und bis der Text übergeben ist, entfernt das Relay Enter aus dem, was du ins Terminal
+- Solange Whisptastic offen ist und bis der Text übergeben ist, entfernt das Relay <kbd>Enter</kbd> aus dem, was du ins Terminal
   tippst (außerhalb von Einfügungen). Der Agent kann seinen Entwurf so nicht versehentlich abschicken. Andere Tasten
   kommen wie gewohnt an. `agent-editor`, `codex-editor` und `draft-editor` verwerfen zusätzlich Tasten, die während der
   Übergabe selbst ankommen (`tcflush`).
 - Gerätenamen erscheinen ohne Steuer- und Bidi-Zeichen. Ein Gerätename kann also keinen Text umsortieren oder
   verstecken. Ähnlich aussehende Namen sind weiter möglich.
-- Herdrs `agent.prompt` und `pane.send_text` schreiben Text **und Enter**, ohne den Sitzungszustand zu prüfen.
+- Herdrs `agent.prompt` und `pane.send_text` schreiben Text **und <kbd>Enter</kbd>**, ohne den Sitzungszustand zu prüfen.
   Whisptastic nutzt sie nicht.
 - Claude Codes eingebautes `/voice` lädt Audio hoch ([Anthropic-Doku](https://code.claude.com/docs/en/voice-dictation)).
   Whisptastic nutzt es nicht.
@@ -156,7 +156,7 @@ nur lesbar.
 ## Akzeptierte Restrisiken
 
 - Das Diktatfenster schreibt seine Textzeile blockierend ans Relay. Ein Text über dem Pipe-Puffer (64 KiB), während das
-  Relay von außen angehalten ist (SIGSTOP, nicht Strg+Z, das schließt das Fenster vorher), friert das Fenster ein, bis
+  Relay von außen angehalten ist (SIGSTOP, nicht <kbd>Strg+Z</kbd>, das schließt das Fenster vorher), friert das Fenster ein, bis
   das Relay weiterläuft; dann reagiert auch × wieder.
 - Über den PipeWire-Socket erreicht die Aufnahme das ganze Audiosystem. PipeWire läuft im Legacy-Zugriffsmodus, und das
   einzuschränken würde jedes Programm treffen.
@@ -168,14 +168,14 @@ nur lesbar.
   vorhersagbar, aber nur du kannst in den Ordner schreiben.
 - **Aider:** Zwischen der Prüfung des Relays, ob Aider an seiner Eingabezeile wartet, und der Editor-Taste vergehen
   wenige Millisekunden. Startet Aider genau dann ein Programm oder stellt eine Frage, erreicht die Taste diese. In einem
-  Programm tut sie, was Strg+X Strg+E dort tut (bash öffnet deinen normalen Editor für die aktuelle Zeile), der diktierte
+  Programm tut sie, was <kbd>Strg+X</kbd> <kbd>Strg+E</kbd> dort tut (bash öffnet deinen normalen Editor für die aktuelle Zeile), der diktierte
   Text landet nie in einer anderen Datei. Aiders Ja/Nein-Fragen erkennt das Relay an ihrem Text `(Y)es/(N)o`: Eine Frage
-  in anderer Form, etwa aus einer späteren Aider-Version, bekäme den Text als Antwort. Abgeschickt wird nichts, Enter
+  in anderer Form, etwa aus einer späteren Aider-Version, bekäme den Text als Antwort. Abgeschickt wird nichts, <kbd>Enter</kbd>
   bleibt deine Taste.
 - **Codex** bestimmt den Ort seiner Entwurfsdatei selbst: `~/.codex/editor/.tmpXXXXXX.md` (codex-cli 0.165.x) oder
   `<Projekt>/.codex/editor/.tmpXXXXXX.md` (codex-cli 0.177+), Ordner von `codex-editor` auf 0700 verengt, Datei 0600,
   **auf der Festplatte**. Sie enthält deinen bisherigen Entwurf und den diktierten Text nur für den Moment der Übergabe,
-  oder solange dein eigener Editor nach deinem eigenen Strg+G offen ist. Danach löscht Codex die Datei. Stürzt Codex ab, kann
+  oder solange dein eigener Editor nach deinem eigenen <kbd>Strg+G</kbd> offen ist. Danach löscht Codex die Datei. Stürzt Codex ab, kann
   sie liegen bleiben. Auf Copy-on-Write- oder Journaling-Dateisystemen können gelöschte Daten auf der Platte
   bleiben, bis sie überschrieben werden. Wenn dir das wichtig ist: Festplattenverschlüsselung. Audio landet nie dort,
   nur der Text.

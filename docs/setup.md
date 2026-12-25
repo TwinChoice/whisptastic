@@ -110,7 +110,7 @@ What it does:
    Whisptastic into your shells, see [Shell integration](#shell-integration).
 8. Opens the installed window from the menu entry's own command and through the terminal relay with a simulated Right
    Ctrl. It opens no microphone and writes no text. If it does not open, every file this run replaced is put back byte
-   for byte, and the run exits 1 with the reason and the log `~/.local/state/whisptastic/open.log`; Ctrl+C from stage 5
+   for byte, and the run exits 1 with the reason and the log `~/.local/state/whisptastic/open.log`; <kbd>Ctrl+C</kbd> from stage 5
    on does the same. A first install keeps its files and says it is not working. Over SSH or without a desktop it says
    that it was not opened. An open Whisptastic window has to be closed first, except a window whose text is finished,
    such as the preview: it stays open and keeps running the old version.
@@ -189,19 +189,19 @@ see [Dictation key](#dictation-key)) in the input field. The conversation stays 
 and fullscreen mode (`"tui"`), including inside tmux, zellij, screen or Herdr.
 
 How it works: `whisptastic-agent claude` starts Claude behind a small terminal relay (`relay.py`). Every key and every byte of
-output passes through unchanged, only the dictation keys are taken out. When the text is ready, the relay presses Ctrl+G, Claude's
+output passes through unchanged, only the dictation keys are taken out. When the text is ready, the relay presses <kbd>Ctrl+G</kbd>, Claude's
 own key for its external editor, and Whisptastic's editor (`$VISUAL`) appends the text to your draft. It never types
-text and never presses Enter.
+text and never presses <kbd>Enter</kbd>.
 
-**Ctrl+G** keeps its normal meaning: it opens the editor you had in `$VISUAL` or `$EDITOR` before (`nano` if none was
-set). Ctrl+Z, resizing and the exit status work as without the relay.
+<kbd>Ctrl+G</kbd> keeps its normal meaning: it opens the editor you had in `$VISUAL` or `$EDITOR` before (`nano` if none was
+set). <kbd>Ctrl+Z</kbd>, resizing and the exit status work as without the relay.
 
 ### Codex
 
 Start Codex with `codex-voice` instead of `codex` (or plain `codex` with the [shell integration](#shell-integration)).
 All arguments pass through. Press <kbd>Ctrl+Space</kbd> (reserve <kbd>Ctrl+Alt+V</kbd>) in
 the input field.
-It works like Claude Code (relay, Ctrl+G stays Codex' normal editor key). Tested with codex-cli 0.165.0. Codex writes
+It works like Claude Code (relay, <kbd>Ctrl+G</kbd> stays Codex' normal editor key). Tested with codex-cli 0.165.0. Codex writes
 its draft file to `~/.codex/editor/` on disk, see [security.md](security.md).
 
 ### OpenCode
@@ -210,9 +210,9 @@ Start OpenCode with `opencode-voice` instead of `opencode` (or plain `opencode` 
 [shell integration](#shell-integration)). All arguments pass through. Press <kbd>Ctrl+Space</kbd> (reserve
 <kbd>Ctrl+Alt+V</kbd>) in the input field. Tested with OpenCode 2.4.0.
 
-For this session only, `opencode-voice` adds one key for OpenCode's external editor, **Ctrl+Alt+G**, next to yours
-(default Ctrl+X E). It passes it in `OPENCODE_CLI_CONFIG_CONTENT`, your config files stay unchanged. The relay presses
-Ctrl+Alt+G, your own key keeps opening the editor you had in `$VISUAL` or `$EDITOR`.
+For this session only, `opencode-voice` adds one key for OpenCode's external editor, <kbd>Ctrl+Alt+G</kbd>, next to yours
+(default <kbd>Ctrl+X</kbd> <kbd>E</kbd>). It passes it in `OPENCODE_CLI_CONFIG_CONTENT`, your config files stay unchanged. The relay presses
+<kbd>Ctrl+Alt+G</kbd>, your own key keeps opening the editor you had in `$VISUAL` or `$EDITOR`.
 
 OpenCode runs with a private server (`--standalone`) that ends with the session. Its background service would outlive
 the session and keep the session's private folder and relay. To connect to a server yourself, pass `--server URL`.
@@ -226,7 +226,7 @@ Start Aider with `aider-voice` instead of `aider` (or plain `aider` with the [sh
 All arguments pass through (`aider-voice --model <model>`).
 Press <kbd>Ctrl+Space</kbd> (reserve <kbd>Ctrl+Alt+V</kbd>) in the input field. Tested with aider 0.86.2.
 
-The relay presses **Ctrl+X Ctrl+E**, Aider's own key for its external editor. The same key, pressed by you, opens the
+The relay presses <kbd>Ctrl+X</kbd> <kbd>Ctrl+E</kbd>, Aider's own key for its external editor. The same key, pressed by you, opens the
 editor you had in `$VISUAL` or `$EDITOR`. While Aider answers, runs a command (`/run`, `/test`, a lint) or asks a yes/no
 question, the text waits and goes into the draft as soon as Aider shows its prompt again. After 10 minutes it stops
 waiting, the next dictation key offers the text again.
@@ -238,7 +238,7 @@ Behind the relay, <kbd>Ctrl+Space</kbd> opens Whisptastic instead of typing a pl
 Start Antigravity CLI with `agy-voice` instead of `agy` (or plain `agy` with the
 [shell integration](#shell-integration)). All arguments pass through. The handover has not yet been live-tested. Press <kbd>Ctrl+Space</kbd> (reserve
 <kbd>Ctrl+Alt+V</kbd>) in the input field. The relay presses **Ctrl+G**, Antigravity's own key for its external editor
-(`$VISUAL`), and `draft-editor` appends the dictation to the draft file in the session's private `$TMPDIR`. Ctrl+G
+(`$VISUAL`), and `draft-editor` appends the dictation to the draft file in the session's private `$TMPDIR`. <kbd>Ctrl+G</kbd>
 pressed by you keeps opening your normal editor.
 
 OpenCode, Aider, Antigravity CLI and Pi (via `pi-voice`) write their draft into `$TMPDIR`. `opencode-voice`,
@@ -262,7 +262,7 @@ model sends your text out. The agents themselves may still go online, for exampl
 
 - Pi: `/voice` in an idle chat, or one of the dictation keys. When Pi runs without its extension (for example with
   `--no-extensions`), start it with `pi-voice` instead of `pi`: the terminal relay then hands dictations over through
-  Pi's own external editor (**Ctrl+G**, tested with Pi 1.8.0).
+  Pi's own external editor (<kbd>Ctrl+G</kbd>, tested with Pi 1.8.0).
 - OMP: `/voice-local` in an idle chat, or one of the dictation keys.
 
 After you finish dictating, the Whisptastic window closes immediately; the extension then checks that the session and
@@ -280,17 +280,17 @@ detects it itself.
 ### Without an agent
 
 App menu › **Whisptastic**, or `whisptastic` in a terminal. The text shows up in a preview. The copy button puts it on
-the clipboard, and the window closes 45 s later. Ctrl+C copies the selection, or everything when nothing is selected.
+the clipboard, and the window closes 45 s later. <kbd>Ctrl+C</kbd> copies the selection, or everything when nothing is selected.
 After a copied part the window stays open with the whole text. After everything it closes, as with the button.
 
 The copy stays in the clipboard until you copy something else or log out, also when you close the window yourself. For
 that Whisptastic keeps running without a window and without the microphone, and ends by itself as soon as something else
-is copied. If you started it in a terminal, the command ends only then. Ctrl+C there or closing the terminal removes the
+is copied. If you started it in a terminal, the command ends only then. <kbd>Ctrl+C</kbd> there or closing the terminal removes the
 copy. Plasma before 6.2 and other clipboard managers can still keep the text in their history and on disk; the
 [security notes](security.md#accepted-residual-risks) say how to remove it.
 
 After 5 minutes without a copy the window hides the text, in case nobody is at the screen. **Show text** brings it back.
-The text is kept in memory only and is gone when you close the window (Esc or ×) or log out. You can start another
+The text is kept in memory only and is gone when you close the window (<kbd>Esc</kbd> or ×) or log out. You can start another
 dictation while a preview is open.
 
 ## Dictation key
@@ -322,9 +322,9 @@ The key test only sees the shell it runs in: it cannot tell whether another pane
 | blocked by default when active | Fcitx 5 (takes <kbd>Ctrl+Space</kbd> to switch input method; use <kbd>Ctrl+Alt+V</kbd> or pick another key in Settings) |
 
 Keys the terminal needs itself are refused in Settings: keys without Ctrl, Alt or Meta, <kbd>Ctrl+C</kbd>, <kbd>Ctrl+D</kbd>, <kbd>Ctrl+Z</kbd>, <kbd>Ctrl+S</kbd>, <kbd>Ctrl+Q</kbd>, <kbd>Ctrl+X</kbd>,
-<kbd>Ctrl+G</kbd> and <kbd>Ctrl+I</kbd>, <kbd>Ctrl+J</kbd>, <kbd>Ctrl+M</kbd>, <kbd>Ctrl+H</kbd> (the same bytes as Tab, Enter and Backspace). Also keys that legacy terminals
+<kbd>Ctrl+G</kbd> and <kbd>Ctrl+I</kbd>, <kbd>Ctrl+J</kbd>, <kbd>Ctrl+M</kbd>, <kbd>Ctrl+H</kbd> (the same bytes as <kbd>Tab</kbd>, <kbd>Enter</kbd> and <kbd>Backspace</kbd>). Also keys that legacy terminals
 send as one of these: Ctrl+Shift with those letters (<kbd>Ctrl+Shift+D</kbd> arrives as <kbd>Ctrl+D</kbd>), Ctrl+Alt with them (over SSH
-the same bytes as Esc and then the key) and <kbd>Ctrl+Alt+I</kbd>, <kbd>J</kbd>, <kbd>M</kbd>, <kbd>H</kbd> (Alt+Tab, Alt+Enter, Alt+Backspace).
+the same bytes as <kbd>Esc</kbd> and then the key) and <kbd>Ctrl+Alt+I</kbd>, <kbd>J</kbd>, <kbd>M</kbd>, <kbd>H</kbd> (<kbd>Alt+Tab</kbd>, <kbd>Alt+Enter</kbd>, <kbd>Alt+Backspace</kbd>).
 
 ### Right Ctrl in the terminal
 
@@ -349,8 +349,8 @@ agent as before. On exit and on <kbd>Ctrl+Z</kbd> the terminal gets the agent's 
 
 | <kbd>Right Ctrl</kbd> alone | Terminals and multiplexers |
 | --- | --- |
-| reports by itself | Konsole 26.12, WezTerm (with `config.enable_kitty_keyboard = true`), kitty 0.47.1, foot 1.27.0, Ghostty 1.4.0; Herdr 0.9.5 when Whisptastic starts Herdr (below) |
-| needs the [Right Ctrl service](#right-ctrl-service) | GNOME Terminal 3.60, Ptyxis 50.1, GNOME Console 50.0, Xfce Terminal 1.2.0, Tilix 1.9.6, Terminator 2.1.5, Alacritty 0.17.0 (needs one key press or focus change before the first <kbd>Right Ctrl</kbd>), COSMIC Terminal 1.12.0 (needs one key press or focus change before the first <kbd>Right Ctrl</kbd>), xterm 411, VS Code 1.151.1 integrated terminal, tmux 3.8 (`set -g focus-events on` in `~/.tmux.conf`), and Aider in any terminal because it never asks for the protocol |
+| reports by itself | Konsole 26.12, WezTerm (with `config.enable_kitty_keyboard = true`), kitty 0.47.1, foot 1.27.0, Ghostty 1.4.0, VS Code 1.151.1 integrated terminal; Herdr 0.9.5 when Whisptastic starts Herdr (below) |
+| needs the [Right Ctrl service](#right-ctrl-service) | GNOME Terminal 3.60, Ptyxis 50.1, GNOME Console 50.0, Xfce Terminal 1.2.0, Tilix 1.9.6, Terminator 2.1.5, Alacritty 0.17.0 (needs one key press or focus change before the first <kbd>Right Ctrl</kbd>), COSMIC Terminal 1.12.0 (needs one key press or focus change before the first <kbd>Right Ctrl</kbd>), xterm 411, tmux 3.8 (`set -g focus-events on` in `~/.tmux.conf`), and Aider in any terminal because it never asks for the protocol |
 | does not support it | GNU screen 5.0.1, zellij 0.46.1 (focus reporting is unreliable, so the service stays off), Herdr 0.9.5 started on its own, and the service terminals over SSH — use <kbd>Ctrl+Space</kbd> or <kbd>Ctrl+Alt+V</kbd> there |
 
 **In Herdr**, let Whisptastic start it: `herdr` with the [shell integration](#shell-integration), or `whisptastic-agent

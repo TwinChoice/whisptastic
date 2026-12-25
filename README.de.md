@@ -30,7 +30,7 @@
 
 <div align="center">
   <img alt="Stumme Whisptastic-Demo: Rechte Strg in Konsole mit Claude Code halten, Teststimme über ein virtuelles Mikrofon aufnehmen, lokal erkennen und den Entwurf vor Enter im Eingabefeld belassen" src="docs/assets/demo-de.gif" width="820">
-  <br><sub><kbd>Rechte Strg</kbd> halten (oder <kbd>Strg+Leertaste</kbd> drücken), während Claude Code sichtbar bleibt, sprechen und zum lokalen Erkennen loslassen. Der bearbeitbare Entwurf landet im Eingabefeld und wartet auf dein eigenes <kbd>Enter</kbd>. (Echte Aufnahme in Konsole mit Claude Code und einer synthetischen Teststimme über ein virtuelles Mikrofon.)</sub>
+  <br><sub><kbd>Rechte Strg</kbd> halten (oder <kbd>Strg+Leertaste</kbd> drücken), während das Terminal sichtbar bleibt, sprechen und zum lokalen Erkennen loslassen. Der bearbeitbare Entwurf landet im Eingabefeld und wartet auf dein eigenes <kbd>Enter</kbd>. (Echte Aufnahme in Konsole in einer Sandbox mit einer synthetischen Teststimme über ein virtuelles Mikrofon.)</sub>
 </div>
 
 ## Installieren
@@ -97,7 +97,7 @@ cd whisptastic &&
 
 Whisptastic ist ein **lokales Diktat-Werkzeug für Linux**. Es nimmt deine Stimme auf und macht daraus **auf deinem eigenen Rechner** Text, ohne Cloud-Transkription und ohne Netzwerkzugriff beim Diktieren.
 
-Whisptastic nimmt lokal auf und sendet den Entwurf nicht ab. Nutze es eigenständig als Diktatfenster mit Kopieren-Knopf oder verbunden mit einem von sieben Coding-Tools im Terminal, in denen der Text als bearbeitbarer Entwurf im Eingabefeld landet. Du liest, korrigierst und drückst selbst Enter. Das Zielprogramm, in das du einfügst, kann den Text nach dem Einfügen oder Abschicken speichern, protokollieren oder versenden.
+Whisptastic nimmt lokal auf und sendet den Entwurf nicht ab. Nutze es eigenständig als Diktatfenster mit Kopieren-Knopf oder verbunden mit einem von sieben Coding-Tools im Terminal, in denen der Text als bearbeitbarer Entwurf im Eingabefeld landet. Du liest, korrigierst und drückst selbst <kbd>Enter</kbd>. Das Zielprogramm, in das du einfügst, kann den Text nach dem Einfügen oder Abschicken speichern, protokollieren oder versenden.
 
 „Coding-Tools im Terminal“ meint hier gezielt die Eingabefelder von **OpenCode**, **Aider**, **Pi**, **OMP**, **Claude Code**, **Codex** und **Antigravity CLI**, also keine allgemeine Agenten-Schnittstelle, keine Sprachsteuerung für Befehle und keinen eigenen Modell-Client. Weil Whisptastic nur den Entwurf schreibt, kann die gesamte Kette auf Wunsch lokal bleiben: **OpenCode** und **Aider** lassen sich mit einem lokalen Modell betreiben (zum Beispiel über Ollama, siehe [Lokale Modelle](docs/de/einrichtung.md#lokale-modelle)), und das eigenständige Fenster arbeitet mit jeder lokalen Anwendung zusammen. Weitere Integrationen sind geplant, siehe [Roadmap](#roadmap).
 
@@ -108,7 +108,7 @@ Whisptastic nimmt lokal auf und sendet den Entwurf nicht ab. Nutze es eigenstän
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/studio-de-light.png">
-    <img alt="Whisptastic-Standardfenster während der Aufnahme mit Timer, Live-Wellenform, Space-Modi sowie Aufnahme- und Fertig-Knopf" src="docs/screenshots/studio-de-dark.png" width="480">
+    <img alt="Whisptastic-Standardfenster während der Aufnahme mit Timer, Live-Wellenform, aktiven Tasten in der Fußzeile sowie Aufnahme- und Fertig-Knopf" src="docs/screenshots/studio-de-dark.png" width="480">
   </picture>
   <br><sub>Standardansicht während der Aufnahme: großer Monospace-Timer (bis 15 Min.), Live-Cairo-Welle, Mikrofonauswahl und aktive Tasten in der Fußzeile</sub>
 </div>
@@ -177,8 +177,8 @@ Jedes unterstützte Coding-Tool erhält den Text über seinen eigenen offizielle
 
 **Ehrliche Grenzen der Übergabe:**
 
-- **Claude Code, Codex, OpenCode und Aider (PTY-Relay + externer Editor):** Auf einer schwebenden Wayland-Ebene (`gtk4-layer-shell`) bleibt das Fenster nach Enter offen, bis der Editor-Adapter bestätigt, dass die **Entwurfsdatei geschrieben wurde** (das belegt das Schreiben der Datei, noch nicht die spätere Darstellung in der Ziel-Oberfläche). Blockiert ein Dialog die Editor-Taste oder ist Aider mit einem Befehl bzw. einer `(Y)es/(N)o`-Rückfrage beschäftigt, warnt Whisptastic (mit wählbarem Fehlerton) und hält den Text 10 Minuten lang für das nächste Diktatkürzel bereit. Mit <kbd>R</kbd> im frisch geöffneten Fenster lässt sich das letzte Diktat des Relays noch einmal anbieten. Ohne Layer-Shell (etwa unter GNOME) schließt das Fenster direkt nach Enter und Desktop-Benachrichtigungen melden Übergabefehler.
-- **Pi und OMP (Erweiterungen über `setEditorText()`):** Das Whisptastic-Fenster schließt direkt nach Enter. Erst nach dem Prozessende prüft die Erweiterung, ob die Sitzung noch frei und der Entwurf unverändert ist. Hat sich dazwischen etwas geändert, **fügt sie nichts ein** und meldet es im Chat, statt Text zu überschreiben; die nächste Diktat-Nutzung fügt diesen Text ein. Bei Erfolg erscheint eine Bestätigung im Chat (*„Diktat eingefügt. Nicht gesendet.“*).
+- **Claude Code, Codex, OpenCode und Aider (PTY-Relay + externer Editor):** Auf einer schwebenden Wayland-Ebene (`gtk4-layer-shell`) bleibt das Fenster nach <kbd>Enter</kbd> offen, bis der Editor-Adapter bestätigt, dass die **Entwurfsdatei geschrieben wurde** (das belegt das Schreiben der Datei, noch nicht die spätere Darstellung in der Ziel-Oberfläche). Blockiert ein Dialog die Editor-Taste oder ist Aider mit einem Befehl bzw. einer `(Y)es/(N)o`-Rückfrage beschäftigt, warnt Whisptastic (mit wählbarem Fehlerton) und hält den Text 10 Minuten lang für das nächste Diktatkürzel bereit. Mit <kbd>R</kbd> im frisch geöffneten Fenster lässt sich das letzte Diktat des Relays noch einmal anbieten. Ohne Layer-Shell (etwa unter GNOME) schließt das Fenster direkt nach <kbd>Enter</kbd> und Desktop-Benachrichtigungen melden Übergabefehler.
+- **Pi und OMP (Erweiterungen über `setEditorText()`):** Das Whisptastic-Fenster schließt direkt nach <kbd>Enter</kbd>. Erst nach dem Prozessende prüft die Erweiterung, ob die Sitzung noch frei und der Entwurf unverändert ist. Hat sich dazwischen etwas geändert, **fügt sie nichts ein** und meldet es im Chat, statt Text zu überschreiben; die nächste Diktat-Nutzung fügt diesen Text ein. Bei Erfolg erscheint eine Bestätigung im Chat (*„Diktat eingefügt. Nicht gesendet.“*).
 
 <table>
   <tr>
@@ -214,7 +214,7 @@ Jedes unterstützte Coding-Tool erhält den Text über seinen eigenen offizielle
 </table>
 
 <p align="center">
-  <sub>Echte Whisptastic-GTK-4-Overlays über illustrierten Terminalsitzungen mit synthetischen Entwürfen, die vor Enter anhalten. Dokumentierte getestete Versionen: Claude Code 2.1.341, codex-cli 0.177.3, OpenCode 2.4.0, aider 0.86.2, Pi 1.8.0, OMP 19.1.1.</sub>
+  <sub>Echte Whisptastic-GTK-4-Overlays über illustrierten Terminalsitzungen mit synthetischen Entwürfen, die vor <kbd>Enter</kbd> anhalten. Dokumentierte getestete Versionen: Claude Code 2.1.341, codex-cli 0.177.3, OpenCode 2.4.0, aider 0.86.2, Pi 1.8.0, OMP 19.1.1.</sub>
 </p>
 
 ## Schnellstart und Steuerung
@@ -239,7 +239,7 @@ Jedes unterstützte Coding-Tool erhält den Text über seinen eigenen offizielle
 - **Voreingestellte Zusatztaste <kbd>Strg+Leertaste</kbd>** funktioniert direkt in GNOME Terminal, Konsole, WezTerm, unkonfiguriertem `xterm`, `tmux` und Herdr sowie über SSH. Wenn eine Eingabemethode wie Fcitx 5 <kbd>Strg+Leertaste</kbd> standardmäßig abfängt, nutze <kbd>Strg+Alt+V</kbd> oder wähle unter **Einstellungen › Diktiertaste** eine andere Taste.
 - **Reservekürzel <kbd>Strg+Alt+V</kbd>** vermeidet Standardbelegungen in GNOME, KDE Plasma, Xfce, Cinnamon, tmux, screen und zellij und funktioniert auch über SSH. Bekannte Grenzen: `xterm` benötigt `metaSendsEscape: true`. Über SSH oder in `tmux` kann <kbd>Esc</kbd> direkt gefolgt von <kbd>Strg+V</kbd> dieselben Bytes senden, und eigene Desktop- oder Terminalkürzel können die Taste weiterhin abfangen.
 - **Weitere Tasten in den Einstellungen:** Unter **Einstellungen › Diktiertaste** kannst du eine andere Zusatztaste wählen (etwa <kbd>Meta+Leertaste</kbd>, sofern der Desktop sie frei lässt und das Terminal sie meldet) oder keine (siehe [docs/de/einrichtung.md#diktiertaste](docs/de/einrichtung.md#diktiertaste)).
-- **<kbd>Rechte Strg</kbd> allein** in Agenten, die mit einem Starter oben laufen: tippen nimmt freihändig auf, ab 250 ms halten nimmt bis zum Loslassen auf. Terminals mit Kitty-Tastaturprotokoll melden die Taste selbst (getestet: Konsole 26.12, WezTerm mit `config.enable_kitty_keyboard = true`, kitty 0.47.1, foot 1.27.0, Ghostty 1.4.0). VTE-Terminals (wie GNOME Terminal), xterm, Alacritty, COSMIC Terminal, VS Code, tmux und Aider brauchen den optionalen [Dienst für die rechte Strg](docs/de/einrichtung.md#dienst-für-die-rechte-strg): `sudo ~/.local/share/whisptastic/right-ctrl-service install` (Alacritty und COSMIC Terminal brauchen einen Tastendruck oder Fokuswechsel vor der ersten rechten Strg). Herdr 0.9.5 reicht die Taste nur weiter, wenn Whisptastic es startet (`herdr` mit Shell-Integration oder `whisptastic-agent herdr`). GNU screen und zellij unterstützen die rechte Strg nicht (siehe [docs/de/einrichtung.md#rechte-strg-im-terminal](docs/de/einrichtung.md#rechte-strg-im-terminal)).
+- **<kbd>Rechte Strg</kbd> allein** in Agenten, die mit einem Starter oben laufen: tippen nimmt freihändig auf, ab 250 ms halten nimmt bis zum Loslassen auf. Terminals mit Kitty-Tastaturprotokoll melden die Taste selbst (getestet: Konsole 26.12, WezTerm mit `config.enable_kitty_keyboard = true`, kitty 0.47.1, foot 1.27.0, Ghostty 1.4.0, VS Code 1.151.1). VTE-Terminals (wie GNOME Terminal), xterm, Alacritty, COSMIC Terminal, tmux und Aider brauchen den optionalen [Dienst für die rechte Strg](docs/de/einrichtung.md#dienst-für-die-rechte-strg): `sudo ~/.local/share/whisptastic/right-ctrl-service install` (Alacritty und COSMIC Terminal brauchen vor dem ersten Druck auf <kbd>Rechte Strg</kbd> einen Tastendruck oder Fokuswechsel). Herdr 0.9.5 reicht die Taste nur weiter, wenn Whisptastic es startet (`herdr` mit Shell-Integration oder `whisptastic-agent herdr`). GNU screen und zellij unterstützen die rechte <kbd>Strg</kbd> nicht (siehe [docs/de/einrichtung.md#rechte-strg-im-terminal](docs/de/einrichtung.md#rechte-strg-im-terminal)).
 - Führe `whisptastic --key-test` direkt in deinem Terminal aus, um zu prüfen, was wirklich ankommt und welche Schicht eine Taste abfängt.
 
 ### Tasten im Whisptastic-Fenster
@@ -318,7 +318,7 @@ Erster Schritt bei fast jedem Problem: `./install.sh --check` (zeigt fehlende Pa
 | *„Wartet auf Aider“* | Aider antwortet, führt einen Befehl aus oder stellt eine `(Y)es/(N)o`-Frage. Frage beantworten bzw. Befehl abwarten, dann folgt der Entwurf am nächsten Prompt. |
 | Langsame Erkennung, CPU bei 100 % | GPU in den Einstellungen deaktiviert, keine AMD-GPU oder Vulkan-Build fehlt (`./install.sh --check` prüfen). |
 
-Weitere Lösungen (Bluetooth-HFP-Profil, OpenCode-Strg+V-Timing, Upstream-PyGObject-Warnung): [docs/de/fehlerhilfe.md](docs/de/fehlerhilfe.md).
+Weitere Lösungen (Bluetooth-HFP-Profil, OpenCode-<kbd>Strg+V</kbd>-Timing, Upstream-PyGObject-Warnung): [docs/de/fehlerhilfe.md](docs/de/fehlerhilfe.md).
 
 <details>
 <summary>Aktualisieren und Deinstallieren</summary>

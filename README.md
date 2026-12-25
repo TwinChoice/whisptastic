@@ -30,7 +30,7 @@
 
 <div align="center">
   <img alt="Whisptastic silent demo: hold Right Ctrl in Konsole running Claude Code, record a test voice on a virtual microphone, transcribe locally, and leave the draft waiting before Enter" src="docs/assets/demo-en.gif" width="820">
-  <br><sub>Hold <kbd>Right Ctrl</kbd> (or press <kbd>Ctrl+Space</kbd>) while Claude Code stays visible, speak, and release to transcribe locally. The editable draft lands in the input field and waits for your own <kbd>Enter</kbd>. (Real recording in Konsole with Claude Code and a synthetic test voice on a virtual microphone.)</sub>
+  <br><sub>Hold <kbd>Right Ctrl</kbd> (or press <kbd>Ctrl+Space</kbd>) while the terminal stays visible, speak, and release to transcribe locally. The editable draft lands in the input field and waits for your own <kbd>Enter</kbd>. (Real recording in Konsole in a sandbox with a synthetic test voice on a virtual microphone.)</sub>
 </div>
 
 ## Install
@@ -97,7 +97,7 @@ cd whisptastic &&
 
 Whisptastic is a **local voice dictation tool for Linux**. It records your voice and turns it into text **on your own machine**, with no cloud transcription and no network access during dictation.
 
-Whisptastic records locally and never sends the draft. Use it on its own as a dictation window with a copy button, or connect it to one of seven terminal coding tools where the text lands as an editable draft in the input field. You review it, edit it, and press Enter yourself. The target program you paste or insert into may store, log, or send the text once you submit it.
+Whisptastic records locally and never sends the draft. Use it on its own as a dictation window with a copy button, or connect it to one of seven terminal coding tools where the text lands as an editable draft in the input field. You review it, edit it, and press <kbd>Enter</kbd> yourself. The target program you paste or insert into may store, log, or send the text once you submit it.
 
 Here, "terminal coding tools" means the input fields of **OpenCode**, **Aider**, **Pi**, **OMP**, **Claude Code**, **Codex**, and **Antigravity CLI**, rather than a general agent API, voice-controlled command runner, or built-in model client. Because Whisptastic only writes the draft, **OpenCode** and **Aider** can keep the entire workflow local with a local model (for example via Ollama, see [Local models](docs/setup.md#local-models)), and the standalone window works with any local desktop app. More integrations are planned, see [Roadmap](#roadmap).
 
@@ -108,7 +108,7 @@ Here, "terminal coding tools" means the input fields of **OpenCode**, **Aider**,
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/studio-en-light.png">
-    <img alt="Whisptastic standard recording window with timer, live waveform, Space modes, and record/done buttons" src="docs/screenshots/studio-en-dark.png" width="480">
+    <img alt="Whisptastic standard recording window with timer, live waveform, active footer keys, and record/done buttons" src="docs/screenshots/studio-en-dark.png" width="480">
   </picture>
   <br><sub>Standard recording view: large monospace timer (up to 15 min), real-time Cairo waveform, microphone picker, and active footer keys</sub>
 </div>
@@ -173,12 +173,12 @@ Here, "terminal coding tools" means the input fields of **OpenCode**, **Aider**,
 
 ## Seven terminal coding tools
 
-Every supported coding tool receives text through its own official draft path. Whisptastic never synthesizes typed characters into your terminal and never presses Enter.
+Every supported coding tool receives text through its own official draft path. Whisptastic never synthesizes typed characters into your terminal and never presses <kbd>Enter</kbd>.
 
 **Honest handover limits:**
 
-- **Claude Code, Codex, OpenCode, Aider, and Antigravity CLI (PTY relay + external editor):** On a floating Wayland layer (`gtk4-layer-shell`), the window stays open after Enter until the external-editor adapter confirms that the **draft file was written** (this confirms the file write, not that the target TUI finished rendering it afterwards). If a dialog blocks the editor key or Aider is busy running a command or yes/no prompt, Whisptastic warns (with your chosen error sound) and keeps the text ready for 10 minutes on the next dictation key. Press <kbd>R</kbd> in a fresh window to offer the relay's last dictation again. Without layer-shell (for example on GNOME), the window closes right after Enter and desktop notifications report handover errors.
-- **Pi and OMP (extensions via `setEditorText()`):** The Whisptastic window closes right after Enter. Once the process exits, the extension checks that the session is still idle and the draft unchanged. If anything changed in between, it **does not insert** and shows a chat notice instead of overwriting your text; using dictation again inserts that text. On success it shows a confirmation notice in the chat (*"Dictation inserted. Not sent."*).
+- **Claude Code, Codex, OpenCode, Aider, and Antigravity CLI (PTY relay + external editor):** On a floating Wayland layer (`gtk4-layer-shell`), the window stays open after <kbd>Enter</kbd> until the external-editor adapter confirms that the **draft file was written** (this confirms the file write, not that the target TUI finished rendering it afterwards). If a dialog blocks the editor key or Aider is busy running a command or yes/no prompt, Whisptastic warns (with your chosen error sound) and keeps the text ready for 10 minutes on the next dictation key. Press <kbd>R</kbd> in a fresh window to offer the relay's last dictation again. Without layer-shell (for example on GNOME), the window closes right after <kbd>Enter</kbd> and desktop notifications report handover errors.
+- **Pi and OMP (extensions via `setEditorText()`):** The Whisptastic window closes right after <kbd>Enter</kbd>. Once the process exits, the extension checks that the session is still idle and the draft unchanged. If anything changed in between, it **does not insert** and shows a chat notice instead of overwriting your text; using dictation again inserts that text. On success it shows a confirmation notice in the chat (*"Dictation inserted. Not sent."*).
 
 <table>
   <tr>
@@ -214,7 +214,7 @@ Every supported coding tool receives text through its own official draft path. W
 </table>
 
 <p align="center">
-  <sub>Real Whisptastic GTK 4 overlays shown over illustrative terminal sessions with synthetic drafts waiting before Enter. Documented tested versions: Claude Code 2.1.341, codex-cli 0.177.3, OpenCode 2.4.0, aider 0.86.2, Pi 1.8.0, OMP 19.1.1.</sub>
+  <sub>Real Whisptastic GTK 4 overlays shown over illustrative terminal sessions with synthetic drafts waiting before <kbd>Enter</kbd>. Documented tested versions: Claude Code 2.1.341, codex-cli 0.177.3, OpenCode 2.4.0, aider 0.86.2, Pi 1.8.0, OMP 19.1.1.</sub>
 </p>
 
 ## Quick start and controls
@@ -239,7 +239,7 @@ Every supported coding tool receives text through its own official draft path. W
 - **Preset extra key <kbd>Ctrl+Space</kbd>** works out of the box in GNOME Terminal, Konsole, WezTerm, unconfigured `xterm`, `tmux`, and Herdr, and over SSH. If an input method such as Fcitx 5 takes <kbd>Ctrl+Space</kbd> by default, use <kbd>Ctrl+Alt+V</kbd> or pick another key in **Settings › Dictation key**.
 - **Reserve shortcut <kbd>Ctrl+Alt+V</kbd>** avoids standard bindings in GNOME, KDE Plasma, Xfce, Cinnamon, tmux, screen, and zellij, and works over SSH. Known limits: `xterm` requires `metaSendsEscape: true`. Over SSH or in `tmux`, pressing <kbd>Esc</kbd> immediately followed by <kbd>Ctrl+V</kbd> can arrive as the same bytes, and custom desktop or terminal bindings can still intercept it.
 - **Other keys in Settings:** under **Settings › Dictation key** you can choose another extra key (such as <kbd>Meta+Space</kbd>, where the desktop leaves it free and the terminal reports it) or none (see [docs/setup.md#dictation-key](docs/setup.md#dictation-key)).
-- **<kbd>Right Ctrl</kbd> alone** in agents started with a launcher above: tap to record hands-free, hold for 250 ms or longer to record until release. Terminals with the kitty keyboard protocol report the key themselves (tested: Konsole 26.12, WezTerm with `config.enable_kitty_keyboard = true`, kitty 0.47.1, foot 1.27.0, Ghostty 1.4.0). VTE terminals (such as GNOME Terminal), xterm, Alacritty, COSMIC Terminal, VS Code, tmux, and Aider need the optional [Right Ctrl service](docs/setup.md#right-ctrl-service): `sudo ~/.local/share/whisptastic/right-ctrl-service install` (Alacritty and COSMIC Terminal need one key press or focus change before the first Right Ctrl). Herdr 0.9.5 passes the key on only when Whisptastic starts it (`herdr` with the shell integration, or `whisptastic-agent herdr`). GNU screen and zellij do not support Right Ctrl (see [docs/setup.md#right-ctrl-in-the-terminal](docs/setup.md#right-ctrl-in-the-terminal)).
+- **<kbd>Right Ctrl</kbd> alone** in agents started with a launcher above: tap to record hands-free, hold for 250 ms or longer to record until release. Terminals with the kitty keyboard protocol report the key themselves (tested: Konsole 26.12, WezTerm with `config.enable_kitty_keyboard = true`, kitty 0.47.1, foot 1.27.0, Ghostty 1.4.0, VS Code 1.151.1). VTE terminals (such as GNOME Terminal), xterm, Alacritty, COSMIC Terminal, tmux, and Aider need the optional [Right Ctrl service](docs/setup.md#right-ctrl-service): `sudo ~/.local/share/whisptastic/right-ctrl-service install` (Alacritty and COSMIC Terminal need one key press or focus change before the first <kbd>Right Ctrl</kbd>). Herdr 0.9.5 passes the key on only when Whisptastic starts it (`herdr` with the shell integration, or `whisptastic-agent herdr`). GNU screen and zellij do not support <kbd>Right Ctrl</kbd> (see [docs/setup.md#right-ctrl-in-the-terminal](docs/setup.md#right-ctrl-in-the-terminal)).
 - Run `whisptastic --key-test` in the terminal you dictate in to check what actually arrives and which layer intercepts a key.
 
 ### Keys inside the Whisptastic window
@@ -318,7 +318,7 @@ First step for almost any issue: `./install.sh --check` (reports missing package
 | *"Waiting for Aider"* | Aider is answering, running a command, or asking `(Y)es/(N)o`. Answer or let it finish, and the draft inserts at the next prompt. |
 | Slow recognition, CPU at 100 % | GPU disabled in Settings, non-AMD GPU, or Vulkan build missing (check `./install.sh --check`). |
 
-More fixes (Bluetooth HFP profiles, OpenCode Ctrl+V timing, PyGObject upstream warning): [docs/troubleshooting.md](docs/troubleshooting.md).
+More fixes (Bluetooth HFP profiles, OpenCode <kbd>Ctrl+V</kbd> timing, PyGObject upstream warning): [docs/troubleshooting.md](docs/troubleshooting.md).
 
 <details>
 <summary>Update and uninstall</summary>

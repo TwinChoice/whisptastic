@@ -116,7 +116,7 @@ Was es macht:
 8. Öffnet das installierte Fenster mit dem Befehl des Menüeintrags und über das Terminal-Relay mit simulierter rechter
    Strg. Es öffnet kein Mikrofon und schreibt keinen Text. Öffnet es sich nicht, kommt jede in diesem Lauf ersetzte
    Datei Byte für Byte zurück, und der Lauf endet mit Exit-Code 1, Grund und Protokoll
-   `~/.local/state/whisptastic/open.log`; Strg+C ab Stufe 5 tut dasselbe. Eine Erstinstallation behält ihre Dateien und
+   `~/.local/state/whisptastic/open.log`; <kbd>Strg+C</kbd> ab Stufe 5 tut dasselbe. Eine Erstinstallation behält ihre Dateien und
    sagt, dass sie nicht funktioniert. Über SSH oder ohne Desktop sagt es, dass nicht geöffnet wurde. Ein offenes
    Whisptastic-Fenster muss zuerst geschlossen werden, außer einem Fenster mit fertigem Text, etwa der Vorschau: Es
    bleibt offen und läuft mit der alten Version weiter.
@@ -199,18 +199,18 @@ siehe [Diktiertaste](#diktiertaste)). Das Gespräch bleibt beim Diktieren sichtb
 klassischen und im Vollbildmodus (`"tui"`), auch in tmux, zellij, screen oder Herdr.
 
 So funktioniert es: `whisptastic-agent claude` startet Claude hinter einem kleinen Terminal-Relay (`relay.py`). Jede Taste und jede
-Ausgabe geht unverändert durch, nur die Diktiertasten werden herausgenommen. Ist der Text fertig, drückt das Relay Strg+G, Claudes
+Ausgabe geht unverändert durch, nur die Diktiertasten werden herausgenommen. Ist der Text fertig, drückt das Relay <kbd>Strg+G</kbd>, Claudes
 eigene Taste für den externen Editor, und Whisptastics Editor (`$VISUAL`) hängt den Text an deinen Entwurf an. Es tippt
-nie Text und drückt nie Enter.
+nie Text und drückt nie <kbd>Enter</kbd>.
 
-**Strg+G** behält seine normale Bedeutung: Es öffnet den Editor, der vorher in `$VISUAL` oder `$EDITOR` stand (`nano`,
-wenn keiner gesetzt war). Strg+Z, Größenänderung und der Exit-Status funktionieren wie ohne Relay.
+<kbd>Strg+G</kbd> behält seine normale Bedeutung: Es öffnet den Editor, der vorher in `$VISUAL` oder `$EDITOR` stand (`nano`,
+wenn keiner gesetzt war). <kbd>Strg+Z</kbd>, Größenänderung und der Exit-Status funktionieren wie ohne Relay.
 
 ### Codex
 
 Codex mit `codex-voice` statt `codex` starten (oder einfach `codex` mit der [Shell-Integration](#shell-integration)).
 Alle Argumente gehen durch. Im Eingabefeld <kbd>Strg+Leertaste</kbd> (Reserve <kbd>Strg+Alt+V</kbd>) drücken. Es
-funktioniert wie bei Claude Code (Relay, Strg+G bleibt Codex' normale Editor-Taste). Getestet mit codex-cli 0.165.0.
+funktioniert wie bei Claude Code (Relay, <kbd>Strg+G</kbd> bleibt Codex' normale Editor-Taste). Getestet mit codex-cli 0.165.0.
 Codex legt seine Entwurfsdatei in `~/.codex/editor/` auf der Festplatte ab, siehe [sicherheit.md](sicherheit.md).
 
 ### OpenCode
@@ -219,9 +219,9 @@ OpenCode mit `opencode-voice` statt `opencode` starten (oder einfach `opencode` 
 [Shell-Integration](#shell-integration)). Alle Argumente gehen durch. Im Eingabefeld <kbd>Strg+Leertaste</kbd>
 (Reserve <kbd>Strg+Alt+V</kbd>) drücken. Getestet mit OpenCode 2.4.0.
 
-Nur für diese Sitzung ergänzt `opencode-voice` eine Taste für OpenCodes externen Editor, **Strg+Alt+G**, neben deiner
-(Standard Strg+X E). Es übergibt sie in `OPENCODE_CLI_CONFIG_CONTENT`, deine Konfigurationsdateien bleiben unverändert.
-Das Relay drückt Strg+Alt+G, deine eigene Taste öffnet weiter den Editor aus `$VISUAL` oder `$EDITOR`.
+Nur für diese Sitzung ergänzt `opencode-voice` eine Taste für OpenCodes externen Editor, <kbd>Strg+Alt+G</kbd>, neben deiner
+(Standard <kbd>Strg+X</kbd> <kbd>E</kbd>). Es übergibt sie in `OPENCODE_CLI_CONFIG_CONTENT`, deine Konfigurationsdateien bleiben unverändert.
+Das Relay drückt <kbd>Strg+Alt+G</kbd>, deine eigene Taste öffnet weiter den Editor aus `$VISUAL` oder `$EDITOR`.
 
 OpenCode läuft mit einem privaten Server (`--standalone`), der mit der Sitzung endet. Sein Hintergrunddienst würde die
 Sitzung überdauern und den privaten Ordner und das Relay der Sitzung behalten. Wer sich selbst mit einem Server verbinden
@@ -236,7 +236,7 @@ Aider mit `aider-voice` statt `aider` starten (oder einfach `aider` mit der [She
 Alle Argumente gehen durch (`aider-voice --model <modell>`).
 Im Eingabefeld <kbd>Strg+Leertaste</kbd> (Reserve <kbd>Strg+Alt+V</kbd>) drücken. Getestet mit aider 0.86.2.
 
-Das Relay drückt **Strg+X Strg+E**, Aiders eigene Taste für den externen Editor. Dieselbe Taste öffnet, von dir gedrückt,
+Das Relay drückt <kbd>Strg+X</kbd> <kbd>Strg+E</kbd>, Aiders eigene Taste für den externen Editor. Dieselbe Taste öffnet, von dir gedrückt,
 den Editor aus `$VISUAL` oder `$EDITOR`. Solange Aider antwortet, einen Befehl ausführt (`/run`, `/test`, ein Lint) oder
 eine Ja/Nein-Frage stellt, wartet der Text und kommt in den Entwurf, sobald Aider wieder seine Eingabezeile zeigt.
 Nach 10 Minuten hört das Warten auf, die nächste Diktiertaste bietet den Text erneut an.
@@ -248,7 +248,7 @@ Hinter dem Relay öffnet <kbd>Strg+Leertaste</kbd> Whisptastic, statt in Aider e
 Antigravity CLI mit `agy-voice` statt `agy` starten (oder einfach `agy` mit der
 [Shell-Integration](#shell-integration)). Alle Argumente gehen durch. Die Übergabe über den externen Editor ist noch nicht live getestet. Im Eingabefeld <kbd>Strg+Leertaste</kbd>
 (Reserve <kbd>Strg+Alt+V</kbd>) drücken. Das Relay drückt **Strg+G**, Antigravitys eigene Taste für den externen Editor
-(`$VISUAL`), und `draft-editor` hängt das Diktat an die Entwurfsdatei im privaten `$TMPDIR` der Sitzung an. Strg+G
+(`$VISUAL`), und `draft-editor` hängt das Diktat an die Entwurfsdatei im privaten `$TMPDIR` der Sitzung an. <kbd>Strg+G</kbd>
 von dir gedrückt öffnet weiter deinen normalen Editor.
 
 OpenCode, Aider, Antigravity CLI und Pi (über `pi-voice`) schreiben ihren Entwurf nach `$TMPDIR`. `opencode-voice`,
@@ -273,7 +273,7 @@ Beispiel für Update-Prüfungen.
 
 - Pi: `/voice` in einem freien Chat, oder eine der Diktiertasten. Wenn Pi ohne Erweiterung läuft (zum Beispiel mit
   `--no-extensions`), starte es mit `pi-voice` statt `pi`: Das Terminal-Relay übergibt Diktate dann über Pis eigenen
-  externen Editor (**Strg+G**, getestet mit Pi 1.8.0).
+  externen Editor (<kbd>Strg+G</kbd>, getestet mit Pi 1.8.0).
 - OMP: `/voice-local` in einem freien Chat, oder eine der Diktiertasten.
 
 Nach dem Diktat schließt das Whisptastic-Fenster sofort; die Erweiterung prüft dann, ob Sitzung und Eingabefeld
@@ -291,18 +291,18 @@ immer selbst.
 ### Ohne Agent
 
 Anwendungsmenü › **Whisptastic**, oder `whisptastic` im Terminal. Der Text erscheint in einer Vorschau. Der
-Kopieren-Knopf legt ihn in die Zwischenablage, 45 s später schließt sich das Fenster. Strg+C kopiert die Auswahl, ohne
+Kopieren-Knopf legt ihn in die Zwischenablage, 45 s später schließt sich das Fenster. <kbd>Strg+C</kbd> kopiert die Auswahl, ohne
 Auswahl den ganzen Text. Nach einem kopierten Teil bleibt das Fenster mit dem ganzen Text offen. Wurde alles kopiert,
 schließt es sich wie beim Knopf.
 
 Die Kopie bleibt in der Zwischenablage, bis du etwas anderes kopierst oder dich abmeldest, auch wenn du das Fenster selbst
 schließt. Dafür läuft Whisptastic ohne Fenster und ohne Mikrofon weiter und beendet sich von selbst, sobald etwas anderes
-kopiert wird. Hast du es im Terminal gestartet, endet der Befehl erst dann. Strg+C dort oder das Schließen des Terminals
+kopiert wird. Hast du es im Terminal gestartet, endet der Befehl erst dann. <kbd>Strg+C</kbd> dort oder das Schließen des Terminals
 entfernt die Kopie. Plasma vor 6.2 und andere Zwischenablage-Manager können den Text trotzdem in ihrem Verlauf und auf der
 Festplatte behalten. Wie du ihn entfernst, steht in den [Sicherheitshinweisen](sicherheit.md#akzeptierte-restrisiken).
 
 Nach 5 Minuten ohne Kopieren verdeckt das Fenster den Text, falls niemand am Bildschirm ist. **Text zeigen** holt ihn
-zurück. Der Text liegt nur im Arbeitsspeicher und ist weg, wenn du das Fenster schließt (Esc oder ×) oder dich
+zurück. Der Text liegt nur im Arbeitsspeicher und ist weg, wenn du das Fenster schließt (<kbd>Esc</kbd> oder ×) oder dich
 abmeldest. Während eine Vorschau offen ist, kannst du das nächste Diktat starten.
 
 ## Diktiertaste
@@ -334,16 +334,16 @@ nicht erkennen.
 | standardmäßig belegt, wenn aktiv | Fcitx 5 (nutzt <kbd>Strg+Leertaste</kbd> für die Eingabemethode; <kbd>Strg+Alt+V</kbd> nehmen oder in den Einstellungen eine andere Taste wählen) |
 
 Tasten, die das Terminal selbst braucht, werden in den Einstellungen abgelehnt: Tasten ohne Strg, Alt oder Meta, <kbd>Strg+C</kbd>, <kbd>Strg+D</kbd>, <kbd>Strg+Z</kbd>, <kbd>Strg+X</kbd>,
-<kbd>Strg+S</kbd>, <kbd>Strg+Q</kbd>, <kbd>Strg+G</kbd> sowie <kbd>Strg+I</kbd>, <kbd>Strg+J</kbd>, <kbd>Strg+M</kbd>, <kbd>Strg+H</kbd> (dieselben Bytes wie Tab, Enter und Rücktaste). Dazu Tasten,
+<kbd>Strg+S</kbd>, <kbd>Strg+Q</kbd>, <kbd>Strg+G</kbd> sowie <kbd>Strg+I</kbd>, <kbd>Strg+J</kbd>, <kbd>Strg+M</kbd>, <kbd>Strg+H</kbd> (dieselben Bytes wie <kbd>Tab</kbd>, <kbd>Enter</kbd> und <kbd>Rücktaste</kbd>). Dazu Tasten,
 die alte Terminals als eine davon schicken: Strg+Shift mit diesen Buchstaben (<kbd>Strg+Shift+D</kbd> kommt als <kbd>Strg+D</kbd> an), Strg+Alt
-mit ihnen (über SSH dieselben Bytes wie Esc und dann die Taste) und <kbd>Strg+Alt+I</kbd>, <kbd>J</kbd>, <kbd>M</kbd>, <kbd>H</kbd> (Alt+Tab, Alt+Enter, Alt+Rücktaste).
+mit ihnen (über SSH dieselben Bytes wie <kbd>Esc</kbd> und dann die Taste) und <kbd>Strg+Alt+I</kbd>, <kbd>J</kbd>, <kbd>M</kbd>, <kbd>H</kbd> (<kbd>Alt+Tab</kbd>, <kbd>Alt+Enter</kbd>, <kbd>Alt+Rücktaste</kbd>).
 
 ### Rechte Strg im Terminal
 
 In einem Agenten, der mit einem Starter läuft (`whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `agy-voice`,
 `pi-voice`, mit dem Dienst auch `aider-voice`), startet <kbd>Rechte Strg</kbd> allein ein Diktat, wie im Whisptastic-Fenster:
 
-- **Tippen** (kürzer als 250 ms): Whisptastic öffnet und nimmt sofort freihändig auf. Der nächste Tipp auf <kbd>Rechte Strg</kbd>
+- **Tippen** (kürzer als 250 ms): Whisptastic öffnet und nimmt sofort freihändig auf. Der nächste Tipp auf die rechte <kbd>Strg</kbd>
   beendet und erkennt, im Fenster oder, solange das Terminal noch die Tastatur hat, im Terminal.
 - **Halten** (250 ms oder länger): Whisptastic nimmt bis zum Loslassen auf und erkennt dann einmal.
 - <kbd>Rechte Strg</kbd> zusammen mit einer anderen Taste (<kbd>Rechte Strg+C</kbd>, <kbd>Rechte Strg+R</kbd>) bleibt ein Kürzel und kommt
@@ -363,8 +363,8 @@ die Flags des Agenten zurück.
 
 | <kbd>Rechte Strg</kbd> allein | Terminals und Multiplexer |
 | --- | --- |
-| meldet sie selbst | Konsole 26.12, WezTerm (mit `config.enable_kitty_keyboard = true`), kitty 0.47.1, foot 1.27.0, Ghostty 1.4.0; Herdr 0.9.5, wenn Whisptastic Herdr startet (unten) |
-| braucht den [Dienst für die rechte Strg](#dienst-für-die-rechte-strg) | GNOME Terminal 3.60, Ptyxis 50.1, GNOME Console 50.0, Xfce-Terminal 1.2.0, Tilix 1.9.6, Terminator 2.1.5, Alacritty 0.17.0 (braucht einen Tastendruck oder Fokuswechsel vor der ersten <kbd>Rechte Strg</kbd>), COSMIC Terminal 1.12.0 (braucht einen Tastendruck oder Fokuswechsel vor der ersten <kbd>Rechte Strg</kbd>), xterm 411, VS Code 1.151.1 integriertes Terminal, tmux 3.8 (`set -g focus-events on` in `~/.tmux.conf`) und Aider in jedem Terminal, weil es nie nach dem Protokoll fragt |
+| meldet sie selbst | Konsole 26.12, WezTerm (mit `config.enable_kitty_keyboard = true`), kitty 0.47.1, foot 1.27.0, Ghostty 1.4.0, VS Code 1.151.1 integriertes Terminal; Herdr 0.9.5, wenn Whisptastic Herdr startet (unten) |
+| braucht den [Dienst für die rechte Strg](#dienst-für-die-rechte-strg) | GNOME Terminal 3.60, Ptyxis 50.1, GNOME Console 50.0, Xfce-Terminal 1.2.0, Tilix 1.9.6, Terminator 2.1.5, Alacritty 0.17.0 (braucht einen Tastendruck oder Fokuswechsel vor dem ersten Druck auf <kbd>Rechte Strg</kbd>), COSMIC Terminal 1.12.0 (braucht einen Tastendruck oder Fokuswechsel vor dem ersten Druck auf <kbd>Rechte Strg</kbd>), xterm 411, tmux 3.8 (`set -g focus-events on` in `~/.tmux.conf`) und Aider in jedem Terminal, weil es nie nach dem Protokoll fragt |
 | unterstützt sie nicht | GNU screen 5.0.1, zellij 0.46.1 (Fokusmeldungen sind unzuverlässig, der Dienst bleibt dort aus), Herdr 0.9.5 für sich allein gestartet sowie die Terminals mit Dienst über SSH — dort <kbd>Strg+Leertaste</kbd> oder <kbd>Strg+Alt+V</kbd> nutzen |
 
 **In Herdr** lässt du Whisptastic Herdr starten: `herdr` mit der [Shell-Integration](#shell-integration) oder

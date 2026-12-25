@@ -118,14 +118,14 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   spoken text.
 - Live level and mic test read the same recording. There is no second mic access.
 - **Window state** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice): the relay tells the window when a last
-  dictation is available (`{"state":"again"}`), forwards terminal Right Ctrl and Esc events before handover
+  dictation is available (`{"state":"again"}`), forwards terminal <kbd>Right Ctrl</kbd> and <kbd>Esc</kbd> events before handover
   (`rctrl_tap`, `rctrl_release`, `rctrl_pause`) and, after the text line, reports how the handover goes, as JSON lines on the
   window's stdin (`{"state":"late"}`). The window takes only ten known states and two reasons, at most 256 bytes per
   line and 4 KiB per read; anything else is dropped, terminal key lines are ignored after handover and handover states
   before it. The agent's
   name it shows comes from its own `--host`, never from these lines. The relay writes without blocking: a window that
   does not read counts as closed, then a desktop notification takes over. The window runs in its own session, so
-  Ctrl+Z in the agent cannot stop it with the microphone lock held; it gives up the lock and the microphone as soon
+  <kbd>Ctrl+Z</kbd> in the agent cannot stop it with the microphone lock held; it gives up the lock and the microphone as soon
   as the text is out.
 - **Error sound:** `/usr/bin/pw-play` plays one of three bundled `.oga` files, outside bubblewrap. It gets a fixed path
   built only from the three known choices (never from text in `settings.json`), no shell, `/` as working folder,
@@ -133,13 +133,13 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
 - **Hand-over** to the agent goes through a private pipe as JSON `{"version":1,"text":"…"}` (or `{"version":1,"again":true}`
   to repeat the relay's last dictation). Pi and OMP insert it with
   `ctx.ui.setEditorText()`. The terminal agents read it from their external editor file. Sending is always your key.
-- While Whisptastic is open and until the text is handed over, the relay removes Enter from what you type into the
+- While Whisptastic is open and until the text is handed over, the relay removes <kbd>Enter</kbd> from what you type into the
   terminal (outside of pastes), so the agent cannot send its draft by accident. Other keys reach the agent as usual.
   `agent-editor`, `codex-editor` and `draft-editor` also discard keys that arrive during the hand-over itself
   (`tcflush`).
 - Device names are shown without control and bidi characters, so a device name cannot reorder or hide text. Look-alike
   names are still possible.
-- Herdr's `agent.prompt` and `pane.send_text` write text **and Enter** without checking the session state. Whisptastic
+- Herdr's `agent.prompt` and `pane.send_text` write text **and <kbd>Enter</kbd>** without checking the session state. Whisptastic
   does not use them.
 - Claude Code's built-in `/voice` uploads audio ([Anthropic docs](https://code.claude.com/docs/en/voice-dictation)).
   Whisptastic does not use it.
@@ -147,7 +147,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
 ## Accepted residual risks
 
 - The dictation window writes its text line to the relay with a blocking write. A text over the pipe buffer (64 KiB)
-  while the relay is stopped from outside (SIGSTOP, not Ctrl+Z, which closes the window first) freezes the window
+  while the relay is stopped from outside (SIGSTOP, not <kbd>Ctrl+Z</kbd>, which closes the window first) freezes the window
   until the relay runs again; × reacts again then.
 - Through the PipeWire socket the recorder can reach the whole audio system. PipeWire runs in legacy access mode, and
   locking that down would affect every program.
@@ -159,13 +159,13 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   folder.
 - **Aider:** a few milliseconds pass between the relay's check that Aider waits at its prompt and the editor key. If
   Aider starts a program or asks a question in exactly that moment, the key reaches it. In a program it does what
-  Ctrl+X Ctrl+E does there (bash opens your normal editor for the current line), the dictated text is never written
+  <kbd>Ctrl+X</kbd> <kbd>Ctrl+E</kbd> does there (bash opens your normal editor for the current line), the dictated text is never written
   into another file. Aider's yes/no questions are recognised by their text `(Y)es/(N)o`: a question in another form, of a
-  later Aider version, would get the text as its answer. Nothing is sent, Enter stays yours.
+  later Aider version, would get the text as its answer. Nothing is sent, <kbd>Enter</kbd> stays yours.
 - **Codex** chooses the place of its draft file itself: `~/.codex/editor/.tmpXXXXXX.md` (codex-cli 0.165.x) or
   `<project>/.codex/editor/.tmpXXXXXX.md` (codex-cli 0.177+), folder tightened to 0700 by `codex-editor`, file 0600,
   **on disk**. It holds your current draft and the dictated text only for the moment of the hand-over, or for as long as
-  your own editor is open after your own Ctrl+G. Codex then deletes the file. If Codex crashes, it can stay behind. On
+  your own editor is open after your own <kbd>Ctrl+G</kbd>. Codex then deletes the file. If Codex crashes, it can stay behind. On
   a copy-on-write or journaling file system deleted data can survive on the disk until it is overwritten. Use full-disk
   encryption if that matters to you. Audio never goes there, only the text.
 - GPU access adds the amdgpu kernel driver to the attack surface. Keep kernel and Mesa up to date.
