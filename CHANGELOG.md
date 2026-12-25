@@ -42,9 +42,6 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   input methods such as Fcitx 5 when <kbd>Ctrl+Space</kbd> does not arrive.
 - **Lower CPU use while recording.** The window redraws 20 times a second, when new sound levels reach the meter, not
   with every screen frame. The level bars also move evenly in the small view.
-- **Whisptastic and the agent launchers start with less work.** The installer compiles the Python files once instead of
-  every start compiling them again. After an upgrade of the system Python they compile at each start, as before, until
-  `install.sh` runs again.
 - **Cleaner windows with far less text.** One line says what is going on, the footer shows only the keys that work at
   that moment, and Space modes are chosen in Settings or with <kbd>M</kbd>. Settings shows a second line only when there is
   something to say, help cards are short and a new one lists all keys of the window. Warnings about losing audio or

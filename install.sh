@@ -1409,7 +1409,7 @@ for name in names:
                        invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
     print(path)
 ' "$HERE" "$TARGET" "$out" "${modules[@]}" 2>/dev/null); then
-    info "Python files not compiled; Python compiles at every start"
+    info "Python files not compiled; Python may compile at every start"
     return 0
   fi
   PUT_GROUP_ACTIVE=2
