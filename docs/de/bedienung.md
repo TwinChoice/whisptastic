@@ -71,7 +71,7 @@ In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeiche
 - Nach 2 s fast ohne Signal (unter −72 dBFS) sagt Whisptastic Bescheid: „Kein Signal · Mikrofon stumm?“ (stumm oder Verstärkung auf null).
 - Der Entwurf wird an Text angehängt, der schon im Eingabefeld steht, mit einer Leerzeile dazwischen.
 - Text, der mit `/`, `!` oder `#` anfangen würde, bekommt `Diktat: ` davor. So wird Diktiertes nie als Befehl ausgeführt.
-- In `whisptastic-agent claude`, `codex-voice`, `opencode-voice` und `aider-voice` bleibt das Fenster nach <kbd>Enter</kbd> offen, bis der
+- In `whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` und `pi-voice` bleibt das Fenster nach <kbd>Enter</kbd> offen, bis der
   Editor die Entwurfsdatei geschrieben hat (die sichtbare Anzeige im Zielprogramm hängt davon ab, dass das Ziel sie
   einliest): „Wird eingefügt …“ (meist Sekundenbruchteile), „Wartet auf <Agent>“, solange der Agent beschäftigt oder
   dein eigener Editor offen ist, nach 2 s ein neutraler Hinweis und nach 6 s ein rotes **Text nicht übernommen** mit dem

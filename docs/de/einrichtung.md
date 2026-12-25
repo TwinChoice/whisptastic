@@ -210,7 +210,7 @@ wenn keiner gesetzt war). <kbd>Strg+Z</kbd>, Größenänderung und der Exit-Stat
 
 Codex mit `codex-voice` statt `codex` starten (oder einfach `codex` mit der [Shell-Integration](#shell-integration)).
 Alle Argumente gehen durch. Im Eingabefeld <kbd>Strg+Leertaste</kbd> (Reserve <kbd>Strg+Alt+V</kbd>) drücken. Es
-funktioniert wie bei Claude Code (Relay, <kbd>Strg+G</kbd> bleibt Codex' normale Editor-Taste). Getestet mit codex-cli 0.165.0.
+funktioniert wie bei Claude Code (Relay, <kbd>Strg+G</kbd> bleibt Codex' normale Editor-Taste). Getestet mit codex-cli 0.177.3.
 Codex legt seine Entwurfsdatei in `~/.codex/editor/` auf der Festplatte ab, siehe [sicherheit.md](sicherheit.md).
 
 ### OpenCode
@@ -282,7 +282,7 @@ Abschicken ein und zeigt eine Bestätigung im Chat.
 
 Pi und OMP lesen die Tasten beim Start: Nach einer Tastenänderung in den Einstellungen Pi mit `/reload` neu laden und OMP
 neu starten. <kbd>Strg+Leertaste</kbd> und <kbd>Strg+Alt+V</kbd> sehen sie überall, <kbd>Meta+Leertaste</kbd> nur in Terminals mit Kitty-Tastaturprotokoll (Konsole hat es, getestet mit Pi
-1.6.0. WezTerm braucht `config.enable_kitty_keyboard = true` in `wezterm.lua`).
+1.8.0. WezTerm braucht `config.enable_kitty_keyboard = true` in `wezterm.lua`).
 
 Beide Befehle nehmen optional eine Sprache für Whisper-Modelle: `/voice de`, `/voice en` oder `/voice auto`. Ohne Angabe
 erkennt Whisper die Sprache selbst, überall (die Terminal-Agenten, die Taste und das eigene Fenster). Parakeet erkennt sie

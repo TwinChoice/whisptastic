@@ -201,7 +201,7 @@ set). <kbd>Ctrl+Z</kbd>, resizing and the exit status work as without the relay.
 Start Codex with `codex-voice` instead of `codex` (or plain `codex` with the [shell integration](#shell-integration)).
 All arguments pass through. Press <kbd>Ctrl+Space</kbd> (reserve <kbd>Ctrl+Alt+V</kbd>) in
 the input field.
-It works like Claude Code (relay, <kbd>Ctrl+G</kbd> stays Codex' normal editor key). Tested with codex-cli 0.165.0. Codex writes
+It works like Claude Code (relay, <kbd>Ctrl+G</kbd> stays Codex' normal editor key). Tested with codex-cli 0.177.3. Codex writes
 its draft file to `~/.codex/editor/` on disk, see [security.md](security.md).
 
 ### OpenCode
@@ -270,7 +270,7 @@ editor have not changed (if they did, it keeps the text and the next use of dict
 without sending it, and shows a confirmation in the chat.
 
 Pi and OMP read the keys when they start: after changing the key in the settings, `/reload` Pi and restart OMP. They see
-<kbd>Ctrl+Space</kbd> and <kbd>Ctrl+Alt+V</kbd> everywhere, and <kbd>Meta+Space</kbd> only in terminals with the kitty keyboard protocol (Konsole has it, tested with Pi 1.6.0. WezTerm needs
+<kbd>Ctrl+Space</kbd> and <kbd>Ctrl+Alt+V</kbd> everywhere, and <kbd>Meta+Space</kbd> only in terminals with the kitty keyboard protocol (Konsole has it, tested with Pi 1.8.0. WezTerm needs
 `config.enable_kitty_keyboard = true` in `wezterm.lua`).
 
 Both commands take an optional language for Whisper models: `/voice de`, `/voice en` or `/voice auto`. Without one,

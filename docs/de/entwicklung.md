@@ -70,7 +70,7 @@ Release `VERSION` auf die nächste Nummer mit `-dev` setzen.
 | `dictionary.py` | persönliches Wörterbuch: Dateiformat, Whisper-Hinweis, Ersetzungen |
 | `agent-editor`, `bin/whisptastic-agent` | Adapter und Starter für Claude Code |
 | `codex-editor`, `bin/codex-voice` | Adapter und Starter für Codex |
-| `draft-editor`, `bin/agent-voice`, `bin/opencode-voice`, `bin/aider-voice` | Adapter und Starter für Agenten, die ihren Entwurf in `$TMPDIR` schreiben (OpenCode, Aider) |
+| `draft-editor`, `bin/agent-voice`, `bin/opencode-voice`, `bin/aider-voice`, `bin/agy-voice`, `bin/pi-voice` | Adapter und Starter für Agenten, die ihren Entwurf in `$TMPDIR` schreiben (OpenCode, Aider, Antigravity CLI, Pi) |
 | `shell-init.sh`, `shell-init.fish` | Shell-Integration (`./install.sh --shell-integration`): einfaches `claude`, `codex`, `agy`, `opencode` und `aider` starten in interaktiven bash-, zsh- und fish-Shells über ihren Starter, `herdr` über `whisptastic-agent herdr` |
 | `harness.mjs` | Adapter für Pi und OMP (`registerVoice`) |
 | `bin/whisptastic` | Starter, lädt `gtk4-layer-shell` vor |
