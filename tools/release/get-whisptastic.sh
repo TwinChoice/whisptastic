@@ -36,7 +36,7 @@ fetch_archive() {
     cmd+=(-o "$dest" "$url")
     "${cmd[@]}" || rc=$?
     got=$(stat -c %s -- "$dest" 2>/dev/null || echo 0)
-    if ((rc == 0 || got == expect)); then
+    if ((rc == 0 || (got == expect && rc != 22))); then
       return 0
     fi
     if ((have > 0 && !range_fallback)) && [[ $rc == @(33|63) ]]; then

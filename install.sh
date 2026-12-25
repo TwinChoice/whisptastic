@@ -2252,7 +2252,15 @@ else
       [[ -f $_mpath && ! -L $_mpath ]] \
         && [[ $(stat -c %s -- "$_mpath" 2>/dev/null || echo 0) == "${MODEL_BYTES[$_id]}" ]] && _have=1
     done
-    ((_have)) || _bytes=$((_bytes + MODEL_BYTES[$_id]))
+    if ((!_have)); then
+      _need=${MODEL_BYTES[$_id]}
+      _part="$PARTIAL_DIR/$_id.part"
+      if [[ -d $PARTIAL_DIR && ! -L $PARTIAL_DIR && -f $_part && ! -L $_part ]]; then
+        _psize=$(stat -c %s -- "$_part" 2>/dev/null || echo 0)
+        ((_psize > 0 && _psize < _need)) && _need=$((_need - _psize))
+      fi
+      _bytes=$((_bytes + _need))
+    fi
   done
   _mb=$(((_bytes + 500000) / 1000000))
   if [[ -n $_build ]] && ((_bytes)); then
@@ -2784,7 +2792,7 @@ start_prefetch() {
   (
     [[ -z ${INSTALL_LOCK_FD:-} ]] || exec {INSTALL_LOCK_FD}>&-
     # Ctrl+C reaches no background command, so on_int ends this job with SIGTERM
-    trap 'kill $(jobs -p) 2>/dev/null; wait; rm -rf -- "$dir"; exit 1' TERM HUP
+    trap 'kill $(jobs -p) 2>/dev/null; wait; save_partial "$id" "$PREFETCH_FILE"; rm -rf -- "$dir"; exit 1' TERM HUP
     resumed=0
     load_partial "$id" "$PREFETCH_FILE" && resumed=1
     rc=0
@@ -3053,7 +3061,7 @@ fi
 
 # The opening check needs the window lock, and a window still dictating would go on with the old program. A window whose
 # text is finished has given the lock up: the update goes ahead, and that preview runs the old program until it closes.
-window_is_open() { /usr/bin/python3 -EsB "$HERE/opencheck.py" running 2>/dev/null; }
+window_is_open() { ( [[ -z ${INSTALL_LOCK_FD:-} ]] || exec {INSTALL_LOCK_FD}>&-; exec /usr/bin/python3 -EsB "$HERE/opencheck.py" running 2>/dev/null ); }
 if ((! CHECK)) && window_is_open; then
   if [[ -t 0 && -t 1 ]]; then
     printf '\n'
