@@ -1052,6 +1052,11 @@ class ProgressReader:
 
 
 class Audio:
+    early_on = False  # finished pieces are recognized while recording, one at a time
+    early = None  # (language, options) they are recognized with
+    early_at = 0  # where the next one starts
+    early_piece = early_proc = early_out = None
+
     def __init__(self, path):
         self.path = path
         self.wav = anonymous_file(path)
@@ -1071,11 +1076,7 @@ class Audio:
         self.attempt = None
         self.closed_size = 0
         self.first_data_at = None
-        self.early_on = False  # finished pieces are recognized while recording, one at a time
-        self.early = None  # (language, options) they are recognized with
         self.early_texts = {}  # (start, end) -> (language, options, text)
-        self.early_at = 0  # where the next one starts
-        self.early_piece = self.early_proc = self.early_out = None
 
     def start(self, target):
         assert self.proc is None and self.out is None
@@ -1346,9 +1347,12 @@ class Audio:
 
     def use_early(self):
         """Pass over pieces already recognized the way they would be now. The last piece always goes to the engine."""
+        early_texts = getattr(self, 'early_texts', None)
+        if not early_texts:
+            return
         while self.piece + 1 < len(self.pieces):
             piece = self.pieces[self.piece]
-            *way, heard = self.early_texts.get(piece, (None,))
+            *way, heard = early_texts.get(piece, (None,))
             if way != [self.attempt[0], self.piece_options(self.attempt[1], piece)]:
                 return
             self.add_text(heard)
@@ -1358,7 +1362,9 @@ class Audio:
         if not annotation_only(heard):
             self.texts.append(heard.strip())
 
-    def piece_options(self, options, piece):
+    def piece_options(self, options=None, piece=None):
+        options = self.attempt[1] if options is None else options
+        piece = self.pieces[self.piece] if piece is None else piece
         # Whisper tends to write a prompt out as the transcript when it hears almost nothing: no hint then. Each piece
         # is judged by itself, and self.attempt keeps the hint for the others.
         if options.get('prompt') and not reaches_quiet_rms(self.wav.fileno(), *piece):
@@ -1463,7 +1469,8 @@ class Audio:
     def close(self):
         self.early_on = False
         self.end_early()
-        self.early_texts.clear()
+        if hasattr(self, 'early_texts'):
+            self.early_texts.clear()
         try:
             self.close_process()
         finally:

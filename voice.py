@@ -2191,7 +2191,7 @@ class VoiceWindow:
             self.mode_note_until = None
             self.update_footer()
         try:
-            if self.state in RECORD_OR_PAUSE and self.audio is not None:
+            if self.state in RECORD_OR_PAUSE and getattr(self.audio, 'early_on', False):
                 self.audio.step_early()
             if self.state == 'record':
                 total = self.total_seconds()
