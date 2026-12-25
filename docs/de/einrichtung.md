@@ -120,9 +120,7 @@ Was es macht:
    sagt, dass sie nicht funktioniert. Über SSH oder ohne Desktop sagt es, dass nicht geöffnet wurde. Ein offenes
    Whisptastic-Fenster muss zuerst geschlossen werden, außer einem Fenster mit fertigem Text, etwa der Vorschau: Es
    bleibt offen und läuft mit der alten Version weiter.
-   Im Terminal bittet es danach, die rechte Strg zu drücken (Enter überspringt). Kommt die Taste nicht an, bleibt die
-   neue Version, und die letzte Zeile nennt Strg+Alt+V. Einmal fragt es, ob auch einfaches `claude` und `codex` mit
-   Diktat starten sollen ([Shell-Integration](#shell-integration)).
+   Im Terminal bittet es danach, <kbd>Rechte Strg</kbd>, dann <kbd>Strg+Leertaste</kbd> (oder deine eingestellte Zusatztaste) und dann <kbd>Strg+Alt+V</kbd> zu drücken (<kbd>Enter</kbd> überspringt). Kommt eine Taste nicht an, bleibt die neue Version, und die letzte Zeile nennt die erste Taste, die ankam. Bei einem Update ohne gespeicherte Taste nennt eine Zeile <kbd>Strg+Leertaste</kbd> und sagt, dass **Einstellungen › Diktiertaste** <kbd>Meta+Leertaste</kbd> zurückbringt. Der Installer gibt eine Zeile je bestandener Stufe aus (die volle Ausgabe und Zusammenfassung erscheinen bei einem Fehler, einem offenen Schritt oder mit `--check`) und hebt Tasten fett invertiert hervor (ohne Farbe in `[eckigen Klammern]`). Einmal fragt es, ob auch einfaches `claude` und `codex` mit Diktat starten sollen ([Shell-Integration](#shell-integration)).
 
 Die letzten Zeilen nennen Version und Commit, sagen, was belegt ist, führen entfernte Befehle mit Ersatz auf und
 erinnern daran: Laufende Agenten behalten die alte Version, bis du sie beendest, ein neues Terminal oder einen neuen
@@ -196,8 +194,8 @@ ist. Ein von dir geändertes bleibt unverändert mit einem Hinweis liegen.
 
 Claude mit `whisptastic-agent claude` statt `claude` starten, oder mit der [Shell-Integration](#shell-integration)
 einfach `claude`. Alle Argumente gehen durch (`whisptastic-agent claude --resume`). Dann im
-Eingabefeld das Standardkürzel **Strg+Alt+V** drücken (oder **Meta+Leertaste**, wo unterstützt; mit
-`whisptastic --key-test` prüfen, siehe [Diktiertaste](#diktiertaste)). Das Gespräch bleibt beim Diktieren sichtbar, im
+Eingabefeld <kbd>Strg+Leertaste</kbd> drücken (Reserve <kbd>Strg+Alt+V</kbd>; mit `whisptastic --key-test` prüfen,
+siehe [Diktiertaste](#diktiertaste)). Das Gespräch bleibt beim Diktieren sichtbar, im
 klassischen und im Vollbildmodus (`"tui"`), auch in tmux, zellij, screen oder Herdr.
 
 So funktioniert es: `whisptastic-agent claude` startet Claude hinter einem kleinen Terminal-Relay (`relay.py`). Jede Taste und jede
@@ -211,16 +209,15 @@ wenn keiner gesetzt war). Strg+Z, Größenänderung und der Exit-Status funktion
 ### Codex
 
 Codex mit `codex-voice` statt `codex` starten (oder einfach `codex` mit der [Shell-Integration](#shell-integration)).
-Alle Argumente gehen durch. Im Eingabefeld **Meta+Leertaste** oder
-**Strg+Alt+V** drücken. Es
+Alle Argumente gehen durch. Im Eingabefeld <kbd>Strg+Leertaste</kbd> (Reserve <kbd>Strg+Alt+V</kbd>) drücken. Es
 funktioniert wie bei Claude Code (Relay, Strg+G bleibt Codex' normale Editor-Taste). Getestet mit codex-cli 0.165.0.
 Codex legt seine Entwurfsdatei in `~/.codex/editor/` auf der Festplatte ab, siehe [sicherheit.md](sicherheit.md).
 
 ### OpenCode
 
 OpenCode mit `opencode-voice` statt `opencode` starten (oder einfach `opencode` mit der
-[Shell-Integration](#shell-integration)). Alle Argumente gehen durch. Im Eingabefeld **Meta+Leertaste**
-oder **Strg+Alt+V** drücken. Getestet mit OpenCode 2.4.0.
+[Shell-Integration](#shell-integration)). Alle Argumente gehen durch. Im Eingabefeld <kbd>Strg+Leertaste</kbd>
+(Reserve <kbd>Strg+Alt+V</kbd>) drücken. Getestet mit OpenCode 2.4.0.
 
 Nur für diese Sitzung ergänzt `opencode-voice` eine Taste für OpenCodes externen Editor, **Strg+Alt+G**, neben deiner
 (Standard Strg+X E). Es übergibt sie in `OPENCODE_CLI_CONFIG_CONTENT`, deine Konfigurationsdateien bleiben unverändert.
@@ -237,22 +234,20 @@ eine Meldung, der Text wartet, und die nächste Diktiertaste bietet ihn erneut a
 
 Aider mit `aider-voice` statt `aider` starten (oder einfach `aider` mit der [Shell-Integration](#shell-integration)).
 Alle Argumente gehen durch (`aider-voice --model <modell>`).
-Im Eingabefeld **Strg+Alt+V** drücken. Getestet mit aider 0.86.2.
+Im Eingabefeld <kbd>Strg+Leertaste</kbd> (Reserve <kbd>Strg+Alt+V</kbd>) drücken. Getestet mit aider 0.86.2.
 
 Das Relay drückt **Strg+X Strg+E**, Aiders eigene Taste für den externen Editor. Dieselbe Taste öffnet, von dir gedrückt,
 den Editor aus `$VISUAL` oder `$EDITOR`. Solange Aider antwortet, einen Befehl ausführt (`/run`, `/test`, ein Lint) oder
 eine Ja/Nein-Frage stellt, wartet der Text und kommt in den Entwurf, sobald Aider wieder seine Eingabezeile zeigt.
 Nach 10 Minuten hört das Warten auf, die nächste Diktiertaste bietet den Text erneut an.
 
-Aider schaltet das Kitty-Tastaturprotokoll nicht ein. Meta+Leertaste kommt dort nur in Terminals an, die die Taste ohne
-das Protokoll melden (Konsole). Mit `whisptastic --key-test` prüfen; `Strg+Alt+V` ist das Standardkürzel (`xterm`
-braucht `metaSendsEscape: true`).
+Hinter dem Relay öffnet <kbd>Strg+Leertaste</kbd> Whisptastic, statt in Aider ein einfaches Leerzeichen zu tippen. Aider schaltet das Kitty-Tastaturprotokoll nicht ein, daher kommt eine Taste wie <kbd>Meta+Leertaste</kbd> dort nur in Konsole an. Mit `whisptastic --key-test` prüfen; <kbd>Strg+Alt+V</kbd> ist die Reserve (`xterm` braucht `metaSendsEscape: true`).
 
 ### Antigravity CLI
 
 Antigravity CLI mit `agy-voice` statt `agy` starten (oder einfach `agy` mit der
-[Shell-Integration](#shell-integration)). Alle Argumente gehen durch. Die Übergabe über den externen Editor ist noch nicht live getestet. Im Eingabefeld **Meta+Leertaste**
-oder **Strg+Alt+V** drücken. Das Relay drückt **Strg+G**, Antigravitys eigene Taste für den externen Editor
+[Shell-Integration](#shell-integration)). Alle Argumente gehen durch. Die Übergabe über den externen Editor ist noch nicht live getestet. Im Eingabefeld <kbd>Strg+Leertaste</kbd>
+(Reserve <kbd>Strg+Alt+V</kbd>) drücken. Das Relay drückt **Strg+G**, Antigravitys eigene Taste für den externen Editor
 (`$VISUAL`), und `draft-editor` hängt das Diktat an die Entwurfsdatei im privaten `$TMPDIR` der Sitzung an. Strg+G
 von dir gedrückt öffnet weiter deinen normalen Editor.
 
@@ -286,7 +281,7 @@ unverändert sind (andernfalls behält sie den Text, und die nächste Diktat-Nut
 Abschicken ein und zeigt eine Bestätigung im Chat.
 
 Pi und OMP lesen die Tasten beim Start: Nach einer Tastenänderung in den Einstellungen Pi mit `/reload` neu laden und OMP
-neu starten. Meta+Leertaste sehen sie nur in Terminals mit Kitty-Tastaturprotokoll (Konsole hat es, getestet mit Pi
+neu starten. <kbd>Strg+Leertaste</kbd> und <kbd>Strg+Alt+V</kbd> sehen sie überall, <kbd>Meta+Leertaste</kbd> nur in Terminals mit Kitty-Tastaturprotokoll (Konsole hat es, getestet mit Pi
 1.6.0. WezTerm braucht `config.enable_kitty_keyboard = true` in `wezterm.lua`).
 
 Beide Befehle nehmen optional eine Sprache für Whisper-Modelle: `/voice de`, `/voice en` oder `/voice auto`. Ohne Angabe
@@ -314,56 +309,46 @@ abmeldest. Während eine Vorschau offen ist, kannst du das nächste Diktat start
 
 Drei Tasten öffnen Whisptastic:
 
-- **Strg+Alt+V** (Standardkürzel, mit `whisptastic --key-test` prüfen). Sie hat keine Standardbedeutung in GNOME, KDE
-  Plasma (Klipper nutzt Meta+V), Xfce, Cinnamon, den üblichen Terminals oder in tmux, screen und zellij und geht auch über
-  SSH (`xterm` braucht `metaSendsEscape: true`).
-- **Meta+Leertaste** (die Windows-Taste) als Zusatztaste, eine Hand reicht. Ändern unter Einstellungen › Diktiertaste:
-  klicken und neue Taste drücken, Rücktaste für keine, Esc bricht ab. Agenten, die mit einem `*-voice`-Starter laufen, nutzen eine neue Taste sofort.
-- **Rechte Strg** allein, in Terminals mit Kitty-Tastaturprotokoll und, mit dem [Dienst für die rechte
+- <kbd>Strg+Leertaste</kbd> (voreingestellte Zusatztaste, zwei benachbarte Tasten; mit `whisptastic --key-test` prüfen). Sie funktioniert direkt in GNOME Terminal, Konsole, WezTerm, unkonfiguriertem `xterm`, `tmux` und Herdr sowie über SSH. Solange ein vom Agenten geöffneter Editor läuft, geht <kbd>Strg+Leertaste</kbd> an diesen Editor und <kbd>Strg+Alt+V</kbd> öffnet weiter Whisptastic. Ändern unter **Einstellungen › Diktiertaste**: klicken und neue Taste drücken, <kbd>Rücktaste</kbd> für keine, <kbd>Esc</kbd> bricht ab. Dort kannst du auch <kbd>Meta+Leertaste</kbd> oder eine andere Taste wählen; Agenten, die mit einem `*-voice`-Starter laufen, nutzen eine neue Taste sofort.
+- <kbd>Strg+Alt+V</kbd> (Reservekürzel). Sie hat keine Standardbedeutung in GNOME, KDE
+  Plasma (Klipper nutzt <kbd>Meta+V</kbd>), Xfce, Cinnamon, den üblichen Terminals oder in tmux, screen und zellij und geht auch über
+  SSH (`xterm` braucht `metaSendsEscape: true`; über SSH oder in `tmux` kann <kbd>Esc</kbd> direkt gefolgt von <kbd>Strg+V</kbd> dieselben Bytes senden).
+- <kbd>Rechte Strg</kbd> allein, in Terminals mit Kitty-Tastaturprotokoll und, mit dem [Dienst für die rechte
   Strg](#dienst-für-die-rechte-strg), in den anderen: Tippen nimmt freihändig auf, Halten nimmt bis zum Loslassen auf.
   Siehe [Rechte Strg im Terminal](#rechte-strg-im-terminal).
 
-Die Zusatztaste kommt nur beim Agenten an, wenn der Desktop sie nicht belegt und das Terminal sie meldet. Die
-Einstellungen warnen, wenn der Desktop eine Taste schon nutzt (GNOME wechselt mit Super+Leertaste die Eingabequelle,
-KDE öffnet mit Alt+Leertaste KRunner). Konsole meldet Meta+Leertaste als `C-x @ s` und Leertaste, Terminals mit
-Kitty-Tastaturprotokoll als `CSI 32;9u`, sobald der Agent das Protokoll einschaltet. Das Relay versteht beides.
-xterm schickt Strg+Alt+V nur mit `metaSendsEscape: true`.
+Wählst du in den Einstellungen eine Taste wie <kbd>Meta+Leertaste</kbd>, kommt sie nur beim Agenten an, wenn der Desktop sie nicht belegt und das Terminal sie meldet. Die
+Einstellungen warnen, wenn der Desktop eine Taste schon nutzt (GNOME wechselt mit <kbd>Super+Leertaste</kbd> die Eingabequelle,
+KDE öffnet mit <kbd>Alt+Leertaste</kbd> KRunner oder mit <kbd>Meta+Leertaste</kbd> unter Umständen seine Suche). Konsole meldet <kbd>Meta+Leertaste</kbd> als `C-x @ s` und Leertaste, Terminals mit
+Kitty-Tastaturprotokoll als `CSI 32;9u`, sobald der Agent das Protokoll einschaltet; das Relay versteht beides.
 
 **Eigenes Terminal prüfen:** `whisptastic --key-test` in dem Terminal starten, in dem du diktierst, und die Taste
-drücken. Er sagt, ob sie als eigene Taste ankommt, und wenn nicht, welche Schicht sie aufhält und was dort hilft.
-Die `*-voice`-Starter schicken außerdem einmal pro Terminal eine Desktop-Meldung, wenn das Terminal dem
-Agenten ohne Kitty-Tastaturprotokoll antwortet. In Multiplexern, die selbst antworten (Herdr, zellij), und in Konsole
+drücken. Er prüft zuerst die eingestellte Zusatztaste und danach <kbd>Rechte Strg</kbd> allein samt Loslassen, hebt Tasten fett invertiert hervor (ohne Farbe in `[eckigen Klammern]`) und nennt, falls bei <kbd>Strg+Leertaste</kbd> nichts ankommt, eine Eingabemethode wie Fcitx 5 als mögliche Ursache. Die `*-voice`-Starter schicken außerdem einmal pro Terminal eine Desktop-Meldung, wenn eine eingestellte Taste das Kitty-Tastaturprotokoll braucht und das Terminal dem Agenten ohne antwortet. In Multiplexern, die selbst antworten (Herdr, zellij), und in Konsole
 mit im Profil abgeschaltetem Protokoll sieht diese Meldung das Terminal darum herum nicht, der Tastentest schon.
 Der Tastentest sieht nur die Shell, in der er läuft: Ob ein anderer Bereich mit einem Starter geöffnet wurde, kann er
 nicht erkennen.
 
-| Meta+Leertaste | Terminals und Multiplexer |
+| <kbd>Strg+Leertaste</kbd> | Terminals und Multiplexer |
 | --- | --- |
-| getestet | Konsole 26.08, WezTerm mit `config.enable_kitty_keyboard = true`, Herdr 0.9.5 in beiden |
-| geht laut Hersteller (ungeprüft) | kitty ab 0.20, foot ab 1.10.3, Ghostty, Alacritty ab 0.13, Rio, Contour, VS Code ab 1.109 mit `terminal.integrated.enableKittyKeyboardProtocol`, zellij ab 0.41, wenn das Terminal darum herum die Taste meldet |
-| geht nicht | VTE-Terminals (GNOME Terminal, Ptyxis, GNOME Console, Tilix, Terminator, Xfce-Terminal, MATE Terminal, LXTerminal), xterm, urxvt, st, Tabby, Konsole vor 26.08, tmux (aus Meta wird Alt), GNU screen |
+| getestet und funktioniert | GNOME Terminal, Konsole, WezTerm, unkonfiguriertes xterm, tmux, Herdr |
+| standardmäßig belegt, wenn aktiv | Fcitx 5 (nutzt <kbd>Strg+Leertaste</kbd> für die Eingabemethode; <kbd>Strg+Alt+V</kbd> nehmen oder in den Einstellungen eine andere Taste wählen) |
 
-Desktops, die Meta+Leertaste von sich aus belegen: GNOME (Ubuntu, Fedora), Cinnamon, Budgie, Pantheon und COSMIC wechseln
-das Tastaturlayout, sway schaltet den Fokusmodus um. Xfce, MATE und Hyprland lassen sie frei. KDE Plasma öffnet damit unter Umständen seine Suche (KRunner): unter
-Systemeinstellungen › Tastatur › Kurzbefehle prüfen. Nutze das
-Standardkürzel `Strg+Alt+V` (mit `whisptastic --key-test` prüfen; `xterm` braucht `metaSendsEscape: true`).
-
-Tasten, die das Terminal selbst braucht, werden abgelehnt: Tasten ohne Strg, Alt oder Meta, Strg+C, Strg+D, Strg+Z, Strg+X,
-Strg+S, Strg+Q, Strg+G sowie Strg+I, Strg+J, Strg+M, Strg+H (dieselben Bytes wie Tab, Enter und Rücktaste). Dazu Tasten,
-die alte Terminals als eine davon schicken: Strg+Shift mit diesen Buchstaben (Strg+Shift+D kommt als Strg+D an), Strg+Alt
-mit ihnen (über SSH dieselben Bytes wie Esc und dann die Taste) und Strg+Alt+I, J, M, H (Alt+Tab, Alt+Enter, Alt+Rücktaste).
+Tasten, die das Terminal selbst braucht, werden in den Einstellungen abgelehnt: Tasten ohne Strg, Alt oder Meta, <kbd>Strg+C</kbd>, <kbd>Strg+D</kbd>, <kbd>Strg+Z</kbd>, <kbd>Strg+X</kbd>,
+<kbd>Strg+S</kbd>, <kbd>Strg+Q</kbd>, <kbd>Strg+G</kbd> sowie <kbd>Strg+I</kbd>, <kbd>Strg+J</kbd>, <kbd>Strg+M</kbd>, <kbd>Strg+H</kbd> (dieselben Bytes wie Tab, Enter und Rücktaste). Dazu Tasten,
+die alte Terminals als eine davon schicken: Strg+Shift mit diesen Buchstaben (<kbd>Strg+Shift+D</kbd> kommt als <kbd>Strg+D</kbd> an), Strg+Alt
+mit ihnen (über SSH dieselben Bytes wie Esc und dann die Taste) und <kbd>Strg+Alt+I</kbd>, <kbd>J</kbd>, <kbd>M</kbd>, <kbd>H</kbd> (Alt+Tab, Alt+Enter, Alt+Rücktaste).
 
 ### Rechte Strg im Terminal
 
 In einem Agenten, der mit einem Starter läuft (`whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `agy-voice`,
-`pi-voice`, mit dem Dienst auch `aider-voice`), startet die rechte Strg allein ein Diktat, wie im Whisptastic-Fenster:
+`pi-voice`, mit dem Dienst auch `aider-voice`), startet <kbd>Rechte Strg</kbd> allein ein Diktat, wie im Whisptastic-Fenster:
 
-- **Tippen** (kürzer als 250 ms): Whisptastic öffnet und nimmt sofort freihändig auf. Der nächste Tipp auf die rechte Strg
+- **Tippen** (kürzer als 250 ms): Whisptastic öffnet und nimmt sofort freihändig auf. Der nächste Tipp auf <kbd>Rechte Strg</kbd>
   beendet und erkennt, im Fenster oder, solange das Terminal noch die Tastatur hat, im Terminal.
 - **Halten** (250 ms oder länger): Whisptastic nimmt bis zum Loslassen auf und erkennt dann einmal.
-- Die rechte Strg zusammen mit einer anderen Taste (Rechte Strg+C, Rechte Strg+R) bleibt ein Kürzel und kommt
+- <kbd>Rechte Strg</kbd> zusammen mit einer anderen Taste (<kbd>Rechte Strg+C</kbd>, <kbd>Rechte Strg+R</kbd>) bleibt ein Kürzel und kommt
   unverändert beim Agenten an.
-- Esc, eine andere Taste beim Halten oder ein Wechsel weg vom Fenster pausiert, ohne zu erkennen, damit das Mikrofon
+- <kbd>Esc</kbd>, eine andere Taste beim Halten oder ein Wechsel weg vom Fenster pausiert, ohne zu erkennen, damit das Mikrofon
   nicht unbemerkt offen bleibt. Der Text kommt als Entwurf an, wie bei den anderen Tasten; nichts wird von selbst
   abgeschickt.
 - Einstellungen › Diktieren mit rechter Strg schaltet es im Fenster und im Terminal ab. Laufende Agenten folgen der
@@ -373,15 +358,14 @@ Eine einzelne Modifikatortaste kommt nur bei Programmen an, wenn das Terminal si
 Kitty-Tastaturprotokoll tun das auf Anfrage. Sobald das Terminal die Protokollfrage des Agenten beantwortet hat, bittet
 das Relay das Terminal zusätzlich zu den Flags des Agenten um Tastenereignisse, alle Tasten als Escape-Codes und deren
 Text (Protokoll-Flags 2, 8 und 16) und übersetzt jede andere Taste zurück in das, was der Agent erbeten hat. Tippen,
-Umlaute, Kürzel, Enter und Einfügen kommen beim Agenten an wie bisher. Beim Beenden und bei Strg+Z bekommt das Terminal
+Umlaute, Kürzel, <kbd>Enter</kbd> und Einfügen kommen beim Agenten an wie bisher. Beim Beenden und bei <kbd>Strg+Z</kbd> bekommt das Terminal
 die Flags des Agenten zurück.
 
-| Rechte Strg allein | Terminals und Agenten |
+| <kbd>Rechte Strg</kbd> allein | Terminals und Multiplexer |
 | --- | --- |
-| getestet | Konsole 26.12 und WezTerm mit `config.enable_kitty_keyboard = true`, jeweils allein und mit Herdr 0.9.5, wenn Whisptastic Herdr startet (unten) |
-| getestet mit dem [Dienst für die rechte Strg](#dienst-für-die-rechte-strg) | GNOME Terminal 3.60, allein, mit Herdr 0.9.5 und mit tmux 3.8 |
-| braucht den Dienst | Terminals ohne Kitty-Tastaturprotokoll (GNOME Terminal und andere VTE-Terminals, xterm), tmux in jedem Terminal und Aider in jedem Terminal, weil es nie nach dem Protokoll fragt |
-| geht nicht | Herdr 0.9.5, wenn es für sich allein gestartet wird (es verwirft eine einzeln gedrückte Modifikatortaste, die rechte Strg erreicht seine Bereiche also nie); Terminals und Multiplexer, die ihren Fokus nicht melden (GNU screen) oder falsch melden (zellij); die Terminals der zweiten und dritten Zeile über SSH |
+| meldet sie selbst | Konsole 26.12, WezTerm (mit `config.enable_kitty_keyboard = true`), kitty 0.47.1, foot 1.27.0, Ghostty 1.4.0; Herdr 0.9.5, wenn Whisptastic Herdr startet (unten) |
+| braucht den [Dienst für die rechte Strg](#dienst-für-die-rechte-strg) | GNOME Terminal 3.60, Ptyxis 50.1, GNOME Console 50.0, Xfce-Terminal 1.2.0, Tilix 1.9.6, Terminator 2.1.5, Alacritty 0.17.0 (braucht einen Tastendruck oder Fokuswechsel vor der ersten <kbd>Rechte Strg</kbd>), COSMIC Terminal 1.12.0 (braucht einen Tastendruck oder Fokuswechsel vor der ersten <kbd>Rechte Strg</kbd>), xterm 411, VS Code 1.151.1 integriertes Terminal, tmux 3.8 (`set -g focus-events on` in `~/.tmux.conf`) und Aider in jedem Terminal, weil es nie nach dem Protokoll fragt |
+| unterstützt sie nicht | GNU screen 5.0.1, zellij 0.46.1 (Fokusmeldungen sind unzuverlässig, der Dienst bleibt dort aus), Herdr 0.9.5 für sich allein gestartet sowie die Terminals mit Dienst über SSH — dort <kbd>Strg+Leertaste</kbd> oder <kbd>Strg+Alt+V</kbd> nutzen |
 
 **In Herdr** lässt du Whisptastic Herdr starten: `herdr` mit der [Shell-Integration](#shell-integration) oder
 `whisptastic-agent herdr` (Argumente werden durchgereicht). Ein kleines Relay um Herdr macht aus der rechten Strg F25,
@@ -418,8 +402,8 @@ und sagt nur, ob er da und auf dem neuen Stand ist. Danach gestartete Agenten be
   zählt weiter als rechte Strg, eine andere, auf die rechte Strg umgelegte Taste nicht.
 - Über SSH wird er nicht benutzt: Er würde die Tastatur des anderen Rechners lesen.
 
-Wo beides nicht geht, gehen Strg+Alt+V und die Zusatztaste wie bisher. `whisptastic --key-test` prüft erst die
-Diktiertaste und dann die rechte Strg allein samt Loslassen. Wird das Relay mit `kill -9` beendet, schickt das Terminal
+Wo beides nicht geht, gehen <kbd>Strg+Leertaste</kbd> und <kbd>Strg+Alt+V</kbd> wie bisher. `whisptastic --key-test` prüft erst die
+Zusatztaste und dann <kbd>Rechte Strg</kbd> allein samt Loslassen. Wird das Relay mit `kill -9` beendet, schickt das Terminal
 jede Taste als Escape-Code, bis `reset` oder ein neues Fenster.
 
 ## Wörterbuch
@@ -469,7 +453,7 @@ Danach in Pi `/reload`, OMP und die mit einem `*-voice`-Starter oder über die S
 starten. Eine eingeschaltete Shell-Integration bleibt an und wird aufgefrischt, Shells, die danach aufgehen, nutzen die
 neue Version.
 
-**Von einer Version vor 1.10.0**: Das Diktat in Claude und Codex liegt jetzt auf Meta+Leertaste und Strg+Alt+V statt Strg+G. Laufende
+**Von einer Version vor 1.10.0**: Das Diktat in Claude und Codex liegt jetzt auf der Zusatztaste (jetzt <kbd>Strg+Leertaste</kbd>) und <kbd>Strg+Alt+V</kbd> statt <kbd>Strg+G</kbd>. Laufende
 Sitzungen neu mit `whisptastic-agent claude` oder `codex-voice` starten. `install.sh` entfernt die Herdr-Tastenbelegung älterer
 Versionen (Sicherung neben der Konfiguration), sie wird nicht mehr gebraucht. Der Eintrag
 `"ctrl+alt+v": "chat:externalEditor"` in `~/.claude/keybindings.json` aus älteren Anleitungen kann ebenfalls weg.

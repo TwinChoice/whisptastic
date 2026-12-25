@@ -76,10 +76,10 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   - It runs from a copy that only root can change (`/usr/local/lib/whisptastic/keyservice.py`), not from your home folder.
 - **Relay.** The `*-voice` launchers run the agent on a private pseudo terminal. The relay sees every key you
   type there, like any terminal or multiplexer does. It keeps nothing you type, writes none of it to disk and only acts on
-  the dictation keys (Ctrl+Alt+V, the extra key from the settings and, in terminals that confirm the kitty keyboard
-  protocol while Right Ctrl dictation is on, Right Ctrl alone). For Right Ctrl alone the relay temporarily asks the
+  the dictation keys (<kbd>Ctrl+Space</kbd> by default or your chosen extra key, <kbd>Ctrl+Alt+V</kbd> as the reserve, and, in terminals that confirm the kitty keyboard
+  protocol while <kbd>Right Ctrl</kbd> dictation is on, <kbd>Right Ctrl</kbd> alone). While an editor you opened from the agent is running, the extra key passes through to that editor and <kbd>Ctrl+Alt+V</kbd> still opens Whisptastic. For <kbd>Right Ctrl</kbd> alone the relay temporarily asks the
   terminal for kitty keyboard flags 2, 8 and 16 on top of the agent's own flags, translates every other key back to
-  what the agent asked for and restores the agent's flags on exit, Ctrl+Z or when switched off. While it listens for Right Ctrl, in these terminals and
+  what the agent asked for and restores the agent's flags on exit, <kbd>Ctrl+Z</kbd> or when switched off. While it listens for <kbd>Right Ctrl</kbd>, in these terminals and
   in those served by the Right Ctrl service, it also switches focus reports on (off again on exit). Whenever such a
   report says the focus came back within 0.1 s of leaving, whether the relay or the agent switched the reports on, and
   `DISPLAY` is set outside SSH, the relay asks that X server whether it is XWayland and, if so, which window has the
@@ -92,7 +92,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   fills a file whose name matches the agent's draft (`<13 digits>.md` for OpenCode, `tmpXXXXXXXX.md` for Aider) in the
   session's private folder. Any other file it opens in your normal editor, unchanged. A paste start marker only
   counts while the agent has bracketed paste on, so pasted text cannot switch the key filter off. One limit stays: over
-  SSH or in tmux, Esc followed at once by Ctrl+V can arrive as the same bytes as Ctrl+Alt+V and open Whisptastic.
+  SSH or in tmux, <kbd>Esc</kbd> followed at once by <kbd>Ctrl+V</kbd> can arrive as the same bytes as <kbd>Ctrl+Alt+V</kbd> and open Whisptastic.
 - **Key notice** (`~/.local/state/whisptastic/key-notice`, `0600`, folder 0700, not following a symbolic link): one line
   per kind of terminal that already got the notice that it cannot send the extra key, at most 64 lines. It holds
   terminal names like `vte+tmux`, nothing you typed. `whisptastic --key-test` prints only printable characters of what

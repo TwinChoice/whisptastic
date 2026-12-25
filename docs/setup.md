@@ -114,9 +114,7 @@ What it does:
    on does the same. A first install keeps its files and says it is not working. Over SSH or without a desktop it says
    that it was not opened. An open Whisptastic window has to be closed first, except a window whose text is finished,
    such as the preview: it stays open and keeps running the old version.
-   On a terminal it then asks you to press Right Ctrl (Enter skips). If the key does not arrive, the new version stays
-   and the last line names Ctrl+Alt+V. Once, it asks whether plain `claude` and `codex` should start with dictation
-   ([Shell integration](#shell-integration)).
+   On a terminal it then asks you to press <kbd>Right Ctrl</kbd>, then <kbd>Ctrl+Space</kbd> (or your configured extra key), then <kbd>Ctrl+Alt+V</kbd> (<kbd>Enter</kbd> skips). If a key does not arrive, the new version stays and the last line names the first key that arrived. On an update without a saved key, one line names <kbd>Ctrl+Space</kbd> and says that **Settings › Dictation key** brings <kbd>Meta+Space</kbd> back. The installer prints one line per passed stage (full output and summary appear on a fault, an open step, or with `--check`), and highlights keys as bold reversed blocks (or `[square brackets]` without colour). Once, it asks whether plain `claude` and `codex` should start with dictation ([Shell integration](#shell-integration)).
 
 The last lines name version and commit, say what was proven, list removed commands with their replacement, and remind
 you that running agents keep the old version until you quit them, open a new terminal or Herdr pane (or type
@@ -186,7 +184,7 @@ as it is, with a note.
 
 Start Claude with `whisptastic-agent claude` instead of `claude`, or plain `claude` with the
 [shell integration](#shell-integration). All arguments pass through (`whisptastic-agent claude --resume`).
-Then press the default shortcut **Ctrl+Alt+V** (or **Meta+Space** where supported; check with `whisptastic --key-test`,
+Then press <kbd>Ctrl+Space</kbd> (reserve <kbd>Ctrl+Alt+V</kbd>; check with `whisptastic --key-test`,
 see [Dictation key](#dictation-key)) in the input field. The conversation stays on screen while you dictate, in classic
 and fullscreen mode (`"tui"`), including inside tmux, zellij, screen or Herdr.
 
@@ -201,7 +199,7 @@ set). Ctrl+Z, resizing and the exit status work as without the relay.
 ### Codex
 
 Start Codex with `codex-voice` instead of `codex` (or plain `codex` with the [shell integration](#shell-integration)).
-All arguments pass through. Press **Meta+Space** or **Ctrl+Alt+V** in
+All arguments pass through. Press <kbd>Ctrl+Space</kbd> (reserve <kbd>Ctrl+Alt+V</kbd>) in
 the input field.
 It works like Claude Code (relay, Ctrl+G stays Codex' normal editor key). Tested with codex-cli 0.165.0. Codex writes
 its draft file to `~/.codex/editor/` on disk, see [security.md](security.md).
@@ -209,8 +207,8 @@ its draft file to `~/.codex/editor/` on disk, see [security.md](security.md).
 ### OpenCode
 
 Start OpenCode with `opencode-voice` instead of `opencode` (or plain `opencode` with the
-[shell integration](#shell-integration)). All arguments pass through. Press **Meta+Space** or
-**Ctrl+Alt+V** in the input field. Tested with OpenCode 2.4.0.
+[shell integration](#shell-integration)). All arguments pass through. Press <kbd>Ctrl+Space</kbd> (reserve
+<kbd>Ctrl+Alt+V</kbd>) in the input field. Tested with OpenCode 2.4.0.
 
 For this session only, `opencode-voice` adds one key for OpenCode's external editor, **Ctrl+Alt+G**, next to yours
 (default Ctrl+X E). It passes it in `OPENCODE_CLI_CONFIG_CONTENT`, your config files stay unchanged. The relay presses
@@ -226,22 +224,20 @@ message, the text waits, and the next dictation key offers it again instead of s
 
 Start Aider with `aider-voice` instead of `aider` (or plain `aider` with the [shell integration](#shell-integration)).
 All arguments pass through (`aider-voice --model <model>`).
-Press **Ctrl+Alt+V** in the input field. Tested with aider 0.86.2.
+Press <kbd>Ctrl+Space</kbd> (reserve <kbd>Ctrl+Alt+V</kbd>) in the input field. Tested with aider 0.86.2.
 
 The relay presses **Ctrl+X Ctrl+E**, Aider's own key for its external editor. The same key, pressed by you, opens the
 editor you had in `$VISUAL` or `$EDITOR`. While Aider answers, runs a command (`/run`, `/test`, a lint) or asks a yes/no
 question, the text waits and goes into the draft as soon as Aider shows its prompt again. After 10 minutes it stops
 waiting, the next dictation key offers the text again.
 
-Aider does not turn on the kitty keyboard protocol. Meta+Space reaches it only in terminals that report the key without
-it (Konsole). Check with `whisptastic --key-test`; `Ctrl+Alt+V` is the default shortcut (`xterm` needs
-`metaSendsEscape: true`).
+Behind the relay, <kbd>Ctrl+Space</kbd> opens Whisptastic instead of typing a plain space in Aider. Aider does not turn on the kitty keyboard protocol, so a key like <kbd>Meta+Space</kbd> reaches it only in Konsole. Check with `whisptastic --key-test`; <kbd>Ctrl+Alt+V</kbd> is the reserve (`xterm` needs `metaSendsEscape: true`).
 
 ### Antigravity CLI
 
 Start Antigravity CLI with `agy-voice` instead of `agy` (or plain `agy` with the
-[shell integration](#shell-integration)). All arguments pass through. The handover has not yet been live-tested. Press **Meta+Space** or
-**Ctrl+Alt+V** in the input field. The relay presses **Ctrl+G**, Antigravity's own key for its external editor
+[shell integration](#shell-integration)). All arguments pass through. The handover has not yet been live-tested. Press <kbd>Ctrl+Space</kbd> (reserve
+<kbd>Ctrl+Alt+V</kbd>) in the input field. The relay presses **Ctrl+G**, Antigravity's own key for its external editor
 (`$VISUAL`), and `draft-editor` appends the dictation to the draft file in the session's private `$TMPDIR`. Ctrl+G
 pressed by you keeps opening your normal editor.
 
@@ -274,7 +270,7 @@ editor have not changed (if they did, it keeps the text and the next use of dict
 without sending it, and shows a confirmation in the chat.
 
 Pi and OMP read the keys when they start: after changing the key in the settings, `/reload` Pi and restart OMP. They see
-Meta+Space only in terminals with the kitty keyboard protocol (Konsole has it, tested with Pi 1.6.0. WezTerm needs
+<kbd>Ctrl+Space</kbd> and <kbd>Ctrl+Alt+V</kbd> everywhere, and <kbd>Meta+Space</kbd> only in terminals with the kitty keyboard protocol (Konsole has it, tested with Pi 1.6.0. WezTerm needs
 `config.enable_kitty_keyboard = true` in `wezterm.lua`).
 
 Both commands take an optional language for Whisper models: `/voice de`, `/voice en` or `/voice auto`. Without one,
@@ -301,55 +297,46 @@ dictation while a preview is open.
 
 Three keys open Whisptastic:
 
-- **Ctrl+Alt+V** (default shortcut, check with `whisptastic --key-test`). It has no default meaning in GNOME, KDE Plasma
-  (Klipper uses Meta+V), Xfce, Cinnamon, the common terminals or tmux, screen and zellij, and it also works over SSH
-  (`xterm` needs `metaSendsEscape: true`).
-- **Meta+Space** (the Windows key) as the extra key, one hand is enough. Change it under Settings › Dictation key: click
-  and press the new key, Backspace for none, Esc cancels. Agents started with a `*-voice` launcher use a new key at once.
-- **Right Ctrl** alone, in terminals with the kitty keyboard protocol and, with the [Right Ctrl
+- <kbd>Ctrl+Space</kbd> (preset extra key, two neighbouring keys; check with `whisptastic --key-test`). It works out of the box in GNOME Terminal, Konsole, WezTerm, unconfigured `xterm`, `tmux`, and Herdr, and over SSH. While an editor you opened from the agent is running, <kbd>Ctrl+Space</kbd> goes to that editor and <kbd>Ctrl+Alt+V</kbd> still opens Whisptastic. Change the extra key under **Settings › Dictation key**: click and press the new key, <kbd>Backspace</kbd> for none, <kbd>Esc</kbd> cancels. You can pick <kbd>Meta+Space</kbd> or another key there; agents started with a `*-voice` launcher use a new key at once.
+- <kbd>Ctrl+Alt+V</kbd> (reserve shortcut). It has no default meaning in GNOME, KDE Plasma
+  (Klipper uses <kbd>Meta+V</kbd>), Xfce, Cinnamon, the common terminals or tmux, screen and zellij, and it also works over SSH
+  (`xterm` needs `metaSendsEscape: true`; over SSH or in `tmux`, <kbd>Esc</kbd> followed at once by <kbd>Ctrl+V</kbd> can arrive as the same bytes).
+- <kbd>Right Ctrl</kbd> alone, in terminals with the kitty keyboard protocol and, with the [Right Ctrl
   service](#right-ctrl-service), in the others: a tap records hands-free, a hold records until you let go. See [Right
   Ctrl in the terminal](#right-ctrl-in-the-terminal).
 
-The extra key only reaches the agent if the desktop does not take it and the terminal reports it. Settings warn when the
-desktop already uses a key (GNOME switches the input source with Super+Space by default, KDE starts KRunner with
-Alt+Space). Konsole reports Meta+Space as `C-x @ s` and Space, terminals with the kitty keyboard protocol as `CSI 32;9u`
-once the agent turns the protocol on, the relay understands both. xterm only sends Ctrl+Alt+V with
-`metaSendsEscape: true`.
+If you pick a key such as <kbd>Meta+Space</kbd> in Settings, it only reaches the agent if the desktop does not take it and the terminal reports it. Settings warn when the
+desktop already uses a key (GNOME switches the input source with <kbd>Super+Space</kbd> by default, KDE starts KRunner with
+<kbd>Alt+Space</kbd> or can open its search with <kbd>Meta+Space</kbd>). Konsole reports <kbd>Meta+Space</kbd> as `C-x @ s` and Space, terminals with the kitty keyboard protocol as `CSI 32;9u`
+once the agent turns the protocol on; the relay understands both.
 
-**Check your terminal:** run `whisptastic --key-test` in the terminal you dictate in and press the key. It says whether the
-key arrives as its own key, and if not, which layer keeps it and what helps there. The `*-voice` launchers also
-send one desktop notification per terminal that answers the agent without the kitty keyboard protocol. Inside
+**Check your terminal:** run `whisptastic --key-test` in the terminal you dictate in and press the key. It checks your configured extra key first and then <kbd>Right Ctrl</kbd> alone with its release, highlights keys in bold reversed blocks (or `[square brackets]` without colour), and if nothing arrives for <kbd>Ctrl+Space</kbd> names an input method such as Fcitx 5 as a possible cause. The `*-voice` launchers also
+send one desktop notification per terminal that answers the agent without the kitty keyboard protocol when a key needs it. Inside
 multiplexers that answer for themselves (Herdr, zellij) and in Konsole with the protocol switched off in the profile,
 that notice cannot see the terminal around them, the key test can.
 The key test only sees the shell it runs in: it cannot tell whether another pane was started through a launcher.
 
-| Meta+Space | Terminals and multiplexers |
+| <kbd>Ctrl+Space</kbd> | Terminals and multiplexers |
 | --- | --- |
-| tested | Konsole 26.08, WezTerm with `config.enable_kitty_keyboard = true`, Herdr 0.9.5 in both |
-| works according to the makers (untested) | kitty 0.20+, foot 1.10.3+, Ghostty, Alacritty 0.13+, Rio, Contour, VS Code 1.109+ with `terminal.integrated.enableKittyKeyboardProtocol`, zellij 0.41+ when the terminal around it reports the key |
-| does not work | VTE terminals (GNOME Terminal, Ptyxis, GNOME Console, Tilix, Terminator, Xfce Terminal, MATE Terminal, LXTerminal), xterm, urxvt, st, Tabby, Konsole before 26.08, tmux (Meta becomes Alt), GNU screen |
+| tested and working | GNOME Terminal, Konsole, WezTerm, unconfigured xterm, tmux, Herdr |
+| blocked by default when active | Fcitx 5 (takes <kbd>Ctrl+Space</kbd> to switch input method; use <kbd>Ctrl+Alt+V</kbd> or pick another key in Settings) |
 
-Desktops that use Meta+Space themselves by default: GNOME (Ubuntu, Fedora), Cinnamon, Budgie, Pantheon and COSMIC switch
-the keyboard layout, sway toggles window focus mode. Xfce, MATE and Hyprland leave it free. KDE Plasma can open its
-search (KRunner) with it: check under System Settings › Keyboard › Shortcuts. Use the default
-shortcut `Ctrl+Alt+V` (check with `whisptastic --key-test`; `xterm` needs `metaSendsEscape: true`).
-
-Keys the terminal needs itself are refused: keys without Ctrl, Alt or Meta, Ctrl+C, Ctrl+D, Ctrl+Z, Ctrl+S, Ctrl+Q, Ctrl+X,
-Ctrl+G and Ctrl+I, Ctrl+J, Ctrl+M, Ctrl+H (the same bytes as Tab, Enter and Backspace). Also keys that legacy terminals
-send as one of these: Ctrl+Shift with those letters (Ctrl+Shift+D arrives as Ctrl+D), Ctrl+Alt with them (over SSH
-the same bytes as Esc and then the key) and Ctrl+Alt+I, J, M, H (Alt+Tab, Alt+Enter, Alt+Backspace).
+Keys the terminal needs itself are refused in Settings: keys without Ctrl, Alt or Meta, <kbd>Ctrl+C</kbd>, <kbd>Ctrl+D</kbd>, <kbd>Ctrl+Z</kbd>, <kbd>Ctrl+S</kbd>, <kbd>Ctrl+Q</kbd>, <kbd>Ctrl+X</kbd>,
+<kbd>Ctrl+G</kbd> and <kbd>Ctrl+I</kbd>, <kbd>Ctrl+J</kbd>, <kbd>Ctrl+M</kbd>, <kbd>Ctrl+H</kbd> (the same bytes as Tab, Enter and Backspace). Also keys that legacy terminals
+send as one of these: Ctrl+Shift with those letters (<kbd>Ctrl+Shift+D</kbd> arrives as <kbd>Ctrl+D</kbd>), Ctrl+Alt with them (over SSH
+the same bytes as Esc and then the key) and <kbd>Ctrl+Alt+I</kbd>, <kbd>J</kbd>, <kbd>M</kbd>, <kbd>H</kbd> (Alt+Tab, Alt+Enter, Alt+Backspace).
 
 ### Right Ctrl in the terminal
 
 In an agent started with a launcher (`whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `agy-voice`,
-`pi-voice`, with the service also `aider-voice`), Right Ctrl alone starts a dictation, as it does in the Whisptastic
+`pi-voice`, with the service also `aider-voice`), <kbd>Right Ctrl</kbd> alone starts a dictation, as it does in the Whisptastic
 window:
 
-- **Tap** (shorter than 250 ms): Whisptastic opens and records hands-free at once. The next Right Ctrl tap finishes and
+- **Tap** (shorter than 250 ms): Whisptastic opens and records hands-free at once. The next <kbd>Right Ctrl</kbd> tap finishes and
   transcribes, in the window or, while the terminal still has the keyboard, in the terminal.
 - **Hold** (250 ms or longer): Whisptastic records until you let go, then transcribes once.
-- Right Ctrl together with another key (Right Ctrl+C, Right Ctrl+R) stays a shortcut and reaches the agent unchanged.
-- Esc, another key during a hold, or switching away from the window pauses without transcribing, so the microphone
+- <kbd>Right Ctrl</kbd> together with another key (<kbd>Right Ctrl+C</kbd>, <kbd>Right Ctrl+R</kbd>) stays a shortcut and reaches the agent unchanged.
+- <kbd>Esc</kbd>, another key during a hold, or switching away from the window pauses without transcribing, so the microphone
   never stays open unseen. The text arrives as a draft, as with the other keys; nothing is sent by itself.
 - Settings › Right Ctrl dictation switches it off in the window and in the terminal. Running agents follow the setting
   at once.
@@ -357,15 +344,14 @@ window:
 A single modifier key only reaches programs when the terminal reports it, which terminals with the kitty keyboard
 protocol do on request. Once the terminal has answered the agent's own protocol question, the relay asks the terminal
 for key events, all keys as escape codes and their text (protocol flags 2, 8 and 16) on top of the agent's flags, and
-translates every other key back to what the agent asked for. Typing, umlauts, shortcuts, Enter and paste reach the
-agent as before. On exit and on Ctrl+Z the terminal gets the agent's own flags back.
+translates every other key back to what the agent asked for. Typing, umlauts, shortcuts, <kbd>Enter</kbd> and paste reach the
+agent as before. On exit and on <kbd>Ctrl+Z</kbd> the terminal gets the agent's own flags back.
 
-| Right Ctrl alone | Terminals and agents |
+| <kbd>Right Ctrl</kbd> alone | Terminals and multiplexers |
 | --- | --- |
-| tested | Konsole 26.12 and WezTerm with `config.enable_kitty_keyboard = true`, each alone and with Herdr 0.9.5 when Whisptastic starts Herdr (below) |
-| tested with the [Right Ctrl service](#right-ctrl-service) | GNOME Terminal 3.60, alone, with Herdr 0.9.5 and with tmux 3.8 |
-| needs the service | terminals without the kitty keyboard protocol (GNOME Terminal and other VTE terminals, xterm), tmux in any terminal, and Aider in any terminal, because it never asks for the protocol |
-| does not work | Herdr 0.9.5 started on its own (it drops a modifier key pressed alone, so Right Ctrl never reaches its panes); terminals and multiplexers that do not report their focus (GNU screen) or report it wrongly (zellij); the terminals of the second and third row over SSH |
+| reports by itself | Konsole 26.12, WezTerm (with `config.enable_kitty_keyboard = true`), kitty 0.47.1, foot 1.27.0, Ghostty 1.4.0; Herdr 0.9.5 when Whisptastic starts Herdr (below) |
+| needs the [Right Ctrl service](#right-ctrl-service) | GNOME Terminal 3.60, Ptyxis 50.1, GNOME Console 50.0, Xfce Terminal 1.2.0, Tilix 1.9.6, Terminator 2.1.5, Alacritty 0.17.0 (needs one key press or focus change before the first <kbd>Right Ctrl</kbd>), COSMIC Terminal 1.12.0 (needs one key press or focus change before the first <kbd>Right Ctrl</kbd>), xterm 411, VS Code 1.151.1 integrated terminal, tmux 3.8 (`set -g focus-events on` in `~/.tmux.conf`), and Aider in any terminal because it never asks for the protocol |
+| does not support it | GNU screen 5.0.1, zellij 0.46.1 (focus reporting is unreliable, so the service stays off), Herdr 0.9.5 started on its own, and the service terminals over SSH — use <kbd>Ctrl+Space</kbd> or <kbd>Ctrl+Alt+V</kbd> there |
 
 **In Herdr**, let Whisptastic start it: `herdr` with the [shell integration](#shell-integration), or `whisptastic-agent
 herdr` (arguments pass through). A small relay around Herdr turns Right Ctrl into F25, which Herdr passes on, and the
@@ -400,8 +386,8 @@ only says whether it is there and up to date. Agents started afterwards use it.
   Ctrl, and another key remapped to Right Ctrl does not.
 - Over SSH it is not used: it would read the keyboard of the other computer.
 
-Where neither works, Ctrl+Alt+V and the extra key work as before. `whisptastic --key-test` checks the dictation key
-first and then Right Ctrl alone with its release. If the relay is killed with `kill -9`, the terminal keeps sending
+Where neither works, <kbd>Ctrl+Space</kbd> and <kbd>Ctrl+Alt+V</kbd> work as before. `whisptastic --key-test` checks the extra dictation key
+first and then <kbd>Right Ctrl</kbd> alone with its release. If the relay is killed with `kill -9`, the terminal keeps sending
 every key as an escape code until `reset` or a new window.
 
 ## Dictionary
@@ -446,7 +432,7 @@ If you cloned the repository before the owner rename, point your remote at the n
 Then `/reload` in Pi, restart OMP and the agents you started with a `*-voice` launcher or through the shell
 integration. A shell integration you turned on stays on and is refreshed, shells opened afterwards use the new version.
 
-**Coming from a version before 1.10.0**: dictation in Claude and Codex moved from Ctrl+G to Meta+Space and Ctrl+Alt+V. Start running
+**Coming from a version before 1.10.0**: dictation in Claude and Codex moved from <kbd>Ctrl+G</kbd> to the extra dictation key (now <kbd>Ctrl+Space</kbd>) and <kbd>Ctrl+Alt+V</kbd>. Start running
 sessions again with `whisptastic-agent claude` or `codex-voice`. `install.sh` removes the Herdr key binding older versions added
 (backup next to the config), it is no longer needed. The entry `"ctrl+alt+v": "chat:externalEditor"` in
 `~/.claude/keybindings.json` that older instructions suggested can go as well.

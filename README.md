@@ -30,7 +30,7 @@
 
 <div align="center">
   <img alt="Whisptastic silent demo: hold Right Ctrl in Konsole running Claude Code, record a test voice on a virtual microphone, transcribe locally, and leave the draft waiting before Enter" src="docs/assets/demo-en.gif" width="820">
-  <br><sub>Hold Right Ctrl (or press Ctrl+Alt+V) while Claude Code stays visible, speak, and release to transcribe locally. The editable draft lands in the input field and waits for your own Enter. (Real recording in Konsole with Claude Code and a synthetic test voice on a virtual microphone.)</sub>
+  <br><sub>Hold <kbd>Right Ctrl</kbd> (or press <kbd>Ctrl+Space</kbd>) while Claude Code stays visible, speak, and release to transcribe locally. The editable draft lands in the input field and waits for your own <kbd>Enter</kbd>. (Real recording in Konsole with Claude Code and a synthetic test voice on a virtual microphone.)</sub>
 </div>
 
 ## Install
@@ -44,7 +44,7 @@ curl -fsSL https://github.com/TwinChoice/whisptastic/releases/latest/download/ge
 It fetches the latest release, checks its size and SHA-256 and runs its installer; the same command updates. The last
 stage **opens Whisptastic for real**: from the menu entry and through the terminal relay with a simulated Right Ctrl,
 without using the microphone or writing text anywhere. If the window does not open, the earlier version is put back.
-Then it asks you to press Right Ctrl once (Enter skips), and once whether plain `claude` and `codex` should start with
+Then it asks you to press <kbd>Right Ctrl</kbd> once (or <kbd>Ctrl+Space</kbd> / <kbd>Ctrl+Alt+V</kbd> if it does not arrive; <kbd>Enter</kbd> skips), and once whether plain `claude` and `codex` should start with
 dictation too.
 
 To verify and read the script before it runs (requires the GitHub CLI `gh` for the provenance check):
@@ -110,11 +110,11 @@ Here, "terminal coding tools" means the input fields of **OpenCode**, **Aider**,
     <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/studio-en-light.png">
     <img alt="Whisptastic standard recording window with timer, live waveform, Space modes, and record/done buttons" src="docs/screenshots/studio-en-dark.png" width="480">
   </picture>
-  <br><sub>Standard recording view: large monospace timer (up to 15 min), real-time Cairo waveform, microphone picker, and Space mode selector</sub>
+  <br><sub>Standard recording view: large monospace timer (up to 15 min), real-time Cairo waveform, microphone picker, and active footer keys</sub>
 </div>
 
-- **Mic only when you ask:** Recording starts only on Space, Enter, the record button, or the manual level test in Settings, never automatically.
-- **Three Space modes:** *Space pauses* (default: pause/resume with Space, transcribe with Enter), *Space finishes* (second Space transcribes), or *Hold Space* (push-to-talk).
+- **Mic only when you ask:** Recording starts only on <kbd>Space</kbd>, <kbd>Enter</kbd>, the record button, or the manual level test in Settings, never automatically.
+- **Three Space modes:** *Space pauses* (default: pause/resume with <kbd>Space</kbd>, transcribe with <kbd>Enter</kbd>), *Space finishes* (second <kbd>Space</kbd> transcribes), or *Hold Space* (push-to-talk). Switch in Settings or with <kbd>M</kbd>.
 - **Guardrails against accidental loss:** Warns after 2 s of near-silence (muted mic or zero gain), keeps what was recorded if the microphone or the recognizer fails, and asks for a double-press before discarding recordings of 30 s or more.
 - **German and English:** Both languages work in one sentence, and the UI speaks both (following your system or Settings).
 
@@ -224,22 +224,23 @@ Every supported coding tool receives text through its own official draft path. W
 | Target | Start | Trigger dictation | Draft path |
 | --- | --- | --- | --- |
 | **Standalone** (any app) | App menu › **Whisptastic** (or `whisptastic`) | Record & click Copy | Preview window → clipboard |
-| **OpenCode** | `opencode-voice` (all args pass through) | <kbd>Ctrl+Alt+V</kbd> or <kbd>Meta+Space</kbd> | Relay → `Ctrl+Alt+G` external editor |
-| **Aider** | `aider-voice` | <kbd>Ctrl+Alt+V</kbd> (or <kbd>Meta+Space</kbd> in Konsole) | Relay → `Ctrl+X` `Ctrl+E` external editor |
-| **Pi** | `pi` (after `/reload`) or `pi-voice` | `/voice`, <kbd>Ctrl+Alt+V</kbd>, or <kbd>Meta+Space</kbd> | Extension → `setEditorText()`, or relay → `Ctrl+G` external editor |
-| **OMP** | `omp` (after restart) | `/voice-local`, <kbd>Ctrl+Alt+V</kbd>, or <kbd>Meta+Space</kbd> | Extension → `setEditorText()` |
-| **Claude Code** | `whisptastic-agent claude` | <kbd>Ctrl+Alt+V</kbd> or <kbd>Meta+Space</kbd> | Relay → `Ctrl+G` external editor |
-| **Codex** | `codex-voice` | <kbd>Ctrl+Alt+V</kbd> or <kbd>Meta+Space</kbd> | Relay → `Ctrl+G` external editor |
-| **Antigravity CLI** | `agy-voice` (handover not yet live-tested) | <kbd>Ctrl+Alt+V</kbd> or <kbd>Meta+Space</kbd> | Relay → `Ctrl+G` external editor |
+| **OpenCode** | `opencode-voice` (all args pass through) | <kbd>Ctrl+Space</kbd> (reserve <kbd>Ctrl+Alt+V</kbd>) | Relay → `Ctrl+Alt+G` external editor |
+| **Aider** | `aider-voice` | <kbd>Ctrl+Space</kbd> (reserve <kbd>Ctrl+Alt+V</kbd>) | Relay → `Ctrl+X` `Ctrl+E` external editor |
+| **Pi** | `pi` (after `/reload`) or `pi-voice` | `/voice`, <kbd>Ctrl+Space</kbd> (reserve <kbd>Ctrl+Alt+V</kbd>) | Extension → `setEditorText()`, or relay → `Ctrl+G` external editor |
+| **OMP** | `omp` (after restart) | `/voice-local`, <kbd>Ctrl+Space</kbd> (reserve <kbd>Ctrl+Alt+V</kbd>) | Extension → `setEditorText()` |
+| **Claude Code** | `whisptastic-agent claude` | <kbd>Ctrl+Space</kbd> (reserve <kbd>Ctrl+Alt+V</kbd>) | Relay → `Ctrl+G` external editor |
+| **Codex** | `codex-voice` | <kbd>Ctrl+Space</kbd> (reserve <kbd>Ctrl+Alt+V</kbd>) | Relay → `Ctrl+G` external editor |
+| **Antigravity CLI** | `agy-voice` (handover not yet live-tested) | <kbd>Ctrl+Space</kbd> (reserve <kbd>Ctrl+Alt+V</kbd>) | Relay → `Ctrl+G` external editor |
 
 **Without typing a launcher:** `./install.sh --shell-integration` lets plain `claude`, `codex`, `opencode`, `aider` and `agy` start with dictation in bash, zsh and fish shells opened afterwards, and lets plain `herdr` pass Right Ctrl on to its panes; `./install.sh --no-shell-integration` takes it out again ([details](docs/setup.md#shell-integration)).
 
 **About dictation shortcuts (verify with `whisptastic --key-test`):**
 
-- **Default shortcut <kbd>Ctrl+Alt+V</kbd>** avoids standard bindings in GNOME, KDE Plasma, Xfce, Cinnamon, tmux, screen, and zellij, and works over SSH. Known limits: `xterm` requires `metaSendsEscape: true`. Over SSH or in `tmux`, pressing `Esc` immediately followed by `Ctrl+V` can arrive as the same bytes, and custom desktop or terminal bindings can still intercept it.
-- **Optional one-hand shortcut <kbd>Meta+Space</kbd>** works only when the desktop leaves it free (free on Xfce, MATE, and Hyprland, taken by default on GNOME, Cinnamon, Budgie, Pantheon, COSMIC, and Sway; KDE Plasma can open its search with it) and the terminal reports the Meta key or kitty keyboard protocol (tested in Konsole 26.08, WezTerm with `config.enable_kitty_keyboard = true`, and Herdr 0.9.5, unsupported in VTE terminals, xterm, tmux, and GNU screen, and in Aider only Konsole reports it).
-- **<kbd>Right Ctrl</kbd> alone** in agents started with a launcher above: tap to record hands-free, hold for 250 ms or longer to record until release. Terminals with the kitty keyboard protocol report the key themselves (tested in Konsole 26.12 and WezTerm with `config.enable_kitty_keyboard = true`). GNOME Terminal and others that never report it, tmux and Aider need the optional [Right Ctrl service](docs/setup.md#right-ctrl-service): `sudo ~/.local/share/whisptastic/right-ctrl-service install`. Herdr 0.9.5 passes the key on only when Whisptastic starts it (`herdr` with the shell integration, or `whisptastic-agent herdr`) (see [docs/setup.md#right-ctrl-in-the-terminal](docs/setup.md#right-ctrl-in-the-terminal)).
-- Run `whisptastic --key-test` in the terminal you dictate in to check what actually arrives and which layer intercepts a key, or choose a different extra key in **Settings › Dictation key** (see [docs/setup.md#dictation-key](docs/setup.md#dictation-key)).
+- **Preset extra key <kbd>Ctrl+Space</kbd>** works out of the box in GNOME Terminal, Konsole, WezTerm, unconfigured `xterm`, `tmux`, and Herdr, and over SSH. If an input method such as Fcitx 5 takes <kbd>Ctrl+Space</kbd> by default, use <kbd>Ctrl+Alt+V</kbd> or pick another key in **Settings › Dictation key**.
+- **Reserve shortcut <kbd>Ctrl+Alt+V</kbd>** avoids standard bindings in GNOME, KDE Plasma, Xfce, Cinnamon, tmux, screen, and zellij, and works over SSH. Known limits: `xterm` requires `metaSendsEscape: true`. Over SSH or in `tmux`, pressing <kbd>Esc</kbd> immediately followed by <kbd>Ctrl+V</kbd> can arrive as the same bytes, and custom desktop or terminal bindings can still intercept it.
+- **Other keys in Settings:** under **Settings › Dictation key** you can choose another extra key (such as <kbd>Meta+Space</kbd>, where the desktop leaves it free and the terminal reports it) or none (see [docs/setup.md#dictation-key](docs/setup.md#dictation-key)).
+- **<kbd>Right Ctrl</kbd> alone** in agents started with a launcher above: tap to record hands-free, hold for 250 ms or longer to record until release. Terminals with the kitty keyboard protocol report the key themselves (tested: Konsole 26.12, WezTerm with `config.enable_kitty_keyboard = true`, kitty 0.47.1, foot 1.27.0, Ghostty 1.4.0). VTE terminals (such as GNOME Terminal), xterm, Alacritty, COSMIC Terminal, VS Code, tmux, and Aider need the optional [Right Ctrl service](docs/setup.md#right-ctrl-service): `sudo ~/.local/share/whisptastic/right-ctrl-service install` (Alacritty and COSMIC Terminal need one key press or focus change before the first Right Ctrl). Herdr 0.9.5 passes the key on only when Whisptastic starts it (`herdr` with the shell integration, or `whisptastic-agent herdr`). GNU screen and zellij do not support Right Ctrl (see [docs/setup.md#right-ctrl-in-the-terminal](docs/setup.md#right-ctrl-in-the-terminal)).
+- Run `whisptastic --key-test` in the terminal you dictate in to check what actually arrives and which layer intercepts a key.
 
 ### Keys inside the Whisptastic window
 
@@ -312,8 +313,7 @@ First step for almost any issue: `./install.sh --check` (reports missing package
 | Problem | Cause and fix |
 | --- | --- |
 | *"Hardly any signal"* or red mic test | Microphone is muted (hardware switch/LED) or input gain is at zero. |
-| <kbd>Ctrl+Alt+V</kbd> does nothing | Tool was started without its `*-voice` launcher (including `--resume`) and without the shell integration, or desktop/terminal intercepted the key. Run `whisptastic --key-test`. |
-| <kbd>Meta+Space</kbd> types a space or does nothing | Desktop claims `Super+Space` (e.g. GNOME) or terminal lacks Meta/kitty keyboard protocol. Run `whisptastic --key-test` or use <kbd>Ctrl+Alt+V</kbd>. |
+| <kbd>Ctrl+Space</kbd> or <kbd>Ctrl+Alt+V</kbd> does nothing | Tool was started without its `*-voice` launcher (including `--resume`) and without the shell integration, or desktop/terminal/input method (such as Fcitx 5) intercepted the key. Run `whisptastic --key-test`, use <kbd>Ctrl+Alt+V</kbd>, or pick another key in Settings. |
 | *"Not taken"* in window or notification | A dialog was open in the tool. Press <kbd>Esc</kbd> to close it, then trigger dictation again (draft waits up to 10 min). |
 | *"Waiting for Aider"* | Aider is answering, running a command, or asking `(Y)es/(N)o`. Answer or let it finish, and the draft inserts at the next prompt. |
 | Slow recognition, CPU at 100 % | GPU disabled in Settings, non-AMD GPU, or Vulkan build missing (check `./install.sh --check`). |

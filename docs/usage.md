@@ -8,7 +8,7 @@ Whisptastic floats as an overlay layer above the chat (`gtk4-layer-shell`, teste
 such as Sway or Hyprland untested), without a taskbar entry. Elsewhere, for example on GNOME, it opens as a normal window with the same
 interface.
 
-- **Standard**: big timer, live dot, waveform, key hints, record/pause and done buttons.
+- **Standard**: big timer, live dot, waveform, one state line, footer with only the keys that work right now, record/pause and done buttons.
 - **Mini**: one compact bar with timer, waveform, record/pause and done.
 
 <p align="center">
@@ -27,21 +27,21 @@ view by itself. Light and dark follow the system, also while the window is open 
 
 | Key | Does |
 | --- | --- |
-| **Space** | depends on the Space mode (below), reacts on key down |
-| **Right Ctrl** | in the ready window without earlier segments: a short tap (< 250 ms) starts hands-free and the next single tap finishes and transcribes on release; shortcuts such as Ctrl+C leave it recording; holding from 250 ms on records until release and transcribes once locally (can be turned off in Settings). In the terminal of an agent started with a launcher, Right Ctrl alone opens the window and records the same way, see [setup.md](setup.md#right-ctrl-in-the-terminal) |
-| **Enter** | starts hands-free, or finishes and transcribes |
-| **Backspace** | discards the recording, also during transcription. From 30 s of audio: press twice within 2.5 s |
-| **M** | next Space mode |
-| **P** | standard ↔ mini (also the picture-in-picture button, in mini the arrows button) |
-| **S** | settings (only while the mic is off) |
-| **R** | insert the last dictation again (terminal agents only, see below) |
-| **Esc** | close and discard. From 30 s of audio, during transcription too: press twice within 2.5 s. The × button asks the same way |
+| <kbd>Space</kbd> | depends on the Space mode (below), reacts on key down |
+| <kbd>Right Ctrl</kbd> | in the ready window without earlier segments: a short tap (< 250 ms) starts hands-free and the next single tap finishes and transcribes on release; shortcuts such as <kbd>Ctrl+C</kbd> leave it recording; holding from 250 ms on records until release and transcribes once locally (can be turned off in Settings). In the terminal of an agent started with a launcher, <kbd>Right Ctrl</kbd> alone opens the window and records the same way, see [setup.md](setup.md#right-ctrl-in-the-terminal) |
+| <kbd>Enter</kbd> | starts hands-free, or finishes and transcribes |
+| <kbd>Backspace</kbd> | discards the recording, also during transcription. From 30 s of audio: press twice within 2.5 s |
+| <kbd>M</kbd> | next Space mode |
+| <kbd>P</kbd> | standard ↔ mini (also the picture-in-picture button, in mini the arrows button) |
+| <kbd>S</kbd> | settings (only while the mic is off) |
+| <kbd>R</kbd> | insert the last dictation again (terminal agents only, see below) |
+| <kbd>Esc</kbd> | close and discard. From 30 s of audio, during transcription too: press twice within 2.5 s. The × button asks the same way |
 
 The mic chip at the top opens a menu with all microphones. Switching works between recordings.
 
 ### Space modes
 
-Chosen in Settings (S) or with **M**, saved for next time. The footer of the window names what Space does now; the **i**
+Chosen in Settings (<kbd>S</kbd>) or with <kbd>M</kbd>, saved for next time. The footer of the window names what <kbd>Space</kbd> does now; the **i**
 beside the Space setting lists all keys of the window.
 
 - **Space pauses** (default): Space starts, Space pauses, Space continues. Only Enter transcribes.
@@ -67,13 +67,13 @@ beside the Space setting lists all keys of the window.
 - After 2 s of almost no signal (below −72 dBFS) Whisptastic says so: “No signal · microphone muted?” (muted, or gain at zero).
 - The draft is appended to text that is already in the input field, with a blank line in between.
 - Text that would start with `/`, `!` or `#` gets `Dictation: ` in front, so dictated text never runs as a command.
-- In `whisptastic-agent claude`, `codex-voice`, `opencode-voice` and `aider-voice` the window stays after Enter until the editor
+- In `whisptastic-agent claude`, `codex-voice`, `opencode-voice` and `aider-voice` the window stays after <kbd>Enter</kbd> until the editor
   wrote the draft file (final display in the target program depends on the target reading that file back): "Inserting …"
   (usually a fraction of a second), "Waiting for <agent>" while the agent is busy or your own editor is open, a neutral
   note after 2 s and a red **Text not taken** with the way out after 6 s. The keyboard is back in the terminal right away, so
-  Esc no longer reaches the window: close it with × (the text still comes). On a red error, one Esc closes the agent's
+  <kbd>Esc</kbd> no longer reaches the window: close it with × (the text still comes). On a red error, one <kbd>Esc</kbd> closes the agent's
   open dialog (OpenCode's command list, for example) and the window; nothing is inserted, and the dictation key named in
-  the error inserts the text. An error closes after 30 s.
+  the error inserts the text. An error closes after 30 s. In Aider, <kbd>Ctrl+Space</kbd> opens Whisptastic instead of typing a plain space; while an editor you opened from the agent is open, <kbd>Ctrl+Space</kbd> goes to that editor and <kbd>Ctrl+Alt+V</kbd> still opens Whisptastic.
 - In Pi and OMP the window closes at once after Enter; the extension then waits for the process to exit, checks that the
   session and input field have not changed (if they did, it keeps the text and the next use of dictation inserts it), inserts the draft without sending it, and confirms
   insertion in the chat. Ctrl+Z in the agent closes the window; a recording still running is discarded, a finished text
@@ -86,10 +86,10 @@ beside the Space setting lists all keys of the window.
 
 ## Settings
 
-Open with **S** or the gear. Changes apply at once and are saved to `~/.config/whisptastic/settings.json` (mode 600).
+Open with <kbd>S</kbd> or the gear. Changes apply at once and are saved to `~/.config/whisptastic/settings.json` (mode 600).
 Invalid values are ignored, the default applies. If the file itself cannot be read, for example after a typing mistake
 by hand, the defaults apply; the next change in the app keeps your file beside it as `settings.json.broken` and starts
-a new one.
+a new one. Rows show a second line only when there is something to say, and **i** opens short help cards (including **Keys in the window**).
 
 <p align="center">
   <picture>
@@ -105,6 +105,7 @@ a new one.
 | `gpu` | `true`, `false` | `true`, falls back to the CPU without a suitable card |
 | `threads` | 1 to 64, capped at the usable CPU threads | `4`, only used without GPU |
 | `space_mode` | `"pause"`, `"tap"`, `"hold"` | `"pause"` |
+| `dictation_key` | key name (`"ctrl+space"`, `"super+space"`, …) or `""` for none | `"ctrl+space"` (<kbd>Ctrl+Space</kbd>, <kbd>Ctrl+Alt+V</kbd> always works too) |
 | `right_ctrl_dictation` | `true`, `false` | `true`, Right Ctrl alone in the active dictation window and in the terminal of an agent started with a launcher (tap or hold from 250 ms) |
 | `start_view` | `"studio"` (standard), `"pill"` (mini) | `"studio"` |
 | `placement` | `"top"`, `"center"`, `"bottom"`, `"last"` | `"last"`, where you dragged it last |

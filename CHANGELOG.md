@@ -33,6 +33,13 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 - **GitHub repository moved to `TwinChoice/whisptastic`.** Existing source clones should update their remote
   (`git remote set-url origin https://github.com/TwinChoice/whisptastic.git`) before running `git pull`.
+- **`Ctrl+Space` replaces `Meta+Space` as the preset extra dictation key** (`Ctrl+Alt+V` stays as the reserve, saved
+  keys and `""` stay, and Settings › Dictation key can bring `Meta+Space` back). In an editor opened from an agent,
+  `Ctrl+Space` goes to that editor while `Ctrl+Alt+V` still opens Whisptastic; in Aider, `Ctrl+Space` opens
+  Whisptastic instead of typing a space. The installer checks Right Ctrl, then the extra key, then `Ctrl+Alt+V`, prints
+  a one-line notice on updates without a saved key, and highlights keys as bold reversed blocks (or `[square brackets]`
+  without colour). In the app, keys inside sentences use the `.voice-key` look, and `whisptastic --key-test` names
+  input methods such as Fcitx 5 when `Ctrl+Space` does not arrive.
 - **Cleaner windows with far less text.** One line says what is going on, the footer shows only the keys that work at
   that moment, and Space modes are chosen in Settings or with M. Settings shows a second line only when there is
   something to say, help cards are short and a new one lists all keys of the window. Warnings about losing audio or

@@ -82,11 +82,11 @@ nur lesbar.
     Home-Ordner.
 - **Relay.** Die `*-voice`-Starter starten den Agenten auf einem privaten Pseudo-Terminal. Das Relay sieht
   jede Taste, die du dort tippst, wie jedes Terminal und jeder Multiplexer. Es speichert nichts Getipptes, schreibt nichts davon
-  auf die Platte und reagiert nur auf die Diktiertasten (Strg+Alt+V, die Zusatztaste aus den Einstellungen sowie – in
-  Terminals mit bestätigtem Kitty-Tastaturprotokoll bei eingeschaltetem Diktieren mit rechter Strg – die rechte Strg
-  allein). Für die rechte Strg allein bittet das Relay das Terminal vorübergehend zusätzlich zu den Flags des Agenten um
+  auf die Platte und reagiert nur auf die Diktiertasten (<kbd>Strg+Leertaste</kbd> als Voreinstellung oder deine gewählte Zusatztaste, <kbd>Strg+Alt+V</kbd> als Reserve sowie – in
+  Terminals mit bestätigtem Kitty-Tastaturprotokoll bei eingeschaltetem Diktieren mit rechter Strg – <kbd>Rechte Strg</kbd>
+  allein). Solange ein vom Agenten geöffneter Editor läuft, geht die Zusatztaste an diesen Editor und <kbd>Strg+Alt+V</kbd> öffnet weiter Whisptastic. Für <kbd>Rechte Strg</kbd> allein bittet das Relay das Terminal vorübergehend zusätzlich zu den Flags des Agenten um
   die Kitty-Tastatur-Flags 2, 8 und 16, übersetzt jede andere Taste zurück in das, was der Agent erbeten hat, und gibt
-  beim Beenden, bei Strg+Z oder beim Abschalten die Flags des Agenten zurück. Solange es auf die rechte Strg hört, schaltet
+  beim Beenden, bei <kbd>Strg+Z</kbd> oder beim Abschalten die Flags des Agenten zurück. Solange es auf <kbd>Rechte Strg</kbd> hört, schaltet
   es in diesen Terminals und in denen, die der Dienst für die rechte Strg bedient, außerdem Fokusmeldungen ein (beim
   Beenden wieder aus). Meldet eine solche, dass der Fokus innerhalb von 0,1 s nach dem Verlust zurück ist, egal ob das
   Relay oder der Agent die Meldungen eingeschaltet hat, und ist `DISPLAY` außerhalb von SSH gesetzt, fragt das Relay
@@ -98,8 +98,8 @@ nur lesbar.
   ausgegebene Zeile enthält `(Y)es/(N)o`). So landet die Taste nie in diesem Programm oder in der Antwort. Der Editor
   füllt nur eine Datei, deren Name zum Entwurf des Agenten passt (`<13 Ziffern>.md` bei OpenCode, `tmpXXXXXXXX.md` bei
   Aider), im privaten Ordner der Sitzung. Jede andere Datei öffnet er unverändert in deinem normalen Editor. Eine Einfüge-Startmarke zählt nur, solange der Agent Bracketed Paste eingeschaltet hat,
-  eingefügter Text kann den Tastenfilter also nicht abschalten. Eine Grenze bleibt: Über SSH oder in tmux kann Esc mit
-  sofort folgendem Strg+V dieselben Bytes ergeben wie Strg+Alt+V und Whisptastic öffnen.
+  eingefügter Text kann den Tastenfilter also nicht abschalten. Eine Grenze bleibt: Über SSH oder in tmux kann <kbd>Esc</kbd> mit
+  sofort folgendem <kbd>Strg+V</kbd> dieselben Bytes ergeben wie <kbd>Strg+Alt+V</kbd> und Whisptastic öffnen.
 - **Tastenhinweis** (`~/.local/state/whisptastic/key-notice`, `0600`, Ordner 0700, folgt keinem symbolischen Link): eine
   Zeile pro Terminalart, die den Hinweis schon bekam, dass sie die Zusatztaste nicht senden kann, höchstens 64 Zeilen.
   Darin stehen Terminalnamen wie `vte+tmux`, nichts Getipptes. `whisptastic --key-test` zeigt vom Angekommenen nur
