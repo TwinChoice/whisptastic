@@ -22,6 +22,44 @@ is_newer() {
   [[ $a != "$b" && $(printf '%s\n%s\n' "$a" "$b" | sort -V | tail -n 1) == "$a" ]]
 }
 
+fetch_archive() {
+  local url=$1 dest=$2 expect=$3 have=0 got rc try=0 transient=0 range_fallback=0
+  local -a cmd
+  while ((try < 5)); do
+    try=$((try + 1))
+    rc=0
+    cmd=(curl -q -fsSL --proto '=https' --proto-redir '=https'
+      --connect-timeout 15 --speed-limit 1024 --speed-time 20
+      --retry 3 --retry-delay 2 --retry-connrefused
+      --max-filesize $((expect - have)))
+    ((range_fallback)) || cmd+=(-C -)
+    cmd+=(-o "$dest" "$url")
+    "${cmd[@]}" || rc=$?
+    got=$(stat -c %s -- "$dest" 2>/dev/null || echo 0)
+    if ((rc == 0 || got == expect)); then
+      return 0
+    fi
+    if ((have > 0 && !range_fallback)) && [[ $rc == @(33|63) ]]; then
+      rm -f -- "$dest"
+      have=0
+      range_fallback=1
+      continue
+    fi
+    if [[ $rc == @(18|28|56|92) ]] && ((got > have && got < expect)); then
+      have=$got
+      transient=0
+      continue
+    fi
+    if [[ $rc == @(6|7|28|35|52) ]] && ((transient < 2 && try < 5)); then
+      transient=$((transient + 1))
+      sleep "$transient"
+      continue
+    fi
+    return "$rc"
+  done
+  return "$rc"
+}
+
 main() {
   local version='@VERSION@' size='@SIZE@' sha256='@SHA256@'
   local releases=https://github.com/TwinChoice/whisptastic/releases
@@ -40,22 +78,30 @@ main() {
   done
   [[ ${HOME:-} == /* ]] || die "HOME is not set to an absolute path. Set it to your home folder and run the command again."
 
-  if [[ -f $HOME/.local/share/whisptastic/VERSION ]]; then
+  if [[ -f $HOME/.local/share/whisptastic/VERSION && ! -L $HOME/.local/share/whisptastic/VERSION ]]; then
     read -r installed < "$HOME/.local/share/whisptastic/VERSION" || true
   fi
   if [[ $installed =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] && is_newer "$installed" "$version"; then
     die "Whisptastic $installed is installed, which is newer than this release $version. Keep it, or use the get-whisptastic.sh of a newer release to update."
   fi
 
+  if [[ -L $HOME/.cache || ( -e $HOME/.cache && ! -d $HOME/.cache ) ]]; then
+    die "$HOME/.cache is a symlink or not a directory."
+  fi
+  if [[ -L $HOME/.cache/whisptastic || ( -e $HOME/.cache/whisptastic && ! -d $HOME/.cache/whisptastic ) ]]; then
+    die "$HOME/.cache/whisptastic is a symlink or not a directory."
+  fi
   mkdir -p -- "$HOME/.cache/whisptastic"
   work=$(mktemp -d "$HOME/.cache/whisptastic/get.XXXXXX")
   # rmdir only goes through while the folder is empty
   trap 'rm -rf -- "$work"; rmdir -- "$HOME/.cache/whisptastic" 2>/dev/null || true' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   cd -- "$work"
   printf 'Fetching Whisptastic %s\n' "$version"
-  curl -q -fsSL --proto '=https' --proto-redir '=https' --max-filesize "$size" \
-    --connect-timeout 15 --speed-limit 1024 --speed-time 30 \
-    -o "$work/$archive" "$releases/download/v$version/$archive" || die "the download of $archive failed. Check your connection to github.com and run the command again."
+  fetch_archive "$releases/download/v$version/$archive" "$work/$archive" "$size" \
+    || die "the download of $archive failed. Check your connection to github.com and run the command again."
   [[ $(stat -c %s -- "$work/$archive") == "$size" ]] || die "$archive has the wrong size, so it was not unpacked. Run the command again; if it happens again, report it on GitHub."
   printf '%s  %s\n' "$sha256" "$work/$archive" | sha256sum --check --status || die "$archive has the wrong SHA-256, so it was not unpacked. Run the command again; if it happens again, do not install it and report it on GitHub under Security > Report a vulnerability."
   mkdir -- "$work/source"
