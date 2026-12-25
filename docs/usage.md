@@ -78,6 +78,10 @@ beside the Space setting lists all keys of the window.
 - The draft is appended to text that is already in the input field, with one blank line in between.
   If the agent ends after you finished but before it took the text, the window shows the text with **Copy all**. A window
   with nothing recorded closes.
+- If an agent behind a terminal launcher ends or crashes while you are dictating, the window stays. <kbd>Enter</kbd>
+  transcribes and copies the text to the clipboard; if the window does not have the focus, press **Copy all**.
+  <kbd>Esc</kbd> discards it as usual. If the agent ends after you finished but before it took the text, the window shows
+  the text with **Copy all**. A window with nothing recorded closes.
 - Text that would start with `/`, `!` or `#` gets `Dictation: ` in front, so dictated text never runs as a command.
 - In `whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` and `pi-voice` the window stays after <kbd>Enter</kbd> until the editor
   wrote the draft file (final display in the target program depends on the target reading that file back): "Inserting …"
