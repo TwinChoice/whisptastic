@@ -9067,6 +9067,7 @@ class FinishedTextTests(KeptRecordingTests):
     test_finishing_just_after_the_microphone_was_lost_keeps_the_take = None
     test_a_recorder_stall_keeps_the_recording_with_its_gap = None
     test_two_recognizer_failures_keep_the_recording_for_another_try = None
+    test_a_recorder_that_will_not_end_keeps_the_recording = None
     test_a_recognizer_that_will_not_end_keeps_the_recording = None
 
     def full_folder(self, full):
@@ -9507,6 +9508,7 @@ class EarlyPiecesWindowTests(KeptRecordingTests):
     test_finishing_just_after_the_microphone_was_lost_keeps_the_take = None
     test_a_recorder_stall_keeps_the_recording_with_its_gap = None
     test_two_recognizer_failures_keep_the_recording_for_another_try = None
+    test_a_recorder_that_will_not_end_keeps_the_recording = None
     test_a_recognizer_that_will_not_end_keeps_the_recording = None
 
     def setUp(self):
