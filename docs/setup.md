@@ -237,7 +237,7 @@ Behind the relay, <kbd>Ctrl+Space</kbd> opens Whisptastic instead of typing a pl
 
 Start Antigravity CLI with `agy-voice` instead of `agy` (or plain `agy` with the
 [shell integration](#shell-integration)). All arguments pass through. The handover has not yet been live-tested. Press <kbd>Ctrl+Space</kbd> (reserve
-<kbd>Ctrl+Alt+V</kbd>) in the input field. The relay presses **Ctrl+G**, Antigravity's own key for its external editor
+<kbd>Ctrl+Alt+V</kbd>) in the input field. The relay presses <kbd>Ctrl+G</kbd>, Antigravity's own key for its external editor
 (`$VISUAL`), and `draft-editor` appends the dictation to the draft file in the session's private `$TMPDIR`. <kbd>Ctrl+G</kbd>
 pressed by you keeps opening your normal editor.
 

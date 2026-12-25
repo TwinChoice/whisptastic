@@ -247,7 +247,7 @@ Hinter dem Relay öffnet <kbd>Strg+Leertaste</kbd> Whisptastic, statt in Aider e
 
 Antigravity CLI mit `agy-voice` statt `agy` starten (oder einfach `agy` mit der
 [Shell-Integration](#shell-integration)). Alle Argumente gehen durch. Die Übergabe über den externen Editor ist noch nicht live getestet. Im Eingabefeld <kbd>Strg+Leertaste</kbd>
-(Reserve <kbd>Strg+Alt+V</kbd>) drücken. Das Relay drückt **Strg+G**, Antigravitys eigene Taste für den externen Editor
+(Reserve <kbd>Strg+Alt+V</kbd>) drücken. Das Relay drückt <kbd>Strg+G</kbd>, Antigravitys eigene Taste für den externen Editor
 (`$VISUAL`), und `draft-editor` hängt das Diktat an die Entwurfsdatei im privaten `$TMPDIR` der Sitzung an. <kbd>Strg+G</kbd>
 von dir gedrückt öffnet weiter deinen normalen Editor.
 

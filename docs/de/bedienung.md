@@ -54,7 +54,7 @@ In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeiche
 - Der Live-Punkt pulsiert, sobald wirklich Ton ankommt, etwa 0,2 s nach dem Start. Ab dann sprechen.
 - 0,4 s nach dem Öffnen werden Tasten ignoriert, damit ein <kbd>Space</kbd>, das noch ins Terminal getippt wird, nicht das Mikro startet.
 - Wechsel in ein anderes Fenster: Aufnahme und Erkennung laufen weiter, der Entwurf kommt trotzdem an. Im Modus
-  **Space halten** sowie bei <kbd>Rechte Strg</kbd> (Halten und Freihand) pausiert der Fensterwechsel ohne automatische Übergabe, damit das Mikrofon nicht unbemerkt offen bleibt.
+  **Space halten** sowie bei rechter <kbd>Strg</kbd> (Halten und Freihand) pausiert der Fensterwechsel ohne automatische Übergabe, damit das Mikrofon nicht unbemerkt offen bleibt.
 - Höchstens **15 Minuten** pro Diktat. 1 Minute vorher kommt ein Hinweis. Bei 15:00 pausiert Whisptastic, <kbd>Enter</kbd> erkennt den
   Text. Pausierte Aufnahmen laufen nicht ab.
 - Eine Aufnahme über etwa einer halben Minute wird Stück für Stück erkannt, an Sprechpausen geschnitten. Am Stück würde
