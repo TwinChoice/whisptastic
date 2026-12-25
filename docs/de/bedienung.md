@@ -8,7 +8,7 @@ Whisptastic schwebt als Overlay-Ebene über dem Chat (`gtk4-layer-shell`, getest
 wie Sway oder Hyprland ungetestet), ohne Eintrag in der Taskleiste. Sonst, zum Beispiel unter GNOME, öffnet sich ein normales
 Fenster mit derselben Oberfläche.
 
-- **Standard**: großer Timer, Live-Punkt, Welle, Tastenhinweise, Aufnahme/Pause- und Fertig-Knopf.
+- **Standard**: großer Timer, Live-Punkt, Welle, eine Zustandszeile, Fußzeile mit nur den Tasten, die gerade wirken, Aufnahme/Pause- und Fertig-Knopf.
 - **Mini**: eine kompakte Leiste mit Timer, Welle, Aufnahme/Pause und Fertig.
 
 <p align="center">
@@ -28,34 +28,34 @@ Leisten.
 
 | Taste | Macht |
 | --- | --- |
-| **Space** | hängt vom Space-Modus ab (unten), reagiert beim Drücken |
-| **Rechte Strg** | im bereiten Fenster ohne vorherige Abschnitte: kurzes Tippen (< 250 ms) startet freihändig, der nächste einzelne Tipp beendet und erkennt beim Loslassen; Kürzel wie Strg+C lassen die Aufnahme weiterlaufen; Halten ab 250 ms nimmt bis zum Loslassen auf und erkennt einmal lokal (in den Einstellungen abschaltbar). Im Terminal eines Agenten, der mit einem Starter läuft, öffnet die rechte Strg allein das Fenster und nimmt genauso auf, siehe [einrichtung.md](einrichtung.md#rechte-strg-im-terminal) |
-| **Enter** | startet freihändig, oder beendet und erkennt den Text |
-| **Rücktaste** | verwirft die Aufnahme, auch während der Erkennung. Ab 30 s Audio: zweimal innerhalb von 2,5 s drücken |
-| **M** | nächster Space-Modus |
-| **P** | Standard ↔ Mini (auch der Bild-im-Bild-Knopf, in Mini der Pfeile-Knopf) |
-| **S** | Einstellungen (nur bei ausgeschaltetem Mikro) |
-| **R** | letztes Diktat erneut einfügen (nur Terminal-Agenten, siehe unten) |
-| **Esc** | schließen und verwerfen. Ab 30 s Audio, auch während der Erkennung: zweimal innerhalb von 2,5 s drücken. Der ×-Knopf fragt genauso |
+| <kbd>Space</kbd> | hängt vom Space-Modus ab (unten), reagiert beim Drücken |
+| <kbd>Rechte Strg</kbd> | im bereiten Fenster ohne vorherige Abschnitte: kurzes Tippen (< 250 ms) startet freihändig, der nächste einzelne Tipp beendet und erkennt beim Loslassen; Kürzel wie <kbd>Strg+C</kbd> lassen die Aufnahme weiterlaufen; Halten ab 250 ms nimmt bis zum Loslassen auf und erkennt einmal lokal (in den Einstellungen abschaltbar). Im Terminal eines Agenten, der mit einem Starter läuft, öffnet die rechte <kbd>Strg</kbd> allein das Fenster und nimmt genauso auf, siehe [einrichtung.md](einrichtung.md#rechte-strg-im-terminal) |
+| <kbd>Enter</kbd> | startet freihändig, oder beendet und erkennt den Text |
+| <kbd>Rücktaste</kbd> | verwirft die Aufnahme, auch während der Erkennung. Ab 30 s Audio: zweimal innerhalb von 2,5 s drücken |
+| <kbd>M</kbd> | nächster Space-Modus |
+| <kbd>P</kbd> | Standard ↔ Mini (auch der Bild-im-Bild-Knopf, in Mini der Pfeile-Knopf) |
+| <kbd>S</kbd> | Einstellungen (nur bei ausgeschaltetem Mikro) |
+| <kbd>R</kbd> | letztes Diktat erneut einfügen (nur Terminal-Agenten, siehe unten) |
+| <kbd>Esc</kbd> | schließen und verwerfen. Ab 30 s Audio, auch während der Erkennung: zweimal innerhalb von 2,5 s drücken. Der ×-Knopf fragt genauso |
 
 Der Mikrofon-Chip oben öffnet ein Menü mit allen Mikrofonen. Umschalten geht zwischen zwei Aufnahmen.
 
 ### Space-Modi
 
-In den Einstellungen (S) oder mit **M** gewählt und gespeichert. Die Fußzeile des Fensters nennt, was Space gerade tut; das
+In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeichert. Die Fußzeile des Fensters nennt, was <kbd>Space</kbd> gerade tut; das
 **i** neben der Space-Einstellung zeigt alle Tasten des Fensters.
 
-- **Space pausiert** (Standard): Space startet, Space pausiert, Space macht weiter. Nur Enter erkennt den Text.
-- **Space beendet**: Space startet, das zweite Space beendet und erkennt den Text.
-- **Space halten**: sprechen, solange Space gedrückt ist, Loslassen pausiert, Enter erkennt den Text.
+- **Space pausiert** (Standard): <kbd>Space</kbd> startet, <kbd>Space</kbd> pausiert, <kbd>Space</kbd> macht weiter. Nur <kbd>Enter</kbd> erkennt den Text.
+- **Space beendet**: <kbd>Space</kbd> startet, das zweite <kbd>Space</kbd> beendet und erkennt den Text.
+- **Space halten**: sprechen, solange <kbd>Space</kbd> gedrückt ist, Loslassen pausiert, <kbd>Enter</kbd> erkennt den Text.
 
 ## Im Alltag
 
 - Der Live-Punkt pulsiert, sobald wirklich Ton ankommt, etwa 0,2 s nach dem Start. Ab dann sprechen.
-- 0,4 s nach dem Öffnen werden Tasten ignoriert, damit ein Space, das noch ins Terminal getippt wird, nicht das Mikro startet.
+- 0,4 s nach dem Öffnen werden Tasten ignoriert, damit ein <kbd>Space</kbd>, das noch ins Terminal getippt wird, nicht das Mikro startet.
 - Wechsel in ein anderes Fenster: Aufnahme und Erkennung laufen weiter, der Entwurf kommt trotzdem an. Im Modus
-  **Space halten** sowie bei **Rechter Strg** (Halten und Freihand) pausiert der Fensterwechsel ohne automatische Übergabe, damit das Mikrofon nicht unbemerkt offen bleibt.
-- Höchstens **15 Minuten** pro Diktat. 1 Minute vorher kommt ein Hinweis. Bei 15:00 pausiert Whisptastic, Enter erkennt den
+  **Space halten** sowie bei rechter <kbd>Strg</kbd> (Halten und Freihand) pausiert der Fensterwechsel ohne automatische Übergabe, damit das Mikrofon nicht unbemerkt offen bleibt.
+- Höchstens **15 Minuten** pro Diktat. 1 Minute vorher kommt ein Hinweis. Bei 15:00 pausiert Whisptastic, <kbd>Enter</kbd> erkennt den
   Text. Pausierte Aufnahmen laufen nicht ab.
 - Eine Aufnahme über etwa einer halben Minute wird Stück für Stück erkannt, an Sprechpausen geschnitten. Am Stück würde
   das Standardmodell bei langen Aufnahmen ganze Sätze auslassen und viel mehr Speicher brauchen. Auch so kann die
@@ -66,35 +66,35 @@ In den Einstellungen (S) oder mit **M** gewählt und gespeichert. Die Fußzeile 
   Wird ein sehr leiser Teil übersprungen, sagt das Fenster Bescheid; geht der Text an einen Agenten, auch eine
   Desktop-Benachrichtigung.
 - Fällt das Mikrofon aus (Gerät abgezogen, PipeWire neu gestartet, Signal weg) oder schlägt die Erkennung fehl,
-  pausiert das Fenster und behält das Aufgenommene. Enter verarbeitet es, nach einem Fehlschlag auch erneut; Esc oder
-  ⌫ verwirft es.
+  pausiert das Fenster und behält das Aufgenommene. <kbd>Enter</kbd> verarbeitet es, nach einem Fehlschlag auch erneut; <kbd>Esc</kbd> oder
+  <kbd>⌫</kbd> verwirft es.
 - Nach 2 s fast ohne Signal (unter −72 dBFS) sagt Whisptastic Bescheid: „Kein Signal · Mikrofon stumm?“ (stumm oder Verstärkung auf null).
 - Der Entwurf wird an Text angehängt, der schon im Eingabefeld steht, mit einer Leerzeile dazwischen.
 - Text, der mit `/`, `!` oder `#` anfangen würde, bekommt `Diktat: ` davor. So wird Diktiertes nie als Befehl ausgeführt.
-- In `whisptastic-agent claude`, `codex-voice`, `opencode-voice` und `aider-voice` bleibt das Fenster nach Enter offen, bis der
+- In `whisptastic-agent claude`, `codex-voice`, `opencode-voice` und `aider-voice` bleibt das Fenster nach <kbd>Enter</kbd> offen, bis der
   Editor die Entwurfsdatei geschrieben hat (die sichtbare Anzeige im Zielprogramm hängt davon ab, dass das Ziel sie
   einliest): „Wird eingefügt …“ (meist Sekundenbruchteile), „Wartet auf <Agent>“, solange der Agent beschäftigt oder
   dein eigener Editor offen ist, nach 2 s ein neutraler Hinweis und nach 6 s ein rotes **Text nicht übernommen** mit dem
-  Ausweg. Die Tastatur ist sofort wieder im Terminal, Esc erreicht das Fenster dann nicht mehr: mit × schließen (der Text
-  kommt trotzdem). Bei einem roten Fehler schließt ein Esc den offenen Dialog im Agenten (etwa die Befehlsliste in
+  Ausweg. Die Tastatur ist sofort wieder im Terminal, <kbd>Esc</kbd> erreicht das Fenster dann nicht mehr: mit × schließen (der Text
+  kommt trotzdem). Bei einem roten Fehler schließt ein <kbd>Esc</kbd> den offenen Dialog im Agenten (etwa die Befehlsliste in
   OpenCode) und das Fenster; eingefügt wird nichts, die im Fehler genannte Diktiertaste fügt den Text ein. Ein Fehler
-  schließt nach 30 s.
-- In Pi und OMP schließt das Fenster nach Enter sofort; die Erweiterung wartet dann das Prozessende ab, prüft, ob
+  schließt nach 30 s. In Aider öffnet <kbd>Strg+Leertaste</kbd> Whisptastic, statt ein einfaches Leerzeichen zu tippen; solange ein vom Agenten geöffneter Editor läuft, geht <kbd>Strg+Leertaste</kbd> an diesen Editor und <kbd>Strg+Alt+V</kbd> öffnet weiter Whisptastic.
+- In Pi und OMP schließt das Fenster nach <kbd>Enter</kbd> sofort; die Erweiterung wartet dann das Prozessende ab, prüft, ob
   Sitzung und Eingabefeld unverändert sind (andernfalls behält sie den Text, und die
-  nächste Diktat-Nutzung fügt ihn ein), fügt den Entwurf ohne Abschicken ein und bestätigt das Einfügen im Chat. Strg+Z im Agenten schließt das Fenster; eine noch laufende Aufnahme wird verworfen,
+  nächste Diktat-Nutzung fügt ihn ein), fügt den Entwurf ohne Abschicken ein und bestätigt das Einfügen im Chat. <kbd>Strg+Z</kbd> im Agenten schließt das Fenster; eine noch laufende Aufnahme wird verworfen,
   ein fertiger Text kommt mit der nächsten Diktiertaste erneut.
 - **Letztes Diktat erneut.** Das Relay der Terminal-Agenten hält den zuletzt diktierten Text nur in seinem Arbeitsspeicher
   (siehe [sicherheit.md](sicherheit.md)). Ging ein Diktat im Agenten schief (Entwurf verworfen, falsche Eingabe), das
-  Fenster mit der Diktiertaste öffnen und vor jeder Aufnahme **R** drücken (oder den Pfeil-Knopf oben in der Standard-Ansicht): Derselbe Text
+  Fenster mit der Diktiertaste öffnen und vor jeder Aufnahme <kbd>R</kbd> drücken (oder den Pfeil-Knopf oben in der Standard-Ansicht): Derselbe Text
   kommt wieder in den Entwurf des Agenten, mit allen üblichen Warteregeln. Mit dem Ende der Sitzung ist er weg. Ohne die
   schwebende Ebene bietet das Fenster es nicht an.
 
 ## Einstellungen
 
-Öffnen mit **S** oder dem Zahnrad. Änderungen gelten sofort und landen in `~/.config/whisptastic/settings.json`
+Öffnen mit <kbd>S</kbd> oder dem Zahnrad. Änderungen gelten sofort und landen in `~/.config/whisptastic/settings.json`
 (Rechte 600). Ungültige Werte werden ignoriert, dann gilt der Standard. Lässt sich die Datei selbst nicht lesen, etwa
 nach einem Tippfehler von Hand, gelten die Standardwerte. Die nächste Änderung in der App hebt deine Datei daneben als
-`settings.json.broken` auf und beginnt eine neue.
+`settings.json.broken` auf und beginnt eine neue. Zeilen zeigen nur dann eine zweite Zeile, wenn es etwas zu sagen gibt, und **i** öffnet kurze Hilfekarten (darunter **Tasten im Fenster**).
 
 <p align="center">
   <picture>
@@ -110,7 +110,8 @@ nach einem Tippfehler von Hand, gelten die Standardwerte. Die nächste Änderung
 | `gpu` | `true`, `false` | `true`, ohne passende Karte Rückfall auf den Prozessor |
 | `threads` | 1 bis 64, begrenzt auf die nutzbaren Prozessor-Threads | `4`, nur ohne Grafikkarte genutzt |
 | `space_mode` | `"pause"`, `"tap"`, `"hold"` | `"pause"` |
-| `right_ctrl_dictation` | `true`, `false` | `true`, rechte Strg allein im aktiven Diktierfenster und im Terminal eines Agenten, der mit einem Starter läuft (Tippen oder Halten ab 250 ms) |
+| `dictation_key` | Tastenname (`"ctrl+space"`, `"super+space"`, …) oder `""` für keine | `"ctrl+space"` (<kbd>Strg+Leertaste</kbd>, <kbd>Strg+Alt+V</kbd> geht immer) |
+| `right_ctrl_dictation` | `true`, `false` | `true`, rechte <kbd>Strg</kbd> allein im aktiven Diktierfenster und im Terminal eines Agenten, der mit einem Starter läuft (Tippen oder Halten ab 250 ms) |
 | `start_view` | `"studio"` (Standard), `"pill"` (Mini) | `"studio"` |
 | `placement` | `"top"`, `"center"`, `"bottom"`, `"last"` | `"last"`, wo du es zuletzt hingezogen hast |
 | `position` | 0 bis 1, waagerechte Mitte als Anteil der Bildschirmbreite | `0.5` |

@@ -60,12 +60,12 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   what it says.
 - **Key bridge around Herdr.** `whisptastic-agent herdr` (plain `herdr` with the shell integration) runs Herdr on a
   private pseudo terminal. Everything you type into Herdr passes through it. It keeps and writes none of it, starts no
-  dictation and changes one thing only: Right Ctrl becomes F25 on its way into Herdr.
+  dictation and changes one thing only: <kbd>Right Ctrl</kbd> becomes F25 on its way into Herdr.
 - **Right Ctrl service** (optional, installed only by you with `sudo … right-ctrl-service install`). It reads the
   keyboards under `/dev/input`, so it sees every key, passwords included. That is why it is a program of its own that can
   do nothing else, and why nobody has to join the `input` group, which would open the keyboards to all your programs.
-  - What leaves it is one byte per event: Right Ctrl was pressed alone, another key was pressed while it was held (not
-    which one, once per press), Right Ctrl was let go. It says nothing about any other key.
+  - What leaves it is one byte per event: <kbd>Right Ctrl</kbd> was pressed alone, another key was pressed while it was held (not
+    which one, once per press), <kbd>Right Ctrl</kbd> was let go. It says nothing about any other key.
   - It keeps nothing. The keyboards are open only while the terminal of an agent has the focus and uses the service, and
     2 seconds longer.
   - systemd runs it as a user of its own without privileges, without network and without the system bus. It sees no home
@@ -76,10 +76,10 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   - It runs from a copy that only root can change (`/usr/local/lib/whisptastic/keyservice.py`), not from your home folder.
 - **Relay.** The `*-voice` launchers run the agent on a private pseudo terminal. The relay sees every key you
   type there, like any terminal or multiplexer does. It keeps nothing you type, writes none of it to disk and only acts on
-  the dictation keys (Ctrl+Alt+V, the extra key from the settings and, in terminals that confirm the kitty keyboard
-  protocol while Right Ctrl dictation is on, Right Ctrl alone). For Right Ctrl alone the relay temporarily asks the
+  the dictation keys (<kbd>Ctrl+Space</kbd> by default or your chosen extra key, <kbd>Ctrl+Alt+V</kbd> as the reserve, and, in terminals that confirm the kitty keyboard
+  protocol while <kbd>Right Ctrl</kbd> dictation is on, <kbd>Right Ctrl</kbd> alone). While an editor you opened from the agent is running, the extra key passes through to that editor and <kbd>Ctrl+Alt+V</kbd> still opens Whisptastic. For <kbd>Right Ctrl</kbd> alone the relay temporarily asks the
   terminal for kitty keyboard flags 2, 8 and 16 on top of the agent's own flags, translates every other key back to
-  what the agent asked for and restores the agent's flags on exit, Ctrl+Z or when switched off. While it listens for Right Ctrl, in these terminals and
+  what the agent asked for and restores the agent's flags on exit, <kbd>Ctrl+Z</kbd> or when switched off. While it listens for <kbd>Right Ctrl</kbd>, in these terminals and
   in those served by the Right Ctrl service, it also switches focus reports on (off again on exit). Whenever such a
   report says the focus came back within 0.1 s of leaving, whether the relay or the agent switched the reports on, and
   `DISPLAY` is set outside SSH, the relay asks that X server whether it is XWayland and, if so, which window has the
@@ -92,7 +92,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   fills a file whose name matches the agent's draft (`<13 digits>.md` for OpenCode, `tmpXXXXXXXX.md` for Aider) in the
   session's private folder. Any other file it opens in your normal editor, unchanged. A paste start marker only
   counts while the agent has bracketed paste on, so pasted text cannot switch the key filter off. One limit stays: over
-  SSH or in tmux, Esc followed at once by Ctrl+V can arrive as the same bytes as Ctrl+Alt+V and open Whisptastic.
+  SSH or in tmux, <kbd>Esc</kbd> followed at once by <kbd>Ctrl+V</kbd> can arrive as the same bytes as <kbd>Ctrl+Alt+V</kbd> and open Whisptastic.
 - **Key notice** (`~/.local/state/whisptastic/key-notice`, `0600`, folder 0700, not following a symbolic link): one line
   per kind of terminal that already got the notice that it cannot send the extra key, at most 64 lines. It holds
   terminal names like `vte+tmux`, nothing you typed. `whisptastic --key-test` prints only printable characters of what
@@ -118,14 +118,14 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   spoken text.
 - Live level and mic test read the same recording. There is no second mic access.
 - **Window state** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice): the relay tells the window when a last
-  dictation is available (`{"state":"again"}`), forwards terminal Right Ctrl and Esc events before handover
+  dictation is available (`{"state":"again"}`), forwards terminal <kbd>Right Ctrl</kbd> and <kbd>Esc</kbd> events before handover
   (`rctrl_tap`, `rctrl_release`, `rctrl_pause`) and, after the text line, reports how the handover goes, as JSON lines on the
   window's stdin (`{"state":"late"}`). The window takes only ten known states and two reasons, at most 256 bytes per
   line and 4 KiB per read; anything else is dropped, terminal key lines are ignored after handover and handover states
   before it. The agent's
   name it shows comes from its own `--host`, never from these lines. The relay writes without blocking: a window that
   does not read counts as closed, then a desktop notification takes over. The window runs in its own session, so
-  Ctrl+Z in the agent cannot stop it with the microphone lock held; it gives up the lock and the microphone as soon
+  <kbd>Ctrl+Z</kbd> in the agent cannot stop it with the microphone lock held; it gives up the lock and the microphone as soon
   as the text is out.
 - **Error sound:** `/usr/bin/pw-play` plays one of three bundled `.oga` files, outside bubblewrap. It gets a fixed path
   built only from the three known choices (never from text in `settings.json`), no shell, `/` as working folder,
@@ -133,13 +133,13 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
 - **Hand-over** to the agent goes through a private pipe as JSON `{"version":1,"text":"…"}` (or `{"version":1,"again":true}`
   to repeat the relay's last dictation). Pi and OMP insert it with
   `ctx.ui.setEditorText()`. The terminal agents read it from their external editor file. Sending is always your key.
-- While Whisptastic is open and until the text is handed over, the relay removes Enter from what you type into the
+- While Whisptastic is open and until the text is handed over, the relay removes <kbd>Enter</kbd> from what you type into the
   terminal (outside of pastes), so the agent cannot send its draft by accident. Other keys reach the agent as usual.
   `agent-editor`, `codex-editor` and `draft-editor` also discard keys that arrive during the hand-over itself
   (`tcflush`).
 - Device names are shown without control and bidi characters, so a device name cannot reorder or hide text. Look-alike
   names are still possible.
-- Herdr's `agent.prompt` and `pane.send_text` write text **and Enter** without checking the session state. Whisptastic
+- Herdr's `agent.prompt` and `pane.send_text` write text **and <kbd>Enter</kbd>** without checking the session state. Whisptastic
   does not use them.
 - Claude Code's built-in `/voice` uploads audio ([Anthropic docs](https://code.claude.com/docs/en/voice-dictation)).
   Whisptastic does not use it.
@@ -147,7 +147,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
 ## Accepted residual risks
 
 - The dictation window writes its text line to the relay with a blocking write. A text over the pipe buffer (64 KiB)
-  while the relay is stopped from outside (SIGSTOP, not Ctrl+Z, which closes the window first) freezes the window
+  while the relay is stopped from outside (SIGSTOP, not <kbd>Ctrl+Z</kbd>, which closes the window first) freezes the window
   until the relay runs again; × reacts again then.
 - Through the PipeWire socket the recorder can reach the whole audio system. PipeWire runs in legacy access mode, and
   locking that down would affect every program.
@@ -159,13 +159,13 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   folder.
 - **Aider:** a few milliseconds pass between the relay's check that Aider waits at its prompt and the editor key. If
   Aider starts a program or asks a question in exactly that moment, the key reaches it. In a program it does what
-  Ctrl+X Ctrl+E does there (bash opens your normal editor for the current line), the dictated text is never written
+  <kbd>Ctrl+X</kbd> <kbd>Ctrl+E</kbd> does there (bash opens your normal editor for the current line), the dictated text is never written
   into another file. Aider's yes/no questions are recognised by their text `(Y)es/(N)o`: a question in another form, of a
-  later Aider version, would get the text as its answer. Nothing is sent, Enter stays yours.
+  later Aider version, would get the text as its answer. Nothing is sent, <kbd>Enter</kbd> stays yours.
 - **Codex** chooses the place of its draft file itself: `~/.codex/editor/.tmpXXXXXX.md` (codex-cli 0.165.x) or
   `<project>/.codex/editor/.tmpXXXXXX.md` (codex-cli 0.177+), folder tightened to 0700 by `codex-editor`, file 0600,
   **on disk**. It holds your current draft and the dictated text only for the moment of the hand-over, or for as long as
-  your own editor is open after your own Ctrl+G. Codex then deletes the file. If Codex crashes, it can stay behind. On
+  your own editor is open after your own <kbd>Ctrl+G</kbd>. Codex then deletes the file. If Codex crashes, it can stay behind. On
   a copy-on-write or journaling file system deleted data can survive on the disk until it is overwritten. Use full-disk
   encryption if that matters to you. Audio never goes there, only the text.
 - GPU access adds the amdgpu kernel driver to the attack surface. Keep kernel and Mesa up to date.
@@ -182,7 +182,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
 - Standalone mode: Plasma before 6.2 (such as 5.27 in Ubuntu 24.04) and other clipboard managers can keep the copied text
   in their history and on disk, also after you copied something else. The same goes for texts copied with Whisptastic
   1.17.0 or older on any Plasma. The KDE password hint does not help there, because GTK hands it over empty. To remove such
-  a text on Plasma, open the clipboard history (Meta+V or the clipboard icon in the panel), clear the whole history and
+  a text on Plasma, open the clipboard history (<kbd>Meta+V</kbd> or the clipboard icon in the panel), clear the whole history and
   log out: until then the text can remain in `~/.local/share/klipper/`. Entries marked with a star stay when you clear the
   history, so remove those one by one first.
 - Standalone mode: a finished text stays in the memory of the preview window until you close it. Whisptastic itself

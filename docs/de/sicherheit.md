@@ -64,12 +64,12 @@ nur lesbar.
   auslagert. Das Fenster erfährt nur, dass ein Text da ist, nicht was darin steht.
 - **Tastenbrücke um Herdr.** `whisptastic-agent herdr` (einfaches `herdr` mit Shell-Integration) startet Herdr auf
   einem privaten Pseudo-Terminal. Alles, was du in Herdr tippst, geht durch sie. Sie speichert und schreibt nichts davon,
-  startet kein Diktat und ändert nur eines: Die rechte Strg wird auf dem Weg zu Herdr zu F25.
+  startet kein Diktat und ändert nur eines: Die rechte <kbd>Strg</kbd> wird auf dem Weg zu Herdr zu F25.
 - **Dienst für die rechte Strg** (optional, installierst nur du mit `sudo … right-ctrl-service install`). Er liest die
   Tastaturen unter `/dev/input` und sieht damit jede Taste, auch Passwörter. Darum ist er ein eigenes Programm, das sonst
   nichts kann, und darum muss niemand in die Gruppe `input`, was die Tastaturen allen deinen Programmen öffnen würde.
-  - Heraus kommt ein Byte je Ereignis: Die rechte Strg wurde allein gedrückt, eine andere Taste wurde gedrückt, während
-    sie gehalten war (nicht welche, einmal je Druck), die rechte Strg wurde losgelassen. Über andere Tasten sagt er
+  - Heraus kommt ein Byte je Ereignis: Die rechte <kbd>Strg</kbd> wurde allein gedrückt, eine andere Taste wurde gedrückt, während
+    sie gehalten war (nicht welche, einmal je Druck), die rechte <kbd>Strg</kbd> wurde losgelassen. Über andere Tasten sagt er
     nichts.
   - Er bewahrt nichts auf. Die Tastaturen sind nur offen, solange das Terminal eines Agenten den Fokus hat und den Dienst
     benutzt, und 2 Sekunden länger.
@@ -82,11 +82,11 @@ nur lesbar.
     Home-Ordner.
 - **Relay.** Die `*-voice`-Starter starten den Agenten auf einem privaten Pseudo-Terminal. Das Relay sieht
   jede Taste, die du dort tippst, wie jedes Terminal und jeder Multiplexer. Es speichert nichts Getipptes, schreibt nichts davon
-  auf die Platte und reagiert nur auf die Diktiertasten (Strg+Alt+V, die Zusatztaste aus den Einstellungen sowie – in
-  Terminals mit bestätigtem Kitty-Tastaturprotokoll bei eingeschaltetem Diktieren mit rechter Strg – die rechte Strg
-  allein). Für die rechte Strg allein bittet das Relay das Terminal vorübergehend zusätzlich zu den Flags des Agenten um
+  auf die Platte und reagiert nur auf die Diktiertasten (<kbd>Strg+Leertaste</kbd> als Voreinstellung oder deine gewählte Zusatztaste, <kbd>Strg+Alt+V</kbd> als Reserve sowie – in
+  Terminals mit bestätigtem Kitty-Tastaturprotokoll bei eingeschaltetem Diktieren mit rechter Strg – <kbd>Rechte Strg</kbd>
+  allein). Solange ein vom Agenten geöffneter Editor läuft, geht die Zusatztaste an diesen Editor und <kbd>Strg+Alt+V</kbd> öffnet weiter Whisptastic. Für <kbd>Rechte Strg</kbd> allein bittet das Relay das Terminal vorübergehend zusätzlich zu den Flags des Agenten um
   die Kitty-Tastatur-Flags 2, 8 und 16, übersetzt jede andere Taste zurück in das, was der Agent erbeten hat, und gibt
-  beim Beenden, bei Strg+Z oder beim Abschalten die Flags des Agenten zurück. Solange es auf die rechte Strg hört, schaltet
+  beim Beenden, bei <kbd>Strg+Z</kbd> oder beim Abschalten die Flags des Agenten zurück. Solange es auf die rechte <kbd>Strg</kbd> hört, schaltet
   es in diesen Terminals und in denen, die der Dienst für die rechte Strg bedient, außerdem Fokusmeldungen ein (beim
   Beenden wieder aus). Meldet eine solche, dass der Fokus innerhalb von 0,1 s nach dem Verlust zurück ist, egal ob das
   Relay oder der Agent die Meldungen eingeschaltet hat, und ist `DISPLAY` außerhalb von SSH gesetzt, fragt das Relay
@@ -98,8 +98,8 @@ nur lesbar.
   ausgegebene Zeile enthält `(Y)es/(N)o`). So landet die Taste nie in diesem Programm oder in der Antwort. Der Editor
   füllt nur eine Datei, deren Name zum Entwurf des Agenten passt (`<13 Ziffern>.md` bei OpenCode, `tmpXXXXXXXX.md` bei
   Aider), im privaten Ordner der Sitzung. Jede andere Datei öffnet er unverändert in deinem normalen Editor. Eine Einfüge-Startmarke zählt nur, solange der Agent Bracketed Paste eingeschaltet hat,
-  eingefügter Text kann den Tastenfilter also nicht abschalten. Eine Grenze bleibt: Über SSH oder in tmux kann Esc mit
-  sofort folgendem Strg+V dieselben Bytes ergeben wie Strg+Alt+V und Whisptastic öffnen.
+  eingefügter Text kann den Tastenfilter also nicht abschalten. Eine Grenze bleibt: Über SSH oder in tmux kann <kbd>Esc</kbd> mit
+  sofort folgendem <kbd>Strg+V</kbd> dieselben Bytes ergeben wie <kbd>Strg+Alt+V</kbd> und Whisptastic öffnen.
 - **Tastenhinweis** (`~/.local/state/whisptastic/key-notice`, `0600`, Ordner 0700, folgt keinem symbolischen Link): eine
   Zeile pro Terminalart, die den Hinweis schon bekam, dass sie die Zusatztaste nicht senden kann, höchstens 64 Zeilen.
   Darin stehen Terminalnamen wie `vte+tmux`, nichts Getipptes. `whisptastic --key-test` zeigt vom Angekommenen nur
@@ -125,14 +125,14 @@ nur lesbar.
   Einhängepunkte erfassen. Darin stehen weder Wörter aus dem Wörterbuch noch gesprochener Text.
 - Live-Pegel und Mikrotest lesen dieselbe Aufnahme. Es gibt keinen zweiten Mikrofonzugriff.
 - **Fensterzustand** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice): Das Relay meldet dem Fenster, wenn ein
-  letztes Diktat bereitliegt (`{"state":"again"}`), reicht vor der Übergabe Terminal-Ereignisse für die rechte Strg und
-  Esc weiter (`rctrl_tap`, `rctrl_release`, `rctrl_pause`) und meldet nach der Textzeile, wie die Übergabe läuft, als JSON-Zeilen auf
+  letztes Diktat bereitliegt (`{"state":"again"}`), reicht vor der Übergabe Terminal-Ereignisse für die rechte <kbd>Strg</kbd> und
+  <kbd>Esc</kbd> weiter (`rctrl_tap`, `rctrl_release`, `rctrl_pause`) und meldet nach der Textzeile, wie die Übergabe läuft, als JSON-Zeilen auf
   dessen stdin (`{"state":"late"}`). Das Fenster nimmt nur zehn bekannte Zustände und zwei Gründe an, höchstens
   256 Byte pro Zeile und 4 KiB pro Lesen; alles andere wird verworfen, Terminal-Tastenzeilen werden nach der Übergabe
   und Übergabezustände davor ignoriert.
   Den Agentennamen, den es zeigt, kennt es aus seinem eigenen `--host`, nie aus diesen Zeilen. Das Relay schreibt, ohne
   zu blockieren: Ein Fenster, das nicht liest, gilt als geschlossen, dann übernimmt eine Desktop-Meldung. Das Fenster
-  läuft in eigener Sitzung, Strg+Z im Agenten kann es also nicht mit gehaltener Mikrofon-Sperre anhalten; Sperre und
+  läuft in eigener Sitzung, <kbd>Strg+Z</kbd> im Agenten kann es also nicht mit gehaltener Mikrofon-Sperre anhalten; Sperre und
   Mikrofon gibt es ab, sobald der Text draußen ist.
 - **Fehlerton:** `/usr/bin/pw-play` spielt eine von drei mitgelieferten `.oga`-Dateien, außerhalb von bubblewrap. Es
   bekommt einen festen Pfad, gebildet nur aus den drei bekannten Auswahlen (nie aus Text in `settings.json`), keine
@@ -142,13 +142,13 @@ nur lesbar.
   `{"version":1,"again":true}`, um das letzte Diktat des Relays erneut anzufordern). Pi und OMP fügen sie mit
   `ctx.ui.setEditorText()` ein. Die Terminal-Agenten lesen sie aus ihrer Datei für den externen Editor. Abschicken ist
   immer deine Taste.
-- Solange Whisptastic offen ist und bis der Text übergeben ist, entfernt das Relay Enter aus dem, was du ins Terminal
+- Solange Whisptastic offen ist und bis der Text übergeben ist, entfernt das Relay <kbd>Enter</kbd> aus dem, was du ins Terminal
   tippst (außerhalb von Einfügungen). Der Agent kann seinen Entwurf so nicht versehentlich abschicken. Andere Tasten
   kommen wie gewohnt an. `agent-editor`, `codex-editor` und `draft-editor` verwerfen zusätzlich Tasten, die während der
   Übergabe selbst ankommen (`tcflush`).
 - Gerätenamen erscheinen ohne Steuer- und Bidi-Zeichen. Ein Gerätename kann also keinen Text umsortieren oder
   verstecken. Ähnlich aussehende Namen sind weiter möglich.
-- Herdrs `agent.prompt` und `pane.send_text` schreiben Text **und Enter**, ohne den Sitzungszustand zu prüfen.
+- Herdrs `agent.prompt` und `pane.send_text` schreiben Text **und <kbd>Enter</kbd>**, ohne den Sitzungszustand zu prüfen.
   Whisptastic nutzt sie nicht.
 - Claude Codes eingebautes `/voice` lädt Audio hoch ([Anthropic-Doku](https://code.claude.com/docs/en/voice-dictation)).
   Whisptastic nutzt es nicht.
@@ -156,7 +156,7 @@ nur lesbar.
 ## Akzeptierte Restrisiken
 
 - Das Diktatfenster schreibt seine Textzeile blockierend ans Relay. Ein Text über dem Pipe-Puffer (64 KiB), während das
-  Relay von außen angehalten ist (SIGSTOP, nicht Strg+Z, das schließt das Fenster vorher), friert das Fenster ein, bis
+  Relay von außen angehalten ist (SIGSTOP, nicht <kbd>Strg+Z</kbd>, das schließt das Fenster vorher), friert das Fenster ein, bis
   das Relay weiterläuft; dann reagiert auch × wieder.
 - Über den PipeWire-Socket erreicht die Aufnahme das ganze Audiosystem. PipeWire läuft im Legacy-Zugriffsmodus, und das
   einzuschränken würde jedes Programm treffen.
@@ -168,14 +168,14 @@ nur lesbar.
   vorhersagbar, aber nur du kannst in den Ordner schreiben.
 - **Aider:** Zwischen der Prüfung des Relays, ob Aider an seiner Eingabezeile wartet, und der Editor-Taste vergehen
   wenige Millisekunden. Startet Aider genau dann ein Programm oder stellt eine Frage, erreicht die Taste diese. In einem
-  Programm tut sie, was Strg+X Strg+E dort tut (bash öffnet deinen normalen Editor für die aktuelle Zeile), der diktierte
+  Programm tut sie, was <kbd>Strg+X</kbd> <kbd>Strg+E</kbd> dort tut (bash öffnet deinen normalen Editor für die aktuelle Zeile), der diktierte
   Text landet nie in einer anderen Datei. Aiders Ja/Nein-Fragen erkennt das Relay an ihrem Text `(Y)es/(N)o`: Eine Frage
-  in anderer Form, etwa aus einer späteren Aider-Version, bekäme den Text als Antwort. Abgeschickt wird nichts, Enter
+  in anderer Form, etwa aus einer späteren Aider-Version, bekäme den Text als Antwort. Abgeschickt wird nichts, <kbd>Enter</kbd>
   bleibt deine Taste.
 - **Codex** bestimmt den Ort seiner Entwurfsdatei selbst: `~/.codex/editor/.tmpXXXXXX.md` (codex-cli 0.165.x) oder
   `<Projekt>/.codex/editor/.tmpXXXXXX.md` (codex-cli 0.177+), Ordner von `codex-editor` auf 0700 verengt, Datei 0600,
   **auf der Festplatte**. Sie enthält deinen bisherigen Entwurf und den diktierten Text nur für den Moment der Übergabe,
-  oder solange dein eigener Editor nach deinem eigenen Strg+G offen ist. Danach löscht Codex die Datei. Stürzt Codex ab, kann
+  oder solange dein eigener Editor nach deinem eigenen <kbd>Strg+G</kbd> offen ist. Danach löscht Codex die Datei. Stürzt Codex ab, kann
   sie liegen bleiben. Auf Copy-on-Write- oder Journaling-Dateisystemen können gelöschte Daten auf der Platte
   bleiben, bis sie überschrieben werden. Wenn dir das wichtig ist: Festplattenverschlüsselung. Audio landet nie dort,
   nur der Text.
@@ -194,7 +194,7 @@ nur lesbar.
 - Ohne Agent: Plasma vor 6.2 (etwa 5.27 in Ubuntu 24.04) und andere Zwischenablage-Manager können den kopierten Text in
   ihrem Verlauf und auf der Festplatte behalten, auch nachdem du etwas anderes kopiert hast. Dasselbe gilt auf jedem
   Plasma für Texte, die du mit Whisptastic 1.17.0 oder älter kopiert hast. Der Passwort-Hinweis von KDE hilft dort nicht,
-  weil GTK ihn leer übergibt. So entfernst du einen solchen Text unter Plasma: Öffne den Zwischenablage-Verlauf (Meta+V
+  weil GTK ihn leer übergibt. So entfernst du einen solchen Text unter Plasma: Öffne den Zwischenablage-Verlauf (<kbd>Meta+V</kbd>
   oder das Symbol in der Leiste), leere den ganzen Verlauf und melde dich ab. Bis dahin kann der Text noch in
   `~/.local/share/klipper/` liegen. Einträge mit Stern bleiben beim Leeren stehen, entferne sie vorher einzeln.
 - Ohne Agent: Ein fertiger Text bleibt im Arbeitsspeicher des Vorschaufensters, bis du es schließt. Whisptastic selbst
@@ -206,7 +206,7 @@ nur lesbar.
 - Die App prüft bei jedem Start die Größe eines Modells. Die SHA256 prüft nur `install.sh` (400 MB bei jedem Diktat zu
   hashen wäre langsam). Wer in `~/.local/share/whisptastic/models/` (oder das frühere `~/.local/src/whisper.cpp/models/`)
   schreiben kann, könnte eine gleich große Datei unterschieben. Der Ordner gehört nur deinem Benutzer.
-- **Installation des Dienstes für die rechte Strg (`sudo`).** `sudo … right-ctrl-service install` (auch wenn `status`
+- **Installation des Dienstes für die rechte <kbd>Strg</kbd> (`sudo`).** `sudo … right-ctrl-service install` (auch wenn `status`
   zu einem Update auffordert) kopiert `keyservice.py` und `whisptastic-keys.service` aus deinem für deinen Benutzer
   beschreibbaren Whisptastic-Ordner in Systemordner von root (`/usr/local/lib/whisptastic/` und
   `/etc/systemd/system/`) und startet die Unit neu. Ein schädliches Programm, das bereits als dein Benutzer läuft
