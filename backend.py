@@ -1292,9 +1292,9 @@ class Audio:
             self.close_process()
         except VoiceError:
             # A recognizer that will not end only reads: the recording is complete without it. A recorder may still
-            # write into it.
+            # write into it: go on with a copy it cannot reach.
             if self.open_segment:
-                raise
+                self.leave_recorder()
         if self.out is not None:
             self.out.close()
             self.out = None
@@ -1307,6 +1307,16 @@ class Audio:
             if added:
                 self.segments += 1
         return self.segments > 0
+
+    def leave_recorder(self):
+        """Copy what a recorder that will not end has written so far into a new file and let go of it."""
+        end = min(os.fstat(self.wav.fileno()).st_size, 44 + MAX_AUDIO)
+        rest = memoryview(os.pread(self.wav.fileno(), end, 0))
+        copy = anonymous_file(self.path)
+        while rest:
+            rest = rest[copy.write(rest):]
+        self.wav.close()
+        self.wav, self.proc = copy, None
 
     @staticmethod
     def engine_attempt(language, options, words):
@@ -1656,7 +1666,7 @@ class Audio:
                     kill(proc)
                 except VoiceError:
                     if self.open_segment:
-                        self.proc = proc  # a recorder that will not end may still write: keep() must find it again
+                        self.proc = proc  # a recorder that will not end may still write: keep() must know
                     raise
                 finally:
                     if proc.stderr is not None:

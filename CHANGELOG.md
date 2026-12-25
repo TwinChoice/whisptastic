@@ -188,6 +188,9 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   warning about the desktop shortcut only once.
 - The keyboard focus ring stays visible with the pointer on a button, and shows on the selected drop-down row.
 - Odd data from PipeWire no longer stops the microphone list.
+- `--no-shell-integration` counts as your answer: a later install no longer asks about shell integration.
+- <kbd>Ctrl+C</kbd> at the installer's last question says that everything is installed, not that it was partly updated.
+- A recorder that will not end no longer counts as a finished recording: what was recorded so far stays in the window.
 
 ## [1.17.0] - 2026-12-21
 

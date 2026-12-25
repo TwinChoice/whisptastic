@@ -44,7 +44,9 @@ THEMES = {
 
 STRINGS = {
     'en': {
-        'title': 'FLEURS benchmark (10 min DE + EN, 8-core laptop APU / Vulkan iGPU)',
+        'title': 'FLEURS benchmark ({audio}DE + EN, 8-core laptop APU{igpu})',
+        'minutes': '{} min ',
+        'igpu': ' / Vulkan iGPU',
         'col_speed': 'CPU real-time factor (4 threads, lower is faster)',
         'col_wer': 'Combined WER DE + EN (%, lower is better)',
         'default': 'Default',
@@ -55,7 +57,9 @@ STRINGS = {
         'dec': '.',
     },
     'de': {
-        'title': 'FLEURS-Vergleich (10 Min. DE + EN, 8-Kern-Laptop-APU / Vulkan-iGPU)',
+        'title': 'FLEURS-Vergleich ({audio}DE + EN, 8-Kern-Laptop-APU{igpu})',
+        'minutes': '{} Min. ',
+        'igpu': ' / Vulkan-iGPU',
         'col_speed': 'Echtzeitfaktor CPU (4 Threads, kleiner ist schneller)',
         'col_wer': 'Wortfehlerrate DE + EN (%, kleiner ist besser)',
         'default': 'Standard',
@@ -77,6 +81,11 @@ def short_label(entry):
     return entry['name'].replace(' (', ' ').replace(')', '')
 
 
+def scored_run(model):
+    """The run whose word error rate the chart shows."""
+    return model['runs'].get('gpu') or model['runs']['cpu']
+
+
 def render_svg(models_by_id, lang, theme_name):
     t = THEMES[theme_name]
     s = STRINGS[lang]
@@ -88,7 +97,11 @@ def render_svg(models_by_id, lang, theme_name):
     height = top_y + len(rows) * row_h + 18
 
     max_rtf = max(r['runs']['cpu']['rtf'] for r in rows)
-    max_wer = max(r['runs'].get('gpu', r['runs']['cpu'])['wer_combined_pct'] for r in rows)
+    max_wer = max(scored_run(r)['wer_combined_pct'] for r in rows)
+    # The title names only what every scored run has: a length they share, and the graphics chip if all used it.
+    minutes = {round(scored_run(r)['total_audio_s'] / 60) for r in rows}
+    title = s['title'].format(audio=s['minutes'].format(*minutes) if len(minutes) == 1 else '',
+                              igpu=s['igpu'] if all(r['runs'].get('gpu') for r in rows) else '')
     rtf_bar_max = 240.0
     wer_bar_max = 175.0
 
@@ -96,7 +109,7 @@ def render_svg(models_by_id, lang, theme_name):
         '<?xml version="1.0" encoding="UTF-8"?>',
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
         f'  <rect width="{width}" height="{height}" rx="16" fill="{t["bg"]}" stroke="{t["border"]}" stroke-width="1"/>',
-        f'  <text x="28" y="36" font-family="Cantarell, Noto Sans, sans-serif" font-size="15.5" font-weight="600" fill="{t["text"]}">{s["title"]}</text>',
+        f'  <text x="28" y="36" font-family="Cantarell, Noto Sans, sans-serif" font-size="15.5" font-weight="600" fill="{t["text"]}">{title}</text>',
         f'  <text x="292" y="70" font-family="Cantarell, Noto Sans, sans-serif" font-size="12" font-weight="500" fill="{t["muted"]}">{s["col_speed"]}</text>',
         f'  <text x="644" y="70" font-family="Cantarell, Noto Sans, sans-serif" font-size="12" font-weight="500" fill="{t["muted"]}">{s["col_wer"]}</text>',
         f'  <line x1="28" y1="82" x2="892" y2="82" stroke="{t["border"]}" stroke-width="1"/>',
@@ -111,7 +124,7 @@ def render_svg(models_by_id, lang, theme_name):
 
         cpu_rtf = r['runs']['cpu']['rtf']
         gpu = r['runs'].get('gpu')  # none when measured without a graphics card
-        scored = gpu or r['runs']['cpu']
+        scored = scored_run(r)
         wer_comb = scored['wer_combined_pct']
         wer_de = scored['languages']['de']['wer_pct']
         wer_en = scored['languages']['en']['wer_pct']

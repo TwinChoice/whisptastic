@@ -2677,7 +2677,7 @@ class InstallerReleaseTests(unittest.TestCase):
 
 def _drive(argv, env, answers, timeout=90):
     """Run argv on a pseudo terminal that knows the kitty keyboard protocol. answers: (text to wait for, bytes to
-    type, or signal.SIGINT to send it to the whole terminal job), used in order. Returns (exit code, everything shown)."""
+    type), used in order. Returns (exit code, everything shown)."""
     pid, fd = pty.fork()
     if pid == 0:
         os.execve(argv[0], argv, env)
@@ -2688,10 +2688,7 @@ def _drive(argv, env, answers, timeout=90):
     try:
         while time.monotonic() < deadline:
             if due is not None and time.monotonic() >= due[0]:
-                if due[1] == signal.SIGINT:
-                    os.killpg(pid, signal.SIGINT)
-                else:
-                    os.write(fd, due[1])
+                os.write(fd, due[1])
                 due = None
             if not select.select([fd], [], [], 0.1)[0]:
                 continue
@@ -2710,7 +2707,9 @@ def _drive(argv, env, answers, timeout=90):
                 os.write(fd, b'\x1b[?0u\x1b[?62c' if queries % 2 else b'\x1b[?31u')
             if waiting and due is None and waiting[0][0] in unread:
                 prompt, answer = waiting.pop(0)
-                pause = 1.0 if prompt.startswith(b'Press [') else 0  # a key counts only once the relay listens
+                # A key counts only once the relay listens. bash 5.3 can lose a Ctrl+C that arrives between its prompt
+                # and its read(), sooner than anybody types.
+                pause = 1.0 if prompt.startswith(b'Press [') or answer == b'\x03' else 0
                 due = (time.monotonic() + pause, answer)
                 unread = b''
         else:
@@ -2896,13 +2895,10 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         self.assertIn('[Right Ctrl] works here', shown)
         self.assertNotIn('[Y/n]', shown)
 
-    def test_an_interrupt_at_a_last_question_says_that_everything_is_installed(self):
-        """Every file is in place and the window has opened by then: nothing is partly updated.
-
-        Interrupted while bash waits for the key check: at the [Y/n] question bash 5.3 can lose a signal that comes
-        between its prompt and its read()."""
+    def test_ctrl_c_at_the_last_question_says_that_everything_is_installed(self):
+        """Every file is in place and the window has opened by then: nothing is partly updated."""
         code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')], self.terminal_env(),
-                             [(b'Press [Right Ctrl] now', signal.SIGINT)])
+                             [(b'Press [Right Ctrl] now', b'\x1b[57448;5u\x1b[57448;5:3u'), (b'[Y/n]', b'\x03')])
         self.assertEqual(code, -signal.SIGINT, shown)
         self.assertIn('Everything is installed', shown)
         self.assertNotIn('Partly updated', shown)

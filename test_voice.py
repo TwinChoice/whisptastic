@@ -335,7 +335,7 @@ class BackendTests(unittest.TestCase):
             audio.close()
 
     def test_a_recorder_that_will_not_end_is_never_taken_for_a_finished_recording(self):
-        """It may still write into the recording; once it has ended, every sample it wrote is kept."""
+        """What was recorded is kept, in a file that a recorder which may still be writing cannot reach."""
         audio = backend.Audio(backend.runtime_dir())
         self.addCleanup(audio.close)
         audio.wav.write(b'\x01\x00' * 16000)
@@ -345,14 +345,15 @@ class BackendTests(unittest.TestCase):
         recorder.wait.side_effect = subprocess.TimeoutExpired('pw-record', 1)
         audio.proc, audio.control = recorder, Mock()
         audio.diagnostics = backend.anonymous_file(audio.path)
+        recorders_file = os.dup(audio.wav.fileno())
+        self.addCleanup(os.close, recorders_file)
         with patch.object(backend.os, 'killpg'):
-            for step in (audio.stop, audio.keep, audio.keep):
-                with self.assertRaisesRegex(backend.VoiceError, 'hängt'):
-                    step()
-        audio.wav.write(b'\x02\x00' * 100)  # what it still wrote before it ended
-        recorder.wait.side_effect, recorder.poll.return_value = None, -9
-        self.assertTrue(audio.keep())
-        self.assertEqual((audio.size, audio.segments), (32200, 1))
+            with self.assertRaisesRegex(backend.VoiceError, 'hängt'):
+                audio.stop()
+            self.assertTrue(audio.keep())
+        os.write(recorders_file, b'\x02\x00' * 100)  # what it still writes before it ends
+        self.assertEqual((audio.size, audio.segments), (32000, 1))
+        self.assertEqual(os.pread(audio.wav.fileno(), 40000, 44), b'\x01\x00' * 16000)
 
     def test_gpu_failure_is_retried_on_the_cpu(self):
         audio = backend.Audio(backend.runtime_dir())
@@ -2830,7 +2831,7 @@ class SettingsChoiceTests(unittest.TestCase):
         launcher.new.assert_not_called()
 
     def test_open_file_hands_a_dictionary_that_needs_repair_to_the_editor(self):
-        # docs/usage.md: Open file is where a dictionary that is not used gets repaired.
+        # docs/setup.md, Dictionary: the file is edited in any editor, so Open file also hands over one that is not used.
         d = self.dictionary_window()
         for label, data in (('too large', b'Codex\n' * 20000), ('not UTF-8', b'M\xfcnchen\n')):
             with self.subTest(label), patch.object(self.sw.Gtk, 'FileLauncher') as launcher:
@@ -2845,7 +2846,7 @@ class SettingsChoiceTests(unittest.TestCase):
         launcher.new.assert_not_called()
 
     def test_the_settings_row_keeps_saying_why_the_dictionary_is_not_used(self):
-        # Slop audit: opening the dictionary window turned the reason into "no entries".
+        # The row under Dictionary keeps the reason while the dictionary window is open over it.
         self.words_path.write_bytes(b'M\xfcnchen\n')
         s = self.settings_window()
         d = self.sw.DictionaryWindow(s)
@@ -2853,7 +2854,7 @@ class SettingsChoiceTests(unittest.TestCase):
         self.assertEqual(s.dict_sub.get_text(), 'Nicht genutzt: kein UTF-8')
 
     def test_a_delete_that_cannot_be_written_says_so(self):
-        # Slop audit: it was reported as a change from outside.
+        # A failed write is its own message: "the file had changed" would send the user looking for another program.
         self.words_path.write_text('Codex\n')
         d = self.dictionary_window()
         folder = self.words_path.parent
@@ -7270,8 +7271,8 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
                 self.assertIn(f'whisptastic-agent would call itself: {wrapper} starts it again.', result.stderr)
 
     def test_inside_another_launcher_the_users_editor_stays(self):
-        """docs/usage.md: the agent's editor key still opens your own editor, also in an agent started from a shell
-        inside another one."""
+        """docs/setup.md: Ctrl+G opens the editor you had in $VISUAL or $EDITOR before, also in an agent started from
+        a shell inside another one."""
         base, share, fakes, env = self.home()
         out = base / 'editor'
         for name in ('claude', 'codex'):
@@ -7287,9 +7288,17 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
                         capture_output=True, text=True, timeout=20)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(out.read_text(), 'emacs -nw')
+        for launcher in (['whisptastic-agent', 'claude'], ['codex-voice']):
+            with self.subTest('not nested', launcher=launcher[0]):
+                out.unlink(missing_ok=True)
+                result = subprocess.run([str(share / 'bin' / launcher[0]), *launcher[1:]], stdin=subprocess.DEVNULL,
+                                        env={**env, 'VISUAL': 'vim -u NONE'}, capture_output=True, text=True,
+                                        timeout=20)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(out.read_text(), 'vim -u NONE')
 
     def test_a_launcher_inside_one_of_its_kind_says_that_it_already_runs(self):
-        """Slop audit: the refusal named only PATH, although the usual cause is a shell inside the agent."""
+        """The usual cause is a shell inside the agent, so the refusal says that first and not only PATH."""
         base, share, fakes, env = self.home()
         for name, launcher, mark in (('codex-voice', ['codex-voice'], {'WHISPTASTIC_CODEX_VOICE': '1'}),
                                      ('aider-voice', ['agent-voice', 'aider'], {'WHISPTASTIC_AGENT_VOICE': ' aider'})):
@@ -9029,6 +9038,15 @@ class KeptRecordingTests(MockWindowTestCase):
         self.w.tick()
         self.w.tick()
         self.assertIsNone(self.w.payload)
+        self.assert_kept_and_transcribed()
+
+    def test_a_recorder_that_will_not_end_keeps_the_recording(self):
+        """A failure never costs recorded audio, also when the recorder survives its kill."""
+        self.key(voice.Gdk.KEY_space)
+        self.now += 1
+        self.recorder.wait.side_effect = subprocess.TimeoutExpired('pw-record', 1)
+        with patch('backend.kill', Mock(side_effect=backend.VoiceError(backend.t('error.stuck')))):
+            self.key(voice.Gdk.KEY_Return)
         self.assert_kept_and_transcribed()
 
     def test_a_recognizer_that_will_not_end_keeps_the_recording(self):
