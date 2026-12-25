@@ -166,7 +166,7 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - The installer names a full disk, a failed download leaves no folder behind, and one user's terminals cannot keep
   another user from the Right Ctrl service.
 - Starting Whisptastic no longer prints the `GLib.unix_signal_add is deprecated` warning.
-- **A dictation is no longer lost when the agent ends or crashes.** The window behind a terminal launcher stays, and
+- **A dictation behind a terminal launcher is no longer lost when the agent ends or crashes.** The window stays, and
   <kbd>Enter</kbd> copies the text to the clipboard. Before, the recording disappeared without a message.
 - A paused recording no longer expires after 8 hours.
 - **<kbd>Esc</kbd> in the Pi or OMP terminal asks before it discards a long recording**, as <kbd>Esc</kbd> in the window does.

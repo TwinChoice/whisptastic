@@ -3064,6 +3064,32 @@ class InstallerShellIntegrationTests(unittest.TestCase):
         self.assertFalse(fish.exists())
 
 
+    def test_taking_it_out_after_the_home_folder_was_renamed_reaches_the_same_files(self):
+        """Audit findings 12 and 13: the recorded startup files move with the home folder."""
+        home = self.sb.home
+        (home / 'zsh').mkdir()
+        (home / 'zsh/.zshrc').write_text(self.ZSHRC + '\n', encoding='utf-8')
+        res = self.sb.run_install('--shell-integration', extra_env={'SHELL': '/bin/bash', 'ZDOTDIR': str(home / 'zsh')})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        renamed = self.sb.root / 'renamed'
+        home.rename(renamed)
+        self.sb.home = renamed
+        res = self.sb.run_install('--no-shell-integration', extra_env={'SHELL': '/bin/bash', 'HOME': str(renamed)})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual((renamed / 'zsh/.zshrc').read_text(encoding='utf-8'), self.ZSHRC + '\n')
+
+    def test_a_changed_fish_file_of_other_settings_is_kept_with_a_note(self):
+        """docs/setup.md: a fish file you changed stays, with a note."""
+        xdg = self.sb.home / 'xdg'
+        (xdg / 'fish').mkdir(parents=True)
+        res = self.sb.run_install('--shell-integration', extra_env={'SHELL': '/bin/bash', 'XDG_CONFIG_HOME': str(xdg)})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        fish = xdg / 'fish/conf.d/whisptastic.fish'
+        fish.write_text('set -x EDITOR vim\n', encoding='utf-8')
+        out = self.install('--no-shell-integration')
+        self.assertIn('was kept: delete it yourself', out)
+        self.assertEqual(fish.read_text(encoding='utf-8'), 'set -x EDITOR vim\n')
+
     def test_without_the_option_startup_files_stay_as_they_are(self):
         out = self.install()
         self.assertEqual(self.bashrc.read_text(encoding='utf-8'), self.BASHRC)

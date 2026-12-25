@@ -199,8 +199,8 @@ export function registerVoice(pi, host, matchesKey, truncateToWidth, command = '
         render: (width) => [truncateToWidth(T().help, width)],
         handleInput: (key) => {
           if (matchesKey(key, 'ctrl+c')) return cancelActive?.();
-          // The window decides, so a long recording takes a second press. A held key (kitty repeat) is one press.
-          if (matchesKey(key, 'escape') && !/:2[u~]$/.test(key)) {
+          // The window decides, so a long recording takes a second press. A held key (kitty repeat or release) is one press.
+          if (matchesKey(key, 'escape') && !/:[23][u~]$/.test(key)) {
             escaped = true;
             child.stdin.write('esc\n');
           }

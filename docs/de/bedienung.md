@@ -83,8 +83,8 @@ In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeiche
 - Der Entwurf wird an Text angehängt, der schon im Eingabefeld steht, mit genau einer Leerzeile dazwischen.
 - Endet oder stürzt ein Agent hinter einem Terminal-Starter ab, während du diktierst, bleibt das Fenster offen.
   <kbd>Enter</kbd> erkennt den Text und kopiert ihn in die Zwischenablage; hat das Fenster den Fokus nicht, drücke
-  **Alles kopieren**. <kbd>Esc</kbd> verwirft wie gewohnt. Endet der Agent, nachdem du fertig warst, aber bevor er den
-  Text übernommen hat, zeigt das Fenster den Text mit **Alles kopieren**. Ein Fenster ohne Aufnahme schließt sich.
+  **Alles kopieren**. <kbd>Esc</kbd> verwirft wie gewohnt. Endet der Agent, nachdem du fertig warst und während das Fenster
+  noch auf die Übernahme wartet, zeigt das Fenster den Text mit **Alles kopieren**. Ein Fenster ohne Aufnahme schließt sich.
 - Text, der mit `/`, `!` oder `#` anfangen würde, bekommt `Diktat: ` davor. So wird Diktiertes nie als Befehl ausgeführt.
 - In `whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` und `pi-voice` bleibt das Fenster nach <kbd>Enter</kbd> offen, bis der
   Editor die Entwurfsdatei geschrieben hat (die sichtbare Anzeige im Zielprogramm hängt davon ab, dass das Ziel sie

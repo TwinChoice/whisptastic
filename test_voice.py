@@ -4508,6 +4508,7 @@ class HotkeyTests(unittest.TestCase):
                   const view = build(null, null, null, done);
                   view.handleInput('\\x1b');
                   view.handleInput('\\x1b[27;1:2u');
+                  view.handleInput('\\x1b[27;1:3u');
                 }) } };
             registerVoice(pi, 'pi', (key, name) => name === 'escape' && key.startsWith('\\x1b'), (s) => s);
             await command('', ctx);
@@ -6997,7 +6998,7 @@ class AgentVoiceLauncherTests(unittest.TestCase):
     def test_a_read_only_folder_left_behind_goes_with_the_session(self):
         """Audit finding 10, docs/setup.md: the private folder and the text in it are removed when the session ends."""
         (self.bin / 'aider').write_text('#!/usr/bin/bash\nmkdir "$TMPDIR/mod"\necho "said" >"$TMPDIR/mod/draft.md"\n'
-                                        'chmod 500 "$TMPDIR/mod"\n')
+                                        'chmod 000 "$TMPDIR/mod"\n')
         result, _ = self.launch('aider')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(list(Path(self.env['XDG_RUNTIME_DIR']).glob('whisptastic-aider.*')), [])
@@ -7549,6 +7550,16 @@ class RelayWindowTests(unittest.TestCase):
         self.assertTrue(self.w.tick())
         self.assertIsNone(self.w.args.host)
         self.assertEqual(self.w.detail.get_text(), 'OpenCode ist beendet · Enter kopiert')
+
+    def test_an_ended_agent_has_the_finished_dictation_copied(self):
+        """Card answer: when the agent ended mid-dictation, finishing copies the text to the clipboard."""
+        self.w.payload = None
+        self.w.audio.transcript = Mock(return_value='Die blaue Lampe.')
+        self.send({'state': 'agent_gone'})
+        with patch.object(self.w.window, 'is_active', return_value=True), patch.object(self.w, 'update_progress'):
+            self.assertTrue(self.w.tick())
+        self.assertTrue(self.w.copied_all)
+        self.assertEqual(self.w.detail.get_text(), voice.t('detail.copied_all', seconds=voice.COPIED_SECONDS))
 
     def test_an_ended_agent_closes_a_window_with_nothing_said(self):
         self.w.state, self.w.payload = voice.WindowState.PAUSE, None

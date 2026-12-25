@@ -130,7 +130,7 @@ nur lesbar.
 - **Fensterzustand** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice): Das Relay meldet dem Fenster, wenn ein
   letztes Diktat bereitliegt (`{"state":"again"}`), reicht vor der Übergabe Terminal-Ereignisse für die rechte <kbd>Strg</kbd> und
   <kbd>Esc</kbd> weiter (`rctrl_tap`, `rctrl_release`, `rctrl_pause`) und meldet nach der Textzeile, wie die Übergabe läuft, als JSON-Zeilen auf
-  dessen stdin (`{"state":"late"}`). Das Fenster nimmt nur zehn bekannte Zustände und zwei Gründe an, höchstens
+  dessen stdin (`{"state":"late"}`). Endet der Agent, meldet das Relay das (`{"state":"agent_gone"}`). Das Fenster nimmt nur elf bekannte Zustände und zwei Gründe an, höchstens
   256 Byte pro Zeile und 4 KiB pro Lesen; alles andere wird verworfen, Terminal-Tastenzeilen werden nach der Übergabe
   und Übergabezustände davor ignoriert.
   Den Agentennamen, den es zeigt, kennt es aus seinem eigenen `--host`, nie aus diesen Zeilen. Das Relay schreibt, ohne
@@ -194,6 +194,8 @@ nur lesbar.
   bleiben, bis sie überschrieben werden. Wenn dir das wichtig ist: Festplattenverschlüsselung. Audio landet nie dort,
   nur der Text.
 - Grafikzugriff vergrößert die Angriffsfläche um den amdgpu-Kerneltreiber. Kernel und Mesa aktuell halten.
+- Ein Fenster, dessen Agent während eines Diktats endete, kopiert wie ohne Agent: nach <kbd>Enter</kbd>, wenn es den Fokus
+  hat, sonst mit **Alles kopieren**. Die Hinweise unter „Ohne Agent“ gelten auch für dieses Fenster.
 - Ohne Agent: Text in der Vorschau markieren setzt die Wayland-Primärauswahl. Der Zwischenablage-Verlauf von Plasma
   speichert sie nur, wenn das in seinen Einstellungen an ist, ab Werk ist es aus. In Plasma 6.8 heißt die Einstellung
   **Im Verlauf speichern: Mit dem Mauszeiger oder der Tastatur ausgewählter Text**, in Versionen wie 6.2 auf Englisch

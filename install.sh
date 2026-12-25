@@ -1116,6 +1116,7 @@ RC_FILES=("$BASH_RC" "$ZSH_RC")
 FISH_ELSEWHERE=()
 if [[ -f $SHELL_FILES && ! -L $SHELL_FILES ]]; then
   while IFS= read -r line; do
+    [[ $line != '~/'* ]] || line=$HOME/${line#'~/'}
     case $line in
       /*/.zshrc | /*/.bashrc) [[ $line == "$BASH_RC" || $line == "$ZSH_RC" ]] || RC_FILES+=("$line") ;;
       /*/fish/conf.d/whisptastic.fish) [[ $line == "$FISH_CONF" ]] || FISH_ELSEWHERE+=("$line") ;;
@@ -1124,10 +1125,12 @@ if [[ -f $SHELL_FILES && ! -L $SHELL_FILES ]]; then
 fi
 note_shell_file() {
   ((!CHECK)) || return 0
-  [[ -f $SHELL_FILES ]] && grep -qxF -- "$1" "$SHELL_FILES" && return 0
+  local entry=$1  # below the home folder as ~/, so a renamed or copied home never points back at the old one
+  [[ $entry != "$HOME"/* ]] || entry="~/${entry#"$HOME"/}"
+  [[ -f $SHELL_FILES ]] && grep -qxF -- "$entry" "$SHELL_FILES" && return 0
   mkdir -p -- "$STATE_DIR"
   keep "$SHELL_FILES"
-  printf '%s\n' "$1" >> "$SHELL_FILES"
+  printf '%s\n' "$entry" >> "$SHELL_FILES"
 }
 
 emit_rc_block() {
@@ -1710,7 +1713,11 @@ shell_integration() {
     fi
   fi
   for conf in "${FISH_ELSEWHERE[@]+"${FISH_ELSEWHERE[@]}"}"; do
-    [[ $SHELL_INT == off && -f $conf && ! -L $conf ]] && manifest_matches "$conf" || continue
+    [[ $SHELL_INT == off && -f $conf && ! -L $conf ]] || continue
+    if ! manifest_matches "$conf"; then
+      todo "$conf differs from Whisptastic's and was kept: delete it yourself to turn the fish integration off"
+      continue
+    fi
     if ((CHECK)); then todo "$conf (removed with --no-shell-integration)"; continue; fi
     drop "$conf"
     unset "MANIFEST_MAP[$conf]"

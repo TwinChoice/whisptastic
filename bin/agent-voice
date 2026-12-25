@@ -52,11 +52,11 @@ pending="$runtime/whisptastic-pending"
 # the harness and all its child processes inherit (fd 9). Folders without a lock file are never touched.
 for old in "$runtime/whisptastic-$name".*; do
   [[ -d "$old" && ! -L "$old" && -O "$old" && -f "$old/.lock" && ! -L "$old/.lock" ]] || continue
-  flock -n "$old/.lock" sh -c 'chmod -R u+w -- "$1" 2>/dev/null; rm -rf -- "$1"' sh "$old" || true
+  flock -n "$old/.lock" sh -c 'chmod -R u+rwX -- "$1" 2>/dev/null; rm -rf -- "$1"' sh "$old" || true
 done
 work=$(mktemp -d -- "$runtime/whisptastic-$name.XXXXXXXX")  # 0700
-# chmod first: a tool may leave a read-only folder behind (a Go module cache), which rm cannot empty.
-trap 'chmod -R u+w -- "$work" 2>/dev/null || true; rm -rf -- "$work"' EXIT
+# chmod first: a tool may leave a folder without write permission behind (a Go module cache), which rm cannot empty.
+trap 'chmod -R u+rwX -- "$work" 2>/dev/null || true; rm -rf -- "$work"' EXIT
 exec 9>"$work/.lock.new"
 flock -n 9
 mv -- "$work/.lock.new" "$work/.lock"

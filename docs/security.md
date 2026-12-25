@@ -124,7 +124,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
 - **Window state** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice): the relay tells the window when a last
   dictation is available (`{"state":"again"}`), forwards terminal <kbd>Right Ctrl</kbd> and <kbd>Esc</kbd> events before handover
   (`rctrl_tap`, `rctrl_release`, `rctrl_pause`) and, after the text line, reports how the handover goes, as JSON lines on the
-  window's stdin (`{"state":"late"}`). The window takes only ten known states and two reasons, at most 256 bytes per
+  window's stdin (`{"state":"late"}`). When the agent ends, the relay says so (`{"state":"agent_gone"}`). The window takes only eleven known states and two reasons, at most 256 bytes per
   line and 4 KiB per read; anything else is dropped, terminal key lines are ignored after handover and handover states
   before it. The agent's
   name it shows comes from its own `--host`, never from these lines. The relay writes without blocking: a window that
@@ -182,6 +182,8 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   a copy-on-write or journaling file system deleted data can survive on the disk until it is overwritten. Use full-disk
   encryption if that matters to you. Audio never goes there, only the text.
 - GPU access adds the amdgpu kernel driver to the attack surface. Keep kernel and Mesa up to date.
+- A window whose agent ended during a dictation copies like Standalone mode: after <kbd>Enter</kbd> if it has the focus,
+  otherwise with **Copy all**. The Standalone mode notes below apply to it.
 - Standalone mode: selecting text in the preview sets the Wayland primary selection. Plasma's clipboard history stores it
   only when its settings say so, which they do not by default: **Include in history: Text selected with the pointer or
   keyboard** in Plasma 6.8, **Text selection: Always save in history** in versions such as 6.2. When that is on, use the
