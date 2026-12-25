@@ -3939,6 +3939,94 @@ class MicrophoneNameTests(unittest.TestCase):
                 self.audio.start.assert_called_once_with('usb-mic')
                 self.audio.stop.assert_not_called()
 
+    def test_a_push_to_talk_start_during_the_query_replaces_the_waiting_one(self):
+        """Space held during the query records at once, and Enter transcribes it: no start is left waiting."""
+        self.window(self.inventory('usb-mic'), 'tap')
+        self.w.space_mode = 'hold'
+        self.audio.reset_mock()
+        self.audio.stop.side_effect = lambda: setattr(self.audio, 'segments', 1) or True
+        self.addCleanup(self.audio.configure_mock, **{'stop.side_effect': None})
+        space, enter = (voice.Gdk.KEY_space, 65), (voice.Gdk.KEY_Return, 36)
+        states = []
+
+        def spoken():
+            if self.painted and not states:
+                self.w.shown_at = self.w.activated_at = 0.0  # the grace period is over
+                with patch('voice.audio_inventory', return_value=self.inventory('usb-mic')):
+                    self.w.press(None, *space, 0)
+                states.append(self.w.state)
+                self.w.release(None, *space, 0)
+                states.append(self.w.state)
+                self.w.press(None, *enter, 0)
+                self.w.release(None, *enter, 0)
+                states.append(self.w.state)
+                self.answer.set()
+            return bool(states)
+        with patch.object(self.w.window, 'is_active', return_value=True):
+            self.run_until(spoken)
+        self.assertEqual(states, ['record', 'pause', 'transcribe'])
+        self.audio.start.assert_called_once_with('usb-mic')
+
+    def test_the_state_line_says_that_a_start_waits(self):
+        """Asked for: "Ready" was wrong while keys do nothing. Only a start that really waits says so."""
+        waiting, ready = (i18n.t(key).upper() for key in ('state.waiting_microphone', 'state.ready'))
+        for gesture, ends in (('tap', 'recording'), ('hold', 'let go'), (None, 'named')):
+            with self.subTest(gesture):
+                self.window(self.inventory('usb-mic'), gesture)
+                self.audio.start.reset_mock()
+                seen = []
+
+                def shown():
+                    if not self.painted or self.w.shown_at is None or time.monotonic() - self.w.shown_at < 0.3:
+                        return False
+                    if not seen:
+                        seen.append(self.w.kicker.get_text())
+                        if ends == 'let go':
+                            self.w.end_terminal_hold(transcribe=True)
+                        else:
+                            self.answer.set()
+                        self.at = time.monotonic()
+                    if time.monotonic() - self.at < 0.2:
+                        return False
+                    if ends == 'recording' and len(seen) == 1:
+                        seen.append(self.w.kicker.get_text())
+                        self.w.pause()  # the end of the waiting must not write over this state either
+                        self.at = time.monotonic()
+                        return False
+                    return True
+                with patch.object(self.w.window, 'is_active', return_value=True), \
+                        patch('voice.TERMINAL_HOLD_CHECK_MS', 9000):  # no key is really down here
+                    self.run_until(shown, lambda: seen.append(self.w.kicker.get_text()))
+                after = [i18n.t(key).upper() for key in ('state.recording', 'state.paused')] if gesture == 'tap' else [ready]
+                self.assertEqual(seen, [waiting if gesture else ready, *after])
+
+    def test_an_answer_at_once_never_shows_the_waiting(self):
+        self.window(self.inventory('usb-mic'), 'tap')
+        self.answer.set()
+        self.audio.start.reset_mock()
+        texts, real = [], self.w.kicker.set_text
+        with patch('voice.MIC_WAIT', 5), \
+                patch.object(self.w.kicker, 'set_text', side_effect=lambda text: texts.append(text) or real(text)):
+            self.run_until(lambda: self.audio.start.called)
+        self.assertNotIn(i18n.t('state.waiting_microphone').upper(), texts)
+
+    def test_the_keyboard_that_comes_during_the_query_checks_a_waiting_hold(self):
+        """The window gets the keyboard only while the start waits; the release before that reached nobody."""
+        self.window(self.inventory('usb-mic'), 'hold')
+        self.audio.start.reset_mock()
+        came = []
+
+        def called_off():
+            if self.painted and not came:
+                self.assertEqual(self.w.right_ctrl.starting, 'hold')
+                came.append(True)
+                self.w.focus_changed()  # no key is down on the private screen
+            return came and self.w.right_ctrl.starting is None
+        with patch.object(self.w.window, 'is_active', return_value=True):
+            self.run_until(called_off)
+        self.assertFalse(self.answer.is_set())
+        self.audio.start.assert_not_called()
+
     def test_a_hold_let_go_unseen_during_the_query_records_nothing(self):
         """The window took the keyboard from the terminal, and the release reached nobody."""
         self.window(self.inventory('usb-mic'), 'hold')

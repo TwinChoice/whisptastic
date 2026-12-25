@@ -807,6 +807,7 @@ class VoiceWindow:
     start_gesture = None  # --start-right-ctrl until the window has shown and started recording
     recording_since = float('-inf')  # time.monotonic() of the last start
     mic_query = None  # thread that asked for the devices last, None before the first time
+    waiting_shown = False  # the state line says that a start waits for the microphone
     open_check = False  # --open-check: the installer's window, which closes after its first frame
     ended_agent = None  # the name of the agent that ended while this window stays (agent_ended)
     recorded = 0.0  # length of the handed-over recording
@@ -1438,6 +1439,7 @@ class VoiceWindow:
             if style:
                 widget.add_css_class(style)
         self.asked = None
+        self.waiting_shown = False
         self.kicker.remove_css_class('voice-ask')
         self.kicker.set_text(title.upper())
         self.elapsed.set_text(clock(seconds))
@@ -2321,6 +2323,10 @@ class VoiceWindow:
         if self.mode_note_until is not None and time.monotonic() >= self.mode_note_until:
             self.mode_note_until = None
             self.update_footer()
+        waiting = self.right_ctrl.starting is not None
+        if self.state == WindowState.PAUSE and waiting != self.waiting_shown:
+            self.waiting_shown = waiting  # seen here, however the waiting ends; an answer within MIC_WAIT never shows it
+            self.kicker.set_text(t('state.waiting_microphone' if waiting else 'state.ready').upper())
         try:
             if self.state in RECORD_OR_PAUSE and getattr(self.audio, 'early_on', False):
                 self.audio.step_early()

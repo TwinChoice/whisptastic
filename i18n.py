@@ -56,6 +56,7 @@ STRINGS = {
     'hint.close': {'en': 'Close', 'de': 'Schließen'},
     # states
     'state.ready': {'en': 'Ready', 'de': 'Bereit'},
+    'state.waiting_microphone': {'en': 'Waiting for the microphone', 'de': 'Warte auf das Mikrofon'},
     'state.recording': {'en': 'Recording', 'de': 'Aufnahme'},
     'state.paused': {'en': 'Paused', 'de': 'Pause'},
     'status.nothing_inserted': {'en': 'Nothing inserted', 'de': 'Nichts eingefügt'},

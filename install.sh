@@ -1854,7 +1854,7 @@ fi
 step
 find_missing() {
   local cmd
-  for cmd in python3 bwrap pw-record pw-dump prlimit flock findmnt sha256sum curl git cmake make c++; do
+  for cmd in python3 bwrap pw-record pw-dump prlimit setpriv flock findmnt sha256sum curl git cmake make c++; do
     command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
   done
   /usr/bin/python3 -I -B -c 'import cairo, gi; gi.require_foreign("cairo"); gi.require_version("Gtk", "4.0"); from gi.repository import Gtk' \

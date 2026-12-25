@@ -324,7 +324,7 @@ exit 0
 ''')
 
         # No-op tools needed for command -v checks.
-        for tool in ('pw-record', 'pw-dump', 'prlimit', 'flock', 'findmnt', 'make', 'c++',
+        for tool in ('pw-record', 'pw-dump', 'prlimit', 'setpriv', 'flock', 'findmnt', 'make', 'c++',
                      'gtk-update-icon-cache', 'kbuildsycoca6'):
             _write_exec(self.fakebin / tool, '#!/usr/bin/bash\nexit 0\n')
 
@@ -1697,6 +1697,7 @@ class InstallerStatusAndUxTests(unittest.TestCase):
         self.assertIn('Missing:', res.stderr)
         self.assertIn('cmake', res.stderr)
         self.assertIn('Then run ./install.sh again.', res.stderr)
+        self.assertIn('setpriv', res.stderr)  # without it the window finds no microphone
 
     def test_interrupted_install_leftovers_cleaned_on_rerun(self):
         sb = InstallerSandbox(test_passes=True)
