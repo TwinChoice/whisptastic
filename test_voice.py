@@ -1648,6 +1648,18 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self.preview_shows(), 'Hallo Welt')
         self.assertEqual(self.w.elapsed.get_text(), '00:01')
 
+    def test_nothing_is_drawn_while_the_preview_or_a_failure_waits(self):
+        # Bug: the hidden progress bar went on with its animation, 60 frames a second for as long as the window was open.
+        for end in (lambda: self.open_preview('Hallo Welt'), lambda: self.w.fail(backend.VoiceError('x'))):
+            self.w.state = voice.WindowState.TRANSCRIBE
+            self.w.present_state('', '', 'processing')
+            self.w.progress.pulse()
+            bar = self.w.progress.get_first_child().get_first_child()
+            self.assertTrue(bar.has_css_class('pulse'))
+            with patch.object(self.w, 'play_error'), patch.object(self.w, 'close_audio'):
+                end()
+            self.assertFalse(bar.has_css_class('pulse'))
+
     def test_uncopied_text_is_covered_after_five_minutes_and_never_lost(self):
         # Bug: the preview closed after five minutes and a text nobody had copied was gone without a notice.
         opened = self.open_preview('Hallo Welt')
