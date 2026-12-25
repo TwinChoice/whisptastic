@@ -526,7 +526,8 @@ def take_pending():
     claim = taking_path(path)
     try:
         info = os.fstat(fd)
-        if not 0 <= time.time() - info.st_mtime <= TAKE_SECONDS:
+        # abs(): a clock set back a little (NTP) since the relay's request must not refuse the text
+        if abs(time.time() - info.st_mtime) > TAKE_SECONDS:
             os.close(fd)
             return None  # not requested just now: the user pressed Ctrl+G, leave it for the relay
         # held until this editor process ends: while it writes the draft, the relay never takes the text back

@@ -940,10 +940,11 @@ def remove_stale():
             temp = name.startswith('.') and RELAY_ID.fullmatch(name[1:].split('.', 1)[0])  # crash in write_pending
             lock = name.endswith('.editor') and RELAY_ID.fullmatch(name[:-len('.editor')])
             claim = name.endswith(TAKING) and RELAY_ID.fullmatch(name[:-len(TAKING)])  # editor died while writing
+            # abs() below: a clock set back a little (NTP) must not make a text that was just stored look stale
             age = time.time() - entry.stat(follow_symlinks=False).st_mtime
             owner = temp or lock or claim
             relay_id = owner.group() if owner else name
-            if (RELAY_ID.fullmatch(name) or owner) and (relay_id in dead or not 0 <= age <= KEEP_SECONDS):
+            if (RELAY_ID.fullmatch(name) or owner) and (relay_id in dead or abs(age) > KEEP_SECONDS):
                 if (lock or claim) and locked(entry.path):
                     continue  # an editor is open or writing right now
                 os.unlink(entry.path)
@@ -1607,7 +1608,7 @@ class Relay:
             path = pending_path(self.relay_id, create=True)
             fresh = False
             if os.path.lexists(path):
-                fresh = 0 <= time.time() - os.lstat(path).st_mtime <= KEEP_SECONDS
+                fresh = abs(time.time() - os.lstat(path).st_mtime) <= KEEP_SECONDS
                 if not fresh:
                     os.unlink(path)  # too old to offer again
         except (OSError, VoiceError):
