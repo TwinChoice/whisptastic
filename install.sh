@@ -751,6 +751,28 @@ step() {
 # check, an error or Ctrl+C puts the earlier version back.
 STATE_DIR="$HOME/.local/state/whisptastic"
 ANSWER_FILE="$STATE_DIR/shell-integration-answer"
+INSTALL_LOCK_FD=
+
+acquire_install_lock() {
+  ((!CHECK)) || return 0
+  local lock_file="$STATE_DIR/.install.lock" flock_cmd=flock
+  [[ -x /usr/bin/flock ]] && flock_cmd=/usr/bin/flock
+  command -v "$flock_cmd" >/dev/null 2>&1 || return 0
+  if [[ -L $STATE_DIR || ( -e $STATE_DIR && ! -d $STATE_DIR ) ]]; then
+    fail "$STATE_DIR is a symlink or not a directory; refusing to use it"
+  fi
+  mkdir -p -- "$STATE_DIR"
+  if [[ -L $lock_file || ( -e $lock_file && ! -f $lock_file ) ]]; then
+    fail "$lock_file is a symlink or not a regular file; refusing to use it"
+  fi
+  exec {INSTALL_LOCK_FD}>>"$lock_file"
+  if ! "$flock_cmd" -n "$INSTALL_LOCK_FD"; then
+    exec {INSTALL_LOCK_FD}>&-
+    INSTALL_LOCK_FD=
+    fail "Another Whisptastic install is already running. Wait for it to finish, then run $RERUN again."
+  fi
+}
+
 KEPT_PATHS=()
 declare -A KEPT=()
 MOVED_FROM=
@@ -968,7 +990,10 @@ long_step_begin() {
   STEP_LOG_OFFSET=$(stat -c %s -- "$BUILD_LOG" 2>/dev/null || echo 0)
   STEP_START_SEC=$SECONDS
   if ((LIVE_PROGRESS)); then
-    progress_printer "$label" "$mode" "$watch_file" "$expected_bytes" "$STEP_LOG_OFFSET" "$STEP_START_SEC" &
+    (
+      [[ -z ${INSTALL_LOCK_FD:-} ]] || exec {INSTALL_LOCK_FD}>&-
+      progress_printer "$label" "$mode" "$watch_file" "$expected_bytes" "$STEP_LOG_OFFSET" "$STEP_START_SEC"
+    ) &
     PROGRESS_PID=$!
   elif [[ -n $plain_msg ]]; then
     printf '  ...   %s\n' "$(disp "$plain_msg")"
@@ -1858,8 +1883,8 @@ engine_has_verified_vulkan() {
 switch_engine_current() {
   local tmp_link
   mkdir -p -- "$ENGINE_ROOT"
+  rm -f -- "$ENGINE_ROOT"/.current.tmp.*
   tmp_link="$ENGINE_ROOT/.current.tmp.$$"
-  rm -f -- "$tmp_link"
   ln -s -- "$ENGINE_NAME" "$tmp_link"
   mv -Tf -- "$tmp_link" "$ENGINE_CURRENT"
   SWITCHED_ANY=1
@@ -2106,6 +2131,7 @@ if [[ $SHELL_INT == off ]]; then
   STAGES=("Shell|Shell integration")
   STAGE_TOTAL=1
   step
+  acquire_install_lock
   probe_shell_state
   if ((!CHECK)); then
     BLOCKED_WRITE_PATHS=() BLOCKED_WRITE_REASONS=() BLOCKED_WRITE_MOVE=()
@@ -2521,6 +2547,7 @@ if ((! CHECK)); then
   if [[ $free_kb =~ ^[0-9]+$ ]] && ((free_kb < 2048)); then
     fail "less than 2 MB free in your home folder; free some space and run $RERUN again. Nothing was modified."
   fi
+  acquire_install_lock
 fi
 if [[ -e $WHISPER_DIR || -L $WHISPER_DIR ]]; then
   if ! verify_engine_dir "$WHISPER_DIR" 2>/dev/null; then
@@ -2653,6 +2680,7 @@ start_prefetch() {
   PREFETCH_FILE="$dir/$model"
   PREFETCH_TARGET=$path
   (
+    [[ -z ${INSTALL_LOCK_FD:-} ]] || exec {INSTALL_LOCK_FD}>&-
     # Ctrl+C reaches no background command, so on_int ends this job with SIGTERM
     trap 'kill $(jobs -p) 2>/dev/null; wait; exit 1' TERM HUP
     fetch_model "$id" "$PREFETCH_FILE" && model_intact "$id" "$PREFETCH_FILE" \
@@ -2665,8 +2693,8 @@ start_prefetch() {
 
 step
 if verify_engine_dir "$WHISPER_DIR" 2>/dev/null; then
-  # interrupted earlier GPU build or stamp write
-  ((CHECK)) || rm -rf -- "$WHISPER_DIR"/.build-vulkan.tmp.* "$WHISPER_DIR"/.whisptastic-build.tmp.*
+  # interrupted earlier GPU build, stamp write, or engine link switch
+  ((CHECK)) || rm -rf -- "$WHISPER_DIR"/.build-vulkan.tmp.* "$WHISPER_DIR"/.whisptastic-build.tmp.* "$ENGINE_ROOT"/.current.tmp.*
   ok "whisper.cpp $WHISPER_TAG verified (commit ${WHISPER_COMMIT:0:12})"
   if [[ ! -L $ENGINE_CURRENT || $(readlink -- "$ENGINE_CURRENT") != "$ENGINE_NAME" ]]; then
     if ((CHECK)); then
@@ -3493,7 +3521,7 @@ has_desktop() {
   [[ -S $socket ]]
 }
 
-opencheck() { /usr/bin/python3 -EsB "$TARGET/opencheck.py" "$@"; }
+opencheck() { ( [[ -z ${INSTALL_LOCK_FD:-} ]] || exec {INSTALL_LOCK_FD}>&-; exec /usr/bin/python3 -EsB "$TARGET/opencheck.py" "$@" ); }
 
 window_failed() {  # window_failed REASON
   local repair="Run $RERUN to repair" again="run $RERUN again"
