@@ -948,11 +948,10 @@ progress_printer() {
       if ((cur_size > 0)); then
         cur_pct=$((cur_size * 100 / expected_bytes))
         ((cur_pct > 100)) && cur_pct=100
-        ((cur_pct >= max_pct)) && max_pct=$cur_pct
         if ((expected_bytes >= 1000000)); then
-          pct_str="${max_pct}% ($((cur_size / 1000000))/$(((expected_bytes + 500000) / 1000000)) MB)"
+          pct_str="${cur_pct}% ($((cur_size / 1000000))/$(((expected_bytes + 500000) / 1000000)) MB)"
         else
-          pct_str="${max_pct}%"
+          pct_str="${cur_pct}%"
         fi
       fi
     fi
@@ -2631,15 +2630,34 @@ if ((CHECK && FRESH_INSTALL)); then
   exit 1
 fi
 
-fetch_model() {  # fetch_model ID FILE: a dropped connection continues where it stopped, up to 5 in all
-  local have=0 size rc try cmd
-  for try in 1 2 3 4 5; do
+fetch_sleep() {  # interruptible backoff so SIGTERM/SIGHUP stops prefetch immediately
+  local secs=$1
+  if ((BASHPID == $$)); then
+    sleep "$secs"
+  else
+    sleep "$secs" &
+    wait $!
+  fi
+}
+
+fetch_model() {  # fetch_model ID FILE: resumes drops/stalls, retries transient outages, falls back if Range fails
+  local id=$1 file=$2 expect=${MODEL_BYTES[$1]} have=0 size rc try=0 transient=0 range_fallback=0
+  local -a cmd
+  if [[ -f $file && ! -L $file ]]; then
+    have=$(stat -c %s -- "$file" 2>/dev/null || echo 0)
+    if ((have == expect)) && model_intact "$id" "$file"; then return 0; fi
+    if ((have >= expect)); then rm -f -- "$file"; have=0; fi
+  fi
+  while ((try < 5)); do
+    try=$((try + 1))
     rc=0
-    # The limit is what is still missing: curl counts it per connection.
-    # No limit on the whole time: a slow line may need long, only a line that stands still counts as dropped.
-    cmd=(curl -sSL --fail --proto '=https' --proto-redir '=https' --max-filesize $((MODEL_BYTES[$1] - have))
-      --connect-timeout 15 --speed-limit 1024 --speed-time 30
-      -C - -o "$2" "${MODEL_URL[$1]}")
+    # -q must come first so ~/.curlrc cannot alter flags or write headers; --max-filesize counts per connection.
+    cmd=(curl -q -sSL --fail --proto '=https' --proto-redir '=https'
+      --connect-timeout 15 --speed-limit 1024 --speed-time 20
+      --retry 3 --retry-delay 2 --retry-connrefused
+      --max-filesize $((expect - have)))
+    ((range_fallback)) || cmd+=(-C -)
+    cmd+=(-o "$file" "${MODEL_URL[$id]}")
     if ((BASHPID == $$)); then
       # Only curl writes to the log: a redirected function would send the Ctrl+C message there too.
       "${cmd[@]}" >> "$BUILD_LOG" 2>&1 || rc=$?
@@ -2648,9 +2666,28 @@ fetch_model() {  # fetch_model ID FILE: a dropped connection continues where it 
       "${cmd[@]}" &
       wait $! || rc=$?
     fi
-    size=$(stat -c %s -- "$2" 2>/dev/null || echo 0)
-    [[ $rc == @(18|28|56|92) ]] && ((size > have && size < MODEL_BYTES[$1])) || break
-    have=$size
+    ((INTERRUPTED)) && return "$rc"
+    size=$(stat -c %s -- "$file" 2>/dev/null || echo 0)
+    if ((rc != 0 && size == expect)) && model_intact "$id" "$file"; then
+      return 0
+    fi
+    if ((have > 0 && !range_fallback)) && [[ $rc == @(33|63) ]]; then
+      rm -f -- "$file"
+      have=0
+      range_fallback=1
+      continue
+    fi
+    if [[ $rc == @(18|28|56|92) ]] && ((size > have && size < expect)); then
+      have=$size
+      transient=0
+      continue
+    fi
+    if [[ $rc == @(6|7|28|35|52) ]] && ((transient < 2 && try < 5)); then
+      transient=$((transient + 1))
+      fetch_sleep "$transient" || return "$rc"
+      continue
+    fi
+    break
   done
   return "$rc"
 }
