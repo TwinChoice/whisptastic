@@ -2754,6 +2754,8 @@ class SettingsChoiceTests(unittest.TestCase):
         self.assertEqual(self.saved()['ui_language'], 'en')
         self.assertEqual(german, 'Einstellungen (S)')
         self.assertEqual(self.w.settings_button.get_tooltip_text(), 'Settings (S)')
+        self.assertEqual(self.w.mic_menu_title.get_text(), 'Microphone')
+        self.assertEqual(self.w.mic_menu_more.get_label(), 'Level test and settings …')
         self.assertEqual(second.window.get_title(), 'Whisptastic · Settings')
         self.assertFalse(first.window.get_visible())
         self.assertTrue(second.window.get_visible())

@@ -1007,11 +1007,12 @@ class VoiceWindow:
         self.mic_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=['voice-mic-list'])
         self.mic_list.connect('row-activated', self.mic_picked)
         menu = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, css_classes=['voice-mic-menu'])
-        menu.append(label(t('menu.microphone'), 'voice-menu-title'))
+        self.mic_menu_title = label(t('menu.microphone'), 'voice-menu-title')
+        menu.append(self.mic_menu_title)
         menu.append(self.mic_list)
-        more = Gtk.Button(label=t('menu.mic_settings'), css_classes=['voice-menu-more'])
-        more.connect('clicked', self.mic_settings_clicked)
-        menu.append(more)
+        self.mic_menu_more = Gtk.Button(label=t('menu.mic_settings'), css_classes=['voice-menu-more'])
+        self.mic_menu_more.connect('clicked', self.mic_settings_clicked)
+        menu.append(self.mic_menu_more)
         self.mic_popover = Gtk.Popover(child=menu, has_arrow=False, css_classes=['voice-mic-popover'])
         self.mic_popover.connect('show', self._on_mic_menu_show)
         self.mic_chip = Gtk.MenuButton(child=chip, popover=self.mic_popover, focusable=False,
@@ -1488,6 +1489,8 @@ class VoiceWindow:
 
     def retranslate(self):
         """Apply the interface language to every fixed text (state texts follow with the next state)."""
+        self.mic_menu_title.set_text(t('menu.microphone'))
+        self.mic_menu_more.set_label(t('menu.mic_settings'))
         self.again_button.set_tooltip_text(t('tip.again'))
         self.again_button.update_property([Gtk.AccessibleProperty.LABEL], [t('tip.again').split(' (')[0]])
         self.progress.update_property([Gtk.AccessibleProperty.LABEL], [t('a11y.progress')])
