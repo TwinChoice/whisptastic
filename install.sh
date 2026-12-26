@@ -2840,7 +2840,7 @@ clear_downloads() {
 }
 
 # Downloads the default model while the engine builds. The job checks and moves the file itself, so a finished model
-# outlives a failed build. Partial bytes from a dropped connection are kept outside models/ for stage 4 to resume.
+# outlives a failed build. save_partial keeps the bytes of a dropped connection for stage 4.
 PREFETCH_PID=
 start_prefetch() {
   local id=$REQUIRED_MODEL dir="$MODELS_DIR/.download.build.$$"
