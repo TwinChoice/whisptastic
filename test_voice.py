@@ -970,8 +970,8 @@ class EngineIntegrationTests(unittest.TestCase):
             'Then open the settings window and pick the microphone. That is all for the first part of this task.')
     SHORT = 'Send the report tomorrow morning.'
 
-    def audio(self, text, db, voice='en-us'):
-        wave = subprocess.check_output(['/usr/bin/espeak-ng', '-v', voice, '--stdout', text])
+    def audio(self, text, db, voice='en-us', speed=175):
+        wave = subprocess.check_output(['/usr/bin/espeak-ng', '-v', voice, '-s', str(speed), '--stdout', text])
         data = subprocess.check_output(['/usr/bin/ffmpeg', '-v', 'error', '-i', '-', '-f', 's16le',
                                         '-ar', str(backend.RATE), '-ac', '1', '-'], input=wave)
         samples = backend.pcm(data)
@@ -1007,7 +1007,9 @@ class EngineIntegrationTests(unittest.TestCase):
 
     def test_sixty_five_words_before_sixty_seconds_of_hiss(self):
         # The voice is one the model reads exactly without hiss; otherwise a lost word proves nothing about the trim.
-        speech = self.audio(self.LONG, -60, 'en-gb')
+        # At speed 155 the pause before the last sentence falls just after 20 s, where next_cut() can split there and
+        # leave that sentence alone with the hiss.
+        speech = self.audio(self.LONG, -60, 'en-gb', 155)
         tail = self.hiss(array.array('h', [0]) * (60 * backend.RATE), -60)
         self.assertEqual(len(self.LONG.split()), 65)
         with patch.object(backend, 'trim_trailing_noise', lambda fd, start, end: end):
