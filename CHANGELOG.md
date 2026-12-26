@@ -33,8 +33,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 - **Less waiting after a long recording.** With the Parakeet models, finished pieces are recognized while you still
   speak, so from about half a minute on only the last one is left after the stop. A piece still being recognized at the
-  stop is finished instead of started again. The Whisper models do the same on the graphics card; on the processor they
-  still start after the stop.
+  stop is finished instead of started again. The Whisper models do the same on the graphics card, until a piece fails or
+  takes more than 2 minutes; on the processor they still start after the stop.
 - **Less waiting after a short recording on the graphics card.** With the Parakeet models, the speech engine loads while
   you speak instead of after the stop, unless the computer is short of memory.
 - **GitHub repository moved to `TwinChoice/whisptastic`.** Existing source clones should update their remote

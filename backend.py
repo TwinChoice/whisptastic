@@ -46,11 +46,9 @@ WARM_ANSWER_SECONDS = 60
 # competing for it: 3 and 12 s with the graphics card, 12 and over 23 s without. Only a graphics driver is known to hang.
 JOIN_GPU_SECONDS = 15
 JOIN_CPU_SECONDS = 60
-# Whisper is several times slower, and ending it too soon on a slow card costs more than waiting for a stuck one. Counted
-# from the start of its piece. Once a piece of the recording is done, the card's speed is known: four times the longest,
-# but at least 30 s. Measured: 3 s, 8 s with three more engines on the card, 11 s on a single core with three programs.
+# Whisper gets longer, from the start of its piece. Earlier pieces say nothing about it: the same card took 3 s for speech
+# and 36 s for steady noise. Ending it too soon costs more than waiting for a stuck one.
 JOIN_WHISPER_SECONDS = 120
-JOIN_WHISPER_KNOWN_SECONDS = 30
 # Of the memory programs can still get. With the precise model on integrated graphics the engine takes about 950 MiB.
 WARM_START_MEMORY = 2 * 1024 ** 3
 WARM_KEEP_MEMORY = 1024 ** 3
@@ -1197,6 +1195,7 @@ class Audio:
     early_piece = early_proc = early_out = None
     early_texts = {}  # (start, end) -> text, in order; start_early() gives the recording its own
     early_whisper = False  # with a Whisper model, which only the graphics card runs beside a recording
+    early_failed = False  # an early Whisper piece of this recording failed or hangs: none starts before the stop again
     early_seconds = 0  # the longest an early piece of this recording took
     joined = False  # self.proc is an early engine that was still at work at the stop
     join_seconds = 0  # how long it may go on
@@ -1460,8 +1459,7 @@ class Audio:
     def run_early(self):
         if still_ending():
             return
-        if self.early_whisper and (self.early_seconds >= PIECE_SECONDS - CUT_SECONDS  # the card may not keep up
-                                   or available_memory() < WARM_START_MEMORY or gpu_device() is None):
+        if self.early_whisper and (self.early_failed or available_memory() < WARM_START_MEMORY or gpu_device() is None):
             return
         start, end = self.early_piece
         language, options = self.early
@@ -1488,7 +1486,8 @@ class Audio:
     def collect_early(self):
         code = self.early_proc.poll()
         if self.early_whisper and code != 0:
-            return  # at work, stuck or failed: no other starts on the card, and transcript() sees to it after the stop
+            self.early_failed = code is not None or time.monotonic() - self.early_started >= JOIN_WHISPER_SECONDS
+            return  # at work, stuck or failed: it keeps its place, and transcript() sees to it after the stop
         if code is None and time.monotonic() - self.early_started < TRANSCRIBE_SECONDS:
             return
         if code != 0:
@@ -1496,6 +1495,7 @@ class Audio:
             return
         heard = self.early_text(self.early_out)
         if heard is None:
+            self.early_failed = self.early_failed or self.early_whisper
             self.drop_early()
             return
         self.early_seconds = max(self.early_seconds, time.monotonic() - self.early_started)
@@ -1656,10 +1656,7 @@ class Audio:
         self.join_seconds = max(JOIN_GPU_SECONDS if on_gpu else JOIN_CPU_SECONDS, self.early_seconds)
         self.started = time.monotonic()
         if self.early_whisper:
-            limit = JOIN_WHISPER_SECONDS
-            if self.early_seconds:
-                limit = max(JOIN_WHISPER_KNOWN_SECONDS, 4 * self.early_seconds)
-            self.join_seconds = limit - (self.started - self.early_started)
+            self.join_seconds = self.early_started + JOIN_WHISPER_SECONDS - self.started
         return True
 
     def add_text(self, heard):

@@ -69,15 +69,14 @@ In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeiche
   erkannt, nach einer langen Aufnahme wartest du also nur noch auf das letzte. Ein Stück, das beim Stopp gerade erkannt
   wird, wird erst fertig erkannt; scheitert das oder dauert es zu lange, wird es noch einmal erkannt. Zu lange heißt mit
   Parakeet mehr als 15 Sekunden auf der Grafikkarte oder eine Minute auf dem Prozessor, und länger als jedes frühere
-  Stück. Mit Whisper heißt es viermal so lange wie das langsamste frühere Stück, aber mindestens 30 Sekunden, oder
-  2 Minuten beim ersten Stück, gezählt ab dem Beginn des Stücks; den Rest übernimmt dann der Prozessor. Scheitert mit
-  Parakeet ein Stück während der Aufnahme oder ändern sich inzwischen Einstellungen, wird die ganze Aufnahme ohne Meldung
-  nach dem Stopp erkannt; kommt es nicht nach, nur der Rest.
+  Stück. Mit Whisper heißt es mehr als 2 Minuten ab dem Beginn des Stücks; den Rest übernimmt dann der Prozessor.
+  Scheitert mit Parakeet ein Stück während der Aufnahme oder ändern sich inzwischen Einstellungen, wird die ganze
+  Aufnahme ohne Meldung nach dem Stopp erkannt; kommt es nicht nach, nur der Rest.
 - Auf dem Prozessor beginnen Whisper-Modelle erst nach dem Stopp, weil sie langsamer sein können, als du sprichst. Auf der
   Grafikkarte belegen Whisper Small und Turbo beim Erkennen 850 bis 1000 MB Grafikspeicher, den eine integrierte Grafik
   vom selben Arbeitsspeicher nimmt. Sind weniger als 2 GB Arbeitsspeicher verfügbar, beginnt kein Stück vorzeitig; unter
-  1 GB wartet der Rest auf den Stopp. Das tut er auch, sobald ein Stück scheitert, hängt oder 20 Sekunden oder länger
-  dauert.
+  1 GB wartet der Rest auf den Stopp. Sobald ein Stück scheitert oder mehr als 2 Minuten dauert, beginnt in
+  dieser Aufnahme kein weiteres vorzeitig.
 - Mit einem Parakeet-Modell auf der Grafikkarte lädt eine Erkennung schon beim Start der Aufnahme und wartet auf den
   Stopp, kurze Diktate sind dadurch schneller fertig. Sie belegt etwa 120 MB Arbeitsspeicher und 500 bis 900 MB
   Grafikspeicher, den eine integrierte Grafik vom selben Arbeitsspeicher nimmt. Sie endet nach einer Minute Pause,
