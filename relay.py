@@ -1990,8 +1990,8 @@ def main(argv):
     if not (os.isatty(0) and os.isatty(1)):
         os.execv(program[0], program)  # no terminal (pipe, script): nothing to relay, no dictation key
     try:
-        relay = KeyBridge(program) if herdr else Relay(host, program, key, alone, question,
-                                                      retry_key=agent.retry_key if agent else False)
+        options = {'retry_key': True} if agent and agent.retry_key else {}
+        relay = KeyBridge(program) if herdr else Relay(host, program, key, alone, question, **options)
         status = relay.run()
     except (OSError, termios.error) as exc:
         print(f'whisptastic relay: {exc}', file=sys.stderr)
