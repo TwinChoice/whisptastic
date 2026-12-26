@@ -750,7 +750,7 @@ def tool(name):
 
 # "some avg10" in this file: for how many percent of the last ten seconds a program had to wait for a processor.
 CPU_PRESSURE = Path('/proc/pressure/cpu')
-BUSY_PRESSURE = 25  # measured: below 1 on an idle computer, 25 to 60 beside more work than processors
+BUSY_PRESSURE = 20  # measured: below 1 on a free computer, mostly 23 to 60 with twice as much work as processors
 
 
 def processors_busy():

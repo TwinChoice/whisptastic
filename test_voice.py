@@ -505,7 +505,7 @@ class BackendTests(unittest.TestCase):
     def test_engine_threads_sleep_while_they_wait_beside_a_busy_computer(self):
         """They spun until a build let the thread they waited for run: a sentence took 53 seconds instead of 5."""
         line = 'some avg10={} avg60=0.00 avg300=0.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n'
-        busy, free = (self.engine_environment(line.format(share)) for share in ('25.00', '24.99'))
+        busy, free = (self.engine_environment(line.format(share)) for share in ('20.00', '19.99'))
         self.assertEqual(busy - free, {'declare -x OMP_WAIT_POLICY="passive"'})
         self.assertEqual(free - busy, set())
         self.assertNotIn('SECRET', str(busy))
