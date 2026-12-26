@@ -80,7 +80,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - **Offline Codex startup.** The relay retries the editor key while Codex is loading, so a pending dictation can be taken once the prompt is ready.
   A repeated key that Codex reads after the dictation was already handled opens no editor, and your own
   <kbd>Ctrl+G</kbd> still opens yours.
-- With Parakeet models, quiet speech before a long stretch of steady noise is no longer lost or garbled.
+- With Parakeet models, a long stretch of steady noise after speech is now shortened before recognition, so quiet words
+  before it are lost less often. Speech barely louder than the noise around it is left as it was.
 - On GTK versions older than 4.20 (including 4.16 to 4.19), the window stylesheet now resolves to the same light or
   dark theme as the drawn waveform, live dot and settings level meter.
 - **A killed GPU engine build no longer blocks the next installer run.** Leftover temporary GPU build and stamp files

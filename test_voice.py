@@ -10086,7 +10086,7 @@ class LongRecordingTests(unittest.TestCase):
         self.assertLess(len(heard), len(samples) - 30 * backend.RATE * 2)
 
     def test_the_default_model_is_given_every_piece(self):
-        """Parakeet writes nothing for noise, so no level decides over a word for it."""
+        """Parakeet writes nothing for noise, so a stretch of quiet noise does not make it skip any of this."""
         samples = self.VOICE * 25 + self.at_levels([-65] * 700) + self.VOICE * 25
         self.transcribe(samples)
         self.assertEqual(b''.join(data[44:] for data in self.given), samples)
@@ -10186,6 +10186,34 @@ class QuietTailTests(unittest.TestCase):
             data = self.speech + loud
             f.write(backend.wave_header(len(data)) + data)
             self.assertEqual(backend.trim_trailing_noise(f.fileno(), 0, len(data)), len(data))
+
+    def trimmed_windows(self, levels):
+        """How many 100 ms windows of sound with these levels are left after the trim."""
+        data = self.at_levels(levels)
+        with tempfile.TemporaryFile() as f:
+            f.write(backend.wave_header(len(data)) + data)
+            f.flush()
+            return backend.trim_trailing_noise(f.fileno(), 0, len(data)) / backend.WINDOW_BYTES
+
+    def test_a_dip_below_the_noise_floor_ends_the_tail(self):
+        """The approved trim keeps one second after the last window that is not steady noise, quieter ones included."""
+        self.assertEqual(self.trimmed_windows([-54] * 5 + [-65] * 20 + [-75] + [-65] * 60), 5 + 20 + 1 + 10)
+
+    def test_trim_needs_four_seconds_to_remove(self):
+        """The approved trim removes 4 s or more, never less."""
+        speech = [-54] * 5
+        self.assertEqual(self.trimmed_windows(speech + [-65] * 50), 15)
+        self.assertEqual(self.trimmed_windows(speech + [-65] * 49), 54)
+
+    def test_speech_hardly_above_the_noise_under_it_is_not_cut(self):
+        """Quiet words must survive: 5 dB above the hiss is left whole, 7 dB above it is trimmed."""
+        self.assertEqual(self.trimmed_windows([-65] * 5 + [-60] * 10 + [-65] * 80), 95)
+        self.assertEqual(self.trimmed_windows([-65] * 5 + [-58] * 10 + [-65] * 80), 25)
+
+    def test_noise_that_starts_after_the_speech_is_trimmed_at_the_level_of_the_speech(self):
+        """Quiet speech followed by hiss as loud as itself still loses the hiss; one dropout does not show that."""
+        self.assertEqual(self.trimmed_windows([-90, -90, -60, -60, -60, -60, -60, -60, -60, -90] + [-60] * 80), 20)
+        self.assertEqual(self.trimmed_windows([-60] * 15 + [-90] + [-60] * 80), 96)
 
     def test_only_parakeet_open_piece_receives_the_trimmed_audio(self):
         self.audio.pieces, self.audio.piece = [(0, self.end)], 0

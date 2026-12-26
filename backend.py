@@ -1125,6 +1125,12 @@ def trim_trailing_noise(fd, start, end):
         cut -= WINDOW_BYTES
     if cut - WINDOW_BYTES < start or end - (cut + RATE * 2) < 4 * RATE * 2:
         return end
+    # Speech hardly louder than the noise under it looks like that noise, and the walk above cuts into it. So the kept
+    # part must stand 6 dB above the floor, or be quieter than the tail in a tenth of its windows: then the tail's noise
+    # was not under it. A tenth, so that one dropout does not count.
+    kept = sorted(level(at)[1] for at in range(cut - WINDOW_BYTES, start - 1, -WINDOW_BYTES))
+    if kept[-1] < max(SILENT_RMS, floor * 2) and kept[len(kept) // 10] >= floor / STEADY_RATIO:
+        return end
     return cut + RATE * 2
 
 
