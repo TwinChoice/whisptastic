@@ -8140,6 +8140,7 @@ class RelayWindowTests(unittest.TestCase):
             self.addCleanup(os.close, fd)
         self.addCleanup(lambda: self.in_w is not None and os.close(self.in_w))
         os.set_blocking(self.in_r, False)
+        os.set_blocking(self.out_r, False)  # a reply that was never written fails the test instead of hanging it
         self.w.in_fd, self.w.out_fd = self.in_r, self.out_w
         self.w.audio = SimpleNamespace(segments=1, size=64000, close=Mock())
         self.w.player = Mock()
@@ -8331,6 +8332,7 @@ class RelayWindowTests(unittest.TestCase):
         self.w.layered, self.w.open_check, self.w.start_gesture = False, False, None
         read, self.w.out_fd = os.pipe()
         self.addCleanup(os.close, self.w.out_fd)
+        os.set_blocking(read, False)
         replies = []
 
         def loop():
