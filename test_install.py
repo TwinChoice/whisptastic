@@ -1304,6 +1304,59 @@ code = (18, 56, 92, 0)[nth - 1]''')
                 self.assertEqual(list((sb.home / '.local/share/whisptastic/models').iterdir()), [])
                 self.assertFalse((sb.home / '.local/share/whisptastic/voice.py').exists())
 
+    def test_network_calls_set_timeouts(self):
+        """install.sh bounds curl model downloads and git clone against hangs."""
+        curl_args_log = self.sb.root / 'curl-args.json'
+        git_args_log = self.sb.root / 'git-args.json'
+        real_curl = self.sb.fakebin / 'curl-orig'
+        real_git = self.sb.fakebin / 'git-orig'
+        (self.sb.fakebin / 'curl').rename(real_curl)
+        (self.sb.fakebin / 'git').rename(real_git)
+        for name, orig, log in (('curl', real_curl, curl_args_log), ('git', real_git, git_args_log)):
+            _write_exec(self.sb.fakebin / name, f'''#!/usr/bin/python3
+import json, os, pathlib, sys
+log = pathlib.Path({str(log)!r})
+calls = json.loads(log.read_text(encoding='utf-8')) if log.exists() else []
+calls.append(sys.argv[1:])
+log.write_text(json.dumps(calls), encoding='utf-8')
+os.execv({str(orig)!r}, [{str(orig)!r}, *sys.argv[1:]])
+''')
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        curl_calls = json.loads(curl_args_log.read_text(encoding='utf-8'))
+        self.assertTrue(curl_calls)
+        for argv in curl_calls:
+            for flag, value in (('--connect-timeout', '15'), ('--speed-limit', '1024'), ('--speed-time', '30')):
+                self.assertIn(flag, argv)
+                self.assertEqual(argv[argv.index(flag) + 1], value)
+        git_calls = json.loads(git_args_log.read_text(encoding='utf-8'))
+        clone_calls = [argv for argv in git_calls if argv[:1] == ['clone']]
+        self.assertEqual(len(clone_calls), 1)
+        clone_argv = clone_calls[0]
+        self.assertIn('http.lowSpeedLimit=1000', clone_argv)
+        self.assertIn('http.lowSpeedTime=30', clone_argv)
+
+    def test_stalled_download_resumes_after_timeout_and_stops_without_progress(self):
+        """curl exit 28 resumes after progress and stops immediately at 0 bytes."""
+        size = len(self.sb.default_model_bytes)
+        half = size // 2
+        connections = self._use_dropping_curl(self.sb, f'''
+data = good[:{half}] if nth == 1 else good[have:]
+code = 28 if nth == 1 else 0''')
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(connections(), [(0, size), (half, size - half)])
+        models_dir = self.sb.home / '.local/share/whisptastic/models'
+        self.assertEqual((models_dir / 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin').read_bytes(), self.sb.default_model_bytes)
+
+        sb = InstallerSandbox()
+        self.addCleanup(sb.cleanup)
+        stalled = self._use_dropping_curl(sb, "data = b''; code = 28")
+        res2 = sb.run_install()
+        self.assertNotEqual(res2.returncode, 0, res2.stdout)
+        self.assertEqual(len(stalled()), 2)  # once during build prefetch, once in the model stage; no 5-try spin
+        self.assertEqual(list((sb.home / '.local/share/whisptastic/models').iterdir()), [])
+
     def test_tampered_own_engine_dir_aborts_without_deleting(self):
         res1 = self.sb.run_install()
         self.assertEqual(res1.returncode, 0, res1.stdout + res1.stderr)
@@ -2686,6 +2739,34 @@ class InstallerReleaseTests(unittest.TestCase):
         self.assertIn('newer than this release', res.stderr.decode())
         self.assertIn('Keep it, or use the get-whisptastic.sh of a newer release', res.stderr.decode())
         self.assertEqual(_home_state(self.home), {'.local/share/whisptastic/VERSION': b'1.99.0-dev\n'})
+
+    def test_release_download_sets_curl_timeouts(self):
+        """get-whisptastic.sh bounds its release archive download."""
+        log = self.root / 'get-curl-args.json'
+        wrapbin = self.root / 'wrapbin'
+        wrapbin.mkdir()
+        _write_exec(wrapbin / 'curl', f'''#!/usr/bin/python3
+import json, os, pathlib, sys
+log = pathlib.Path({str(log)!r})
+calls = json.loads(log.read_text(encoding='utf-8')) if log.exists() else []
+calls.append(sys.argv[1:])
+log.write_text(json.dumps(calls), encoding='utf-8')
+orig = {str(self.sb.fakebin / 'curl')!r}
+os.execv(orig, [orig, *sys.argv[1:]])
+''')
+        env = {'HOME': str(self.home), 'PATH': f'{wrapbin}:{self.sb.fakebin}:/usr/bin:/bin:.', 'LANG': 'C.UTF-8',
+               'XDG_RUNTIME_DIR': str(self.sb.runtime), 'FAKE_RELEASE_DIR': str(self.dist)}
+        res = subprocess.run(['/usr/bin/bash'], input=self.script, cwd=self.here, env=env,
+                             capture_output=True, timeout=60, start_new_session=True)
+        self.assertEqual(res.returncode, 0, (res.stdout + res.stderr).decode())
+        calls = json.loads(log.read_text(encoding='utf-8'))
+        release_calls = [argv for argv in calls if any('/releases/download/' in a for a in argv)]
+        self.assertEqual(len(release_calls), 1)
+        argv = release_calls[0]
+        for flag, value in (('--connect-timeout', '15'), ('--speed-limit', '1024'),
+                            ('--speed-time', '30')):
+            self.assertIn(flag, argv)
+            self.assertEqual(argv[argv.index(flag) + 1], value)
 
 
 def _drive(argv, env, answers, timeout=90):

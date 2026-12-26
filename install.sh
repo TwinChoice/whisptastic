@@ -2108,7 +2108,9 @@ fetch_model() {  # fetch_model ID FILE: a dropped connection continues where it 
   for try in 1 2 3 4 5; do
     rc=0
     # The limit is what is still missing: curl counts it per connection.
+    # No limit on the whole time: a slow line may need long, only a line that stands still counts as dropped.
     cmd=(curl -sSL --fail --proto '=https' --proto-redir '=https' --max-filesize $((MODEL_BYTES[$1] - have))
+      --connect-timeout 15 --speed-limit 1024 --speed-time 30
       -C - -o "$2" "${MODEL_URL[$1]}")
     if ((BASHPID == $$)); then
       # Only curl writes to the log: a redirected function would send the Ctrl+C message there too.
@@ -2119,7 +2121,7 @@ fetch_model() {  # fetch_model ID FILE: a dropped connection continues where it 
       wait $! || rc=$?
     fi
     size=$(stat -c %s -- "$2" 2>/dev/null || echo 0)
-    [[ $rc == @(18|56|92) ]] && ((size > have && size < MODEL_BYTES[$1])) || break
+    [[ $rc == @(18|28|56|92) ]] && ((size > have && size < MODEL_BYTES[$1])) || break
     have=$size
   done
   return "$rc"
@@ -2216,7 +2218,8 @@ else
   stage=$(mktemp -d "$ENGINE_ROOT/.staging-$WHISPER_TAG.XXXXXX")
   TMP_PATHS+=("$stage")
   long_step_begin "Source download" spin "" 0 ""
-  run_logged git clone -c advice.detachedHead=false --quiet --depth 1 --branch "$WHISPER_TAG" \
+  run_logged git clone -c advice.detachedHead=false -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 \
+    --quiet --depth 1 --branch "$WHISPER_TAG" \
     https://github.com/ggml-org/whisper.cpp.git "$stage" \
     || fail "whisper.cpp $WHISPER_TAG clone failed (see $BUILD_LOG). Check your connection to github.com, then run $RERUN again"
   tag=$(git -C "$stage" describe --tags 2>/dev/null || echo unknown)
