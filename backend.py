@@ -993,8 +993,8 @@ def wave_header(size):
 
 
 # Levels before recognition: RMS of 100 ms windows (16 bit mono at RATE). QUIET_RMS (-50 dBFS, about the noise of a
-# quiet room through a laptop microphone) does not mean there is no speech below it. It decides two things: without a
-# window reaching it, Whisper gets no dictionary hint; a piece with such a window is never judged noise.
+# quiet room through a laptop microphone) does not mean there is no speech below it. Without a window reaching it,
+# Whisper gets no dictionary hint; a piece with such a window is never judged noise, nor is such a trailing window trimmed.
 WINDOW_BYTES = RATE // 10 * 2
 QUIET_RMS = 32768 * 10 ** (-50 / 20)
 
@@ -1080,6 +1080,17 @@ def reaches_quiet_rms(fd, start, end):
                for at in range(start, end, WINDOW_BYTES))
 
 
+def noise_level(block):
+    samples = pcm(block)
+    if not samples:
+        return 0.0
+    energy = 0.0
+    for i in range(0, len(samples), NOISE_BLOCK):
+        part = samples[i:i + NOISE_BLOCK]
+        energy += math.sumprod(part, part) - sum(part) ** 2 / len(part)
+    return math.sqrt(max(energy, 0.0) / len(samples))
+
+
 def only_noise(fd, start, end):
     """A quiet piece holding nothing but steady noise or next to digital silence."""
     levels = []
@@ -1087,40 +1098,26 @@ def only_noise(fd, start, end):
         block = os.pread(fd, min(WINDOW_BYTES, end - at), 44 + at)
         if window_rms(block) >= QUIET_RMS:
             return False
-        samples, energy = pcm(block), 0.0
-        if not samples:
-            continue
-        for i in range(0, len(samples), NOISE_BLOCK):
-            part = samples[i:i + NOISE_BLOCK]
-            energy += math.sumprod(part, part) - sum(part) ** 2 / len(part)
-        levels.append(math.sqrt(max(energy, 0.0) / len(samples)))
+        if len(block) >= 2:
+            levels.append(noise_level(block))
     levels.sort()
     return not levels or levels[-1] <= max(SILENT_RMS, levels[len(levels) // 10] * STEADY_RATIO)
 
 
 def trim_trailing_noise(fd, start, end):
-    """Keep a second of a long steady quiet tail without dropping a whole noise piece."""
+    """Long steady hiss can make Parakeet lose quiet words; retain one second without dropping a whole piece."""
     count = 4 * RATE * 2 // WINDOW_BYTES
     if end - start < count * WINDOW_BYTES:
         return end
 
     def level(at):
         block = os.pread(fd, WINDOW_BYTES, 44 + at)
-        samples = pcm(block)
-        if not samples:
-            return 0.0, 0.0
-        energy = 0.0
-        for i in range(0, len(samples), NOISE_BLOCK):
-            part = samples[i:i + NOISE_BLOCK]
-            energy += math.sumprod(part, part) - sum(part) ** 2 / len(part)
-        return window_rms(block), math.sqrt(max(energy, 0.0) / len(samples))
+        return window_rms(block), noise_level(block)
 
     tail = [level(end - (i + 1) * WINDOW_BYTES) for i in range(count)]
     floor = sorted(value for _, value in tail)[count // 10]
     low, high = floor / STEADY_RATIO, max(SILENT_RMS, floor * STEADY_RATIO)
-    if any(rms >= QUIET_RMS or not low <= value <= high for rms, value in tail):
-        return end
-    cut = end - count * WINDOW_BYTES
+    cut = end
     while cut - WINDOW_BYTES >= start:
         rms, value = level(cut - WINDOW_BYTES)
         if rms >= QUIET_RMS or not low <= value <= high:
