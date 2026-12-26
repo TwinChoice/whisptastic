@@ -1,10 +1,12 @@
 # Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The offline Codex retry must stop when the handover is reported as not taken, and a key it queued too many
-must not open the user's editor."""
+"""The offline Codex retry must stop when the handover is reported as not taken, a key it queued too many must
+not open the user's editor, and the user's own Ctrl+G must."""
 import os
 import tempfile
+import time
 import unittest
+from contextlib import contextmanager
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
@@ -93,27 +95,85 @@ class CodexLateRetryTests(unittest.TestCase):
         self.addCleanup(environment.stop)
         return draft
 
-    def test_second_queued_key_leaves_the_draft_and_the_users_key_still_opens_the_editor(self):
+    @contextmanager
+    def codex_starts_the_editor(self):
+        """Yields (run one editor start, the user's own editor, the draft)."""
         draft = self.codex_draft()
         editor = load_codex_editor()
-        self.queue_two_keys()
         with patch.object(editor.sys, 'argv', ['codex-editor', str(draft)]), \
                 patch.object(editor.os, 'isatty', return_value=True), \
                 patch.object(editor, 'user_editor') as user_editor:
-            self.assertEqual(editor.main(), 0)
+            yield editor.main, user_editor, draft
+
+    def ago(self, seconds):
+        """Codex gets to its next key this long after the last editor run."""
+        then = time.time() - seconds
+        os.utime(bridge.retry_mark(self.relay.relay_id), (then, then))
+
+    def test_queued_keys_open_no_editor_however_late_codex_gets_to_them(self):
+        self.queue_two_keys()
+        with self.codex_starts_the_editor() as (start, user_editor, draft):
+            self.assertEqual(start(), 0)
             written = draft.read_bytes()
             self.assertIn(b'Hallo', written)
-            second = editor.main()
+            self.ago(2.5)  # the stall of the break test that opened the user's editor twice
+            self.assertEqual((start(), start()), (0, 0))
             user_editor.assert_not_called()
-            self.assertEqual(second, 0)
             self.assertEqual(draft.read_bytes(), written)
-            # Later than any queued key: this one is the user's own.
-            os.utime(bridge.retry_mark(self.relay.relay_id), (1, 1))
-            editor.main()
-            user_editor.assert_called_once_with([str(draft)])
-            # Closing that editor must not make the next key count as a queued one.
-            editor.main()
+
+    def test_the_users_own_key_opens_their_editor_every_time(self):
+        self.queue_two_keys()
+        with self.codex_starts_the_editor() as (start, user_editor, draft):
+            start()
+            for calls in (1, 2):  # right after the dictation, and right after closing that editor
+                self.relay.user_input(b'\x07')
+                start()
+                self.assertEqual(user_editor.call_count, calls)
+            start()  # a queued key behind them
             self.assertEqual(user_editor.call_count, 2)
+
+    def test_the_users_keys_after_a_failed_delivery_are_not_swallowed(self):
+        self.queue_two_keys()
+        self.check_at(9.0)  # Codex dropped both keys, the delivery is over
+        with self.codex_starts_the_editor() as (start, user_editor, draft):
+            for calls in (1, 2):
+                self.relay.user_input(b'\x07')
+                start()
+                self.assertEqual(user_editor.call_count, calls)
+
+    def test_a_key_the_user_typed_behind_a_dictation_opens_one_editor(self):
+        self.queue_two_keys()
+        self.relay.user_input(b'\x07')
+        with self.codex_starts_the_editor() as (start, user_editor, draft):
+            start()
+            self.assertIn(b'Hallo', draft.read_bytes())
+            start()
+            start()
+            user_editor.assert_called_once_with([str(draft)])
+
+    def test_a_key_the_relay_did_not_see_opens_the_editor_after_the_quiet_time(self):
+        self.queue_two_keys()
+        with self.codex_starts_the_editor() as (start, user_editor, draft):
+            start()
+            self.ago(bridge.LEFTOVER_SECONDS + 1)
+            start()
+            user_editor.assert_called_once_with([str(draft)])
+
+    def test_the_users_key_is_recognized_in_every_form_the_terminal_sends(self):
+        self.queue_two_keys()
+        mark = bridge.retry_mark(self.relay.relay_id)
+        for data, typed in ((b'\x07', True),
+                            (b'\x1b[103;5u', True),  # kitty keyboard protocol
+                            (b'\x1b[103;133u', True),  # the same with Num Lock on
+                            (b'\x1b[1087::103;5u', True),  # Cyrillic layout
+                            (b'\x1b[27;5;103~', True),  # modifyOtherKeys
+                            (b'\x1b[103;5:3u', False),  # release
+                            (b'g', False),
+                            (b'\x1b]11;rgb:0000/0000/0000\x07', False)):  # the terminal's colour answer
+            with self.subTest(data=data):
+                os.utime(mark, (0, 0))
+                self.relay.user_input(data)
+                self.assertEqual(mark.stat().st_mtime == bridge.USER_KEY, typed)
 
     def test_second_queued_key_stays_quiet_when_the_first_editor_could_not_write(self):
         draft = self.codex_draft()

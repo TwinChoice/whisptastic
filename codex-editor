@@ -98,7 +98,7 @@ def main():
             return normal_editor(sys.argv[1:])  # the user's own Ctrl+G
         return insert(text, Path(sys.argv[1]))
     finally:  # also on the exit of the user's own editor, which queued keys can follow
-        editor_done()
+        editor_done(users_own=text is None)
 
 
 def insert(text, path):

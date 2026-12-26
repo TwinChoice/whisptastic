@@ -495,8 +495,10 @@ RELAY_ID = re.compile(r'relay-[0-9a-f]{16}')
 TAKE_SECONDS = 8  # the relay's delivery window, measured from its first editor key
 TAKING = '.taking'  # suffix of a text an editor took and is writing into the draft right now
 RETRY_MARK = '.retry'
-# A queued key is read as soon as the editor before it exits. Longer would swallow more of the user's own Ctrl+G.
-LEFTOVER_SECONDS = 2
+# A queued key is read once Codex answers again, which can take seconds. The relay marks the keys the user types
+# (note_user_key), so this only limits how long a key it did not recognize stays without an editor.
+LEFTOVER_SECONDS = 30
+USER_KEY = 1  # the retry mark's time while a key the user typed is on its way to the agent
 KEEP_SECONDS = 600  # an undelivered text is offered again on the next dictation key for this long
 # The dictation window reports a handover that takes this long, first neutrally, then as not taken (with its sound).
 # Measured over 10 runs per agent: the editor took the text within 0.30 s (Claude Code, first run) and
@@ -635,33 +637,41 @@ def give_back(text):
 
 def retry_mark(relay_id, create=False):
     """Exists once the relay pressed the editor key again for one text. Its time is that of the last editor run
-    since then (0: none yet)."""
+    since then (0: none yet), or USER_KEY."""
     return pending_path(relay_id, create).with_suffix(RETRY_MARK)
 
 
 def mark_retry(relay_id):
     path = retry_mark(relay_id, create=True)
     os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
-    os.utime(path, (0, 0), follow_symlinks=False)
+    if os.stat(path, follow_symlinks=False).st_mtime != USER_KEY:
+        os.utime(path, (0, 0), follow_symlinks=False)
+
+
+def note_user_key(relay_id):
+    """The user typed the editor key: the next editor start without a dictation is theirs."""
+    try:
+        os.utime(retry_mark(relay_id), (USER_KEY, USER_KEY), follow_symlinks=False)
+    except (OSError, VoiceError):
+        pass  # no mark: nothing was retried, every key opens an editor anyway
 
 
 def leftover_key():
-    """True if this editor start comes from a key the relay queued behind one an editor has just served."""
+    """True if this editor start comes from a key the relay queued behind one an editor has already served."""
     try:
-        mark = retry_mark(os.environ.get('WHISPTASTIC_RELAY', ''))
-        ended = os.stat(mark, follow_symlinks=False).st_mtime
+        ended = os.stat(retry_mark(os.environ.get('WHISPTASTIC_RELAY', '')), follow_symlinks=False).st_mtime
     except (OSError, VoiceError):
         return False
-    if abs(time.time() - ended) <= LEFTOVER_SECONDS:
-        return True
-    if ended:  # the queued keys are past: closing the user's own editor must not start another quiet time
-        _unlink(mark)
-    return False
+    return ended != USER_KEY and abs(time.time() - ended) <= LEFTOVER_SECONDS
 
 
-def editor_done():
+def editor_done(users_own):
+    """The quiet time starts here. Only the user's own editor uses up the key they typed: queued behind a dictation,
+    it still has to open one."""
     try:
-        os.utime(retry_mark(os.environ.get('WHISPTASTIC_RELAY', '')), follow_symlinks=False)
+        mark = retry_mark(os.environ.get('WHISPTASTIC_RELAY', ''))
+        if users_own or os.stat(mark, follow_symlinks=False).st_mtime != USER_KEY:
+            os.utime(mark, follow_symlinks=False)
     except (OSError, VoiceError):
         pass
 

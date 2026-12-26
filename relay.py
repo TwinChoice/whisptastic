@@ -45,7 +45,7 @@ import keyservice
 import keytest
 from bridge import (AGENTS, ALERT_STATES, FAIL_SECONDS, KEEP_SECONDS, LATE_SECONDS, RELAY_ID, RETRY_MARK, TAKE_SECONDS,
                     TAKING, Dictation, RelayState, Spare, TextEnum, WaitReason, editor_lock, live_lock, mark_retry,
-                    pending_dir, pending_path, retry_mark, taking_path, write_pending)
+                    note_user_key, pending_dir, pending_path, retry_mark, taking_path, write_pending)
 from i18n import t
 
 CTRL_G = AGENTS['claude'].key  # editor key of launchers that still pass a host name instead of --agent
@@ -57,6 +57,8 @@ SUSPEND_BYTES = 64 * 1024  # read at most this before Ctrl+Z stops the relay: a 
 PASTE_START, PASTE_END = b'\x1b[200~', b'\x1b[201~'
 CSI = re.compile(rb'\x1b\[([0-9:;]*)([\x40-\x7e])')
 PRIVATE_MODE = re.compile(rb'\x1b\[\?([0-9;]*)([hl])')
+OSC = re.compile(rb'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)')
+CTRL_G_KEY = hotkey.Key(('ctrl+g',))
 # Escape sequences in the agent's output: OSC (title, links), CSI (colours, cursor) and two byte ones.
 ESCAPES = re.compile(rb'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[ -~]')
 SHOWN_TAIL = 4096  # bytes of the agent's output kept to read its last line
@@ -92,6 +94,12 @@ def csi_key(params, final, key):
     except ValueError:
         return None
     return 'press' if event in (b'', b'1') else 'other'
+
+
+def editor_press(data):
+    """True if these bytes for the agent hold a Ctrl+G press, the editor key of the agents that get retries."""
+    data = OSC.sub(b'', data)  # a terminal's answer can end in the same byte as a legacy Ctrl+G
+    return b'\x07' in data or any(csi_key(*match.groups(), CTRL_G_KEY) == 'press' for match in CSI.finditer(data))
 
 
 def escape_press(params, final):
@@ -1477,6 +1485,8 @@ class Relay:
         # While the user's own editor is open from the agent, the extra key goes there; Ctrl+Alt+V still opens Whisptastic.
         self.keys.key = self.fixed_key if self.editor_open() else watched
         out, presses = self.keys.feed(data)
+        if self.retry_key and editor_press(out):
+            note_user_key(self.relay_id)  # before the agent gets the key
         self.to_agent += out
         # after the read: the protocol answer in it sets the agent's flags first, and keys typed before the terminal
         # turns WIDE on still come in the agent's own form
