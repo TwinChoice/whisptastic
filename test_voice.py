@@ -2991,9 +2991,9 @@ class HarnessExtensionTests(unittest.TestCase):
     DRIVER = """
         import { existsSync } from 'node:fs';
         const { registerVoice } = await import(process.argv[1]);
-        const [command, key, conflict] = process.argv.slice(2);
+        const [command, key, conflict, draft, host, name] = process.argv.slice(2);
         const notices = [], shortcuts = {};
-        let handler, description, editor = 'my draft', windows = 0;
+        let handler, description, editor = draft, windows = 0;
         const pi = { on() {}, getShortcutConflict: () => conflict === 'taken',
           registerShortcut: (k, options) => { shortcuts[k] = options.handler; },
           registerCommand: (_name, options) => { handler = options.handler; description = options.description; } };
@@ -3011,7 +3011,7 @@ class HarnessExtensionTests(unittest.TestCase):
                 view.handleInput(key);
               }, 10);
             }) } };
-        registerVoice(pi, 'pi', (pressed, name) => pressed === name, (s) => s);
+        registerVoice(pi, host, (pressed, wanted) => pressed === wanted, (s) => s, name);
         if (command === 'shortcut') await shortcuts['ctrl+space'](ctx);
         else if (command !== 'describe') await handler(command, ctx);
         console.log(JSON.stringify({ editor, notices, windows, description }));
@@ -3043,9 +3043,10 @@ class HarnessExtensionTests(unittest.TestCase):
             f'{end}\n')
         launcher.chmod(0o700)
 
-    def run_extension(self, command='', key='none', conflict='free', **extra):
+    def run_extension(self, command='', key='none', conflict='free', draft='my draft', host='pi', name='voice',
+                      **extra):
         out = subprocess.run(['node', '--input-type=module', '-e', self.DRIVER,
-                              str(Path(__file__).with_name('harness.mjs')), command, key, conflict],
+                              str(Path(__file__).with_name('harness.mjs')), command, key, conflict, draft, host, name],
                              env={**self.env, **extra}, capture_output=True, text=True, timeout=30, check=True).stdout
         return json.loads(out)
 
@@ -3066,6 +3067,15 @@ class HarnessExtensionTests(unittest.TestCase):
         self.assertEqual(child['cwd'], '/')
         self.assertEqual(sorted(child['env']), ['HOME', 'LANG', 'PATH', 'WAYLAND_DISPLAY', 'XDG_ACTIVATION_TOKEN',
                                                 'XDG_RUNTIME_DIR'])
+
+    def test_line_ends_after_the_draft_leave_one_blank_line(self):
+        """docs/usage.md: one blank line between the draft and the dictation, in Pi's /voice and OMP's /voice-local."""
+        self.whisptastic(self.ANSWER)
+        for host, name in (('pi', 'voice'), ('omp', 'voice-local')):
+            for draft in ('my draft', 'my draft\n', 'my draft\n\n'):
+                with self.subTest(host=host, draft=draft):
+                    result = self.run_extension(draft=draft, host=host, name=name)
+                    self.assertEqual(result['editor'], 'my draft\n\nVerschiebe das Treffen auf Freitag.')
 
     def test_answers_that_could_act_as_keys_or_commands_are_not_inserted(self):
         # A control or format character can rewrite the terminal; a leading !, / or # runs a command in Pi and OMP.
@@ -9060,9 +9070,51 @@ class KeptRecordingTests(MockWindowTestCase):
         self.assert_kept_and_transcribed()
 
 
+    def hold_in_the_terminal_of_an_agent(self):
+        """A dictation in a relay window that records because Right Ctrl is held in the agent's terminal."""
+        self.w.args = SimpleNamespace(host='OpenCode', language='de', relay=True)
+        self.w.relay_input, self.w.again_button = voice.RelayInput(), Mock()
+        self.w.lock, self.w.show_preview = None, Mock()  # without its agent the window shows the text itself
+        self.w.in_fd, write = os.pipe()
+        self.addCleanup(os.close, self.w.in_fd)
+        os.set_blocking(self.w.in_fd, False)
+        self.addCleanup(os.close, write)
+        del self.w.parent_alive  # the real one reads the pipe
+        self.w.start_recording(voice.TERMINAL_HOLD, voice.Gdk.KEY_Control_R)
+        self.now += 1
+        return write
+
+    def test_a_recorder_that_ends_together_with_the_agent_keeps_the_recording(self):
+        """A failure never costs recorded audio. Both messages the relay has for the end of a terminal hold."""
+        for message in ('rctrl_pause', 'agent_gone'):
+            with self.subTest(message=message):
+                self.doCleanups()
+                self.setUp()
+                write = self.hold_in_the_terminal_of_an_agent()
+                self.recorder.poll.return_value = 1
+                os.write(write, json.dumps({'state': message}).encode() + b'\n')
+                self.assertTrue(self.w.tick())  # False ends the window's timer: nothing would act on it any more
+                if message == 'agent_gone':
+                    self.w.detail.set_text.assert_called_with(voice.t('detail.agent_gone', agent='OpenCode'))
+                self.assert_kept_and_transcribed()
+
+    def test_an_agent_that_ends_with_a_recorder_that_heard_nothing_leaves_the_reason_shown(self):
+        """Without any audio the error view follows, and it must not offer to copy what does not exist."""
+        self.SPEECH = b''
+        write = self.hold_in_the_terminal_of_an_agent()
+        self.recorder.poll.return_value = 1
+        os.write(write, b'{"state": "agent_gone"}\n')
+        self.assertTrue(self.w.tick())
+        self.assertEqual(self.w.state, 'error')
+        self.assertEqual(self.w.present_state.call_args.args[1], voice.t('error.recorder_ended'))
+        self.assertNotIn(call(voice.t('detail.agent_gone', agent='OpenCode')), self.w.detail.set_text.call_args_list)
+
+
 class FinishedTextTests(KeptRecordingTests):
     """A held key or a full memory folder never costs the dictation."""
 
+    test_a_recorder_that_ends_together_with_the_agent_keeps_the_recording = None
+    test_an_agent_that_ends_with_a_recorder_that_heard_nothing_leaves_the_reason_shown = None
     test_losing_the_microphone_in_the_first_take_keeps_it = None
     test_finishing_just_after_the_microphone_was_lost_keeps_the_take = None
     test_a_recorder_stall_keeps_the_recording_with_its_gap = None
@@ -9504,6 +9556,8 @@ class EarlyPiecesWindowTests(KeptRecordingTests):
     """The window recognizes finished Parakeet pieces while recording; discard, close or device loss ends the early
     recognizer and drops all early texts."""
 
+    test_a_recorder_that_ends_together_with_the_agent_keeps_the_recording = None
+    test_an_agent_that_ends_with_a_recorder_that_heard_nothing_leaves_the_reason_shown = None
     test_losing_the_microphone_in_the_first_take_keeps_it = None
     test_finishing_just_after_the_microphone_was_lost_keeps_the_take = None
     test_a_recorder_stall_keeps_the_recording_with_its_gap = None

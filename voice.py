@@ -2165,7 +2165,12 @@ class VoiceWindow:
         self.ended_agent = host
         self.refresh_again()
         if self.state == WindowState.RECORD and self.record_key == TERMINAL_HOLD:
-            self.pause()  # the release of a hold that began in the terminal reaches nobody any more
+            try:
+                self.pause()  # the release of a hold that began in the terminal reaches nobody any more
+            except Exception as exc:  # noqa: BLE001 - raised through tick, it would end the window's timer
+                self.recover(exc)
+                if self.state != WindowState.PAUSE:
+                    return  # the error view keeps its own reason: there is nothing to copy
         self.warn(t('detail.agent_gone', agent=host), 'agent_gone')
 
     def again_ready(self):

@@ -223,7 +223,7 @@ export function registerVoice(pi, host, matchesKey, truncateToWidth, command = '
   }
 
   function insert(ctx, draft, text) {
-    ctx.ui.setEditorText(draft.trim() ? `${draft}\n\n${text}` : text); // Never submit or synthesize keys.
+    ctx.ui.setEditorText(draft.trim() ? `${draft.trimEnd()}\n\n${text}` : text); // Never submit or synthesize keys.
     ctx.ui.notify(T().inserted, 'info');
   }
 
