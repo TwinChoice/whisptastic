@@ -4463,7 +4463,10 @@ class SlowDeviceTests(unittest.TestCase):
         self.assertTrue(self.w.menu_open())
 
     def wait_for_focus(self, widget):
-        wait_until(self, lambda: self.w.window.get_focus() is widget, 'the focus on the saved microphone')
+        def reached():
+            self.events()
+            return self.w.window.get_focus() is widget
+        wait_until(self, reached, 'the focus on the saved microphone')
 
     def titles(self):
         return [self.w.mic_list.get_row_at_index(i).get_child().get_last_child().get_text()
@@ -4621,8 +4624,9 @@ class SlowDeviceTests(unittest.TestCase):
                     self.opened[-1].close()
                 self.assertEqual(self.w.detail.get_text(), says)
 
-    def test_a_start_that_is_given_up_keeps_the_known_microphones(self):
-        """Guards the give-up of a start: called an answer without microphones, it would empty the menu."""
+    def test_an_answer_too_late_for_a_start_still_names_the_microphones(self):
+        """Asked for: the menu shows the last answer of PipeWire, also one that comes too late to record from. The start
+        is given up without an error, because there is a microphone."""
         self.asked(self.both)
         with patch.object(self.w, 'parent_alive', return_value=True), \
                 patch.object(self.w.window, 'get_visible', return_value=True), \
@@ -4630,9 +4634,9 @@ class SlowDeviceTests(unittest.TestCase):
             self.w.start_recording(None)
             self.w.start_until = 0
             self.answer()
-        failed.assert_called_once()
+        failed.assert_not_called()
         self.w.audio.start.assert_not_called()
-        self.assertEqual(self.w.inventory.microphones, self.usb.microphones)
+        self.assertEqual([mic.name for mic in self.w.inventory.microphones], ['usb', 'new'])
 
     def test_a_late_microphone_joins_the_open_menu_but_moves_no_row_under_the_pointer(self):
         """Asked for: a click never picks another microphone than the one that was there."""
