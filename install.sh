@@ -193,10 +193,8 @@ KEEP_DIR=  # set while an earlier version can still be put back, see keep()
 LOCK_FD=   # set once this run holds the install lock
 unlock() { [[ -z $LOCK_FD ]] || flock -u "$LOCK_FD"; }
 # For what loads from the internet: after a SIGKILL it can live on for hours, and with the lock it would block every rerun.
-without_lock() (
-  [[ -z $LOCK_FD ]] || exec {LOCK_FD}<&-
-  exec "$@"
-)
+# Call it inside ( ... ): redirecting a function would send the Ctrl+C message into the build log as well.
+release_lock_fd() { [[ -z $LOCK_FD ]] || exec {LOCK_FD}<&-; }
 on_exit() {
   [[ -z $KEEP_DIR ]] || restore_previous
   cleanup_tmp
@@ -2707,8 +2705,7 @@ fetch_model() {  # fetch_model ID FILE: resumes drops/stalls, retries transient 
     ((range_fallback)) || cmd+=(-C -)
     cmd+=(-o "$file" "${MODEL_URL[$id]}")
     if ((BASHPID == $$)); then
-      # Only curl writes to the log: a redirected function would send the Ctrl+C message there too.
-      without_lock "${cmd[@]}" > "$file.http" 2>> "$BUILD_LOG" || rc=$?
+      ( release_lock_fd; exec "${cmd[@]}" ) > "$file.http" 2>> "$BUILD_LOG" || rc=$?
     else
       # In the job of start_prefetch curl is a job of its own, so that a signal ends it at once.
       "${cmd[@]}" > "$file.http" 2>/dev/null &
@@ -2894,9 +2891,10 @@ clone_engine() {  # clone_engine DEST: retries transient network drops and abort
       rm -rf -- "$dest" && mkdir -p -- "$dest"
       sleep "$((try - 1))"
     fi
-    without_lock git clone -c advice.detachedHead=false -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 \
-      --quiet --depth 1 --branch "$WHISPER_TAG" \
-      https://github.com/ggml-org/whisper.cpp.git "$dest" >> "$BUILD_LOG" 2>&1 || rc=$?
+    ( release_lock_fd
+      exec git clone -c advice.detachedHead=false -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 \
+        --quiet --depth 1 --branch "$WHISPER_TAG" \
+        https://github.com/ggml-org/whisper.cpp.git "$dest" ) >> "$BUILD_LOG" 2>&1 || rc=$?
     ((rc == 0 || INTERRUPTED)) && return "$rc"
   done
   return "$rc"

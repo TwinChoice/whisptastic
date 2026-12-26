@@ -3749,6 +3749,21 @@ sys.exit(subprocess.Popen(['/usr/bin/sleep', '30']).wait())
         self.assertIn('Partly updated, run ./install.sh again to finish.', part_clean)
         self.assertNotIn('Nothing was switched over', part_clean)
 
+    def test_ctrl_c_during_the_clone_reaches_the_terminal(self):
+        """Bug while fixing the lock of a killed installer: the Ctrl+C message went into build.log, not to the user."""
+        ready = self.sb.root / 'cloning'
+        (self.sb.fakebin / 'git').rename(self.sb.fakebin / 'git-real')
+        _write_exec(self.sb.fakebin / 'git', f'''#!/usr/bin/bash
+for a; do
+  if [[ $a == clone ]]; then : > {ready}; exec sleep 30; fi
+done
+exec {self.sb.fakebin}/git-real "$@"
+''')
+        out, meta = self._run_in_pty_session([], ctrlc_marker=ready)
+        self.assertEqual(meta['termsig'], signal.SIGINT, out)
+        self.assertEqual(meta['survivors'], [])
+        self.assertIn('Interrupted in stage 3/8, Speech engine', re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', out))
+
     def test_failing_cmake_prints_build_log_tail_and_exits_one(self):
         """A failing build prints the last 20 lines of build.log and the log path to stderr, then ERROR, and exits 1."""
         _write_exec(self.sb.fakebin / 'cmake', '''#!/usr/bin/bash
