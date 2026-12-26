@@ -15,6 +15,9 @@ class CodexLateRetryTests(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
+        runtime = patch.object(bridge, 'runtime_dir', return_value=Path(self.folder.name))
+        runtime.start()
+        self.addCleanup(runtime.stop)
         self.path = Path(self.folder.name) / 'pending'
         bridge.write_pending(self.path, b'Hallo')
         agent = bridge.AGENTS['codex']
@@ -51,8 +54,7 @@ class CodexLateRetryTests(unittest.TestCase):
         self.assertEqual(bytes(self.relay.to_agent), b'')
 
     def test_retry_does_not_take_a_returned_dictation(self):
-        with patch.object(bridge, 'runtime_dir', return_value=Path(self.folder.name)), \
-                patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.relay.relay_id}):
+        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.relay.relay_id}):
             path = bridge.pending_path(self.relay.relay_id, create=True)
             bridge.write_pending(path, b'Hallo')
             self.relay.delivery = (path, 108.0, 100.0)
