@@ -787,13 +787,15 @@ class RightCtrlSeen:
 
     def __init__(self):
         self.guessed = False  # the last press was such a repeat
-        self.repeating = False  # held and repeated by the terminal, until the next press or release
+        self.repeating = False  # held, seen by its repeats or a combination: no repeat is a press until press or release
 
     def follow(self, gesture, pending, idle):
         """What gesture stands for. pending: a press waits to become a tap or a hold. idle: no dictation runs. None: the
         repeat that was taken for a press was one of a key held all along."""
         if gesture in (PRESS, RELEASE, LET_GO):
             self.guessed = self.repeating = False
+        elif gesture == KEY and pending:
+            self.repeating = True  # only while pending: a release seen elsewhere must not make later typing count
         elif gesture == REPEAT and pending and self.guessed:
             self.repeating = True  # a second repeat: nothing was pressed anew
             return None
@@ -885,6 +887,8 @@ class HerdrKeys:
         if event == PRESS:
             self.pressed_at, self.holding = time.monotonic(), False
             return b''
+        if event == KEY:
+            self.seen.follow(event, self.pressed_at is not None, True)
         tap, self.pressed_at = self.pressed_at is not None, None
         hold, self.holding = self.holding, False
         if event == RELEASE:
@@ -1201,10 +1205,10 @@ class Relay:
         self.closing = []  # closed windows and those that close by themselves, reaped without waiting
         self.spare = None  # the next dictation's window (bridge.Spare), started after a dictation
         self.spare_due = False  # a dictation ran since the last spare
-        self.waiting = None  # pending path held back while the user's own editor is open or the agent is busy
+        self.waiting = None  # pending path held back: the user's own editor is open, the agent is busy, ESCAPE_GAP
         self.waiting_until = 0.0
         self.escape_at = float('-inf')  # when the agent last got input that ends with Esc
-        self.waiting_reason = None  # 'editor' or 'busy', as last shown in the window
+        self.waiting_reason = None  # 'editor' or 'busy' while that holds the text back, None while only the key gap does
         self.alert = False  # the window shows a red error (not taken, failed): the next plain Esc closes it
         self.attrs = None
         self.master = None  # the agent's pseudo terminal, once started
@@ -1235,7 +1239,10 @@ class Relay:
         return RelayPhase.IDLE
 
     def _sync_enter_block(self):
-        self.keys.block_enter = self.phase in ENTER_BLOCKED_PHASES
+        # A busy agent or an open editor needs Enter. A text waiting only for the key gap is about to be inserted, so
+        # Enter would submit the draft without it.
+        self.keys.block_enter = (self.phase in ENTER_BLOCKED_PHASES
+                                 or self.phase == RelayPhase.WAITING and self.waiting_reason is None)
 
     # terminal state of the user's terminal
     def raw(self):
@@ -2056,6 +2063,7 @@ class Relay:
             if self.waiting is None:
                 self.waiting_until = time.monotonic() + KEEP_SECONDS
             self.waiting = path  # check_delivery() tries again
+            self.waiting_reason = None
             self._sync_enter_block()
             return
         self.waiting = None
@@ -2098,6 +2106,7 @@ class Relay:
             if reason != self.waiting_reason:  # the user's editor closed, Aider still answers (or the other way)
                 self.waiting_reason = reason
                 self.report(RelayState.WAITING, reason)
+                self._sync_enter_block()
             path_waiting = self.waiting
             expired = time.monotonic() > self.waiting_until
             if expired:

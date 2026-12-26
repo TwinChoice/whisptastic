@@ -8573,6 +8573,25 @@ class RelayHandoverTests(unittest.TestCase):
         self.assertEqual(bytes(self.r.to_agent), b'\x07')
         self.assertEqual(self.sent(), ['delivering'])
 
+    def test_enter_waits_with_the_text_after_an_escape_but_not_for_a_busy_agent(self):
+        """Asked for: Enter does not pass before the editor key during the Esc delay. A busy agent still gets it."""
+        self.r = self.relay.Relay('Claude Code', ['/bin/true'], self.bridge.AGENTS['claude'].key)
+        self.r.window = self.window
+        path = self.pending()
+        with patch.object(self.relay.time, 'monotonic', return_value=100.0):
+            self.r.escape_at = 100.0
+            self.r.deliver(path)
+            self.assertEqual(self.r.keys.feed(b'\r'), (b'', 0))
+            with patch.object(self.r, 'blocked', return_value='busy'):
+                self.r.check_delivery()
+                self.assertEqual(self.r.keys.feed(b'\r'), (b'\r', 0))  # the question it asks needs an answer
+            self.r.check_delivery()  # answered, the Esc just sent
+            self.assertEqual(self.r.keys.feed(b'\r'), (b'', 0))
+        with patch.object(self.relay.time, 'monotonic', return_value=100.2):
+            self.r.check_delivery()
+        self.assertEqual(bytes(self.r.to_agent), b'\x07')
+        self.assertEqual(self.r.keys.feed(b'\r'), (b'', 0))  # until the agent's editor took the text
+
     def test_a_waiting_text_that_is_gone_is_reported_at_once(self):
         """Asked for: a dictation never ends in silence."""
         path = self.pending()
@@ -14733,6 +14752,20 @@ class RelayRightCtrlTests(unittest.TestCase):
         self.key(b'', 50)
         self.assertEqual(self.opened(), ['tap'])
 
+    def test_right_ctrl_c_stays_a_shortcut_when_right_ctrl_repeats_once(self):
+        """Asked for: one modifier repeat after Right Ctrl+C requests no hands-free dictation."""
+        self.start()
+        self.key(KITTY_PRESS)
+        self.key(b'\x1b[99;5u\x1b[99;5:3u', 80)
+        self.key(KITTY_REPEAT, 100)
+        self.key(KITTY_RELEASE, 20)
+        self.key(b'', 60)
+        self.assertEqual(self.opened(), [])
+        self.key(KITTY_PRESS, 500)  # the release ends the combination
+        self.key(KITTY_RELEASE, 80)
+        self.key(b'', 50)
+        self.assertEqual(self.opened(), ['tap'])
+
     def test_in_kitty_a_tap_opens_right_after_a_hold_released_in_the_window(self):
         """Asked for: in kitty every Right Ctrl tap opens the dictation window."""
         for report in (True, False):
@@ -15160,6 +15193,18 @@ raise SystemExit(7)
         self.assertEqual(keys.feed(KITTY_REPEAT), b'')
         self.now += 0.08
         self.assertEqual(keys.feed(KITTY_RELEASE), self.relay.HERDR_PRESS + self.relay.HERDR_RELEASE)
+
+    def test_one_repeat_after_right_ctrl_c_sends_herdr_no_f25(self):
+        """Asked for: one modifier repeat after Right Ctrl+C requests no hands-free dictation, also through Herdr."""
+        keys = self.bridge()
+        sent = keys.feed(KITTY_PRESS)
+        sent += keys.feed(b'\x1b[99;5u\x1b[99;5:3u')
+        self.now += 0.1
+        sent += keys.feed(KITTY_REPEAT)
+        self.now += 0.02
+        sent += keys.feed(KITTY_RELEASE)
+        self.now += 1
+        self.assertEqual(sent + keys.flush(), b'\x1b[99;5u\x1b[99;5:3u')
 
     def test_a_held_key_that_repeats_keeps_its_one_hold_through_herdr(self):
         """Asked for: in a terminal that repeats modifier keys, a held Right Ctrl stays one hold, released once."""
