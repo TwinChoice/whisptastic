@@ -2448,8 +2448,9 @@ def require_frames(test, window, wanted, label='Settings'):
 
 
 def quick_devices(test):
-    """The devices answer the window at once; MicrophoneNameTests has the slow ones."""
-    for patcher in patch('voice.audio_inventory', return_value=backend.AudioInventory()), patch('voice.MIC_WAIT', 5):
+    """The devices answer the windows at once; MicrophoneNameTests and SlowDeviceTests have the slow ones."""
+    for patcher in (patch('voice.audio_inventory', return_value=backend.AudioInventory()), patch('voice.MIC_WAIT', 5),
+                    patch('settings_window.audio_inventory', return_value=backend.AudioInventory())):
         patcher.start()
         test.addCleanup(patcher.stop)
 
@@ -2481,7 +2482,7 @@ class SettingsWindowTests(unittest.TestCase):
         self.sw = settings_window
         # Fixed example hardware, so every test machine shows the same rows and limits (4 physical cores).
         example = backend.Hardware('Example CPU', 4, 8, 8, ['Example GPU'], 'Example GPU', True)
-        with patch('settings_window.audio_inventory', return_value=backend.AudioInventory()), \
+        with patch('voice.audio_inventory', return_value=backend.AudioInventory()), \
                 patch('settings_window.hardware', return_value=example), \
                 patch('voice.load_settings', return_value={}):
             self.s = settings_window.SettingsWindow(self.w)
@@ -2677,7 +2678,7 @@ class SettingsWindowTests(unittest.TestCase):
             settings_path.write_text(json.dumps(saved))
             hw = backend.Hardware('Example 8-Core CPU', 8, 16, 16, [], None, False)
             with patch('voice.SETTINGS', settings_path), \
-                    patch('settings_window.audio_inventory', return_value=backend.AudioInventory()), \
+                    patch('voice.audio_inventory', return_value=backend.AudioInventory()), \
                     patch('backend.max_threads', return_value=8), \
                     patch('settings_window.hardware', return_value=hw):
                 s = self.sw.SettingsWindow(self.w)
@@ -2832,7 +2833,7 @@ class SettingsWindowTests(unittest.TestCase):
     def test_position_choice_is_saved_and_applied_to_the_main_window(self):
         self.s.close(show_main=False)
         self.w.layered = True
-        with patch('settings_window.audio_inventory', return_value=backend.AudioInventory()), \
+        with patch('voice.audio_inventory', return_value=backend.AudioInventory()), \
                 patch('voice.load_settings', return_value={}):
             self.s = self.sw.SettingsWindow(self.w)
         with patch('voice.save_settings') as save:
@@ -2952,11 +2953,11 @@ class SettingsChoiceTests(unittest.TestCase):
         example = backend.Hardware('Example CPU', 4, 8, 8, ['Example GPU'], 'Example GPU', True)
         for patcher in (patch('voice.SETTINGS', self.settings_path), patch('i18n.SETTINGS', self.settings_path),
                         patch('hotkey.SETTINGS', self.settings_path), patch('dictionary.PATH', self.words_path),
-                        patch('settings_window.audio_inventory', return_value=backend.AudioInventory()),
                         patch('settings_window.hardware', return_value=example)):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.addCleanup(i18n.set_language, 'de')
+        quick_devices(self)
         import settings_window
         self.sw = settings_window
         self.w = voice.VoiceWindow(SimpleNamespace(host='Pi', language='de'))
@@ -3179,8 +3180,8 @@ class MicrophoneTestLoopTests(unittest.TestCase):
         microphone = backend.Microphone('mic1', 'Mic 1', 'usb', 0)
         example = backend.Hardware('Example CPU', 4, 8, 8, ['Example GPU'], 'Example GPU', True)
         for patcher in (patch('voice.load_settings', return_value={}),
-                        patch('settings_window.audio_inventory',
-                              return_value=backend.AudioInventory([microphone], 'mic1')),
+                        patch('voice.audio_inventory', return_value=backend.AudioInventory([microphone], 'mic1')),
+                        patch('voice.MIC_WAIT', 5),
                         patch('settings_window.hardware', return_value=example),
                         patch('settings_window.Audio', RecorderStandIn),
                         patch('settings_window.time.monotonic', side_effect=lambda: self.now)):
@@ -3862,7 +3863,7 @@ class StyleTests(unittest.TestCase):
                 provider = voice.STYLE[0]
                 self.assertIn(light_bg, provider.to_string())
                 w = voice.VoiceWindow(SimpleNamespace(host='Pi', language='de'))
-                with patch.object(settings_window, 'audio_inventory', return_value=backend.AudioInventory()), \
+                with patch.object(voice, 'audio_inventory', return_value=backend.AudioInventory()), \
                         patch.object(settings_window, 'hardware', return_value=example):
                     sw = settings_window.SettingsWindow(w)
                 try:
@@ -4009,8 +4010,8 @@ class MicrophoneNameTests(unittest.TestCase):
 
     def test_an_answer_that_comes_too_late_changes_nothing(self):
         def newer_name():
-            with patch('voice.audio_inventory', return_value=self.inventory('new-mic')):
-                self.w.microphone()
+            with patch('voice.audio_inventory', return_value=self.inventory('new-mic')), patch('voice.MIC_WAIT', 5):
+                self.w.ask_microphone()
 
         for late in (newer_name, lambda: self.w.fail(backend.VoiceError('x')), lambda: self.w.finish(0)):
             self.window(self.inventory('old-mic'))
@@ -4395,6 +4396,235 @@ class MicrophoneNameTests(unittest.TestCase):
             self.assertEqual(os.read(query, 16), b'asked\n')
         self.assertTrue(select.select([query], [], [], 2)[0], 'the query still runs')
         self.assertEqual(os.read(query, 16), b'')
+
+
+class SlowDeviceTests(unittest.TestCase):
+    """Bug: with a PipeWire that did not answer, opening the microphone menu, picking a microphone, opening and closing
+    the settings froze the window for about 3 s each, a new language for about 6 s. Now the last answer is shown."""
+
+    def setUp(self):
+        self.settings = {}
+        example = backend.Hardware('Example CPU', 4, 8, 8, ['Example GPU'], 'Example GPU', True)
+        for patcher in (patch('voice.load_settings', side_effect=lambda: dict(self.settings)),
+                        patch('voice.save_settings', side_effect=lambda **new: self.settings.update(new)),
+                        patch('settings_window.hardware', return_value=example), patch('settings_window.Audio'),
+                        patch('voice.LayerShell', None), patch('voice.dictation_words', return_value=())):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        import settings_window
+        self.addCleanup(i18n.set_language, 'de')
+        self.w = voice.VoiceWindow(SimpleNamespace(host='Pi', language='de'))
+        self.addCleanup(self.w.window.destroy)
+        self.w.runtime = Path('/run/test')
+        self.w.audio = Mock(segments=0, size=0)
+        # the pointer of the virtual screen rests where the menu opens
+        patcher = patch.object(self.w.mic_pointer, 'contains_pointer', return_value=False)
+        self.pointer_inside = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.usb, self.both = self.devices('usb'), self.devices('usb', 'new')
+        self.w.inventory = self.usb
+        self.opened = []
+        real = self.sw = settings_window.SettingsWindow
+        patcher = patch('settings_window.SettingsWindow',
+                        side_effect=lambda w: self.opened.append(real(w)) or self.opened[-1])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(lambda: [s.close(show_main=False) for s in self.opened if s.device_timer])
+        self.recorder = settings_window.Audio.return_value
+
+    @staticmethod
+    def devices(*names):
+        return backend.AudioInventory([backend.Microphone(name, name, 'usb', 1) for name in names], names[0])
+
+    def asked(self, inventory):
+        """Devices that PipeWire names only after self.answer()."""
+        event, queries = slow_devices(self, inventory, 'voice')
+
+        def answer():
+            event.set()
+            for query in queries:
+                query.join(5)
+            self.events()
+        self.answer = answer
+        return queries
+
+    @staticmethod
+    def events():
+        while GLib.MainContext.default().pending():
+            GLib.MainContext.default().iteration(False)
+
+    def open_menu(self):
+        self.w.window.present()
+        require_frames(self, self.w.window, 2)
+        self.w.mic_chip.popup()
+        self.assertTrue(self.w.menu_open())
+
+    def wait_for_focus(self, widget):
+        wait_until(self, lambda: self.w.window.get_focus() is widget, 'the focus on the saved microphone')
+
+    def titles(self):
+        return [self.w.mic_list.get_row_at_index(i).get_child().get_last_child().get_text()
+                for i in range(len(self.w.mic_choices))]
+
+    def test_nothing_waits_for_the_answer(self):
+        self.asked(self.usb)
+        slow_devices(self, self.usb)
+
+        def language():
+            self.opened[-1].language.set_selected(i18n.CHOICES.index('en'))
+            self.events()  # the settings close and open again
+        self.w.window.present()
+        require_frames(self, self.w.window, 2)
+        for name, action in (('menu', self.w.mic_chip.popup),
+                             ('pick', lambda: self.w.mic_picked(None, self.w.mic_list.get_row_at_index(1))),
+                             ('settings', self.w.open_settings), ('language', language),
+                             ('close', lambda: self.opened[-1].close())):
+            with self.subTest(name):
+                begin = time.monotonic()
+                action()
+                self.assertLess(time.monotonic() - begin, 2.5)  # each query takes 5 s
+        self.assertEqual(self.settings['microphone'], 'usb')
+        self.assertIn('usb', self.w.mic_label.get_text())
+        self.assertEqual(len(self.opened), 2)
+        self.assertEqual([s.mic_choices for s in self.opened], [['auto', 'usb']] * 2)
+
+    def test_no_answer_never_replaces_the_last_one(self):
+        """Only an answer that names no microphone empties the lists: then the last one was really taken away."""
+        for inventory, choices in ((backend.AudioInventory(answered=False), ['auto', 'usb']),
+                                   (backend.AudioInventory(), ['auto'])):
+            with self.subTest(answered=inventory.answered):
+                self.w.inventory = self.usb
+                self.w.detail.set_text('')
+                self.asked(inventory)
+                self.open_menu()
+                self.assertEqual(self.w.mic_choices, ['auto', 'usb'])
+                self.answer()
+                self.assertEqual(self.w.mic_choices, choices)
+                self.assertEqual(self.w.detail.get_text(), '' if len(choices) == 2 else i18n.t('error.no_microphone'))
+                self.w.mic_popover.popdown()
+                self.w.inventory = self.usb
+                settings = self.sw(self.w)
+                settings.show_devices(inventory)
+                self.assertEqual(settings.mic_choices, choices)
+                settings.close(show_main=False)
+
+    def test_a_query_that_gives_up_is_not_an_answer(self):
+        failures = (backend.subprocess.TimeoutExpired('pw-dump', 3), OSError(), b'not JSON')
+        for failure in failures:
+            with patch('backend.subprocess.check_output', side_effect=[failure]):
+                self.assertFalse(backend.audio_inventory().answered)
+        with patch('backend.subprocess.check_output', return_value=b'[]'):
+            self.assertTrue(backend.audio_inventory().answered)
+
+    def test_before_the_first_answer_nothing_says_that_there_is_no_microphone(self):
+        """Asked for: not knowing the devices yet is no reason to call the chosen one unplugged."""
+        self.settings.update(microphone='usb', microphone_title='Headset')
+        self.w.inventory = voice.VoiceWindow.inventory
+        self.asked(self.usb)
+        self.open_menu()
+        self.assertEqual(self.titles(), ['Automatisch', 'Headset'])
+        self.w.mic_popover.popdown()
+        self.w.open_settings()
+        self.assertEqual(self.opened[0].mic_now.get_text(), '')
+        self.assertEqual(self.opened[0].mic_model.get_string(1), 'Headset')
+        self.assertEqual(self.w.detail.get_text(), '')
+
+    def test_the_level_test_waits_for_the_first_answer(self):
+        """Asked for: the level test is not refused because PipeWire has not answered yet."""
+        for then, starts in (('answer', [call('usb')]), ('off', []), ('closed', [])):
+            with self.subTest(then):
+                self.w.inventory = voice.VoiceWindow.inventory
+                self.recorder.start.reset_mock()
+                self.asked(self.usb)
+                self.w.open_settings()
+                s = self.opened[-1]
+                s.test_button.set_active(True)
+                self.assertTrue(s.test_button.get_active())
+                self.assertEqual(s.verdict.get_text(), i18n.t('state.waiting_microphone'))
+                if then == 'off':
+                    s.test_button.set_active(False)
+                    self.assertEqual((s.verdict.get_text(), s.test_button.get_label()), ('', i18n.t('test.start')))
+                elif then == 'closed':
+                    s.close()
+                s.show_devices(backend.AudioInventory(answered=False))
+                self.recorder.start.assert_not_called()
+                s.show_devices(self.usb)
+                self.assertEqual(self.recorder.start.mock_calls, starts)
+
+    def test_a_late_microphone_joins_the_open_menu_but_moves_no_row_under_the_pointer(self):
+        """Asked for: a click never picks another microphone than the one that was there."""
+        for pointer in (False, True):
+            with self.subTest(pointer=pointer):
+                self.pointer_inside.return_value = pointer
+                self.w.inventory = self.usb
+                self.asked(self.both)
+                self.open_menu()
+                self.wait_for_focus(self.w.mic_list.get_row_at_index(0))
+                self.w.mic_list.get_row_at_index(1).grab_focus()
+                before = self.w.mic_list.get_row_at_index(1)
+                self.answer()
+                if pointer:
+                    self.assertEqual(self.w.mic_choices, ['auto', 'usb'])
+                    self.assertIs(self.w.mic_list.get_row_at_index(1), before)
+                    self.pointer_inside.return_value = False
+                    self.w.mic_pointer.notify('contains-pointer')
+                self.assertEqual(self.w.mic_choices, ['auto', 'usb', 'new'])
+                self.assertIs(self.w.window.get_focus(), self.w.mic_list.get_row_at_index(1))  # Enter picks the same
+                self.w.mic_popover.popdown()
+
+    def test_a_late_answer_leaves_the_keyboard_where_it_was(self):
+        """Asked for: the menu opens at the saved microphone and stays usable while PipeWire is slow. A late answer takes
+        the keyboard neither back to the saved microphone nor off the button below the list."""
+        self.settings['microphone'] = 'usb'
+        for place in ('saved', 'other', 'button'):
+            with self.subTest(place):
+                self.w.inventory = self.usb
+                self.asked(self.both)
+                self.open_menu()
+                self.wait_for_focus(self.w.mic_list.get_row_at_index(1))
+                if place == 'other':
+                    self.w.mic_list.get_row_at_index(0).grab_focus()
+                elif place == 'button':
+                    self.w.mic_menu_more.grab_focus()
+                self.answer()
+                self.assertEqual(self.w.mic_choices, ['auto', 'usb', 'new'])
+                require_frames(self, self.w.window, 5)
+                expected = {'saved': self.w.mic_list.get_row_at_index(1), 'button': self.w.mic_menu_more,
+                            'other': self.w.mic_list.get_row_at_index(0)}
+                self.assertIs(self.w.window.get_focus(), expected[place])
+                self.w.mic_popover.popdown()
+
+    def test_a_recording_never_relies_on_the_last_answer(self):
+        """Asked for: the start asks PipeWire again, and records nothing without its answer."""
+        for inventory, starts in ((self.devices('new'), [call('new')]), (backend.AudioInventory(answered=False), [])):
+            with self.subTest(answered=inventory.answered):
+                self.w.state = voice.WindowState.PAUSE
+                self.w.inventory = self.usb
+                self.w.audio = Mock(segments=0, size=0)
+                self.asked(inventory)
+                self.w.window.present()
+                with patch.object(self.w, 'parent_alive', return_value=True), patch.object(self.w, 'recover') as failed:
+                    self.w.start_recording(None)
+                    self.answer()
+                self.assertEqual(self.w.audio.start.mock_calls, starts)
+                self.assertEqual(failed.called, not starts)
+
+    def test_a_closed_window_ignores_the_answer(self):
+        self.asked(self.both)
+        self.open_menu()
+        self.w.finish(0)
+        self.answer()
+        self.assertIs(self.w.inventory, self.usb)
+        self.assertEqual(self.w.mic_choices, ['auto', 'usb'])
+
+    def test_closing_the_settings_names_what_they_heard_last(self):
+        self.asked(self.usb)
+        self.w.open_settings()
+        self.opened[0].show_devices(self.devices('new'))
+        self.opened[0].close()
+        self.assertIn('new', self.w.mic_label.get_text())
+        self.opened[0].show_devices(self.usb)  # an answer that comes after the closing
+        self.assertEqual(self.w.inventory.microphones[0].name, 'new')
 
 
 class LanguageTests(unittest.TestCase):
@@ -12333,7 +12563,7 @@ class RightCtrlUiTests(unittest.TestCase):
         self.w.set_language('de')
 
         example = backend.Hardware('Example CPU', 4, 8, 8, ['Example GPU'], 'Example GPU', True)
-        with patch('settings_window.audio_inventory', return_value=backend.AudioInventory()), \
+        with patch('voice.audio_inventory', return_value=backend.AudioInventory()), \
                 patch('settings_window.hardware', return_value=example), \
                 patch('voice.load_settings', return_value={}):
             s = settings_window.SettingsWindow(self.w)

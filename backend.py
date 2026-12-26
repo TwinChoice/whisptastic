@@ -444,12 +444,14 @@ class Microphone:
 
 
 class AudioInventory:
-    """Capture sources, the system default input and notes for Bluetooth devices without an active mic."""
+    """Capture sources, the system default input and notes for Bluetooth devices without an active mic.
+    answered: False if PipeWire gave no answer, so that the empty list says nothing about the devices."""
 
-    def __init__(self, microphones=(), default=None, idle_headsets=()):
+    def __init__(self, microphones=(), default=None, idle_headsets=(), answered=True):
         self.microphones = list(microphones)
         self.default = default
         self.idle_headsets = list(idle_headsets)
+        self.answered = answered
 
     def find(self, name):
         return next((m for m in self.microphones if m.name == name), None)
@@ -534,7 +536,7 @@ def audio_inventory():
                                       stderr=subprocess.DEVNULL, timeout=3)
         return parse_inventory(json.loads(raw))
     except (OSError, ValueError, subprocess.SubprocessError):
-        return AudioInventory()
+        return AudioInventory(answered=False)
 
 
 def microphone_choices(settings, inventory):
@@ -549,9 +551,9 @@ def microphone_choices(settings, inventory):
         auto_title = t('mic.auto_plain')
     titles = [auto_title] + [m.title for m in inventory.microphones]
     if current not in choices:
-        saved = display_text(settings.get('microphone_title'))
+        saved = display_text(settings.get('microphone_title')) or t('mic.saved')
         choices.append(current)
-        titles.append(t('mic.disconnected', title=saved or t('mic.saved')))
+        titles.append(t('mic.disconnected', title=saved) if inventory.answered else saved)
     return choices, titles
 
 

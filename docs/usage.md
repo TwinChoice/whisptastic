@@ -150,7 +150,8 @@ scrolls, so the window stays compact.
 ## Microphones and Bluetooth
 
 - The device list comes fresh from PipeWire on every start, in the settings every 2 s. Only metadata is read
-  (`pw-dump`), no sound.
+  (`pw-dump`), no sound. While PipeWire does not answer, the menu and the settings show the microphones it named last;
+  a recording never relies on them.
 - Names are shown like in the system sound settings, with the connection type, for example
   `USB Microphone Analog Stereo · USB`.
 - **Automatic** follows the system default (`default.audio.source`). Without one, the device with the highest priority wins.

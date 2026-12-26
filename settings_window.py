@@ -543,7 +543,8 @@ class SettingsWindow:
         surface.append(self.scroll)
 
         rows = group(box, t('group.input'))
-        self.inventory = audio_inventory()
+        main.ask_microphone()
+        self.inventory = main.inventory  # still the last answer while PipeWire is slow; poll_devices() asks on
         self.mic_choices = []
         self.mic_model = Gtk.StringList()
         self.mic = Gtk.DropDown(model=self.mic_model)
@@ -724,7 +725,7 @@ class SettingsWindow:
         try:
             mic, note = resolve_microphone(self.mic_choices[self.mic.get_selected()], self.inventory)
         except VoiceError as exc:
-            set_sub(self.mic_now, str(exc))
+            set_sub(self.mic_now, str(exc) if self.inventory.answered else '')
             return None
         # Bluetooth details only on demand; a small marker shows that there is something to read.
         headsets = '\n'.join(f'Bluetooth: {item}' for item in self.inventory.idle_headsets)
@@ -742,14 +743,17 @@ class SettingsWindow:
         return True
 
     def show_devices(self, inventory):
-        if not self.device_timer:  # closed while the query ran
+        if not self.device_timer or not inventory.answered:  # closed while the query ran, or nothing new
             return False
-        changed = (inventory.microphones != self.inventory.microphones or inventory.default != self.inventory.default
+        changed = (not self.inventory.answered or inventory.microphones != self.inventory.microphones
+                   or inventory.default != self.inventory.default
                    or inventory.idle_headsets != self.inventory.idle_headsets)
         if changed:
-            self.inventory = inventory
+            self.inventory = self.main.inventory = inventory
             self.fill_microphones()
             self.show_current_microphone()
+            if self.test_button.get_active() and self.audio is None:
+                self.start_test()  # it waited for this answer
         return False
 
     def mic_changed(self, *_):
@@ -827,6 +831,10 @@ class SettingsWindow:
 
     def start_test(self):
         self.close_test_audio()  # never leave an earlier recorder running
+        if not self.inventory.answered:
+            self.test_button.set_label(t('test.stop'))
+            set_sub(self.verdict, t('state.waiting_microphone'))
+            return
         target = self.show_current_microphone()
         if target is None:
             self.test_button.set_active(False)
@@ -1034,10 +1042,7 @@ class SettingsWindow:
                 GLib.source_remove(getattr(self, attr))
                 setattr(self, attr, 0)
         self.window.destroy()
-        try:
-            self.main.microphone()
-        except VoiceError as exc:
-            self.main.detail.set_text(str(exc))
+        self.main.show_microphone()
         if show_main and not self.main.window.get_visible() and self.main.state != 'closed':
             self.main.window.set_visible(True)
         return True

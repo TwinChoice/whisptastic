@@ -158,7 +158,8 @@ scrollt, so bleibt das Fenster kompakt.
 ## Mikrofone und Bluetooth
 
 - Die Geräteliste kommt bei jedem Start frisch von PipeWire, in den Einstellungen alle 2 s. Gelesen werden nur
-  Metadaten (`pw-dump`), kein Ton.
+  Metadaten (`pw-dump`), kein Ton. Solange PipeWire nicht antwortet, zeigen Menü und Einstellungen die zuletzt
+  genannten Mikrofone; eine Aufnahme verlässt sich nie darauf.
 - Namen erscheinen wie in den Audioeinstellungen des Systems, mit Anschlussart, zum Beispiel `USB Microphone Analoges Stereo · USB`.
 - **Automatisch** folgt dem Systemstandard (`default.audio.source`). Gibt es keinen, gewinnt das Gerät mit der höchsten
   Priorität.
