@@ -5876,11 +5876,12 @@ else:
     code = 0
 ''', log)
             self.assertNotEqual(self.sb.run_install().returncode, 0)
+            offline = len(self._read_records(log))
             wifi_back2.touch()
             r2 = self.sb.run_install()
             self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
             recs = self._read_records(log)
-            self.assertEqual([r['have'] for r in recs[2:]], [20, 0])
+            self.assertEqual([r['have'] for r in recs[offline:]], [20, 0])
             self.assertEqual(model.read_bytes(), self.sb.default_model_bytes)
 
     def test_model_download_resumes_after_ctrlc(self):
