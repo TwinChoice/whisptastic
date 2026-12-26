@@ -1734,7 +1734,6 @@ class VoiceWindow:
 
     def fail(self, exc):
         self.right_ctrl.reset_all()
-        self.pending_action = None
         self._transition(WindowState.ERROR)
         try:
             self.close_audio()
@@ -2300,9 +2299,7 @@ class VoiceWindow:
             self.close_button.set_tooltip_text(t('tip.close'))
             self.show_preview(self.payload)
             return
-        if (self.state in (WindowState.PAUSE, WindowState.ERROR)
-                and (self.pending_action is None or self.pending_action[1] != 'start')
-                and not self.total_seconds()):
+        if self.state in (WindowState.PAUSE, WindowState.ERROR) and not self.total_seconds():
             self.finish()
             return
         self.ended_agent = host
@@ -2317,8 +2314,7 @@ class VoiceWindow:
             if not self.total_seconds():
                 self.finish()  # the hold ended before the first sample: an empty window would only keep the lock
                 return
-        if self.state != WindowState.ERROR:
-            self.warn(t('detail.agent_gone', agent=host), 'agent_gone')
+        self.warn(t('detail.agent_gone', agent=host), 'agent_gone')
 
     def again_ready(self):
         """The last dictation of the relay can be asked for: offered by the relay, floating layer (the handover needs

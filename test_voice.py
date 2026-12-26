@@ -12338,6 +12338,7 @@ class TerminalRightCtrlWindowTests(MockWindowTestCase):
         self.w.terminate = Mock()
         os.write(self.relay_w, json.dumps({'state': 'agent_gone'}).encode() + b'\n')
         devnull = os.open(os.devnull, os.O_RDONLY)
+        self.addCleanup(os.close, devnull)
         with patch('voice.runtime_dir', return_value=Path('/run/test')), \
                 patch('voice.lock_runtime', return_value=devnull), \
                 patch('voice.Audio', return_value=self.w.audio), \
@@ -12366,8 +12367,8 @@ class TerminalRightCtrlWindowTests(MockWindowTestCase):
                 self.relay('agent_gone')
                 self.assertEqual(self.w.state, voice.WindowState.CLOSED)
 
-    def test_recorder_error_with_held_space_clears_pending_and_keeps_error_on_agent_gone(self):
-        """fail() clears pending_action and agent_gone never overwrites the error view."""
+    def test_recorder_error_with_held_space_closes_on_agent_gone(self):
+        """A recorder error with 0 audio closes on agent_gone even while Space is still held."""
         self.w.show_now()
         self.w.start_recording(None, voice.Gdk.KEY_space)
         self.now += voice.ACTIVATION_GRACE
@@ -12377,18 +12378,8 @@ class TerminalRightCtrlWindowTests(MockWindowTestCase):
         self.w.release_lock = Mock()
         self.w.press(None, voice.Gdk.KEY_space, 65, 0)
         self.assertEqual(self.w.state, voice.WindowState.ERROR)
-        self.assertIsNone(self.w.pending_action)
         self.relay('agent_gone')
         self.assertEqual(self.w.state, voice.WindowState.CLOSED)
-        self.assertNotIn(call(voice.t('detail.agent_gone', agent='Claude Code')),
-                         self.w.detail.set_text.call_args_list)
-
-        # Even if ERROR is reached with non-zero audio, agent_gone must not overwrite the error reason.
-        self.w.state = voice.WindowState.ERROR
-        self.w.audio = Mock(size=100)
-        self.w.again_button = Mock()
-        self.w.detail.set_text.reset_mock()
-        self.w.agent_ended()
         self.assertNotIn(call(voice.t('detail.agent_gone', agent='Claude Code')),
                          self.w.detail.set_text.call_args_list)
 
