@@ -1034,11 +1034,11 @@ class VoiceWindow:
         menu = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, css_classes=['voice-mic-menu'])
         self.mic_menu_title = label(t('menu.microphone'), 'voice-menu-title')
         menu.append(self.mic_menu_title)
-        mic_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, overlay_scrolling=False,
-                                        propagate_natural_height=True, max_content_height=240,
-                                        propagate_natural_width=True,  # else long names are cut at the menu's minimum
-                                        child=self.mic_list)
-        menu.append(mic_scroll)
+        self.mic_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, overlay_scrolling=False,
+                                             propagate_natural_height=True, max_content_height=288,  # six rows
+                                             propagate_natural_width=True,  # else long names are cut at the minimum
+                                             child=self.mic_list)
+        menu.append(self.mic_scroll)
         self.mic_menu_more = Gtk.Button(label=t('menu.mic_settings'), css_classes=['voice-menu-more'])
         self.mic_menu_more.connect('clicked', self.mic_settings_clicked)
         menu.append(self.mic_menu_more)
@@ -2080,16 +2080,25 @@ class VoiceWindow:
             self.mic_list.append(row)
             if choice == current:
                 row.add_tick_callback(self._focus_when_laid_out)
+        # AUTOMATIC leaves the bar's width out of the natural width, so a long list would cut its longest name
+        long_list = self.mic_list.measure(Gtk.Orientation.VERTICAL, -1)[1] > self.mic_scroll.get_max_content_height()
+        self.mic_scroll.set_policy(Gtk.PolicyType.NEVER,
+                                   Gtk.PolicyType.ALWAYS if long_list else Gtk.PolicyType.AUTOMATIC)
 
     def _focus_when_laid_out(self, row, _clock):
         """Once the row has a size, bring it into view and focus it, so the keyboard starts at the saved choice."""
         if not row.get_height():
             return GLib.SOURCE_CONTINUE
-        # before the focus: the animated scroll that focus starts by itself can stop short of the row
         _, bounds = row.compute_bounds(self.mic_list)
-        adjustment = self.mic_list.get_ancestor(Gtk.ScrolledWindow).get_vadjustment()
-        adjustment.clamp_page(bounds.get_y(), bounds.get_y() + bounds.get_height())
+        adjustment = self.mic_scroll.get_vadjustment()
+        # set_value, because it ends the scroll still running from the popover's own first focus; clamp_page does not
+        adjustment.set_value(bounds.get_y() + (bounds.get_height() - adjustment.get_page_size()) / 2)
+        # Off for this one focus: the viewport would scroll again, from where the rows are still drawn.
+        # On again for the arrow keys, which rely on it.
+        viewport = self.mic_list.get_parent()
+        viewport.set_scroll_to_focus(False)
         row.grab_focus()
+        viewport.set_scroll_to_focus(True)
         return GLib.SOURCE_REMOVE
 
     def mic_picked(self, _list, row):

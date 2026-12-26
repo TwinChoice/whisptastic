@@ -628,7 +628,7 @@ window.voice-window .voice-no-titlebar {
 .voice-window list.voice-mic-list {
   background: transparent;
 }
-/* This bar is always shown; without this the desktop theme's track is a grey block beside the list. */
+/* A long list's bar does not fade out; without this the desktop theme's track is a grey block beside it. */
 .voice-window popover.voice-mic-popover scrollbar,
 .voice-window popover.voice-mic-popover scrollbar trough {
   background: transparent;
