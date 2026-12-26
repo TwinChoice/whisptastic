@@ -1889,13 +1889,18 @@ class Relay:
         path, deadline, start = self.delivery
         now = time.monotonic()
         claim = taking_path(path)  # an editor took it and still writes the draft (bridge.take_pending)
-        if (self.retry_key and self.retries_sent < 2 and now <= deadline
+        if (self.retry_key and self.retries_sent < 2 and now - start < FAIL_SECONDS
                 and now - start >= (2.0, 4.5)[self.retries_sent]
                 and os.path.lexists(path) and not os.path.lexists(claim)
                 and not self.blocked() and not self.keys.held and not self.to_agent.endswith(b'\x1b')
                 and now - self.escape_at >= ESCAPE_GAP):
-            self.to_agent += self.editor_key
-            self.retries_sent = 2 if now - start >= 4.5 else 1
+            try:
+                os.utime(path, follow_symlinks=False)
+            except OSError:
+                pass
+            else:
+                self.to_agent += self.editor_key
+                self.retries_sent = 2 if now - start >= 4.5 else 1
         if not os.path.lexists(path) and not os.path.lexists(claim):
             self.delivery = None
             self._sync_enter_block()
