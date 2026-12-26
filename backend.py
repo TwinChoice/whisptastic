@@ -1303,7 +1303,12 @@ class Audio:
             # A recognizer that will not end only reads: the recording is complete without it. A recorder may still
             # write into it: go on with a copy it cannot reach.
             if self.open_segment:
-                self.leave_recorder()
+                try:
+                    self.leave_recorder()
+                except OSError:
+                    # No room for the copy. The recorder has its SIGKILL and can at most finish a write it is in,
+                    # so the file it shares is worth more than none.
+                    self.proc = None
         if self.out is not None:
             self.out.close()
             self.out = None
