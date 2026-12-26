@@ -9602,9 +9602,6 @@ class WarmEngineTests(unittest.TestCase):
         audio.start_early('de', options)
         audio.step_early()
         if ready:
-            if audio.warm_wanted:
-                self.wait_for_ending()
-                audio.step_early()
             wait_until(self, audio.warm_ready, 'the engine never got ready')
         audio.wav.write(samples)
         return audio
@@ -9657,11 +9654,20 @@ class WarmEngineTests(unittest.TestCase):
             self.record(options={**self.OPTIONS, **options}, ready=False)
         self.assertEqual(self.started, [])
 
-    def test_record_waits_for_a_deferred_warm_engine(self):
-        with patch('backend.still_ending', side_effect=(True, False)) as ending:
-            audio = self.record()
-        self.assertEqual(ending.call_count, 2)
+    def test_a_deferred_warm_engine_starts_on_the_next_step(self):
+        self.wait_for_ending()
+        audio = backend.Audio(backend.runtime_dir())
+        self.addCleanup(audio.close)
+        audio.segments = 1
+        audio.start_early('de', self.OPTIONS)
+        with patch('backend.still_ending', return_value=True):
+            audio.step_early()
+        self.assertEqual(self.started, [])
+        self.assertTrue(audio.warm_wanted)
+        audio.step_early()
         self.assertEqual(len(self.running()), 1)
+        wait_until(self, audio.warm_ready, 'the engine never got ready')
+        audio.wav.write(self.SPEECH)
         self.assertIn('Early engine, 320044 bytes.', self.text(audio))
 
     def test_discard_and_error_end_the_waiting_engine(self):
