@@ -648,10 +648,15 @@ def mark_retry(relay_id):
 def leftover_key():
     """True if this editor start comes from a key the relay queued behind one an editor has just served."""
     try:
-        ended = os.stat(retry_mark(os.environ.get('WHISPTASTIC_RELAY', '')), follow_symlinks=False).st_mtime
+        mark = retry_mark(os.environ.get('WHISPTASTIC_RELAY', ''))
+        ended = os.stat(mark, follow_symlinks=False).st_mtime
     except (OSError, VoiceError):
         return False
-    return abs(time.time() - ended) <= LEFTOVER_SECONDS
+    if abs(time.time() - ended) <= LEFTOVER_SECONDS:
+        return True
+    if ended:  # the queued keys are past: closing the user's own editor must not start another quiet time
+        _unlink(mark)
+    return False
 
 
 def editor_done():

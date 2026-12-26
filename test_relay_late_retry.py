@@ -111,6 +111,9 @@ class CodexLateRetryTests(unittest.TestCase):
             os.utime(bridge.retry_mark(self.relay.relay_id), (1, 1))
             editor.main()
             user_editor.assert_called_once_with([str(draft)])
+            # Closing that editor must not make the next key count as a queued one.
+            editor.main()
+            self.assertEqual(user_editor.call_count, 2)
 
     def test_second_queued_key_stays_quiet_when_the_first_editor_could_not_write(self):
         draft = self.codex_draft()
