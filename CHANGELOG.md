@@ -46,6 +46,7 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   input methods such as Fcitx 5 when <kbd>Ctrl+Space</kbd> does not arrive.
 - **Lower CPU use while recording.** The window redraws 20 times a second, when new sound levels reach the meter, not
   with every screen frame. The level bars also move evenly in the small view.
+- **Lower CPU use while the finished text is shown.** The window no longer redraws for a hidden progress bar.
 - **Cleaner windows with far less text.** One line says what is going on, the footer shows only the keys that work at
   that moment, and Space modes are chosen in Settings or with <kbd>M</kbd>. Settings shows a second line only when there is
   something to say, help cards are short and a new one lists all keys of the window. Warnings about losing audio or

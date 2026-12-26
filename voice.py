@@ -1423,6 +1423,8 @@ class VoiceWindow:
             detail = t('detail.agent_gone', agent=self.ended_agent)
         self.detail.set_text(detail)
         self.wave_stack.set_visible_child_name('progress' if style == 'processing' else 'wave')
+        if style != 'processing':
+            self.progress.set_fraction(0)  # ends the pulse, which GTK goes on drawing for a hidden bar
         self.wave_stack.set_visible(style not in ('failed', 'alert'))  # nothing moves there, the reason counts
         has_audio = self.audio is not None and self.audio.segments > 0
         for wave in (self.wave, self.pill_wave):
