@@ -2567,9 +2567,9 @@ code = (18, 56, 92, 0)[nth - 1]''')
 
     def test_continued_download_that_cannot_finish_fails_and_leaves_nothing(self):
         """Source: the maintainer's request to cut what makes users wait, without endless tries or an unchecked model."""
-        # connections during the build, plus those of the model stage, which starts again from nothing
+        # connections during the build, plus those of the model stage; a drop without a new byte is tried twice more
         cases = {
-            'no further byte': ("data = good[:5] if nth == 1 else b''; code = 56", 2 + 1),
+            'no further byte': ("data = good[:5] if nth == 1 else b''; code = 56", 4 + 3),
             'one byte each time': ('data = good[have:have + 1]; code = 18', 5 + 5),
             'another error': ('data = good[have:have + 5]; code = 22', 1 + 1),
             'wrong bytes': ("data = good[:5] if nth == 1 else b'X' * (len(good) - have); code = 18 if nth == 1 else 0", 2 + 1),
