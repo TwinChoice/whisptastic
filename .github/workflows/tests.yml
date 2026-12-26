@@ -68,4 +68,4 @@ jobs:
         run: |
           mkdir -p /tmp/tester && chown 4242:4242 /tmp/tester
           setpriv --reuid=4242 --regid=4242 --clear-groups env HOME=/tmp/tester \
-            python3 -B tools/run_tests.py --direct --weston --shard "${{ matrix.shard }}/2" -j "$(nproc)"
+            python3 -B tools/run_tests.py --direct --shard "${{ matrix.shard }}/2" -j "$(nproc)"

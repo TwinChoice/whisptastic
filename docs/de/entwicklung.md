@@ -29,11 +29,12 @@ bleiben verborgen.
 
 GitHub lässt die Unit-Tests nur bei einem Push laufen, der mehr als `docs/`, `CONTRIBUTING.md`, die Issue-Vorlagen und
 `.claude/` ändert ([tests.yml](../../.github/workflows/tests.yml)): Fedora 44,
-Debian 13, Ubuntu 24.04 und Arch Linux, jeweils im Container, GTK auf einem Wayland-Compositor ohne Bildschirm (weston),
-ohne Mikro, ohne Modelle, ohne Netzwerk aus den Tests, mit bash, zsh und fish für die Tests der Shell-Integration.
-Derselbe Job prüft `install.sh`, `right-ctrl-service`, alle acht Starter in `bin/`, `shell-init.sh` mit bash und zsh,
-`shell-init.fish` mit fish, das JavaScript-Harness und den Modellkatalog; ein Syntaxfehler in einer dieser Dateien lässt
-den Job fehlschlagen.
+Debian 13, Ubuntu 24.04 und Arch Linux, jeweils auf zwei Container-Shards (`--shard 1/2` und `2/2`) verteilt mit
+`tools/run_tests.py --direct` über alle Prozessorkerne des Runners und je einem eigenen Wayland-Compositor ohne
+Bildschirm (weston) pro Worker, ohne Mikro, ohne Modelle, ohne Netzwerk aus den Tests, mit bash, zsh und fish für die
+Tests der Shell-Integration. Der erste Shard jeder Distribution prüft außerdem `install.sh`, `right-ctrl-service`, alle
+acht Starter in `bin/`, `shell-init.sh` mit bash und zsh, `shell-init.fish` mit fish, das JavaScript-Harness und den
+Modellkatalog; ein Syntaxfehler in einer dieser Dateien lässt den Job fehlschlagen.
 
 Abgedeckt: Space-Modi, Start beim Drücken, Verwerfen mit Rückfrage, Startschutz, Fokusverlust, behaltene Aufnahmen nach Ausfällen,
 Signalverlust, das 15-Minuten-Limit, die Vorschau ohne Agent (nicht kopierter Text, kopierter Teil, nächstes Diktat),

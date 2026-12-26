@@ -1,12 +1,12 @@
 #!/usr/bin/python3
 # Copyright (C) 2026 LabHali
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Run the unit tests in parallel: tools/run_tests.py [-j N] [--repeat N] [--direct [--weston]] [--shard K/N] [NAME...]
+"""Run the unit tests in parallel: tools/run_tests.py [-j N] [--repeat N] [--direct] [--shard K/N] [NAME...]
 
 NAME is what unittest takes (test_voice, test_install.InstallerReleaseTests, one test); without one, everything runs.
 By default each worker is one tools/sandbox.sh with a screen, bus and sound server of its own, because tests that share
-a screen take the keyboard focus from each other. Inside an already-isolated CI container or tools/sandbox.sh, --direct
-runs workers without nested bubblewrap (--weston starts one private headless weston per worker).
+a screen take the keyboard focus from each other. Inside an isolated CI container with no desktop or sound server in
+reach, --direct runs workers directly with one private headless weston per worker.
 """
 import argparse
 import faulthandler
@@ -118,10 +118,27 @@ def worker(wanted):
         print('\n' + MARK + json.dumps(answer), flush=True)
 
 
+SESSION_VARS = (
+    'WAYLAND_DISPLAY', 'DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR',
+    'PIPEWIRE_REMOTE', 'PIPEWIRE_RUNTIME_DIR', 'PULSE_SERVER',
+)
+
+
+def direct_isolation_error(env=None, snd_path=Path('/dev/snd')):
+    """Direct mode runs without bubblewrap, so refuse whenever a real desktop session or sound device is in reach."""
+    env = os.environ if env is None else env
+    found = [name for name in SESSION_VARS if env.get(name)]
+    if snd_path.exists():
+        found.append(str(snd_path))
+    if found:
+        return f'direct mode refused: session or sound in reach ({", ".join(found)}); run inside an isolated container'
+    return None
+
+
 class Box:
     started, runtimes, stopping, lock = [], [], False, threading.Lock()
 
-    def __init__(self, folder, wanted=(), *, direct=False, weston=False, allow_wayland=True):
+    def __init__(self, folder, wanted=(), *, direct=False):
         self.noise, self.out = [], Path(tempfile.mkdtemp(dir=folder))
         self.process, self.weston_proc, self.runtime = None, None, None
         with Box.lock:
@@ -134,41 +151,33 @@ class Box:
                     errors='replace', env={**os.environ, 'SANDBOX_OUT': str(self.out)})
                 Box.started.append(self.process)
                 return
-            env = dict(os.environ)
-            if weston:
-                # backend.runtime_dir() requires a tmpfs XDG_RUNTIME_DIR; container /tmp is often overlayfs.
-                shm = Path('/dev/shm')
-                base = shm if shm.is_dir() and os.access(shm, os.W_OK) else self.out
-                self.runtime = Path(tempfile.mkdtemp(prefix='run-tests-rt-', dir=base))
-                self.runtime.chmod(0o700)
-                Box.runtimes.append(self.runtime)
-                env.pop('DISPLAY', None)
-                env.pop('WAYLAND_DISPLAY', None)
-                env['XDG_RUNTIME_DIR'] = str(self.runtime)
-                log_path = self.out / 'weston.log'
-                with log_path.open('wb') as log_file:
-                    self.weston_proc = subprocess.Popen(
-                        ['weston', '--backend=headless', '--socket=wayland-ci', '--idle-time=0'],
-                        stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT, env=env)
-                Box.started.append(self.weston_proc)
-            elif not allow_wayland:
-                env.pop('WAYLAND_DISPLAY', None)
-
-        if weston:
-            sock = self.runtime / 'wayland-ci'
-            deadline = time.monotonic() + 10.0
-            while time.monotonic() < deadline:
-                if sock.is_socket():
-                    break
-                if self.weston_proc.poll() is not None:
-                    break
-                time.sleep(0.05)
-            if not sock.is_socket():
-                self._stop_weston()
-                self._collect_logs()
-                self.noise.append('weston did not create wayland-ci socket\n')
+            shm = Path('/dev/shm')
+            if not (shm.is_dir() and os.access(shm, os.W_OK)):
+                self.noise.append('direct mode requires a writable /dev/shm\n')
                 return
-            env['WAYLAND_DISPLAY'] = 'wayland-ci'
+            self.runtime = Path(tempfile.mkdtemp(prefix='run-tests-rt-', dir=shm))
+            self.runtime.chmod(0o700)
+            Box.runtimes.append(self.runtime)
+            env = {**os.environ, 'XDG_RUNTIME_DIR': str(self.runtime)}
+            log_path = self.out / 'weston.log'
+            with log_path.open('wb') as log_file:
+                self.weston_proc = subprocess.Popen(
+                    ['weston', '--backend=headless', '--socket=wayland-ci', '--idle-time=0'],
+                    stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT, env=env)
+            Box.started.append(self.weston_proc)
+
+        sock = self.runtime / 'wayland-ci'
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            if sock.is_socket() or self.weston_proc.poll() is not None:
+                break
+            time.sleep(0.05)
+        if not sock.is_socket():
+            self._stop_weston()
+            self._collect_logs()
+            self.noise.append('weston did not create wayland-ci socket\n')
+            return
+        env['WAYLAND_DISPLAY'] = 'wayland-ci'
 
         with Box.lock:
             if Box.stopping:
@@ -261,32 +270,27 @@ def select_shard(units, index, total):
     return [unit for pos, unit in enumerate(units) if pos % total == index - 1]
 
 
-def is_wayland_unit(unit):
-    return any(name.startswith(('test_voice.', 'test_install.InstallerOpeningCheckTests.')) for name in unit)
-
-
 def main():
     parser = argparse.ArgumentParser(description='Run the unit tests in parallel.')
     parser.add_argument('-j', '--jobs', type=int, default=max(1, min(8, (os.cpu_count() or 2) // 2)),
                         help='workers at once (default: half the processors, at most 8)')
     parser.add_argument('--repeat', type=int, default=1, help='run every test this many times')
     parser.add_argument('--direct', action='store_true',
-                        help='run workers directly without nested tools/sandbox.sh (for CI containers or inside a sandbox)')
-    parser.add_argument('--weston', action='store_true',
-                        help='with --direct, start a private headless weston per worker')
+                        help='run workers directly in an isolated container with one headless weston per worker')
     parser.add_argument('--shard', metavar='K/N',
                         help='run only shard K of N (1 <= K <= N) of the discovered units')
     parser.add_argument('names', nargs='*', metavar='NAME', help='module, class or test, as for unittest')
     args = parser.parse_args()
     if args.jobs < 1 or args.repeat < 1:
         parser.error('--jobs and --repeat must be at least 1')
-    if args.weston and not args.direct:
-        parser.error('--weston requires --direct')
     if args.shard is not None:
         try:
             args.shard = parse_shard(args.shard)
         except ValueError as exc:
             parser.error(str(exc))
+    if args.direct and (error := direct_isolation_error()):
+        sys.stderr.write(error + '\n')
+        return 2
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that the cleanup below runs then too
     with tempfile.TemporaryDirectory(prefix='run-tests-', ignore_cleanup_errors=True) as folder:
         try:
@@ -297,43 +301,29 @@ def main():
 
 def run(args, folder):
     began = time.monotonic()
-    first = Box(folder, args.names, direct=args.direct, weston=args.weston, allow_wayland=True)
+    first = Box(folder, args.names, direct=args.direct)
     tests, unloaded = first.ask(None) or ([], [])
     if not tests and not unloaded:
         first.close()
         sys.stderr.write(''.join(first.noise) + 'no tests found, or the sandbox did not start\n')
         return 2
-    rows, lock = list(unloaded), threading.Lock()
+    todo, rows, lock = queue.SimpleQueue(), list(unloaded), threading.Lock()
     units = units_of(tests)
     if args.shard is not None:
         units = select_shard(units, *args.shard)
     units = units * args.repeat
+    for unit in units:
+        todo.put(unit)
     for name, kind, text, _ in unloaded:
         print(f'{name} ... {kind}' + (f' {text!r}' if kind == 'skipped' else ''))
-    if not units:
-        first.close()
-        print(f'\nRan {len(rows)} tests in {time.monotonic() - began:.3f}s, 0 at once\n\nOK')
-        return 0
 
-    shared_display = args.direct and not args.weston
-    gui_todo, todo = queue.SimpleQueue(), queue.SimpleQueue()
-    for unit in units:
-        (gui_todo if shared_display and is_wayland_unit(unit) else todo).put(unit)
-
-    def next_unit(allow_wayland):
-        if allow_wayland:
+    def work(box):
+        while True:
             try:
-                return gui_todo.get_nowait()
+                unit = todo.get_nowait()
             except queue.Empty:
-                pass
-        try:
-            return todo.get_nowait()
-        except queue.Empty:
-            return None
-
-    def work(box, allow_wayland):
-        while (unit := next_unit(allow_wayland)) is not None:
-            box = box or Box(folder, direct=args.direct, weston=args.weston, allow_wayland=allow_wayland)
+                break
+            box = box or Box(folder, direct=args.direct)
             answer = box.ask(unit)
             lost = answer is None
             answer = answer or []
@@ -355,21 +345,14 @@ def run(args, folder):
 
     thread_error = []  # a thread's exception would otherwise vanish, and its tests with it
 
-    def guarded(box, allow_wayland):
+    def guarded(box):
         try:
-            work(box, allow_wayland)
+            work(box)
         except Exception as exc:
             thread_error.append(exc)
 
-    if shared_display:
-        worker_count = min(args.jobs, todo.qsize() + (1 if gui_todo.qsize() else 0))
-    else:
-        worker_count = min(args.jobs, len(units))
-    worker_count = max(1, worker_count)
-    threads = [threading.Thread(target=guarded,
-                                args=(first if n == 0 else None, (not shared_display) or n == 0),
-                                daemon=True)
-               for n in range(worker_count)]
+    threads = [threading.Thread(target=guarded, args=(first if n == 0 else None,), daemon=True)
+               for n in range(max(1, min(args.jobs, len(units))))]
     for thread in threads:
         thread.start()
     for thread in threads:
