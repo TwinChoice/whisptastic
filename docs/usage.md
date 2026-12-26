@@ -64,14 +64,15 @@ beside the Space setting lists all keys of the window.
   When a very quiet part is skipped, the window says so; if the text goes to an agent, a desktop notification says so too.
 - With the Parakeet models, and with Whisper models on the graphics card, finished pieces are recognized while you still
   record, so after a long recording only the last one is left to wait for. A piece still being recognized at the stop is
-  finished first; if that fails or takes too long (more than 2 minutes with Whisper, 15 seconds with Parakeet on the
-  graphics card or a minute on the processor, and longer than any earlier piece), it is recognized again,
-  with Whisper on the processor after the 2 minutes. If a piece fails while you record or settings change meanwhile, the
-  whole recording is recognized after the stop, without a message; if it falls behind, only the rest is.
+  finished first; if that fails or takes too long, it is recognized again. Too long is with Parakeet more than 15
+  seconds on the graphics card or a minute on the processor, and longer than any earlier piece. With Whisper it is four
+  times as long as the slowest earlier piece, but at least 30 seconds, or 2 minutes for the first piece, counted from the
+  start of the piece; the processor then does the rest. If a piece fails while you record with Parakeet or settings change
+  meanwhile, the whole recording is recognized after the stop, without a message; if it falls behind, only the rest is.
 - On the processor, Whisper models start after the stop, because they can be slower than you speak. On the graphics card
   Whisper Small and Turbo take 850 to 1000 MB of graphics memory while they work, which integrated graphics take from
   the same memory. No piece starts early with less than 2 GB of memory available, and below 1 GB the rest waits for the
-  stop.
+  stop. It also waits once a piece fails, hangs or takes 20 seconds or longer.
 - With a Parakeet model on the graphics card, a speech engine loads when the recording starts and waits for the stop, so
   short dictations are ready sooner. It holds about 120 MB of memory and 500 to 900 MB of graphics memory, which integrated
   graphics take from the same memory. It ends after a pause of one minute, does not start with less than 2 GB of memory

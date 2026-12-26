@@ -46,8 +46,11 @@ WARM_ANSWER_SECONDS = 60
 # competing for it: 3 and 12 s with the graphics card, 12 and over 23 s without. Only a graphics driver is known to hang.
 JOIN_GPU_SECONDS = 15
 JOIN_CPU_SECONDS = 60
-# Whisper is several times slower, and ending it too soon on a slow card costs more than waiting for a stuck one.
+# Whisper is several times slower, and ending it too soon on a slow card costs more than waiting for a stuck one. Counted
+# from the start of its piece. Once a piece of the recording is done, the card's speed is known: four times the longest,
+# but at least 30 s. Measured: 3 s, 8 s with three more engines on the card, 11 s on a single core with three programs.
 JOIN_WHISPER_SECONDS = 120
+JOIN_WHISPER_KNOWN_SECONDS = 30
 # Of the memory programs can still get. With the precise model on integrated graphics the engine takes about 950 MiB.
 WARM_START_MEMORY = 2 * 1024 ** 3
 WARM_KEEP_MEMORY = 1024 ** 3
@@ -1457,7 +1460,8 @@ class Audio:
     def run_early(self):
         if still_ending():
             return
-        if self.early_whisper and (available_memory() < WARM_START_MEMORY or gpu_device() is None):
+        if self.early_whisper and (self.early_seconds >= PIECE_SECONDS - CUT_SECONDS  # the card may not keep up
+                                   or available_memory() < WARM_START_MEMORY or gpu_device() is None):
             return
         start, end = self.early_piece
         language, options = self.early
@@ -1483,6 +1487,8 @@ class Audio:
 
     def collect_early(self):
         code = self.early_proc.poll()
+        if self.early_whisper and code != 0:
+            return  # at work, stuck or failed: no other starts on the card, and transcript() sees to it after the stop
         if code is None and time.monotonic() - self.early_started < TRANSCRIBE_SECONDS:
             return
         if code != 0:
@@ -1647,9 +1653,13 @@ class Audio:
         self.warm_run = False
         self.progress_reader = ProgressReader()
         on_gpu = self.attempt[1].get('gpu') and gpu_device() is not None
-        limit = JOIN_WHISPER_SECONDS if self.early_whisper else JOIN_GPU_SECONDS if on_gpu else JOIN_CPU_SECONDS
-        self.join_seconds = max(limit, self.early_seconds)
+        self.join_seconds = max(JOIN_GPU_SECONDS if on_gpu else JOIN_CPU_SECONDS, self.early_seconds)
         self.started = time.monotonic()
+        if self.early_whisper:
+            limit = JOIN_WHISPER_SECONDS
+            if self.early_seconds:
+                limit = max(JOIN_WHISPER_KNOWN_SECONDS, 4 * self.early_seconds)
+            self.join_seconds = limit - (self.started - self.early_started)
         return True
 
     def add_text(self, heard):
