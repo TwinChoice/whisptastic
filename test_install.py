@@ -5818,6 +5818,22 @@ else:
         self.assertNotEqual(self.sb.run_install().returncode, 0)
         self.assertEqual(partial.read_bytes(), self.sb.default_model_bytes[:23])
 
+    def test_saved_bytes_survive_a_refused_download(self):
+        """Source: the maintainer's request that bad Wi-Fi and interrupted tries cost no downloaded data."""
+        first = self.sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        model = self.sb.home / '.local/share/whisptastic/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+        model.unlink()
+        partial = self.sb.home / '.local/state/whisptastic/partial/parakeet-compact.part'
+        for status in ('403', '404'):
+            with self.subTest(status=status):
+                partial.parent.mkdir(parents=True, exist_ok=True)
+                partial.write_bytes(self.sb.default_model_bytes[:23])
+                self._use_smart_curl(self.sb, f"code = 22\nhttp_status = '{status}'", self.sb.root / f'curl-{status}')
+                self.assertNotEqual(self.sb.run_install().returncode, 0)
+                self.assertTrue(partial.exists(), 'the saved bytes are gone')
+                self.assertEqual(partial.read_bytes(), self.sb.default_model_bytes[:23])
+
     def test_model_download_resumes_across_failed_run_and_self_heals_corrupt_partial(self):
         first = self.sb.run_install()
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
