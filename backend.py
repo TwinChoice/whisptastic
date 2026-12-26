@@ -1098,6 +1098,39 @@ def only_noise(fd, start, end):
     return not levels or levels[-1] <= max(SILENT_RMS, levels[len(levels) // 10] * STEADY_RATIO)
 
 
+def trim_trailing_noise(fd, start, end):
+    """Keep a second of a long steady quiet tail without dropping a whole noise piece."""
+    count = 4 * RATE * 2 // WINDOW_BYTES
+    if end - start < count * WINDOW_BYTES:
+        return end
+
+    def level(at):
+        block = os.pread(fd, WINDOW_BYTES, 44 + at)
+        samples = pcm(block)
+        if not samples:
+            return 0.0, 0.0
+        energy = 0.0
+        for i in range(0, len(samples), NOISE_BLOCK):
+            part = samples[i:i + NOISE_BLOCK]
+            energy += math.sumprod(part, part) - sum(part) ** 2 / len(part)
+        return window_rms(block), math.sqrt(max(energy, 0.0) / len(samples))
+
+    tail = [level(end - (i + 1) * WINDOW_BYTES) for i in range(count)]
+    floor = sorted(value for _, value in tail)[count // 10]
+    low, high = floor / STEADY_RATIO, max(SILENT_RMS, floor * STEADY_RATIO)
+    if any(rms >= QUIET_RMS or not low <= value <= high for rms, value in tail):
+        return end
+    cut = end - count * WINDOW_BYTES
+    while cut - WINDOW_BYTES >= start:
+        rms, value = level(cut - WINDOW_BYTES)
+        if rms >= QUIET_RMS or not low <= value <= high:
+            break
+        cut -= WINDOW_BYTES
+    if cut - WINDOW_BYTES < start or end - (cut + RATE * 2) < 4 * RATE * 2:
+        return end
+    return cut + RATE * 2
+
+
 def annotation_only(raw):
     """A recognizer's note instead of words, such as [BLANK_AUDIO] or (Musik)."""
     return not any(c.isalnum() for c in re.sub(r'\[[^\]]*\]|\([^)]*\)|<[^>]*>', '', raw.decode('utf-8', 'replace')))
@@ -1389,7 +1422,8 @@ class Audio:
             return
         start, end = self.early_piece
         language, options = self.early
-        data = os.pread(self.wav.fileno(), end - start, 44 + start)
+        trimmed_end = trim_trailing_noise(self.wav.fileno(), start, end)
+        data = os.pread(self.wav.fileno(), trimmed_end - start, 44 + start)
         if data.count(0) == len(data):  # transcribe() skips it too
             self.early_at, self.early_piece = end, None
             return
@@ -1494,6 +1528,7 @@ class Audio:
             if proc is None or self.early != self.attempt or not self.warm_ready():
                 return False
             start, end = self.pieces[self.piece]
+            end = trim_trailing_noise(self.wav.fileno(), start, end)
             data = wave_header(end - start) + os.pread(self.wav.fileno(), end - start, 44 + start)
             if os.write(proc.stdin.fileno(), data) != len(data):
                 return False
@@ -1617,6 +1652,8 @@ class Audio:
         in its own nameless file. The engine can never change the audio a CPU retry transcribes again."""
         source = self.wav
         start, end = self.pieces[self.piece]
+        if ENGINES.get(self.attempt[1]['model']) == 'parakeet':
+            end = trim_trailing_noise(self.wav.fileno(), start, end)
         if (start, end) != (0, self.size):
             source = anonymous_file(self.path)
         try:
