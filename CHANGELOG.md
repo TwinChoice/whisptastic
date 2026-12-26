@@ -205,6 +205,7 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - <kbd>Ctrl+C</kbd> at the installer's last question says that everything is installed, not that it was partly updated.
 - A recorder that will not end no longer counts as a finished recording: what was recorded so far stays in the window.
 - The heading and the last button of the microphone menu follow a change of the interface language at once.
+- The microphone menu stays open with many devices, and a long list scrolls.
 
 ## [1.17.0] - 2026-12-21
 

@@ -1034,8 +1034,7 @@ class VoiceWindow:
         menu = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, css_classes=['voice-mic-menu'])
         self.mic_menu_title = label(t('menu.microphone'), 'voice-menu-title')
         menu.append(self.mic_menu_title)
-        mic_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
-                                        vscrollbar_policy=Gtk.PolicyType.AUTOMATIC,
+        mic_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, overlay_scrolling=False,
                                         propagate_natural_height=True, max_content_height=240,
                                         child=self.mic_list)
         menu.append(mic_scroll)
