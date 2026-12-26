@@ -2162,6 +2162,9 @@ class VoiceWindow:
         self.right_ctrl.tapped_recording = False
         self.close_guard.disarm()
         self._transition(WindowState.PAUSE)
+        if self.ended_agent and not self.total_seconds():
+            self.finish()
+            return
         self.deadline = None  # recorded audio is never discarded by a timeout; Esc or Backspace does that
         self.present_state(t('state.paused'), '', seconds=self.total_seconds())
         if not recorded:

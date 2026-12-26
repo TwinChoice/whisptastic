@@ -12383,6 +12383,33 @@ class TerminalRightCtrlWindowTests(MockWindowTestCase):
         self.assertNotIn(call(voice.t('detail.agent_gone', agent='Claude Code')),
                          self.w.detail.set_text.call_args_list)
 
+    def test_empty_recording_stopped_after_agent_gone_closes_window(self):
+        """Stopping an empty recording after the agent already ended closes the window instead of pausing."""
+        for stop in ('space', 'enter', 'hold'):
+            with self.subTest(stop=stop):
+                self.doCleanups()
+                self.setUp()
+                self.w.again_button = Mock()
+                self.w.show_now()
+                if stop == 'hold':
+                    self.now += voice.ACTIVATION_GRACE
+                    self.w.press(None, self.RCTRL, self.RCTRL_CODE, 0)
+                    self.now += voice.RIGHT_CTRL_HOLD_SECONDS + 0.05
+                    self.w.right_ctrl.hold_started = True
+                    self.w.start_recording(self.RCTRL_CODE, self.RCTRL)
+                    self.relay('agent_gone')
+                    self.assertEqual(self.w.state, voice.WindowState.RECORD)
+                    self.w.release(None, self.RCTRL, self.RCTRL_CODE, 0)
+                else:
+                    key = voice.Gdk.KEY_space if stop == 'space' else voice.Gdk.KEY_Return
+                    code = 65 if stop == 'space' else 36
+                    self.w.start_recording(None, key)
+                    self.relay('agent_gone')
+                    self.assertEqual(self.w.state, voice.WindowState.RECORD)
+                    self.now += voice.ACTIVATION_GRACE
+                    self.w.press(None, key, code, 0)
+                self.assertEqual(self.w.state, voice.WindowState.CLOSED)
+
 
 class RightCtrlKeyTestTests(unittest.TestCase):
     """whisptastic --key-test also checks Right Ctrl alone: whether the key and its release reach programs in this
