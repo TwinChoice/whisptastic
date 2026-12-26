@@ -9098,6 +9098,15 @@ class KeptRecordingTests(MockWindowTestCase):
                     self.w.detail.set_text.assert_called_with(voice.t('detail.agent_gone', agent='OpenCode'))
                 self.assert_kept_and_transcribed()
 
+    def test_an_agent_that_ends_before_the_first_sample_closes_the_window(self):
+        """A window with nothing to keep closes, also when the recorder is still starting: left open and empty, it keeps
+        the next dictation from opening."""
+        self.SPEECH = b''
+        write = self.hold_in_the_terminal_of_an_agent()
+        os.write(write, b'{"state": "agent_gone"}\n')
+        self.assertFalse(self.w.tick())
+        self.assertEqual(self.w.state, 'closed')
+
     def test_an_agent_that_ends_with_a_recorder_that_heard_nothing_leaves_the_reason_shown(self):
         """Without any audio the error view follows, and it must not offer to copy what does not exist."""
         self.SPEECH = b''
@@ -9115,6 +9124,7 @@ class FinishedTextTests(KeptRecordingTests):
 
     test_a_recorder_that_ends_together_with_the_agent_keeps_the_recording = None
     test_an_agent_that_ends_with_a_recorder_that_heard_nothing_leaves_the_reason_shown = None
+    test_an_agent_that_ends_before_the_first_sample_closes_the_window = None
     test_losing_the_microphone_in_the_first_take_keeps_it = None
     test_finishing_just_after_the_microphone_was_lost_keeps_the_take = None
     test_a_recorder_stall_keeps_the_recording_with_its_gap = None
@@ -9558,6 +9568,7 @@ class EarlyPiecesWindowTests(KeptRecordingTests):
 
     test_a_recorder_that_ends_together_with_the_agent_keeps_the_recording = None
     test_an_agent_that_ends_with_a_recorder_that_heard_nothing_leaves_the_reason_shown = None
+    test_an_agent_that_ends_before_the_first_sample_closes_the_window = None
     test_losing_the_microphone_in_the_first_take_keeps_it = None
     test_finishing_just_after_the_microphone_was_lost_keeps_the_take = None
     test_a_recorder_stall_keeps_the_recording_with_its_gap = None

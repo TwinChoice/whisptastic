@@ -2171,6 +2171,9 @@ class VoiceWindow:
                 self.recover(exc)
                 if self.state != WindowState.PAUSE:
                     return  # the error view keeps its own reason: there is nothing to copy
+            if not self.total_seconds():
+                self.finish()  # the hold ended before the first sample: an empty window would only keep the lock
+                return
         self.warn(t('detail.agent_gone', agent=host), 'agent_gone')
 
     def again_ready(self):
