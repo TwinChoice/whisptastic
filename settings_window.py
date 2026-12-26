@@ -507,6 +507,7 @@ class SettingsWindow:
         self.main = main
         self.settings = voice.load_settings()
         self.audio = None
+        self.test_query = None  # thread that asks for the devices while a level test waits for them
         self.test_started = 0.0
         self.peaks = []
         self.level = 0.0
@@ -745,15 +746,14 @@ class SettingsWindow:
     def show_devices(self, inventory):
         if not self.device_timer or not inventory.answered:  # closed while the query ran, or nothing new
             return False
+        self.main.inventory = inventory
         changed = (not self.inventory.answered or inventory.microphones != self.inventory.microphones
                    or inventory.default != self.inventory.default
                    or inventory.idle_headsets != self.inventory.idle_headsets)
         if changed:
-            self.inventory = self.main.inventory = inventory
+            self.inventory = inventory
             self.fill_microphones()
             self.show_current_microphone()
-            if self.test_button.get_active() and self.audio is None:
-                self.start_test()  # it waited for this answer
         return False
 
     def mic_changed(self, *_):
@@ -830,11 +830,37 @@ class SettingsWindow:
             self.stop_test()
 
     def start_test(self):
+        """Like a recording: ask for the devices first, and record nothing if the answer takes too long."""
         self.close_test_audio()  # never leave an earlier recorder running
-        if not self.inventory.answered:
+        self.test_started = time.monotonic()
+        answer = []
+
+        def ask():
+            answer.append(audio_inventory())
+            GLib.idle_add(self.test_devices, query, answer)
+
+        query = self.test_query = threading.Thread(target=ask, daemon=True)
+        query.start()
+        query.join(voice.MIC_WAIT)
+        if answer:
+            self.test_devices(query, answer)
+        else:
             self.test_button.set_label(t('test.stop'))
             set_sub(self.verdict, t('state.waiting_microphone'))
-            return
+
+    def test_devices(self, query, answer):
+        if self.test_query is not query or self.main.state == 'closed':  # called off, given up or taken already
+            return False
+        self.test_query = None
+        inventory = answer[0]
+        if not inventory.answered or time.monotonic() - self.test_started > voice.START_LIMIT:
+            self.stop_test(t('error.no_microphone'))
+            return False
+        self.show_devices(inventory)
+        self.record_test()
+        return False
+
+    def record_test(self):
         target = self.show_current_microphone()
         if target is None:
             self.test_button.set_active(False)
@@ -861,6 +887,7 @@ class SettingsWindow:
                 pass
 
     def stop_test(self, message=None):
+        self.test_query = None
         self.close_test_audio()
         self.test_button.set_label(t('test.start'))
         if self.test_button.get_active():
@@ -927,6 +954,8 @@ class SettingsWindow:
 
     def tick(self):
         if self.audio is None:
+            if self.test_query is not None and time.monotonic() - self.test_started > voice.START_LIMIT:
+                self.stop_test(t('error.no_microphone'))
             return True
         try:
             self.audio.check_capture()

@@ -2025,6 +2025,8 @@ class VoiceWindow:
         try:
             self.microphone(self.inventory)
         except VoiceError as exc:
+            if not self.inventory.answered:
+                return
             if picked:
                 self.warn(str(exc), 'microphone')
             elif self.asked is None:  # else the keys that answer the "discard?" question stand there
@@ -2064,10 +2066,10 @@ class VoiceWindow:
 
     def devices_known(self, inventory):
         start, self.right_ctrl.starting = self.right_ctrl.starting, None
+        if inventory.answered and self.state != WindowState.CLOSED:
+            self.inventory = inventory
         if self.state != WindowState.PAUSE:
             return
-        if inventory.answered:
-            self.inventory = inventory
         if start is not None:
             self.record(inventory, *start)
         else:

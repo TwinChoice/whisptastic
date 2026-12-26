@@ -2790,6 +2790,7 @@ class SettingsWindowTests(unittest.TestCase):
         d.close()
 
     def test_mic_change_during_level_test_keeps_one_recorder(self):
+        quick_devices(self)
         s = self.s
         made = []
 
@@ -3181,6 +3182,8 @@ class MicrophoneTestLoopTests(unittest.TestCase):
         example = backend.Hardware('Example CPU', 4, 8, 8, ['Example GPU'], 'Example GPU', True)
         for patcher in (patch('voice.load_settings', return_value={}),
                         patch('voice.audio_inventory', return_value=backend.AudioInventory([microphone], 'mic1')),
+                        patch('settings_window.audio_inventory',
+                              return_value=backend.AudioInventory([microphone], 'mic1')),
                         patch('voice.MIC_WAIT', 5),
                         patch('settings_window.hardware', return_value=example),
                         patch('settings_window.Audio', RecorderStandIn),
@@ -4529,27 +4532,107 @@ class SlowDeviceTests(unittest.TestCase):
         self.assertEqual(self.opened[0].mic_model.get_string(1), 'Headset')
         self.assertEqual(self.w.detail.get_text(), '')
 
-    def test_the_level_test_waits_for_the_first_answer(self):
-        """Asked for: the level test is not refused because PipeWire has not answered yet."""
-        for then, starts in (('answer', [call('usb')]), ('off', []), ('closed', [])):
-            with self.subTest(then):
-                self.w.inventory = voice.VoiceWindow.inventory
-                self.recorder.start.reset_mock()
-                self.asked(self.usb)
-                self.w.open_settings()
-                s = self.opened[-1]
-                s.test_button.set_active(True)
-                self.assertTrue(s.test_button.get_active())
-                self.assertEqual(s.verdict.get_text(), i18n.t('state.waiting_microphone'))
-                if then == 'off':
+    def level_test(self, inventory, known):
+        """A pressed level test whose devices come with self.answer()."""
+        self.w.inventory = known
+        self.recorder.start.reset_mock()
+        self.asked(self.usb)
+        self.w.open_settings()
+        s = self.opened[-1]
+        event, queries = slow_devices(self, inventory)
+        s.test_button.set_active(True)
+        self.recorder.start.assert_not_called()
+        self.assertTrue(s.test_button.get_active())
+        self.assertEqual(s.verdict.get_text(), i18n.t('state.waiting_microphone'))
+
+        def answer():
+            event.set()
+            queries[0].join(5)
+            self.events()
+        self.answer = answer
+        return s
+
+    def test_the_level_test_asks_afresh(self):
+        """Bug: without an answer the level test took a remembered microphone, which came on with PipeWire."""
+        none = i18n.t('error.no_microphone')
+        for known in (voice.VoiceWindow.inventory, self.usb):
+            for inventory, starts, says in ((self.devices('new'), [call('new')], i18n.t('test.speak')),
+                                            (backend.AudioInventory(answered=False), [], none)):
+                with self.subTest(known=known.answered, answered=inventory.answered):
+                    s = self.level_test(inventory, known)
+                    self.answer()
+                    self.assertEqual(self.recorder.start.mock_calls, starts)
+                    self.assertEqual((s.test_button.get_active(), s.verdict.get_text()), (bool(starts), says))
+                    s.close()
+
+    def test_the_level_test_never_turns_the_microphone_on_late(self):
+        """Bug: it came on 40 s after the press. After 3 s, or once called off, nothing starts any more."""
+        for end in ('limit', 'limit, window busy', 'off', 'settings closed', 'window closed', 'new choice'):
+            with self.subTest(end):
+                s = self.level_test(self.both, self.usb)
+                if end.startswith('limit'):
+                    s.test_started -= voice.START_LIMIT
+                    GLib.source_remove(s.timer)
+                    s.timer = 0
+                    if end == 'limit':
+                        s.tick()
+                        self.assertFalse(s.test_button.get_active())  # without waiting for the answer
+                elif end == 'off':
                     s.test_button.set_active(False)
                     self.assertEqual((s.verdict.get_text(), s.test_button.get_label()), ('', i18n.t('test.start')))
-                elif then == 'closed':
+                elif end == 'settings closed':
                     s.close()
-                s.show_devices(backend.AudioInventory(answered=False))
-                self.recorder.start.assert_not_called()
-                s.show_devices(self.usb)
-                self.assertEqual(self.recorder.start.mock_calls, starts)
+                elif end == 'window closed':
+                    self.w.state = voice.WindowState.CLOSED
+                else:
+                    self.settings['microphone'] = 'usb'
+                    s.mic.set_selected(1)  # asks again; the first answer must not start a second recorder
+                self.answer()
+                self.assertEqual(self.recorder.start.mock_calls, [call('usb')] if end == 'new choice' else [])
+                if end.startswith('limit'):
+                    self.assertFalse(s.test_button.get_active())
+                    self.assertEqual(s.verdict.get_text(), i18n.t('error.no_microphone'))
+                self.w.state = voice.WindowState.PAUSE
+                if s.device_timer:
+                    s.close()
+
+    def test_a_menu_opened_while_recording_shows_a_new_microphone(self):
+        """Bug: an answer was thrown away while recording, and the menu kept the old list at every opening."""
+        for state, choices in ((voice.WindowState.RECORD, ['auto', 'usb', 'new']),
+                               (voice.WindowState.ERROR, ['auto', 'usb', 'new']),
+                               (voice.WindowState.CLOSED, ['auto', 'usb'])):
+            with self.subTest(state):
+                self.w.state, self.w.inventory = state, self.usb
+                with patch('voice.audio_inventory', return_value=self.both), patch('voice.MIC_WAIT', 5):
+                    self.w.fill_mic_menu()
+                self.assertEqual(self.w.mic_choices, choices)
+
+    def test_only_an_answer_says_that_no_microphone_was_found(self):
+        """Bug: closing the settings or picking before the first answer said so, and it stayed on screen."""
+        for inventory, says in ((backend.AudioInventory(answered=False), ''),
+                                (backend.AudioInventory(), i18n.t('error.no_microphone'))):
+            with self.subTest(answered=inventory.answered):
+                self.w.inventory = voice.VoiceWindow.inventory
+                self.w.detail.set_text('')
+                with patch('voice.audio_inventory', return_value=inventory), patch('voice.MIC_WAIT', 5):
+                    self.w.fill_mic_menu()
+                    self.w.mic_picked(None, self.w.mic_list.get_row_at_index(0))
+                    self.w.open_settings()
+                    self.opened[-1].close()
+                self.assertEqual(self.w.detail.get_text(), says)
+
+    def test_a_start_that_is_given_up_keeps_the_known_microphones(self):
+        """Guards the give-up of a start: called an answer without microphones, it would empty the menu."""
+        self.asked(self.both)
+        with patch.object(self.w, 'parent_alive', return_value=True), \
+                patch.object(self.w.window, 'get_visible', return_value=True), \
+                patch.object(self.w, 'recover') as failed:
+            self.w.start_recording(None)
+            self.w.start_until = 0
+            self.answer()
+        failed.assert_called_once()
+        self.w.audio.start.assert_not_called()
+        self.assertEqual(self.w.inventory.microphones, self.usb.microphones)
 
     def test_a_late_microphone_joins_the_open_menu_but_moves_no_row_under_the_pointer(self):
         """Asked for: a click never picks another microphone than the one that was there."""

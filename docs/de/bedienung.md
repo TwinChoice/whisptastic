@@ -146,7 +146,8 @@ nach einem Tippfehler von Hand, gelten die Standardwerte. Die nächste Änderung
 
 Im Einstellungsfenster gibt es außerdem einen **Mikrotest**: eine Pegelanzeige in Ampelfarben. Grün passt, Gelb ist zu
 leise, Rot heißt kein Signal oder Übersteuerung (ab −0,5 dBFS). Er endet nach 30 s oder beim Schließen. Nichts wird
-gespeichert. Das **i** neben der Modellliste erklärt jedes Modell. **Fehlerton** hat einen Abspielknopf. Er kommt nur, wenn etwas
+gespeichert. Auf die Antwort von PipeWire wartet er höchstens 3 s, dann endet er mit „Kein Mikrofon gefunden“.
+Das **i** neben der Modellliste erklärt jedes Modell. **Fehlerton** hat einen Abspielknopf. Er kommt nur, wenn etwas
 schiefgeht: bei einer gescheiterten Aufnahme oder einem gescheiterten Diktat und wenn der Agent den Text nach einigen
 Sekunden nicht übernommen hat (Quelle und Lizenz in [THIRD_PARTY.md](../../THIRD_PARTY.md)). Das Wörterbuch erklärt
 sich mit dem **i** in seinem eigenen Fenster.
