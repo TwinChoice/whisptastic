@@ -9596,6 +9596,10 @@ class WarmEngineTests(unittest.TestCase):
         audio.start_early('de', options)
         audio.step_early()
         if ready:
+            if audio.warm_wanted:
+                for fd, _ in backend.ENDING:
+                    self.assertTrue(select.select([fd], [], [], 60)[0], 'the previous engine did not end')
+                audio.step_early()
             wait_until(self, audio.warm_ready, 'the engine never got ready')
         audio.wav.write(samples)
         return audio
@@ -9647,6 +9651,13 @@ class WarmEngineTests(unittest.TestCase):
         for options in ({'gpu': False}, {'model': 'ggml-small.bin'}):
             self.record(options={**self.OPTIONS, **options}, ready=False)
         self.assertEqual(self.started, [])
+
+    def test_record_waits_for_a_deferred_warm_engine(self):
+        with patch('backend.still_ending', side_effect=(True, False)) as ending:
+            audio = self.record()
+        self.assertEqual(ending.call_count, 2)
+        self.assertEqual(len(self.running()), 1)
+        self.assertIn('Early engine, 320044 bytes.', self.text(audio))
 
     def test_discard_and_error_end_the_waiting_engine(self):
         for end in ('close', 'keep'):  # what the window calls
