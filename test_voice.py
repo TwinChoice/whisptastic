@@ -8259,7 +8259,8 @@ class RelayWindowTests(unittest.TestCase):
         self.w.layered = False  # a normal window cannot give the keyboard back
         self.assertFalse(self.w.tick())
         self.assertEqual((self.w.state, self.w.exit_code), ('closed', 0))
-        self.assertTrue(self.w.result_due())  # the text goes out on exit, as without --relay
+        self.assertEqual(os.read(self.out_r, 4096), b'{"version": 1, "text": "Hallo Welt"}\n')
+        self.assertFalse(self.w.result_due())  # not a second time on exit
 
     def test_a_failure_after_the_text_went_out_never_says_nothing_inserted(self):
         self.shell.set_keyboard_mode.side_effect = RuntimeError('compositor')
@@ -8324,6 +8325,111 @@ class RelayWindowTests(unittest.TestCase):
         buffer = self.w.preview_text.get_buffer()
         self.assertEqual(buffer.get_text(*buffer.get_bounds(), False), 'Hallo Welt')
         self.assertEqual(self.w.detail.get_text(), 'OpenCode ist beendet · nicht eingefügt')
+
+    def test_without_layer_shell_an_agent_that_ends_after_the_text_is_done_costs_nothing(self):
+        """Fault: the ended agent was read after the window was destroyed, and printing to the closed pipe crashed."""
+        self.w.layered, self.w.open_check, self.w.start_gesture = False, False, None
+        read, self.w.out_fd = os.pipe()
+        self.addCleanup(os.close, self.w.out_fd)
+        replies = []
+
+        def loop():
+            self.w.tick()
+            replies.append(os.read(read, 4096))
+            self.send({'state': 'agent_gone'})  # the relay ends before the window has
+            os.close(read)
+
+        with os.fdopen(os.dup(self.w.out_fd), 'w') as stdout, patch('sys.stdout', stdout), \
+                patch.object(self.w.loop, 'run', loop), patch.object(self.w.window, 'present'), \
+                patch.object(self.w, 'show_now'), patch.object(self.w, 'microphone'), \
+                patch('voice.runtime_dir', return_value=self.lock_path.parent), \
+                patch('voice.lock_runtime', return_value=os.open(os.devnull, os.O_RDONLY)), \
+                patch('voice.Audio', return_value=self.w.audio), patch('voice.add_unix_signal'), \
+                patch('voice.GLib.timeout_add'):
+            self.assertEqual(self.w.run(), 0)
+        self.assertEqual(replies, [b'{"version": 1, "text": "Hallo Welt"}\n'])
+
+    def test_without_layer_shell_a_text_the_relay_no_longer_reads_stays_in_the_window(self):
+        self.w.layered = False
+        read, self.w.out_fd = os.pipe()
+        self.addCleanup(os.close, self.w.out_fd)
+        release = self.w.release_recorder
+
+        def agent_ends_now():  # after the window last looked, before it writes
+            release()
+            self.w.release_recorder = release
+            self.send({'state': 'agent_gone'})
+            os.close(read)
+
+        self.w.release_recorder = agent_ends_now
+        self.assertTrue(self.w.tick())
+        self.assertTrue(self.w.tick())
+        self.assertEqual(self.w.state, 'preview')
+        buffer = self.w.preview_text.get_buffer()
+        self.assertEqual(buffer.get_text(*buffer.get_bounds(), False), 'Hallo Welt')
+
+    def test_an_agent_that_ends_during_a_discard_question_is_said_after_it(self):
+        """Fault: the notice replaced the question's instruction and went away with the question."""
+        for press, way in ((self.w.request_close, 'Nochmal Esc oder × drücken'),
+                           (self.w.request_reset, 'Nochmal ⌫ drücken')):
+            with self.subTest(press=press.__name__):
+                self.w.args = SimpleNamespace(host='OpenCode', language='de', relay=True)
+                self.w.ended_agent = None
+                self.w.state, self.w.payload = voice.WindowState.PAUSE, None
+                self.w.audio = SimpleNamespace(segments=1, size=31 * voice.RATE * 2, close=Mock())
+                self.w.present_state('Pause', '')
+                press()
+                self.assertEqual(self.w.detail.get_text(), way)
+                self.send({'state': 'agent_gone'})
+                self.assertTrue(self.w.tick())
+                self.assertEqual(self.w.detail.get_text(), way)
+                with patch('voice.time.monotonic', return_value=time.monotonic() + voice.RESET_CONFIRM_WINDOW + 1):
+                    self.assertTrue(self.w.tick())
+                self.assertEqual(self.w.detail.get_text(), 'OpenCode ist beendet · Enter kopiert')
+
+    def test_what_follows_done_does_not_change_how_the_window_closed(self):
+        """Fault: done and agent_gone in one read turned exit code 0 into 1."""
+        for then in ('agent_gone', 'end of the pipe'):
+            with self.subTest(then=then):
+                self.doCleanups()
+                self.setUp()
+                self.w.tick()
+                if then == 'agent_gone':
+                    self.send({'state': 'done'}, {'state': 'agent_gone'})
+                else:
+                    self.send({'state': 'done'})
+                    os.close(self.in_w)
+                    self.in_w = None
+                self.assertFalse(self.w.tick())
+                self.assertEqual((self.w.state, self.w.exit_code), ('closed', 0))
+
+    def test_the_ended_agent_stays_said_when_sound_arrives(self):
+        """Fault: the first sound of a recording, or sound after silence, put the empty hint over the notice."""
+        self.w.state, self.w.payload = voice.WindowState.PAUSE, None
+        self.w.audio = Mock(segments=1, size=64000, size_since_start=0, early_on=False, started=time.monotonic())
+        self.w.audio.frames.return_value = None
+        gone = 'OpenCode ist beendet · Enter kopiert'
+        for patcher in (patch.object(self.w, 'microphone'), patch('voice.load_settings', return_value={}),
+                        patch('voice.dictation_words', return_value=None)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        def sound_arrives():
+            self.w.audio.size_since_start = 3200
+            self.assertTrue(self.w.tick())
+            self.assertEqual(self.w.detail.get_text(), gone)
+            self.w.audio.size_since_start = 0
+
+        self.w.start_recording(None, voice.Gdk.KEY_space)
+        self.send({'state': 'agent_gone'})
+        self.assertTrue(self.w.tick())
+        sound_arrives()
+        for db in [voice.MUTED_DB - 1] * voice.MUTED_TICKS + [voice.MUTED_DB + 1]:
+            self.w.check_muted(db)
+        self.assertEqual(self.w.detail.get_text(), gone)
+        self.w.pause()
+        self.w.start_recording(None, voice.Gdk.KEY_space)
+        sound_arrives()
 
     def test_an_esc_from_the_pi_terminal_asks_before_a_long_recording_goes(self):
         """Audit finding 7: from 30 s of audio a second Esc within 2.5 s discards, in the terminal as in the window."""

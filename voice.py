@@ -1569,6 +1569,8 @@ class VoiceWindow:
         (confirmations always leave the pill so the question is visible)."""
         if text and kind in ('close', 'reset'):
             self.ask(text)
+        elif self.asked is not None:  # the question keeps its instruction; this shows once it is withdrawn
+            self.asked = (self.asked[0], text)
         else:
             self.detail.set_text(text)
         if text and self.view == 'pill' and (kind in ('close', 'reset') or kind not in self.warned):
@@ -2151,7 +2153,9 @@ class VoiceWindow:
         self.quiet_ticks = 0
         self.pacer = FramePacer()
         # The footer shows the keys; the message area only speaks up when something is unusual.
-        self.recording_hint = self.microphone_note or ''  # recording from another mic must be obvious
+        # recording from another mic must be obvious; else an ended agent stays said
+        self.recording_hint = self.microphone_note or (
+            t('detail.agent_gone', agent=self.ended_agent) if self.ended_agent else '')
         self.capture_live = False
         self.warned.clear()
         self.present_state(t('state.recording'), '', 'recording', seconds=self.total_seconds())
@@ -2288,6 +2292,8 @@ class VoiceWindow:
                         self.terminal_key(state)
                 elif self.handed and self.state == 'handed':
                     self.show_relay(state, reason)
+                if self.state == WindowState.CLOSED:
+                    return True  # a later line or the pipe's end must not change how the window closed
         return True
 
     def agent_ended(self):
@@ -2322,7 +2328,8 @@ class VoiceWindow:
             if not self.total_seconds():
                 self.finish()  # the hold ended before the first sample: an empty window would only keep the lock
                 return
-        self.warn(t('detail.agent_gone', agent=host), 'agent_gone')
+        self.recording_hint = t('detail.agent_gone', agent=host)  # the first sound restores the hint
+        self.warn(self.recording_hint, 'agent_gone')
 
     def again_ready(self):
         """The last dictation of the relay can be asked for: offered by the relay, floating layer (the handover needs
@@ -2356,15 +2363,32 @@ class VoiceWindow:
             pass  # the text exists already; the recording file is nameless and goes with this process
         self.release_lock()
 
-    def hand_over(self, again=False):
-        """--relay with the floating layer: the text goes to the relay now and the window stays until the relay reports
-        the end of the handover. The keyboard goes back to the terminal (closing a dialog, Ctrl+Alt+V), the microphone
-        is closed and the lock is free for the next dictation. again: no text, only the request for the relay's last one."""
-        reply = {'version': 1, 'again': True} if again else {'version': 1, 'text': self.payload}
+    def write_reply(self, reply):
         line = memoryview(json.dumps(reply, ensure_ascii=False).encode('utf-8') + b'\n')
         while line:
             line = line[os.write(self.out_fd, line):]
         self.handed = True
+
+    def send_and_close(self):
+        """--relay without the floating layer: the text goes out while the window still exists, so a relay that stopped
+        reading leaves it here."""
+        self.recorded = self.total_seconds()
+        self.release_recorder()  # the next dictation may start as soon as the relay has the text
+        try:
+            self.write_reply({'version': 1, 'text': self.payload})
+        except OSError:  # its agent ended, or the relay itself
+            if not self.parent_alive():
+                self.finish()
+            elif self.args.host:
+                self.agent_ended()
+            return
+        self.finish(0)
+
+    def hand_over(self, again=False):
+        """--relay with the floating layer: the text goes to the relay now and the window stays until the relay reports
+        the end of the handover. The keyboard goes back to the terminal (closing a dialog, Ctrl+Alt+V), the microphone
+        is closed and the lock is free for the next dictation. again: no text, only the request for the relay's last one."""
+        self.write_reply({'version': 1, 'again': True} if again else {'version': 1, 'text': self.payload})
         # The text is out: from here on a failure only costs looks, never a wrong "nothing inserted".
         try:
             self.recorded = self.total_seconds()
@@ -2468,8 +2492,11 @@ class VoiceWindow:
                         self.progress.set_fraction(1)
                         if not self.close_pending():
                             self.detail.set_text(t('detail.release'))
-                    elif self.args.host and getattr(self.args, 'relay', False) and self.layered:
-                        self.hand_over()
+                    elif self.args.host and getattr(self.args, 'relay', False):
+                        if self.layered:
+                            self.hand_over()
+                        else:
+                            self.send_and_close()
                     elif self.args.host:
                         self.finish(0)
                     else:
