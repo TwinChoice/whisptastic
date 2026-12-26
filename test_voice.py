@@ -2665,7 +2665,7 @@ class SettingsWindowTests(unittest.TestCase):
             i18n.set_language('de')
 
     def test_scroll_height_adapts_to_short_monitors(self):
-        """Checklist #11 (responsive layout): non-resizable dialogs stay inside short or scaled monitors."""
+        """Non-resizable dialogs stay inside short or scaled monitors."""
         self.assertEqual(self.sw.scroll_height(None), self.sw.SCROLL_HEIGHT)
         self.assertEqual(self.sw.scroll_height(0), self.sw.SCROLL_HEIGHT)
         self.assertEqual(self.sw.scroll_height(1080), self.sw.SCROLL_HEIGHT)
@@ -2687,7 +2687,7 @@ class SettingsWindowTests(unittest.TestCase):
         )
 
     def test_settings_and_dictionary_clamp_scroll_height_on_short_screen(self):
-        """Checklist #11 (responsive layout): Settings and Dictionary clamp their scroll area on short monitors."""
+        """Settings and Dictionary clamp their scroll area on short monitors."""
         example = backend.Hardware('Example CPU', 4, 8, 8, ['Example GPU'], 'Example GPU', True)
         with patch('settings_window.audio_inventory', return_value=backend.AudioInventory()), \
                 patch('settings_window.hardware', return_value=example), \

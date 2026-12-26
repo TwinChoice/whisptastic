@@ -1305,7 +1305,7 @@ code = (18, 56, 92, 0)[nth - 1]''')
                 self.assertFalse((sb.home / '.local/share/whisptastic/voice.py').exists())
 
     def test_network_calls_set_timeouts(self):
-        """Checklist #29 (network timeouts): install.sh bounds curl model downloads and git clone against hangs."""
+        """install.sh bounds curl model downloads and git clone against hangs."""
         curl_args_log = self.sb.root / 'curl-args.json'
         git_args_log = self.sb.root / 'git-args.json'
         real_curl = self.sb.fakebin / 'curl-orig'
@@ -1337,7 +1337,7 @@ os.execv({str(orig)!r}, [{str(orig)!r}, *sys.argv[1:]])
         self.assertIn('http.lowSpeedTime=30', clone_argv)
 
     def test_stalled_download_resumes_after_timeout_and_stops_without_progress(self):
-        """Checklist #29 (network timeouts): curl exit 28 resumes after progress and stops immediately at 0 bytes."""
+        """curl exit 28 resumes after progress and stops immediately at 0 bytes."""
         size = len(self.sb.default_model_bytes)
         half = size // 2
         connections = self._use_dropping_curl(self.sb, f'''
@@ -2741,7 +2741,7 @@ class InstallerReleaseTests(unittest.TestCase):
         self.assertEqual(_home_state(self.home), {'.local/share/whisptastic/VERSION': b'1.99.0-dev\n'})
 
     def test_release_download_sets_curl_timeouts(self):
-        """Checklist #29 (network timeouts): get-whisptastic.sh bounds its release archive download."""
+        """get-whisptastic.sh bounds its release archive download."""
         log = self.root / 'get-curl-args.json'
         wrapbin = self.root / 'wrapbin'
         wrapbin.mkdir()
