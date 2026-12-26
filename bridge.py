@@ -39,14 +39,15 @@ class Agent:
     editor key opens that answer there, so the agent counts as busy until the question is answered.
     """
 
-    def __init__(self, host, key, draft=None, alone=False, question=None):
+    def __init__(self, host, key, draft=None, alone=False, question=None, retry_key=False):
         self.host, self.key, self.draft, self.alone = host, key, draft and re.compile(draft), alone
         self.question = question and re.compile(question)
+        self.retry_key = retry_key
 
 
 AGENTS = {
     'claude': Agent('Claude Code', b'\x07'),  # Ctrl+G, measured with Claude Code 2.1.328 (legacy and kitty mode)
-    'codex': Agent('Codex', b'\x07'),  # Ctrl+G, measured with codex-cli 0.165.0
+    'codex': Agent('Codex', b'\x07', retry_key=True),  # Ctrl+G, measured with codex-cli 0.165.0
     # Ctrl+Alt+G, a binding opencode-voice adds next to the default Ctrl+X E (OPENCODE_CLI_CONFIG_CONTENT). One key,
     # so it never types a letter when a dialog has the focus. Source: OpenCode v2, packages/tui/src/editor.ts
     # writes os.tmpdir()/<Date.now()>.md. Measured with OpenCode 2.4.0.

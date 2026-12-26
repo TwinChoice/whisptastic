@@ -1110,9 +1110,11 @@ POLL_PHASES = frozenset({RelayPhase.WAITING, RelayPhase.DELIVERING, RelayPhase.L
 class Relay:
     marks_session = True  # WHISPTASTIC_RELAY in the program's environment: an agent's session with its own dictation
 
-    def __init__(self, host, argv, editor_key=CTRL_G, alone=False, question=None):
+    def __init__(self, host, argv, editor_key=CTRL_G, alone=False, question=None, retry_key=False):
         self.host = host
         self.editor_key = editor_key
+        self.retry_key = retry_key
+        self.retries_sent = 0
         self.alone = alone  # busy while the agent has child processes (bridge.Agent.alone)
         self.question = question  # busy while the agent's last line asks this (bridge.Agent.question)
         self.shown = b''  # the end of the agent's output, for question
@@ -1852,6 +1854,7 @@ class Relay:
         self.to_agent += self.editor_key
         now = time.monotonic()
         self.delivery = (path, now + TAKE_SECONDS, now)
+        self.retries_sent = 0
         self.reported = None
         self._sync_enter_block()
         self.report(RelayState.DELIVERING)
@@ -1886,6 +1889,13 @@ class Relay:
         path, deadline, start = self.delivery
         now = time.monotonic()
         claim = taking_path(path)  # an editor took it and still writes the draft (bridge.take_pending)
+        if (self.retry_key and self.retries_sent < 2 and now <= deadline
+                and now - start >= (2.0, 4.5)[self.retries_sent]
+                and os.path.lexists(path) and not os.path.lexists(claim)
+                and not self.blocked() and not self.keys.held and not self.to_agent.endswith(b'\x1b')
+                and now - self.escape_at >= ESCAPE_GAP):
+            self.to_agent += self.editor_key
+            self.retries_sent = 2 if now - start >= 4.5 else 1
         if not os.path.lexists(path) and not os.path.lexists(claim):
             self.delivery = None
             self._sync_enter_block()
@@ -1980,7 +1990,8 @@ def main(argv):
     if not (os.isatty(0) and os.isatty(1)):
         os.execv(program[0], program)  # no terminal (pipe, script): nothing to relay, no dictation key
     try:
-        relay = KeyBridge(program) if herdr else Relay(host, program, key, alone, question)
+        relay = KeyBridge(program) if herdr else Relay(host, program, key, alone, question,
+                                                      retry_key=agent.retry_key if agent else False)
         status = relay.run()
     except (OSError, termios.error) as exc:
         print(f'whisptastic relay: {exc}', file=sys.stderr)
