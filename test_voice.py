@@ -5186,10 +5186,10 @@ sys.exit(keytest.main())
             os.close(slave)
             seen = b''
 
-            def read(until, seconds=3.0):
+            def read(until, seconds=3.0, times=1):
                 nonlocal seen
                 end = time.monotonic() + seconds
-                while until not in seen and time.monotonic() < end:
+                while seen.count(until) < times and time.monotonic() < end:
                     if sel.select([fd], [], [], 0.05)[0]:
                         try:
                             seen += os.read(fd, 4096)
@@ -5203,11 +5203,9 @@ sys.exit(keytest.main())
             if key:
                 os.write(fd, key)
             if key != b'q':  # the Right Ctrl part asks next: a terminal without the protocol ends it at once
-                end = time.monotonic() + 3.0
-                while seen.count(b'\x1b[?u\x1b[c') < 2 and time.monotonic() < end:
-                    if sel.select([fd], [], [], 0.05)[0]:
-                        seen += os.read(fd, 4096)
-                os.write(fd, b'\x1b[?62c')
+                read(b'\x1b[?u\x1b[c', 10.0, times=2)
+                if seen.count(b'\x1b[?u\x1b[c') == 2:  # an early answer would be taken for a key
+                    os.write(fd, b'\x1b[?62c')
             read(b'\x00never', 4.0)
             code = proc.wait(timeout=10)
             os.close(fd)
@@ -5436,7 +5434,6 @@ class RelayEndToEndTests(unittest.TestCase):
     """The real relay on a pseudo terminal: key taken, Whisptastic (fake) asked, Ctrl+G sent, text handed over."""
 
     def test_dictation_key_reaches_whisptastic_and_the_text_the_agent(self):
-        import select as sel
         import shutil
         import tempfile
         base = Path(tempfile.mkdtemp())
@@ -5477,7 +5474,6 @@ sys.exit(7)
         self.assertEqual(code, 7)  # the agent's exit code passes through
 
     def test_meta_space_from_konsole_and_a_key_change_while_running(self):
-        import select as sel
         import shutil
         import tempfile
         base = Path(tempfile.mkdtemp())
@@ -11163,7 +11159,7 @@ open({str(base / 'agent.log')!r}, 'wb').write(seen)
     def wait_for(self, term, name, seconds=10.0):
         """Until the stand-ins have written the file, with the terminal's output read all along."""
         end = time.monotonic() + seconds
-        while not (self.base / name).exists() and time.monotonic() < end:
+        while not (self.base / name).exists() and term.proc.poll() is None and time.monotonic() < end:
             term.read(seconds=0.02)
         self.assertTrue((self.base / name).exists(), term.seen)
 
