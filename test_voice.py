@@ -9589,7 +9589,13 @@ class WarmEngineTests(unittest.TestCase):
     def running(self):
         return [proc for proc in self.started if proc.poll() is None]
 
-    def record(self, samples=SPEECH, options=OPTIONS, ready=True):
+    def wait_for_ending(self):
+        for fd, _ in backend.ENDING:
+            self.assertTrue(select.select([fd], [], [], 60)[0], 'the previous engine did not end')
+
+    def record(self, samples=SPEECH, options=OPTIONS, ready=True, wait_ending=True):
+        if wait_ending:
+            self.wait_for_ending()
         audio = backend.Audio(backend.runtime_dir())
         self.addCleanup(audio.close)
         audio.segments = 1
@@ -9597,8 +9603,7 @@ class WarmEngineTests(unittest.TestCase):
         audio.step_early()
         if ready:
             if audio.warm_wanted:
-                for fd, _ in backend.ENDING:
-                    self.assertTrue(select.select([fd], [], [], 60)[0], 'the previous engine did not end')
+                self.wait_for_ending()
                 audio.step_early()
             wait_until(self, audio.warm_ready, 'the engine never got ready')
         audio.wav.write(samples)
@@ -9677,6 +9682,7 @@ class WarmEngineTests(unittest.TestCase):
             with patch('backend.time.monotonic', return_value=now + later):
                 audio.step_early()
             self.assertEqual(len(self.running()), waiting, later)
+        self.wait_for_ending()
         audio.start_early('de', self.OPTIONS)
         audio.step_early()
         self.assertEqual(len(self.running()), 1)
@@ -9685,6 +9691,7 @@ class WarmEngineTests(unittest.TestCase):
         with patch('backend.recorder_command', return_value=['/usr/bin/cat']):
             for ticks in (0, 1):
                 with self.subTest(ticks=ticks):
+                    self.wait_for_ending()
                     self.started.clear()
                     audio = backend.Audio(backend.runtime_dir())
                     self.addCleanup(audio.close)
@@ -9720,7 +9727,7 @@ class WarmEngineTests(unittest.TestCase):
         self.addCleanup(backend.still_ending)
         self.addCleanup(os.write, stuck, b'.')
         self.started.clear()
-        audio = self.record(KeptRecordingTests.SPEECH * 33, ready=False)
+        audio = self.record(KeptRecordingTests.SPEECH * 33, ready=False, wait_ending=False)
         for _ in range(3):
             audio.step_early()
         self.assertEqual(self.started, [])
