@@ -92,7 +92,7 @@ DEFAULT_PLACEMENT = 'last'  # the behaviour before the setting existed
 DRAG_THRESHOLD = 4  # px; less is a click with a shaky hand and moves nothing
 LAYER_BOTTOM = 28  # px between the floating layer and the bottom screen edge
 LAYER_EDGE = 8  # px the layer keeps from the left and right screen edges
-MIC_WAIT = 0.1  # s a Right Ctrl start waits for the devices (usually 0.02 s) before the window goes on without them
+MIC_WAIT = 0.1  # s the window waits for the devices (usually 0.02 s) before it goes on without them
 PLACE_RETRY_MS = 16  # first placement retries about once per frame ...
 PLACE_TRIES = 30  # ... for at most ~0.5 s, then the layer shows anyway
 DEFAULT_POSITION = 0.5  # horizontal centre of the layer as a share of the monitor width
@@ -750,11 +750,14 @@ class RightCtrlGesture:
         self.timer_id = None
         self.tapped_recording = False
         self.limit_stopped = False
-        self.starting = None  # 'tap' or 'hold' begun in the terminal that still waits for the devices to record from
+        self.starting = None  # start_recording()'s keys while that start, by whatever key, waits for the devices
 
     @property
     def active(self):
         return self.keycode is not None
+
+    def start_waits(self, keycode):
+        return self.starting is not None and self.starting[0] == keycode
 
     def matches(self, token):
         return self.keycode is not None and self.token == token
@@ -805,9 +808,9 @@ class VoiceWindow:
     asked = None  # (state line, detail) under a pending "discard?" question
     right_ctrl_enabled = True
     start_gesture = None  # --start-right-ctrl until the window has shown and started recording
-    recording_since = float('-inf')  # time.monotonic() of the last start
+    recording_since = float('-inf')  # time.monotonic() of the last start, also of one that waits
     mic_query = None  # thread that asked for the devices last, None before the first time
-    waiting_shown = False  # the state line says that a start waits for the microphone
+    before_waiting = None  # the state line's text while it says that a start waits for the microphone
     open_check = False  # --open-check: the installer's window, which closes after its first frame
     ended_agent = None  # the name of the agent that ended while this window stays (agent_ended)
     recorded = 0.0  # length of the handed-over recording
@@ -1206,10 +1209,9 @@ class VoiceWindow:
             self.shown_at = time.monotonic()
         if self.open_check:
             self.report_first_frame()
-        gesture, self.start_gesture = self.start_gesture, None
-        if gesture is not None or self.mic_query is None and not self.open_check:
-            self.right_ctrl.starting = gesture
-            self.ask_microphone(MIC_WAIT)
+        self.start_from_terminal()
+        if self.mic_query is None and not self.open_check:  # that start was called off before the window showed
+            self.ask_microphone()
 
     def report_first_frame(self):
         """--open-check: once a frame has really been painted, say so on stdout and close."""
@@ -1228,26 +1230,20 @@ class VoiceWindow:
         self.finish()
         return False
 
-    def start_from_terminal(self, inventory):
+    def start_from_terminal(self):
         """--start-right-ctrl: a tap records hands-free (the next tap transcribes), a hold records until Right Ctrl is let
-        go. Once, with the devices asked for when the window was first shown; a release (or Esc) that came before the
-        answer leaves it paused with only the microphone named, a second tap (a double click) does not."""
-        if self.right_ctrl.starting is not None and getattr(self.args, 'relay', False) and self.in_fd is not None:
+        go. Once, when the window is first shown; a release (or Esc) that came first leaves it paused, a second tap (a
+        double click) does not."""
+        if self.start_gesture is not None and getattr(self.args, 'relay', False) and self.in_fd is not None:
             if not self.read_relay():
                 self.finish()
                 return
-        gesture, self.right_ctrl.starting = self.right_ctrl.starting, None
+        gesture, self.start_gesture = self.start_gesture, None
         if (gesture is None or not self.right_ctrl_enabled or self.state != WindowState.PAUSE or self.audio is None
-                or self.audio.segments or self.pending_action is not None or not self.window.get_visible()):
-            if self.state == WindowState.PAUSE:
-                try:
-                    self.microphone(inventory)
-                except VoiceError as exc:
-                    self.detail.set_text(str(exc))
+                or self.audio.segments or self.pending_action is not None):
             return
         try:
-            self.start_recording(TERMINAL_HOLD if gesture == 'hold' else None, Gdk.KEY_Control_R, inventory)
-            self.right_ctrl.tapped_recording = gesture == 'tap'
+            self.start_recording(TERMINAL_HOLD if gesture == 'hold' else None, Gdk.KEY_Control_R)
         except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
             self.recover(exc)
             return
@@ -1256,11 +1252,11 @@ class VoiceWindow:
 
     def terminal_hold(self):
         """A hold that began in the terminal records or still waits for the devices."""
-        return self.record_key == TERMINAL_HOLD or self.right_ctrl.starting == 'hold'
+        return self.record_key == TERMINAL_HOLD or self.right_ctrl.start_waits(TERMINAL_HOLD)
 
     def end_terminal_hold(self, transcribe):
         """The hold that began in the terminal ended: transcribe once (let go) or only pause (another key, Esc, focus)."""
-        if self.right_ctrl.starting == 'hold':
+        if self.right_ctrl.start_waits(TERMINAL_HOLD):
             self.right_ctrl.starting = None
         if self.state != WindowState.RECORD or self.record_key != TERMINAL_HOLD:
             return
@@ -1284,14 +1280,15 @@ class VoiceWindow:
                     self.pause()
             elif (state == RelayState.RCTRL_TAP and self.right_ctrl_enabled and self.pending_action is None
                   and self.input_ready() and not self.double_click()):  # before that, a double click opened the window
-                if self.right_ctrl.tapped_recording and self.state == WindowState.RECORD:
+                if self.right_ctrl.starting is not None:
+                    self.right_ctrl.starting = None  # tapped again before the microphone was on
+                elif self.right_ctrl.tapped_recording and self.state == WindowState.RECORD:
                     self.pause()
                     if self.state == WindowState.PAUSE and self.audio.segments:
                         self.transcribe()
                 elif (self.window.get_visible()  # hidden while the settings are open
                       and self.state == WindowState.PAUSE and self.audio is not None and self.audio.segments == 0):
                     self.start_recording(None, Gdk.KEY_Control_R)
-                    self.right_ctrl.tapped_recording = True
         except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
             self.recover(exc)
 
@@ -1311,9 +1308,8 @@ class VoiceWindow:
     def double_click(self):
         """A stop right after a hands-free start is the second half of a double click and leaves the recording running,
         also while that start still waits for the devices. Never true for a hold: its release always ends it."""
-        return self.right_ctrl.starting == 'tap' or (
-            self.state == WindowState.RECORD and self.record_key is None
-            and time.monotonic() - self.recording_since < ACTIVATION_GRACE)
+        return ((self.right_ctrl.start_waits(None) or self.state == WindowState.RECORD and self.record_key is None)
+                and time.monotonic() - self.recording_since < ACTIVATION_GRACE)
 
     def input_ready(self):
         """Input counts only once the window is visible and the activation grace has passed."""
@@ -1439,7 +1435,7 @@ class VoiceWindow:
             if style:
                 widget.add_css_class(style)
         self.asked = None
-        self.waiting_shown = False
+        self.before_waiting = None
         self.kicker.remove_css_class('voice-ask')
         self.kicker.set_text(title.upper())
         self.elapsed.set_text(clock(seconds))
@@ -1596,12 +1592,13 @@ class VoiceWindow:
         """Pill button: same as Space in the pause mode (start, pause, continue)."""
         if self.pending_action is not None or self.audio is None or not self.input_ready() or self.double_click():
             return
+        waiting = self.right_ctrl.starting is not None
         self.right_ctrl.clear_press()
         self.right_ctrl.tapped_recording = False
         try:
             if self.state == 'record':
                 self.pause()
-            elif self.state == 'pause':
+            elif self.state == 'pause' and not waiting:
                 self.start_recording(None, Gdk.KEY_space)
         except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
             self.recover(exc)
@@ -1810,7 +1807,8 @@ class VoiceWindow:
         if key == Gdk.KEY_Escape:
             if code in self.held:
                 return True  # held Esc never confirms its own discard question
-            self.start_gesture = None
+            self.start_gesture = self.right_ctrl.starting = None
+            self.show_waiting()
             if self.right_ctrl.active:
                 self._cancel_right_ctrl_press(pause_hold=False)
             if self.terminal_hold():
@@ -1829,6 +1827,7 @@ class VoiceWindow:
             return True  # autorepeat never starts/stops another segment
         if time.monotonic() - self.activated_at < ACTIVATION_GRACE or not self.input_ready():
             return True  # keys still typed into the terminal while the window appeared
+        waiting = self.right_ctrl.starting is not None
         if self.right_ctrl.active and code != self.right_ctrl.keycode:
             # Another key pressed with Right Ctrl (e.g. Ctrl+C/V) ends the gesture without auto-transcribing.
             try:
@@ -1840,6 +1839,9 @@ class VoiceWindow:
                 self.end_terminal_hold(transcribe=False)  # the same for a hold that began in the terminal
             except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
                 self.recover(exc)
+        if waiting and (key in RESET or not self.double_click() and not self.terminal_hold()):
+            self.right_ctrl.starting = None  # nobody finds the microphone on after pressing another key
+            self.show_waiting()
         self.held.add(code)
         if not self.window.is_active() or mods & MODIFIERS:
             return True
@@ -1854,6 +1856,8 @@ class VoiceWindow:
             return True
         if self.state in KEY_IGNORED_STATES or self.audio is None:
             return True
+        if waiting and key in (Gdk.KEY_Control_R, Gdk.KEY_space, *ENTER):
+            return True  # a second press only calls the start off
         try:
             if self.pending_action is not None:
                 if key in ENTER and self.pending_action[1] == 'none' and self.state == 'pause' and self.audio.segments:
@@ -1869,7 +1873,7 @@ class VoiceWindow:
                 elif self.right_ctrl.tapped_recording and self.state == WindowState.RECORD:
                     if not self.double_click():
                         self.right_ctrl.begin_stop(code)
-                elif self.state == WindowState.PAUSE and self.audio.segments == 0 and not self.double_click():
+                elif self.state == WindowState.PAUSE and self.audio.segments == 0:
                     token = self.right_ctrl.begin_hold(code, time.monotonic())
                     self.right_ctrl.timer_id = GLib.timeout_add(
                         RIGHT_CTRL_HOLD_MS, self._right_ctrl_hold_timeout, token)
@@ -1922,6 +1926,8 @@ class VoiceWindow:
             return
         down = code in self.held
         self.held.discard(code)
+        if self.right_ctrl.start_waits(code):
+            self.right_ctrl.starting = None
         if not self.window.is_active() or not down:
             return
         try:
@@ -1948,7 +1954,6 @@ class VoiceWindow:
                             and self.window.get_visible() and not self.menu_open()
                             and self.pending_action is None and self.state == WindowState.PAUSE
                             and self.audio is not None and self.audio.segments == 0):
-                        self.right_ctrl.tapped_recording = True
                         self.start_recording(None, Gdk.KEY_Control_R)
             elif code == self.record_key and self.state == 'record':
                 self.pause()
@@ -1975,30 +1980,52 @@ class VoiceWindow:
         self.microphone_note = f'{note}: {mic.title}' if note else None
         return mic.name
 
-    def ask_microphone(self, wait=0):
-        """Show which microphone "auto" picks before recording, and give a Right Ctrl start that waits for them the
-        devices. In a thread: pw-dump may take 3 s to give up. wait: s in which the answer is taken at once."""
+    def ask_microphone(self):
+        """Ask for the devices, to record from them if a start waits, else only to show which microphone "auto" picks.
+        In a thread, because pw-dump may take 3 s to give up; an answer within MIC_WAIT is taken here."""
         answer = []
 
         def ask():
-            inventory = audio_inventory()
-            if self.right_ctrl.starting is not None and not inventory.microphones:
-                inventory = audio_inventory()  # PipeWire may only be slow; Esc or a release still ends the waiting
-            answer.append(inventory)
-            GLib.idle_add(known)
+            answer.append(audio_inventory())
+            GLib.idle_add(late)
 
-        def known():
+        def late():
             if self.mic_query is query:  # neither outdated nor taken already
-                self.mic_query = threading.current_thread()
-                self.start_from_terminal(answer[0])
+                try:
+                    if self.right_ctrl.starting is not None and not self.parent_alive():  # reads a release or Esc, too
+                        self.finish()
+                    if not self.window.get_visible():
+                        self.right_ctrl.starting = None
+                    self.devices_known(answer[0])
+                except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
+                    self.recover(exc)
             return False
 
         query = self.mic_query = threading.Thread(target=ask, daemon=True)
         query.start()
-        if wait:
-            query.join(wait)
-            if answer:
-                known()
+        query.join(MIC_WAIT)
+        if answer:
+            self.devices_known(answer[0])
+
+    def devices_known(self, inventory):
+        start, self.right_ctrl.starting = self.right_ctrl.starting, None
+        if self.state != WindowState.PAUSE:
+            return
+        if start is not None:
+            self.record(inventory, *start)
+            return
+        try:
+            self.microphone(inventory)
+        except VoiceError as exc:
+            self.detail.set_text(str(exc))
+
+    def show_waiting(self):
+        """The state line says that a start waits for the microphone, and after that what it said before."""
+        waiting = self.right_ctrl.starting is not None
+        if self.state != WindowState.PAUSE or self.asked is not None or waiting == (self.before_waiting is not None):
+            return
+        text, self.before_waiting = self.before_waiting, self.kicker.get_text() if waiting else None
+        self.kicker.set_text(t('state.waiting_microphone').upper() if waiting else text)
 
     def _on_mic_menu_show(self, *_):
         try:
@@ -2055,10 +2082,17 @@ class VoiceWindow:
             # The settings are a normal window; the overlay layer would cover it, so it steps aside.
             self.window.set_visible(False)
 
-    def start_recording(self, keycode, start_key=None, inventory=None):
+    def start_recording(self, keycode, start_key=None):
+        """Record at once, or while PipeWire is slow as soon as the devices are known, unless called off before.
+        keycode: the key that has to stay down, None for a hands-free start."""
+        self.right_ctrl.starting = keycode, start_key
+        self.ask_microphone()
+        self.recording_since = time.monotonic()
+
+    def record(self, inventory, keycode, start_key):
         self.audio.start(self.microphone(inventory))
         self.record_key = keycode
-        self.recording_since = time.monotonic()
+        self.right_ctrl.tapped_recording = keycode is None and start_key == Gdk.KEY_Control_R
         self.close_guard.disarm()
         self._transition(WindowState.RECORD)
         self.quiet_ticks = 0
@@ -2323,10 +2357,7 @@ class VoiceWindow:
         if self.mode_note_until is not None and time.monotonic() >= self.mode_note_until:
             self.mode_note_until = None
             self.update_footer()
-        waiting = self.right_ctrl.starting is not None
-        if self.state == WindowState.PAUSE and waiting != self.waiting_shown:
-            self.waiting_shown = waiting  # seen here, however the waiting ends; an answer within MIC_WAIT never shows it
-            self.kicker.set_text(t('state.waiting_microphone' if waiting else 'state.ready').upper())
+        self.show_waiting()
         try:
             if self.state in RECORD_OR_PAUSE and getattr(self.audio, 'early_on', False):
                 self.audio.step_early()

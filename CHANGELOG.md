@@ -99,8 +99,10 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - The draft is separated from earlier text by exactly one blank line, and when the disk is full, no part
   of a dictation stays behind.
 - **The dictation window appears at once when PipeWire does not answer**, not only after more than 3 seconds. The name of
-  the microphone follows as soon as it is known, and a recording started with <kbd>Right Ctrl</kbd> begins then, unless a
-  held key was let go or <kbd>Esc</kbd> pressed meanwhile.
+  the microphone follows as soon as it is known, and a recording begins then, unless a held key was let go or any key
+  pressed meanwhile.
+- **A key that starts a recording no longer freezes the window for up to 3 seconds when PipeWire does not answer**, and a
+  second press during that time no longer leaves the microphone on.
 - **Nothing records while the dictation window is hidden.** With Settings open in its place, a tap of Right Ctrl in the
   terminal started the microphone unseen.
 - **A typing mistake in `settings.json` no longer costs all settings.** The next change in the app replaced a file it

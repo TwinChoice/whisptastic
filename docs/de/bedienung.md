@@ -83,6 +83,9 @@ In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeiche
 - Nach 2 s fast ohne Signal (unter −72 dBFS) sagt Whisptastic Bescheid: „Kein Signal · Mikrofon stumm?“ (stumm oder Verstärkung auf null).
 - Doppeltippen oder Doppelklicken startet eine Aufnahme: Ein Stopp binnen 0,4 s nach einem freihändigen Start (rechte
   <kbd>Strg</kbd>, <kbd>Space</kbd>, <kbd>Enter</kbd> oder Aufnahmeknopf) zählt nicht. Eine gehaltene Taste loszulassen beendet die Aufnahme immer.
+- Antwortet PipeWire nicht sofort, steht im Fenster „Warte auf das Mikrofon“, und die Aufnahme beginnt mit der Antwort.
+  Eine gehaltene Taste loslassen, irgendeine Taste oder den Aufnahmeknopf drücken oder das Fenster wechseln bricht den
+  wartenden Start ab. Nach 3 s ohne Antwort endet er mit „Kein Mikrofon gefunden“.
 - Der Entwurf wird an Text angehängt, der schon im Eingabefeld steht, mit genau einer Leerzeile dazwischen.
 - Endet oder stürzt ein Agent hinter einem Terminal-Starter ab, während du diktierst, bleibt das Fenster offen.
   <kbd>Enter</kbd> erkennt den Text und kopiert ihn in die Zwischenablage; hat das Fenster den Fokus nicht, drücke

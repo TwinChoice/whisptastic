@@ -992,6 +992,7 @@ class KeyStateTests(unittest.TestCase):
         self.w.pacer = voice.FramePacer()
         self.w.settings_button, self.w.hint = Mock(), Mock()
         self.w.microphone = Mock(return_value='test-mic')
+        quick_devices(self)
         self.w.quiet_ticks, self.w.recording_hint, self.w.capture_live = 0, '', False
         self.w.microphone_note, self.w.reset_armed_at = None, 0.0
         self.w.update_progress = Mock()
@@ -2247,6 +2248,13 @@ def require_frames(test, window, wanted, label='Settings'):
         test.fail(f'Runner limitation: the display gave an empty window only {control} of {wanted} frames. A virtual '
                   'KWin needs a GPU render node (/dev/dri/renderD*) for this, see docs/development.md.')
     test.fail(f'{label} drew {seen} of {wanted} frames while an empty window drew all of them')
+
+
+def quick_devices(test):
+    """The devices answer the window at once; MicrophoneNameTests has the slow ones."""
+    for patcher in patch('voice.audio_inventory', return_value=backend.AudioInventory()), patch('voice.MIC_WAIT', 5):
+        patcher.start()
+        test.addCleanup(patcher.stop)
 
 
 def slow_devices(test, inventory, module='settings_window'):
@@ -3822,26 +3830,26 @@ class MicrophoneNameTests(unittest.TestCase):
         self.assertTrue(self.queries[0].is_alive())
 
     def test_a_start_shows_the_window_and_then_records_from_the_answer(self):
-        for patience in (1, 2):  # as long as before: a first query that gave up is followed by one more
-            with self.subTest(patience):
-                self.window(self.inventory('usb-mic'), 'tap')
-                answers = [backend.AudioInventory()] * (patience - 1) + [self.inventory('usb-mic')]
+        self.window(self.inventory('usb-mic'), 'tap')
+        self.audio.start.reset_mock()
 
-                def shown():
-                    if self.painted and answers and not self.answer.is_set():
-                        self.audio.start.assert_not_called()
-                        self.answer.set()
-                    return self.audio.start.called
+        def shown():
+            if self.painted and not self.answer.is_set():
+                self.audio.start.assert_not_called()
+                self.answer.set()
+            return self.audio.start.called
+        self.run_until(shown, lambda: self.assertTrue(self.w.right_ctrl.tapped_recording))
+        self.audio.start.assert_called_once_with('usb-mic')
+        self.assertEqual(len(self.queries), 1)
 
-                def query():
-                    self.assertIsNot(threading.current_thread(), threading.main_thread())  # it would stop the window
-                    self.answer.wait(5)
-                    return answers.pop(0)
-                self.audio.start.reset_mock()
-                with patch('voice.audio_inventory', side_effect=query):
-                    self.run_until(shown)
-                self.audio.start.assert_called_once_with('usb-mic')
-                self.assertEqual(answers, [])
+    def test_a_start_ends_with_the_first_query_that_gave_up(self):
+        """Asked for: the microphone never comes on when nobody expects it any more. A second query took 3 s more."""
+        self.window(backend.AudioInventory(), 'tap')
+        self.audio.start.reset_mock()
+        self.audio.keep.return_value = False
+        self.run_until(lambda: (self.painted and self.answer.set()) or self.w.state == voice.WindowState.ERROR)
+        self.assertEqual(len(self.queries), 1)
+        self.audio.start.assert_not_called()
 
     def test_nothing_records_once_the_start_was_called_off_during_the_query(self):
         """Bug: a key let go while PipeWire was slow started the recorder after it."""
@@ -3850,7 +3858,6 @@ class MicrophoneNameTests(unittest.TestCase):
 
         def key(value, press=True):
             def send():
-                self.w.shown_at = self.w.activated_at = 0.0  # the grace period is over
                 (self.w.press if press else self.w.release)(None, value, value, 0)
             return send
 
@@ -3874,7 +3881,10 @@ class MicrophoneNameTests(unittest.TestCase):
                 ('let go', 'hold', relay('rctrl_release')), ('let go in the window', 'hold', key(gdk.KEY_Control_R, False)),
                 ('another key', 'hold', relay('rctrl_pause')), ('another key in the window', 'hold', key(gdk.KEY_c)),
                 ('Esc', 'tap', relay('rctrl_pause')), ('Esc in the window', 'tap', key(gdk.KEY_Escape)),
-                ('Backspace', 'tap', key(gdk.KEY_BackSpace)), ('focus lost', 'tap', lost_focus),
+                ('Backspace', 'tap', key(gdk.KEY_BackSpace)), ('tapped again', 'tap', relay('rctrl_tap')),
+                ('tapped again in the window', 'tap', key(gdk.KEY_Control_R)), ('Space', 'tap', key(gdk.KEY_space)),
+                ('Enter', 'tap', key(gdk.KEY_Return)), ('any key', 'tap', key(gdk.KEY_x)),
+                ('button', 'tap', lambda: self.w.click_record()), ('focus lost', 'tap', lost_focus),
                 ('hidden', 'tap', lambda: self.w.window.set_visible(False)),
                 ('settings opened and closed', 'tap', settings),
                 ('menu opened and closed', 'tap', menu), ('failed and started again', 'tap', failed),
@@ -3883,7 +3893,7 @@ class MicrophoneNameTests(unittest.TestCase):
                 self.window(self.inventory('usb-mic'), gesture)
                 self.audio.start.reset_mock()
                 if stop is None:
-                    self.w.parent_alive = lambda: True  # it ended after the last tick looked
+                    self.w.tick = lambda: True  # it ended after the last tick looked
 
                     def stop():
                         null = os.open('/dev/null', os.O_RDONLY)
@@ -3894,8 +3904,9 @@ class MicrophoneNameTests(unittest.TestCase):
                 def answered():
                     if self.painted and not asked:
                         asked.append(len(self.queries))
+                        self.w.shown_at = self.w.activated_at = self.w.recording_since = 0.0  # no double click any more
                         stop()
-                        self.answer.set()
+                        GLib.timeout_add(100, self.answer.set)  # the window reads the relay every 50 ms
                     return asked and not self.queries[0].is_alive() and (
                         self.w.state != voice.WindowState.PAUSE or self.w.mic_label.get_text() != '')
                 with patch.object(self.w.window, 'is_active', return_value=True):
@@ -3903,7 +3914,7 @@ class MicrophoneNameTests(unittest.TestCase):
                         self.close_after(answered)
                     else:
                         self.run_until(answered)
-                self.assertEqual(asked, [1])
+                self.assertEqual((asked, len(self.queries)), ([1], 1))  # nothing asked again, to start anew
                 self.audio.start.assert_not_called()
 
     def test_a_double_click_during_the_query_leaves_one_recording(self):
@@ -3925,6 +3936,7 @@ class MicrophoneNameTests(unittest.TestCase):
                 def recorded():
                     if self.painted and not tapped:
                         self.w.shown_at = self.w.activated_at = 0.0  # the grace period is over
+                        self.w.recording_since = time.monotonic()
                         tap()
                         tapped.append(len(self.queries))
                         self.assertFalse(self.w.right_ctrl.active)  # no second start is on its way
@@ -3939,33 +3951,79 @@ class MicrophoneNameTests(unittest.TestCase):
                 self.audio.start.assert_called_once_with('usb-mic')
                 self.audio.stop.assert_not_called()
 
-    def test_a_push_to_talk_start_during_the_query_replaces_the_waiting_one(self):
-        """Space held during the query records at once, and Enter transcribes it: no start is left waiting."""
-        self.window(self.inventory('usb-mic'), 'tap')
-        self.w.space_mode = 'hold'
-        self.audio.reset_mock()
-        self.audio.stop.side_effect = lambda: setattr(self.audio, 'segments', 1) or True
-        self.addCleanup(self.audio.configure_mock, **{'stop.side_effect': None})
-        space, enter = (voice.Gdk.KEY_space, 65), (voice.Gdk.KEY_Return, 36)
-        states = []
+    def test_a_start_in_the_open_window_waits_without_a_freeze(self):
+        """Bug: with a PipeWire that did not answer, a key in the window froze it for up to 3 s. What was pressed meanwhile
+        came after the start: a second press counted as a double click and left the microphone on."""
+        gdk = voice.Gdk
+        rctrl, space, enter = (gdk.KEY_Control_R, 105), (gdk.KEY_space, 65), (gdk.KEY_Return, 36)
 
-        def spoken():
-            if self.painted and not states:
-                self.w.shown_at = self.w.activated_at = 0.0  # the grace period is over
-                with patch('voice.audio_inventory', return_value=self.inventory('usb-mic')):
-                    self.w.press(None, *space, 0)
-                states.append(self.w.state)
-                self.w.release(None, *space, 0)
-                states.append(self.w.state)
-                self.w.press(None, *enter, 0)
-                self.w.release(None, *enter, 0)
-                states.append(self.w.state)
-                self.answer.set()
-            return bool(states)
-        with patch.object(self.w.window, 'is_active', return_value=True):
-            self.run_until(spoken)
-        self.assertEqual(states, ['record', 'pause', 'transcribe'])
-        self.audio.start.assert_called_once_with('usb-mic')
+        def down(key):
+            return lambda: self.w.press(None, *key, 0)
+
+        def up(key):
+            return lambda: self.w.release(None, *key, 0)
+
+        def tap(key):
+            return lambda: (down(key)(), up(key)())
+
+        def click():
+            self.w.click_record()
+
+        def held():
+            self.w.press(None, *rctrl, 0)
+            self.w._right_ctrl_hold_timeout(self.w.right_ctrl.token)
+        self.window(self.inventory('usb-mic'))
+        self.answer.set()
+        self.run_until(lambda: self.painted)
+        self.w.in_fd = None
+        with patch.object(self.w.window, 'is_active', return_value=True), \
+                patch.object(self.w.window, 'get_visible', return_value=True), patch.object(self.w, 'parent_alive'):
+            for name, mode, start, stop in (
+                    ('Right Ctrl held', 'pause', held, up(rctrl)), ('Space held', 'hold', down(space), up(space)),
+                    ('Right Ctrl', 'pause', tap(rctrl), tap(rctrl)), ('Space', 'pause', tap(space), tap(space)),
+                    ('Enter', 'pause', tap(enter), tap(enter)), ('button', 'pause', click, click),
+                    ('Space, still down', 'pause', down(space), tap(enter)), ('Space, Esc', 'pause', tap(space), None)):
+                for called_off in (True, False):
+                    with self.subTest(name, called_off=called_off):
+                        self.w.space_mode = mode
+                        self.w.held.clear()
+                        self.w.audio = self.audio
+                        self.audio.start.reset_mock()
+                        self.w.state = voice.WindowState.PAUSE
+                        self.w.present_state(i18n.t('state.paused'), '')
+                        self.w.shown_at = self.w.activated_at = 0.0
+                        self.answer.clear()
+                        self.queries.clear()
+                        begin = time.monotonic()
+                        start()
+                        self.assertLess(time.monotonic() - begin, 2)  # the query takes 5 s
+                        self.w.show_waiting()
+                        self.assertEqual(self.w.kicker.get_text(), i18n.t('state.waiting_microphone').upper())
+                        self.w.recording_since = 0.0
+                        if called_off and stop is None:
+                            with patch.object(self.w, 'total_seconds', return_value=60.0):
+                                tap((gdk.KEY_Escape, 9))()  # asks first
+                                self.assertEqual(self.w.asked[0], i18n.t('state.paused').upper())
+                                self.w.withdraw_question()
+                                self.w.close_guard.disarm()
+                        elif called_off:
+                            stop()
+                        self.answer.set()
+                        self.queries[0].join(5)
+                        while GLib.MainContext.default().pending():
+                            GLib.MainContext.default().iteration(False)
+                        self.assertEqual(len(self.queries), 1)
+                        if called_off:
+                            self.audio.start.assert_not_called()
+                            self.w.show_waiting()
+                            self.assertEqual(self.w.kicker.get_text(), i18n.t('state.paused').upper())
+                        else:
+                            self.audio.start.assert_called_once_with('usb-mic')
+                            self.assertEqual(self.w.right_ctrl.tapped_recording, name == 'Right Ctrl')
+                            self.assertEqual(self.w.record_key is not None, 'held' in name)
+                            self.w.pause()
+                        self.w.pending_action = None
+                        self.w.right_ctrl.reset_all()
 
     def test_the_state_line_says_that_a_start_waits(self):
         """Asked for: "Ready" was wrong while keys do nothing. Only a start that really waits says so."""
@@ -4018,7 +4076,7 @@ class MicrophoneNameTests(unittest.TestCase):
 
         def called_off():
             if self.painted and not came:
-                self.assertEqual(self.w.right_ctrl.starting, 'hold')
+                self.assertTrue(self.w.terminal_hold())
                 came.append(True)
                 self.w.focus_changed()  # no key is down on the private screen
             return came and self.w.right_ctrl.starting is None
@@ -8780,6 +8838,7 @@ class CloseConfirmHardeningTests(unittest.TestCase):
         self.w.exit_code = 1
         self.w.present_state = MagicMock()
         self.w.microphone = MagicMock()
+        quick_devices(self)
         self.w.result_due = MagicMock(return_value=False)
         self.w.window.destroy = MagicMock()
         self.w.window.present = MagicMock()
@@ -9311,6 +9370,7 @@ class MockWindowTestCase(unittest.TestCase):
         self.w.pacer = voice.FramePacer()
         self.w.settings_button, self.w.hint = Mock(), Mock()
         self.w.microphone = Mock(return_value='test-mic')
+        quick_devices(self)
         self.w.quiet_ticks, self.w.recording_hint, self.w.capture_live = 0, '', False
         self.w.microphone_note = None
         self.w.update_progress = Mock()
@@ -10754,6 +10814,7 @@ class RightCtrlUiTests(unittest.TestCase):
         self.w.audio.progress.return_value = None
         self.w.audio.transcript.return_value = None
         self.w.microphone = Mock(return_value='test-mic')
+        quick_devices(self)
         self.w.shown_at = 0.0
         self.w.activated_at = 0.0
         self.addCleanup(self.w.window.destroy)
@@ -11987,10 +12048,6 @@ class TerminalRightCtrlWindowTests(MockWindowTestCase):
         self.w.in_fd = read
         self.addCleanup(os.close, read)
         self.addCleanup(os.close, self.relay_w)
-        # the devices answer at once here; MicrophoneNameTests has the slow ones
-        for p in patch('voice.audio_inventory', return_value=backend.AudioInventory()), patch('voice.MIC_WAIT', 5):
-            p.start()
-            self.addCleanup(p.stop)
 
     def relay(self, state):
         """A line from the relay, read as the window reads its stdin."""

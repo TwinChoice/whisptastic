@@ -77,6 +77,9 @@ beside the Space setting lists all keys of the window.
 - After 2 s of almost no signal (below −72 dBFS) Whisptastic says so: “No signal · microphone muted?” (muted, or gain at zero).
 - A double tap or double click starts one recording: a stop within 0.4 s of a hands-free start (<kbd>Right Ctrl</kbd>,
   <kbd>Space</kbd>, <kbd>Enter</kbd> or the record button) is ignored. Letting go of a held key always ends the recording.
+- If PipeWire does not answer at once, the window says “Waiting for the microphone” and the recording begins with the
+  answer. Letting go of a held key, pressing any key or the record button, or switching windows calls the waiting start
+  off. After 3 s without an answer it ends with “No microphone found”.
 - The draft is appended to text that is already in the input field, with one blank line in between.
 - If an agent behind a terminal launcher ends or crashes while you are dictating, the window stays. <kbd>Enter</kbd>
   transcribes and copies the text to the clipboard; if the window does not have the focus, press **Copy all**.
