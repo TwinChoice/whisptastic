@@ -1895,10 +1895,10 @@ class Relay:
                 and not self.blocked() and not self.keys.held and not self.to_agent.endswith(b'\x1b')
                 and now - self.escape_at >= ESCAPE_GAP):
             try:
-                os.utime(path, follow_symlinks=False)
+                fresh = abs(time.time() - os.stat(path, follow_symlinks=False).st_mtime) <= TAKE_SECONDS
             except OSError:
-                pass
-            else:
+                fresh = False
+            if fresh:
                 self.to_agent += self.editor_key
                 self.retries_sent = 2 if now - start >= 4.5 else 1
         if not os.path.lexists(path) and not os.path.lexists(claim):
