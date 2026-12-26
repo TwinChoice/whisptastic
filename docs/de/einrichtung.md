@@ -106,11 +106,11 @@ Was es macht:
    gegen `models.json` und verschiebt es erst dann schreibgeschützt an seinen Platz (eine bereits vorhandene
    SHA256-geprüfte Kopie unter `~/.local/src/whisper.cpp/models/` wird unverändert übernommen). Eine falsche Prüfsumme
    verwirft den Download und bricht ab. Muss die Engine gebaut werden, beginnt dieser Download schon in Schritt 3,
-   sobald der Commit geprüft ist, und Schritt 4 wartet auf den Rest. Bricht die Verbindung ab, scheitert der Build oder
-   drückst du <kbd>Strg+C</kbd>, bleiben bereits geladene Bytes außerhalb von `models/` unter
-   `~/.local/state/whisptastic/partial/` liegen, sodass der nächste Lauf dort fortsetzt (`models/` enthält nie
-   ungeprüfte Dateien; stimmt die Prüfsumme nach dem Fortsetzen nicht, wird der Teilstand verworfen und einmal sauber
-   von vorn geladen).
+   sobald der Commit geprüft ist, und Schritt 4 wartet auf den Rest. Bricht die Verbindung ab, scheitert der Build,
+   drückst du <kbd>Strg+C</kbd> oder wird der Installer hart beendet, setzt der nächste Lauf dort fort. Die bereits
+   geladenen Bytes liegen dafür außerhalb von `models/` unter `~/.local/state/whisptastic/partial/` (unter dem Namen
+   eines Modells steht in `models/` nie eine ungeprüfte Datei; stimmt die Prüfsumme nach dem Fortsetzen nicht, wird der
+   Teilstand verworfen und einmal sauber von vorn geladen).
 5. Kopiert das Programm nach `~/.local/share/whisptastic/` (abweichende Dateien einer älteren Installation ohne Manifest
    werden vorher nach `~/.local/share/whisptastic/.bak.<Zeitstempel>/` gesichert) und übersetzt die Python-Module dort
    nach `__pycache__/`, damit das nicht jeder Start tun muss. Python gleicht jede übersetzte Datei mit ihrer Quelle ab.

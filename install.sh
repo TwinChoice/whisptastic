@@ -2228,13 +2228,13 @@ else
         && [[ $(stat -c %s -- "$_mpath" 2>/dev/null || echo 0) == "${MODEL_BYTES[$_id]}" ]] && _have=1
     done
     if ((!_have)); then
-      _need=${MODEL_BYTES[$_id]}
-      _part="$PARTIAL_DIR/$_id.part"
-      if [[ -d $PARTIAL_DIR && ! -L $PARTIAL_DIR && -f $_part && ! -L $_part ]]; then
+      _saved=0
+      for _part in "$PARTIAL_DIR/$_id.part" "$MODELS_DIR"/.download.*/"${MODEL_FILE[$_id]}"; do
+        [[ -f $_part && ! -L $_part && ! -L ${_part%/*} ]] || continue
         _psize=$(stat -c %s -- "$_part" 2>/dev/null || echo 0)
-        ((_psize > 0 && _psize < _need)) && _need=$((_need - _psize))
-      fi
-      _bytes=$((_bytes + _need))
+        ((_psize > _saved && _psize <= MODEL_BYTES[$_id])) && _saved=$_psize
+      done
+      _bytes=$((_bytes + MODEL_BYTES[$_id] - _saved))
     fi
   done
   _mb=$(((_bytes + 500000) / 1000000))
@@ -2547,10 +2547,15 @@ if ((! CHECK)); then
     if ((free_kb < 2048)); then
       fail "less than 2 MB free in your home folder; free some space and run $RERUN again. Nothing was modified."
     fi
-    if ((_bytes > 0)); then
+  fi
+  if ((_bytes > 0)); then
+    models_disk=$MODELS_DIR  # may be on another disk than the home folder, and df needs a folder that exists
+    while [[ ! -d $models_disk ]]; do models_disk=${models_disk%/*}; done
+    free_kb=$(df -Pk -- "$models_disk" 2>/dev/null | { read -r _; read -r _ _ _ free _; printf '%s' "${free:-}"; }) || free_kb=
+    if [[ $free_kb =~ ^[0-9]+$ ]]; then
       need_kb=$(((_bytes + 1023) / 1024 + 2048))
       if ((free_kb < need_kb)); then
-        fail "not enough free space in your home folder: need at least $(((need_kb + 1023) / 1024)) MB for the model download, only $((free_kb / 1024)) MB free. Free some space and run $RERUN again. Nothing was modified."
+        fail "not enough free space in $(disp "$models_disk"): need at least $(((need_kb + 1023) / 1024)) MB for the model download, only $((free_kb / 1024)) MB free. Free some space and run $RERUN again. Nothing was modified."
       fi
     fi
   fi
@@ -2730,7 +2735,7 @@ load_partial() {
   p=$(partial_path "$id")
   [[ -d $PARTIAL_DIR && ! -L $PARTIAL_DIR && -f $p && ! -L $p ]] || return 1
   size=$(stat -c %s -- "$p" 2>/dev/null || echo 0)
-  if ((size > 0 && size < MODEL_BYTES[$id])); then
+  if ((size > 0 && size <= MODEL_BYTES[$id])); then
     mv -f -- "$p" "$dest" 2>/dev/null || return 1
     rmdir -- "$PARTIAL_DIR" 2>/dev/null || true
     return 0
@@ -2744,7 +2749,7 @@ save_partial() {
   local id=$1 src=$2 p size
   [[ -f $src && ! -L $src ]] || return 0
   size=$(stat -c %s -- "$src" 2>/dev/null || echo 0)
-  ((size > 0 && size < MODEL_BYTES[$id])) || return 0
+  ((size > 0 && size <= MODEL_BYTES[$id])) || return 0
   [[ ! -L $STATE_DIR && ( ! -e $STATE_DIR || -d $STATE_DIR ) ]] || return 0
   mkdir -p -- "$STATE_DIR" 2>/dev/null || return 0
   [[ ! -L $PARTIAL_DIR && ( ! -e $PARTIAL_DIR || -d $PARTIAL_DIR ) ]] || return 0
@@ -2762,6 +2767,31 @@ drop_partial() {
   rmdir -- "$PARTIAL_DIR" 2>/dev/null || true
 }
 
+file_is_open() {
+  local fd
+  for fd in /proc/[0-9]*/fd/*; do [[ $fd -ef $1 ]] && return 0; done
+  return 1
+}
+
+# No trap runs on SIGKILL or a power cut, so what that run had loaded is still in models/.download.*/.
+clear_downloads() {
+  local id f p
+  for id in "${MODEL_IDS[@]}"; do
+    [[ ! -e $MODELS_DIR/${MODEL_FILE[$id]} ]] || continue
+    p=$(partial_path "$id")
+    for f in "$MODELS_DIR"/.download.*/"${MODEL_FILE[$id]}"; do
+      [[ -f $f && ! -L $f && ! -L ${f%/*} ]] || continue
+      [[ ! -f $p || $(stat -c %s -- "$f") -gt $(stat -c %s -- "$p") ]] || continue
+      if file_is_open "$f"; then  # a curl that outlived its installer would go on writing into a moved file
+        cp --reflink=auto -- "$f" "$f.copy" 2>/dev/null || continue
+        f=$f.copy
+      fi
+      save_partial "$id" "$f"
+    done
+  done
+  rm -rf -- "$MODELS_DIR"/.download.*
+}
+
 # Downloads the default model while the engine builds. The job checks and moves the file itself, so a finished model
 # outlives a failed build. Partial bytes from a dropped connection are kept outside models/ for stage 4 to resume.
 PREFETCH_PID=
@@ -2772,7 +2802,7 @@ start_prefetch() {
   [[ ! -e $path && ! -L $path ]] || return 0
   if [[ -f $legacy && ! -L $legacy ]] && model_intact "$id" "$legacy"; then return 0; fi
   mkdir -p -- "$MODELS_DIR" 2>/dev/null || return 0
-  rm -rf -- "$MODELS_DIR"/.download.* || return 0
+  clear_downloads || return 0
   TMP_PATHS+=("$dir")  # before the folder exists, so that a signal in between leaves nothing
   mkdir -- "$dir" 2>/dev/null || return 0
   PREFETCH_FILE="$dir/$model"
@@ -2974,6 +3004,7 @@ for id in "${MODEL_IDS[@]}"; do
         fail "$id: verification failed while copying from $legacy_path. Check for a full disk, then run $RERUN again"
       fi
       put_model "$dir/$model" "$path"
+      drop_partial "$id"
       SWITCHED_ANY=1
       rmdir -- "$dir"
       long_step_done "$id copied and verified (original kept)"
@@ -2988,16 +3019,16 @@ for id in "${MODEL_IDS[@]}"; do
     # Untrusted download: own empty directory on the same file system (so the final mv is atomic), size and
     # SHA256 verified before the file appears under its real name.
     mkdir -p -- "$MODELS_DIR"
-    rm -rf -- "$MODELS_DIR"/.download.*  # partial downloads of an interrupted earlier run
+    clear_downloads
     dir=$(mktemp -d "$MODELS_DIR/.download.XXXXXX")
     TMP_PATHS+=("$dir")
     resumed=0
+    ACTIVE_DOWNLOAD_ID=$id  # before the saved bytes move, so that any exit from here on saves them again
+    ACTIVE_DOWNLOAD_FILE="$dir/$model"
     load_partial "$id" "$dir/$model" && resumed=1
     model_mb=$(((MODEL_BYTES[$id] + 500000) / 1000000))
     long_step_begin "Downloading $id" file "$dir/$model" "${MODEL_BYTES[$id]}" \
       "$id: downloading ~${model_mb} MB"
-    ACTIVE_DOWNLOAD_ID=$id
-    ACTIVE_DOWNLOAD_FILE="$dir/$model"
     dl_rc=0
     fetch_model "$id" "$dir/$model" || dl_rc=$?
     ACTIVE_DOWNLOAD_ID=

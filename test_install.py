@@ -6152,6 +6152,112 @@ data = good[have:]
                 self.assertEqual('Check your connection to github.com' in out, code == 1)
                 self.assertFalse((self.sb.home / '.cache/whisptastic').exists())
 
+    def test_killed_installer_keeps_the_downloaded_bytes(self):
+        """Bug from the break test of the first setup: SIGKILL, as on a full memory, runs no trap, and the next run
+        deleted what the killed one had loaded."""
+        name = 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+        size = len(self.sb.default_model_bytes)
+        # stage 3 loads in the background of the build, stage 4 when the engine is already there
+        for stage, loaded, only_installer in ((3, 24, False), (4, 24, False), (4, size, False), (3, 24, True)):
+            with self.subTest(stage=stage, loaded=loaded, only_installer=only_installer):
+                sb = InstallerSandbox()
+                self.addCleanup(sb.cleanup)
+                model = sb.home / '.local/share/whisptastic/models' / name
+                if stage == 4:
+                    first = sb.run_install()
+                    self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+                    model.unlink()
+                ready, go_on, wrote_late = sb.root / 'ready', sb.root / 'go-on', sb.root / 'wrote-late'
+                _write_exec(sb.fakebin / 'curl', f'''#!/usr/bin/python3
+import pathlib, sys, time
+good = pathlib.Path({str(sb.fakebin / 'default.bin')!r}).read_bytes()
+with open(sys.argv[sys.argv.index('-o') + 1], 'wb') as f:
+    f.write(good[:{loaded}])
+    f.flush()
+    pathlib.Path({str(ready)!r}).touch()
+    deadline = time.monotonic() + 30
+    while not pathlib.Path({str(go_on)!r}).exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    f.write(b'late')
+pathlib.Path({str(wrote_late)!r}).touch()
+''')
+                env = dict(self._base_env(), HOME=str(sb.home), XDG_RUNTIME_DIR=str(sb.runtime),
+                           PATH=f'{sb.fakebin}:{sb.home}/.local/bin:/usr/bin:/bin')
+                p = subprocess.Popen(['/usr/bin/bash', str(sb.src / 'install.sh')], env=env, stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+                try:
+                    deadline = time.monotonic() + 20
+                    while not ready.exists() and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                    self.assertTrue(ready.exists())
+                    if only_installer:
+                        os.kill(p.pid, signal.SIGKILL)
+                    else:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    p.wait(timeout=10)
+                    self.assertEqual([f.stat().st_size for f in model.parent.glob(f'.download.*/{name}')], [loaded])
+                    log = sb.root / 'curl-rerun'
+                    late = f'''
+pathlib.Path({str(go_on)!r}).touch()
+import time
+deadline = time.monotonic() + 10
+while not pathlib.Path({str(wrote_late)!r}).exists() and time.monotonic() < deadline:
+    time.sleep(0.05)
+''' if only_installer else ''
+                    self._use_smart_curl(sb, late + 'data = good[have:]', log)
+                    res = sb.run_install()
+                    self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                    self.assertEqual([r['have'] for r in self._read_records(log)], [] if loaded == size else [24])
+                    self.assertEqual(wrote_late.exists(), only_installer)
+                    self.assertEqual(model.read_bytes(), sb.default_model_bytes)
+                    self.assertEqual([f.name for f in model.parent.iterdir()], [name])
+                finally:
+                    try:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+    def test_saved_bytes_survive_a_refused_build_log(self):
+        """Review finding: the saved bytes had already moved into the temporary folder when stage 4 stopped at a build
+        log that is a link."""
+        first = self.sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        (self.sb.home / '.local/share/whisptastic/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin').unlink()
+        partial = self.sb.home / '.local/state/whisptastic/partial/parakeet-compact.part'
+        partial.parent.mkdir(parents=True, exist_ok=True)
+        partial.write_bytes(self.sb.default_model_bytes[:25])
+        build_log = self.sb.home / '.local/share/whisptastic/engine/build.log'
+        build_log.unlink(missing_ok=True)
+        build_log.symlink_to(self.sb.root / 'elsewhere.log')
+        self.assertNotEqual(self.sb.run_install().returncode, 0)
+        self.assertTrue(partial.exists(), 'the saved bytes are gone')
+        self.assertEqual(partial.read_bytes(), self.sb.default_model_bytes[:25])
+
+    def test_free_space_is_measured_where_the_models_go(self):
+        """Review finding: with ~/.local/share on another disk, the space of the home disk decided."""
+        cat_path = self.sb.src / 'models.json'
+        cat = json.loads(cat_path.read_text(encoding='utf-8'))
+        cat['models'][0]['bytes'] = 415_611_879
+        cat_path.write_text(json.dumps(cat, indent=2), encoding='utf-8')
+        share = self.sb.home / '.local/share'
+        share.mkdir(parents=True, exist_ok=True)
+        ran_clone = self.sb.root / 'ran-clone'
+        _write_exec(self.sb.fakebin / 'git', f'''#!/usr/bin/bash
+[[ ${{1:-}} != clone ]] || : > {ran_clone}
+exit 1
+''')
+        for home_kb, share_kb, enough in ((204800, 9000000, True), (9000000, 204800, False)):
+            with self.subTest(home_kb=home_kb, share_kb=share_kb):
+                ran_clone.unlink(missing_ok=True)
+                _write_exec(self.sb.fakebin / 'df', f'''#!/usr/bin/bash
+free={home_kb}
+[[ ${{!#}} != {share}* ]] || free={share_kb}
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/x 9999999 1 %s 1%% /x\\n' "$free"
+''')
+                res = self.sb.run_install(extra_env={'FAKE_CURL_MODE': 'fail'})
+                self.assertEqual('not enough free space' in res.stderr, not enough, res.stdout + res.stderr)
+                self.assertEqual(ran_clone.exists(), enough)
+
     def test_disk_space_preflight_blocks_insufficient_space_and_counts_saved_partial(self):
         cat_path = self.sb.src / 'models.json'
         cat = json.loads(cat_path.read_text(encoding='utf-8'))
@@ -6178,6 +6284,15 @@ exec {self.sb.fakebin}/git-real "$@"
             f.truncate(300_000_000)
         self.sb.run_install(extra_env={'FAKE_CURL_MODE': 'fail'})
         self.assertTrue(ran_clone.exists())
+
+        # The same for bytes that a killed run left behind.
+        leftover = self.sb.home / '.local/share/whisptastic/models/.download.killed/ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+        leftover.parent.mkdir(parents=True)
+        partial.unlink(missing_ok=True)
+        with leftover.open('wb') as f:
+            f.truncate(300_000_000)
+        res = self.sb.run_install(extra_env={'FAKE_CURL_MODE': 'fail'})
+        self.assertIn('parakeet-compact: download failed', res.stderr)
 
     def test_duplicate_model_flag_deduplicates_and_build_log_dir_fails_cleanly(self):
         chk = self.sb.run_install('--check', '--model', 'whisper-small', '--model', 'whisper-small')
