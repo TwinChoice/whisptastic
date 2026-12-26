@@ -2075,7 +2075,21 @@ class VoiceWindow:
             text.set_ellipsize(Pango.EllipsizeMode.END)
             text.set_max_width_chars(40)
             line.append(text)
-            self.mic_list.append(Gtk.ListBoxRow(child=line))
+            row = Gtk.ListBoxRow(child=line)
+            self.mic_list.append(row)
+            if choice == current:
+                row.add_tick_callback(self._focus_when_laid_out)
+
+    def _focus_when_laid_out(self, row, _clock):
+        """Once the row has a size, bring it into view and focus it, so the keyboard starts at the saved choice."""
+        if not row.get_height():
+            return GLib.SOURCE_CONTINUE
+        # before the focus: the animated scroll that focus starts by itself can stop short of the row
+        _, bounds = row.compute_bounds(self.mic_list)
+        adjustment = self.mic_list.get_ancestor(Gtk.ScrolledWindow).get_vadjustment()
+        adjustment.clamp_page(bounds.get_y(), bounds.get_y() + bounds.get_height())
+        row.grab_focus()
+        return GLib.SOURCE_REMOVE
 
     def mic_picked(self, _list, row):
         """Switch the microphone from the main window. Only between recordings: a running segment keeps

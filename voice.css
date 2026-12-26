@@ -736,7 +736,8 @@ window.voice-window .voice-no-titlebar {
 }
 /* Inside the row: the list around it clips a ring drawn outside. */
 .voice-window popover row:focus-visible,
-.voice-window popover row:selected:focus-visible {
+.voice-window popover row:selected:focus-visible,
+.voice-window list.voice-mic-list > row:focus-visible { /* the rule above outweighs popover row */
   outline-offset: -2px;
 }
 .voice-window button.voice-expander:focus-visible {
