@@ -103,9 +103,10 @@ What it does:
    modifying it if present). A wrong checksum discards the download and stops the script.
    When the engine has to be built, this download already starts in step 3, once the commit is verified, and step 4
    waits for the rest. If a connection drops, the build fails, you press <kbd>Ctrl+C</kbd> or the installer is killed,
-   the next run resumes where it stopped, from bytes kept outside `models/` in `~/.local/state/whisptastic/partial/`
-   (no unverified file ever gets a model's name in `models/`; if a resumed download fails its checksum, the saved
-   partial is discarded and downloaded fresh once).
+   the next run resumes where it stopped, from bytes kept outside `models/` in `~/.local/state/whisptastic/partial/`, or
+   in `models/.partial/` when the models are on another disk than that folder (no unverified file ever gets a model's
+   name in `models/`; if a resumed download fails its checksum, the saved partial is discarded and downloaded fresh
+   once).
 5. Copies the program to `~/.local/share/whisptastic/` (backing up differing files of an older pre-manifest install into
    `~/.local/share/whisptastic/.bak.<timestamp>/`), and compiles the Python modules into `__pycache__/` there, so that
    no start has to. Python checks each against its source. After an upgrade of the system Python, run the install command

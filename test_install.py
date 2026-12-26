@@ -6158,28 +6158,28 @@ data = good[have:]
         name = 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
         size = len(self.sb.default_model_bytes)
         # stage 3 loads in the background of the build, stage 4 when the engine is already there
-        for stage, loaded, only_installer in ((3, 24, False), (4, 24, False), (4, size, False), (3, 24, True)):
+        cases = ((3, 24, False), (4, 24, False), (4, size, False), (3, 24, True), (4, 24, True))
+        for stage, loaded, only_installer in cases:
             with self.subTest(stage=stage, loaded=loaded, only_installer=only_installer):
                 sb = InstallerSandbox()
                 self.addCleanup(sb.cleanup)
+                (sb.fakebin / 'flock').unlink()  # the real one: the stand-in locks nothing
                 model = sb.home / '.local/share/whisptastic/models' / name
                 if stage == 4:
                     first = sb.run_install()
                     self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
                     model.unlink()
-                ready, go_on, wrote_late = sb.root / 'ready', sb.root / 'go-on', sb.root / 'wrote-late'
+                ready = sb.root / 'ready'
                 _write_exec(sb.fakebin / 'curl', f'''#!/usr/bin/python3
-import pathlib, sys, time
+import os, pathlib, sys, time
 good = pathlib.Path({str(sb.fakebin / 'default.bin')!r}).read_bytes()
 with open(sys.argv[sys.argv.index('-o') + 1], 'wb') as f:
     f.write(good[:{loaded}])
     f.flush()
-    pathlib.Path({str(ready)!r}).touch()
-    deadline = time.monotonic() + 30
-    while not pathlib.Path({str(go_on)!r}).exists() and time.monotonic() < deadline:
-        time.sleep(0.05)
-    f.write(b'late')
-pathlib.Path({str(wrote_late)!r}).touch()
+    pid = pathlib.Path({str(ready)!r} + '.tmp')
+    pid.write_text(str(os.getpid()))
+    pid.rename({str(ready)!r})
+    time.sleep(60)
 ''')
                 env = dict(self._base_env(), HOME=str(sb.home), XDG_RUNTIME_DIR=str(sb.runtime),
                            PATH=f'{sb.fakebin}:{sb.home}/.local/bin:/usr/bin:/bin')
@@ -6197,18 +6197,11 @@ pathlib.Path({str(wrote_late)!r}).touch()
                     p.wait(timeout=10)
                     self.assertEqual([f.stat().st_size for f in model.parent.glob(f'.download.*/{name}')], [loaded])
                     log = sb.root / 'curl-rerun'
-                    late = f'''
-pathlib.Path({str(go_on)!r}).touch()
-import time
-deadline = time.monotonic() + 10
-while not pathlib.Path({str(wrote_late)!r}).exists() and time.monotonic() < deadline:
-    time.sleep(0.05)
-''' if only_installer else ''
-                    self._use_smart_curl(sb, late + 'data = good[have:]', log)
+                    self._use_smart_curl(sb, 'data = good[have:]', log)
                     res = sb.run_install()
                     self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
                     self.assertEqual([r['have'] for r in self._read_records(log)], [] if loaded == size else [24])
-                    self.assertEqual(wrote_late.exists(), only_installer)
+                    self.assertFalse(Path(f'/proc/{ready.read_text()}/exe').exists(), 'the old download still runs')
                     self.assertEqual(model.read_bytes(), sb.default_model_bytes)
                     self.assertEqual([f.name for f in model.parent.iterdir()], [name])
                 finally:
@@ -6216,6 +6209,206 @@ while not pathlib.Path({str(wrote_late)!r}).exists() and time.monotonic() < dead
                         os.killpg(p.pid, signal.SIGKILL)
                     except ProcessLookupError:
                         pass
+
+    def _kill_installer_when(self, sb, ready):
+        """SIGKILL for the installer alone, once ready exists; its children live on until the test ends."""
+        env = dict(self._base_env(), HOME=str(sb.home), XDG_RUNTIME_DIR=str(sb.runtime),
+                   PATH=f'{sb.fakebin}:{sb.home}/.local/bin:/usr/bin:/bin')
+        p = subprocess.Popen(['/usr/bin/bash', str(sb.src / 'install.sh')], env=env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+        def kill_rest():
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        self.addCleanup(kill_rest)
+        deadline = time.monotonic() + 20
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(ready.exists())
+        os.kill(p.pid, signal.SIGKILL)
+        p.wait(timeout=10)
+        return p.pid
+
+    def test_orphaned_download_leaves_the_next_runs_bytes_alone(self):
+        """Bug from the second break test: the background job of a killed installer removed the bytes that the next
+        run had saved. Here it still checks its own finished file, with wrong content, while the next run works."""
+        ready, go_on, second_run = (self.sb.root / n for n in ('hashing', 'go-on', 'second-run'))
+        _write_exec(self.sb.fakebin / 'sha256sum', f'''#!/usr/bin/bash
+if [[ ${{!#}} == */.download.build.* && ! -e {ready} ]]; then
+  : > {ready}
+  exec 3< "${{!#}}"
+  while [[ ! -e {go_on} ]]; do sleep 0.05; done
+  exec /usr/bin/sha256sum - <&3
+fi
+exec /usr/bin/sha256sum "$@"
+''')
+        (self.sb.fakebin / 'cmake').rename(self.sb.fakebin / 'cmake-real')
+        _write_exec(self.sb.fakebin / 'cmake', f'''#!/usr/bin/bash
+if [[ $1 == --build && ! -e {second_run} ]]; then
+  while [[ ! -e {go_on} ]]; do sleep 0.05; done
+  exit 1
+fi
+exec {self.sb.fakebin}/cmake-real "$@"
+''')
+        self._use_smart_curl(self.sb, "data = b'x' * len(good)", self.sb.root / 'curl-first')
+        group = self._kill_installer_when(self.sb, ready)
+        second_run.touch()
+        self._use_smart_curl(self.sb, """
+data = good[:22] if have == 0 else b''
+code = 56
+""", self.sb.root / 'curl-second')
+        self.assertNotEqual(self.sb.run_install().returncode, 0)
+        partial = self.sb.home / '.local/state/whisptastic/partial/parakeet-compact.part'
+        self.assertEqual(partial.read_bytes(), self.sb.default_model_bytes[:22])
+        go_on.touch()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                os.killpg(group, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            self.fail('the job of the killed installer did not end')
+        self.assertTrue(partial.exists(), 'the saved bytes are gone')
+        self.assertEqual(partial.read_bytes(), self.sb.default_model_bytes[:22])
+
+    def test_two_signals_at_once_keep_the_downloaded_bytes(self):
+        """Bug found while repeating the break test: when two signals came at the same moment, as from a terminal that
+        closes, the installer deleted the loaded bytes before the background download had saved them."""
+        ready = self.sb.root / 'ready'
+        _write_exec(self.sb.fakebin / 'curl', f'''#!/usr/bin/python3
+import pathlib, sys, time
+pathlib.Path(sys.argv[sys.argv.index('-o') + 1]).write_bytes(b'half')
+pathlib.Path({str(ready)!r}).touch()
+time.sleep(60)
+''')
+        (self.sb.fakebin / 'cmake').rename(self.sb.fakebin / 'cmake-real')
+        _write_exec(self.sb.fakebin / 'cmake', f'''#!/usr/bin/bash
+[[ $1 != --build ]] || exec sleep 60
+exec {self.sb.fakebin}/cmake-real "$@"
+''')
+        env = dict(self._base_env(), HOME=str(self.sb.home), XDG_RUNTIME_DIR=str(self.sb.runtime),
+                   PATH=f'{self.sb.fakebin}:{self.sb.home}/.local/bin:/usr/bin:/bin')
+        p = subprocess.Popen(['/usr/bin/bash', str(self.sb.src / 'install.sh')], env=env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        try:
+            deadline = time.monotonic() + 20
+            while not ready.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(ready.exists())
+            for sig in (signal.SIGSTOP, signal.SIGHUP, signal.SIGTERM, signal.SIGCONT):
+                os.killpg(p.pid, sig)
+            self.assertIn(p.wait(timeout=15), (129, 143))
+        finally:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        partial = self.sb.home / '.local/state/whisptastic/partial/parakeet-compact.part'
+        self.assertTrue(partial.exists(), 'the downloaded bytes are gone')
+        self.assertEqual(partial.read_bytes(), b'half')
+
+    def test_killed_clone_does_not_hold_the_install_lock(self):
+        """Same cause as in the second break test: what loads from the internet kept the lock of a killed installer."""
+        (self.sb.fakebin / 'flock').unlink()  # the real one: the stand-in locks nothing
+        ready = self.sb.root / 'cloning'
+        (self.sb.fakebin / 'git').rename(self.sb.fakebin / 'git-real')
+        _write_exec(self.sb.fakebin / 'git', f'''#!/usr/bin/bash
+for a; do
+  if [[ $a == clone && ! -e {ready} ]]; then : > {ready}; exec sleep 60; fi
+done
+exec {self.sb.fakebin}/git-real "$@"
+''')
+        self._kill_installer_when(self.sb, ready)
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+    def test_saved_bytes_stay_on_the_disk_of_the_models(self):
+        """Bugs from the second break test: with ~/.local/share on another disk, saved bytes were copied between the
+        disks. They filled a small home disk, and a small models disk cut them off."""
+        other = Path(tempfile.mkdtemp(dir='/dev/shm'))
+        self.addCleanup(shutil.rmtree, other, ignore_errors=True)
+        self.assertNotEqual(other.stat().st_dev, self.sb.home.stat().st_dev, 'this test needs /dev/shm as a second disk')
+        share = self.sb.home / '.local/share'
+        share.parent.mkdir(parents=True, exist_ok=True)
+        share.symlink_to(other)
+        first = self.sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        models = other / 'whisptastic/models'
+        model = models / 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+        at_home = self.sb.home / '.local/state/whisptastic/partial/parakeet-compact.part'
+
+        with self.subTest('a dropped download is kept beside the models and resumed'):
+            model.unlink()
+            self._use_smart_curl(self.sb, """
+data = good[:25] if have == 0 else b''
+code = 56
+""", self.sb.root / 'curl-drop')
+            self.assertNotEqual(self.sb.run_install().returncode, 0)
+            self.assertFalse(at_home.exists())
+            log = self.sb.root / 'curl-resume'
+            self._use_smart_curl(self.sb, 'data = good[have:]', log)
+            res = self.sb.run_install()
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual([r['have'] for r in self._read_records(log)], [25])
+            self.assertEqual([f.name for f in models.iterdir()], [model.name])
+
+        with self.subTest('bytes on the home disk are neither moved nor taken off the space needed'):
+            model.unlink()
+            cat_path = self.sb.src / 'models.json'
+            cat = json.loads(cat_path.read_text(encoding='utf-8'))
+            cat['models'][0]['bytes'] = 415_611_879
+            cat_path.write_text(json.dumps(cat, indent=2), encoding='utf-8')
+            at_home.parent.mkdir(parents=True, exist_ok=True)
+            with at_home.open('wb') as f:
+                f.truncate(300_000_000)
+            _write_exec(self.sb.fakebin / 'df', '''#!/usr/bin/bash
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/x 498426880 498222080 204800 100%% /x\\n'
+''')
+            res = self.sb.run_install()
+            self.assertIn('not enough free space', res.stderr)
+            self.assertEqual(at_home.stat().st_size, 300_000_000)
+
+    def test_leftover_of_a_killed_optional_download_is_cleared(self):
+        """Bug from the second break test: once the default model was there, the leftover stayed in models/ for good."""
+        first = self.sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        models = self.sb.home / '.local/share/whisptastic/models'
+        leftover = models / '.download.killed/ggml-small.bin'
+        leftover.parent.mkdir()
+        leftover.write_bytes(b'half')
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual([f.name for f in models.iterdir()], ['ggml-parakeet-tdt-0.6b-v3-q4_k.bin'])
+        partial = self.sb.home / '.local/state/whisptastic/partial/whisper-small.part'
+        self.assertEqual(partial.read_bytes(), b'half')
+
+    def test_ctrlc_during_the_check_keeps_a_finished_download(self):
+        """Review finding: a file loaded in full was deleted when Ctrl+C came while its checksum was still running."""
+        first = self.sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        (self.sb.home / '.local/share/whisptastic/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin').unlink()
+        ready = self.sb.root / 'hashing'
+        _write_exec(self.sb.fakebin / 'sha256sum', f'''#!/usr/bin/bash
+if [[ ${{!#}} == */.download.* && ! -e {ready} ]]; then : > {ready}; exec sleep 60; fi
+exec /usr/bin/sha256sum "$@"
+''')
+        env = dict(self._base_env(), HOME=str(self.sb.home), XDG_RUNTIME_DIR=str(self.sb.runtime),
+                   PATH=f'{self.sb.fakebin}:{self.sb.home}/.local/bin:/usr/bin:/bin')
+        p = subprocess.Popen(['/usr/bin/bash', str(self.sb.src / 'install.sh')], env=env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        deadline = time.monotonic() + 20
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(ready.exists())
+        os.killpg(p.pid, signal.SIGINT)
+        p.wait(timeout=20)
+        partial = self.sb.home / '.local/state/whisptastic/partial/parakeet-compact.part'
+        self.assertTrue(partial.exists(), 'the finished download is gone')
+        self.assertEqual(partial.read_bytes(), self.sb.default_model_bytes)
 
     def test_saved_bytes_survive_a_refused_build_log(self):
         """Review finding: the saved bytes had already moved into the temporary folder when stage 4 stopped at a build
