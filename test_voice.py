@@ -2664,6 +2664,62 @@ class SettingsWindowTests(unittest.TestCase):
         finally:
             i18n.set_language('de')
 
+    def test_scroll_height_adapts_to_short_monitors(self):
+        """Checklist #11 (responsive layout): non-resizable dialogs stay inside short or scaled monitors."""
+        self.assertEqual(self.sw.scroll_height(None), self.sw.SCROLL_HEIGHT)
+        self.assertEqual(self.sw.scroll_height(0), self.sw.SCROLL_HEIGHT)
+        self.assertEqual(self.sw.scroll_height(1080), self.sw.SCROLL_HEIGHT)
+        self.assertEqual(self.sw.scroll_height(768), self.sw.SCROLL_HEIGHT)
+        self.assertEqual(self.sw.scroll_height(617), 497)
+        self.assertEqual(self.sw.scroll_height(540), 420)
+        self.assertEqual(self.sw.scroll_height(300), self.sw.MIN_SCROLL_HEIGHT)
+        self.assertEqual(
+            self.sw.scroll_height(1080, self.sw.DICT_SCROLL_HEIGHT, self.sw.DICT_CHROME, self.sw.DICT_MIN_SCROLL_HEIGHT),
+            self.sw.DICT_SCROLL_HEIGHT,
+        )
+        self.assertEqual(
+            self.sw.scroll_height(460, self.sw.DICT_SCROLL_HEIGHT, self.sw.DICT_CHROME, self.sw.DICT_MIN_SCROLL_HEIGHT),
+            150,
+        )
+        self.assertEqual(
+            self.sw.scroll_height(300, self.sw.DICT_SCROLL_HEIGHT, self.sw.DICT_CHROME, self.sw.DICT_MIN_SCROLL_HEIGHT),
+            self.sw.DICT_MIN_SCROLL_HEIGHT,
+        )
+
+    def test_settings_and_dictionary_clamp_scroll_height_on_short_screen(self):
+        """Checklist #11 (responsive layout): Settings and Dictionary clamp their scroll area on short monitors."""
+        example = backend.Hardware('Example CPU', 4, 8, 8, ['Example GPU'], 'Example GPU', True)
+        with patch('settings_window.audio_inventory', return_value=backend.AudioInventory()), \
+                patch('settings_window.hardware', return_value=example), \
+                patch('voice.load_settings', return_value={}), \
+                patch('settings_window.monitor_height', return_value=540):
+            short = self.sw.SettingsWindow(self.w)
+            self.addCleanup(short.close, show_main=False)
+            self.assertEqual(short.scroll.get_max_content_height(), 420)
+            short.present()
+            require_frames(self, short.window, 4)
+            self.assertLessEqual(short.window.get_height(), 540)
+        with patch('settings_window.monitor_height', return_value=460), \
+                patch('dictionary.read', return_value='Alpha -> Beta\n' * 20):
+            short_dict = self.sw.DictionaryWindow(self.s)
+            self.addCleanup(short_dict.close)
+            short_dict.present()
+            require_frames(self, short_dict.window, 4)
+            self.assertLessEqual(short_dict.window.get_height(), 460)
+            self.assertEqual(short_dict.scroll.get_max_content_height(), 150)
+        with patch('settings_window.audio_inventory', return_value=backend.AudioInventory()), \
+                patch('settings_window.hardware', return_value=example), \
+                patch('voice.load_settings', return_value={}), \
+                patch('settings_window.monitor_height', return_value=1080):
+            tall = self.sw.SettingsWindow(self.w)
+            self.addCleanup(tall.close, show_main=False)
+            self.assertEqual(tall.scroll.get_max_content_height(), self.sw.SCROLL_HEIGHT)
+        with patch('settings_window.monitor_height', return_value=1080), \
+                patch('dictionary.read', return_value=''):
+            tall_dict = self.sw.DictionaryWindow(self.s)
+            self.addCleanup(tall_dict.close)
+            self.assertEqual(tall_dict.scroll.get_max_content_height(), self.sw.DICT_SCROLL_HEIGHT)
+
 
 class SettingsChoiceTests(unittest.TestCase):
     """docs/usage.md, Settings: changes apply at once and are saved to settings.json."""

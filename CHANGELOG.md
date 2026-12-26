@@ -104,6 +104,10 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   message that names the script.
 - **A model download continues after a dropped connection** in the same run, up to four times,
   instead of failing at the first one.
+- **The installer no longer hangs on a connection that stands still.** The release, model and speech engine downloads
+  give up after 30 seconds almost without data, and a model download then continues where it stopped.
+- **Settings and the dictionary leave room on low screens**, such as a laptop with large scaling. They used to fill the
+  whole height, with no space for a desktop panel; now their lists are shorter there and scroll.
 - **CPU recognition no longer stalls when another program is busy.** The default thread count, the settings spinner and
   the recognizer command now cap threads to usable physical cores (leaving one logical processor free when logical
   threads equal cores from 4 up, while keeping 2 on 1 core / 2 threads and 3 on 2 cores / 4 threads); saved higher

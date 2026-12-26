@@ -33,7 +33,33 @@ ICON_BUTTON = 32  # play and i buttons: 32 px square (voice.css .voice-icon)
 METER_SEGMENTS = 36  # narrow segments: 3 px bar, 2 px gap, so the level moves in fine steps
 TEST_BUTTON_WIDTH = 64
 SCROLL_HEIGHT = 640  # settings content above this scrolls, so the window stays compact
+MIN_SCROLL_HEIGHT = 200
+DICT_SCROLL_HEIGHT = 280
+DICT_MIN_SCROLL_HEIGHT = 100
+# What a dialog needs besides its scrolling part (settings 50 px, dictionary 240 px), plus 70 px for a desktop panel.
+SETTINGS_CHROME = 120
+DICT_CHROME = 310
 METER_SMOOTH = 0.5  # per display frame: glides between the 25 ms level frames instead of stepping
+
+
+def monitor_height(window):
+    """Height in logical pixels of the monitor that shows `window`, or None while that is unknown."""
+    surface = window.get_surface()
+    monitor = window.get_display().get_monitor_at_surface(surface) if surface else None
+    return monitor.get_geometry().height if monitor else None
+
+
+def scroll_height(monitor, most=SCROLL_HEIGHT, chrome=SETTINGS_CHROME, least=MIN_SCROLL_HEIGHT):
+    return max(least, min(most, monitor - chrome)) if monitor else most
+
+
+def fit_to_monitor(window, parent, scroll, *limits):
+    """The parent's monitor sets the first size, so the dialog does not jump; it may still open on another one."""
+    def fit(source):
+        scroll.set_max_content_height(scroll_height(monitor_height(source), *limits))
+
+    fit(parent)
+    window.connect('realize', lambda *_: window.get_surface().connect('enter-monitor', lambda *_: fit(window)))
 
 
 def ellipsized_factory():
@@ -372,7 +398,9 @@ class DictionaryWindow:
         box.append(voice.label(t('dict.entries'), 'voice-group-title'))
         self.list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=['voice-group'])
         self.scroll = Gtk.ScrolledWindow(child=self.list, hscrollbar_policy=Gtk.PolicyType.NEVER,
-                                         propagate_natural_height=True, max_content_height=280)
+                                         propagate_natural_height=True)
+        fit_to_monitor(self.window, settings.window, self.scroll,
+                       DICT_SCROLL_HEIGHT, DICT_CHROME, DICT_MIN_SCROLL_HEIGHT)
         box.append(self.scroll)
         footer = Gtk.Box(spacing=12, margin_top=16)
         self.status = voice.label('', 'voice-row-sub', wrap=True)
@@ -508,11 +536,11 @@ class SettingsWindow:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         for edge, size in (('top', 16), ('bottom', 20), ('start', 20), ('end', 20)):
             getattr(box, f'set_margin_{edge}')(size)
-        scroll = Gtk.ScrolledWindow(child=box, hscrollbar_policy=Gtk.PolicyType.NEVER,
-                                    propagate_natural_height=True, propagate_natural_width=False,
-                                    min_content_width=560, max_content_width=560,
-                                    max_content_height=SCROLL_HEIGHT)
-        surface.append(scroll)
+        self.scroll = Gtk.ScrolledWindow(child=box, hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                         propagate_natural_height=True, propagate_natural_width=False,
+                                         min_content_width=560, max_content_width=560)
+        fit_to_monitor(self.window, main.window, self.scroll)
+        surface.append(self.scroll)
 
         rows = group(box, t('group.input'))
         self.inventory = audio_inventory()
