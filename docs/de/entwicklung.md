@@ -28,8 +28,10 @@ KWin 6.8 das Compositing nicht starten, jedes Fenster bekommt nur ein einziges F
 bleiben verborgen.
 
 GitHub lässt die Unit-Tests nur bei einem Push laufen, der mehr als `docs/`, `CONTRIBUTING.md`, die Issue-Vorlagen und
-`.claude/` ändert ([tests.yml](../../.github/workflows/tests.yml)): Fedora 44,
-Debian 13, Ubuntu 24.04 und Arch Linux, jeweils auf zwei Container-Shards (`--shard 1/2` und `2/2`) verteilt mit
+`.claude/` ändert ([tests.yml](../../.github/workflows/tests.yml)). Bei einem Push auf `main` und bei Release-Tags
+laufen sie auf Fedora 44, Debian 13, Ubuntu 24.04 und Arch Linux, bei jedem anderen Branch nur auf Fedora 44. Wer einen
+Branch vor dem Merge auf allen vieren prüfen will, startet den Workflow von Hand (`gh workflow run tests.yml --ref
+<Branch>`). Jede Distribution verteilt die Tests auf zwei Container-Shards (`--shard 1/2` und `2/2`), mit
 `tools/run_tests.py --direct` über alle Prozessorkerne des Runners und je einem eigenen Wayland-Compositor ohne
 Bildschirm (weston) pro Worker, ohne Mikro, ohne Modelle, ohne Netzwerk aus den Tests, mit bash, zsh und fish für die
 Tests der Shell-Integration. Der erste Shard jeder Distribution prüft außerdem `install.sh`, `right-ctrl-service`, alle
