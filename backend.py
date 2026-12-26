@@ -756,9 +756,16 @@ BUSY_PRESSURE = 20  # measured: below 1 on a free computer, mostly 23 to 60 with
 def processors_busy():
     """False also on a system that does not tell, so that the engine then waits as it always did."""
     try:
-        return float(CPU_PRESSURE.read_text().split('avg10=')[1].split()[0]) >= BUSY_PRESSURE
+        if float(CPU_PRESSURE.read_text().split('avg10=')[1].split()[0]) < BUSY_PRESSURE:
+            return False
     except (OSError, ValueError, IndexError):
         return False
+    # The pressure also counts work of low priority, which the engine pushes aside, so try what a thread gets.
+    # Measured: 0.9 or more beside such work, about 0.2 to 0.5 beside a build with twice as many jobs as processors.
+    started, used = time.monotonic(), time.thread_time()
+    while (passed := time.monotonic() - started) < 0.05:
+        pass
+    return (time.thread_time() - used) / passed < 0.6
 
 
 def engine_base(libs, gpu=None):

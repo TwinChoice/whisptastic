@@ -489,13 +489,16 @@ class BackendTests(unittest.TestCase):
                 if a == '--tmpfs':
                     self.assertEqual(box[i - 2], '--size', box[i + 1])
 
-    def engine_environment(self, pressure=None):
-        """What an engine finds in its environment when /proc/pressure/cpu says this, or cannot be read (None)."""
+    def engine_environment(self, pressure=None, share=0.5):
+        """What an engine finds in its environment when /proc/pressure/cpu says this, or cannot be read (None), and a
+        thread gets this share of a processor."""
+        now = itertools.count()
+        clock = SimpleNamespace(monotonic=lambda: next(now) / 1000, thread_time=lambda: next(now) / 1000 * share)
         file = Path(backend.runtime_dir()) / f'whisptastic-pressuretest-{os.getpid()}'
         if pressure is not None:
             file.write_text(pressure)
             self.addCleanup(file.unlink, missing_ok=True)
-        with patch.object(backend, 'CPU_PRESSURE', file, create=True):
+        with patch.object(backend, 'CPU_PRESSURE', file, create=True), patch.object(backend, 'time', clock):
             args, _ = backend.engine_base(())
         engine = [*backend.readonly(backend.tool('bash'), '/bin/bash'), *backend.SEAL, '--', '/bin/bash', '-c', 'export -p']
         result = subprocess.run(args + engine, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={'SECRET': 'x'}, timeout=10)
@@ -509,6 +512,10 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(busy - free, {'declare -x OMP_WAIT_POLICY="passive"'})
         self.assertEqual(free - busy, set())
         self.assertNotIn('SECRET', str(busy))
+
+    def test_engine_threads_wait_as_before_beside_work_of_low_priority(self):
+        """It counts as pressure, but the engine pushes it aside: sleeping threads took up to three times as long."""
+        self.assertNotIn('OMP_WAIT_POLICY', str(self.engine_environment('some avg10=50.00 avg60=0.00\n', share=0.9)))
 
     def test_engine_threads_wait_as_before_when_the_load_is_unknown(self):
         """No such file (a kernel without it), and one that says something else."""
