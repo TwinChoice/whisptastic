@@ -5514,7 +5514,6 @@ has_connect_timeout = '--connect-timeout' in args
 has_speed_limit = '--speed-limit' in args or '-Y' in args
 has_speed_time = '--speed-time' in args or '-y' in args
 has_retry = '--retry' in args
-has_retry_all_errors = '--retry-all-errors' in args
 has_write_out = '-w' in args
 max_filesize = int(args[args.index('--max-filesize') + 1]) if '--max-filesize' in args else None
 curlrc = pathlib.Path(os.environ['HOME']) / '.curlrc'
@@ -5532,7 +5531,7 @@ rec = {{
     'has_q_first': has_q_first, 'has_continue': has_continue,
     'has_connect_timeout': has_connect_timeout, 'has_speed_limit': has_speed_limit,
     'has_speed_time': has_speed_time, 'has_retry': has_retry,
-    'has_retry_all_errors': has_retry_all_errors, 'has_write_out': has_write_out,
+    'has_write_out': has_write_out,
 }}
 with log_path.open('a', encoding='utf-8') as f:
     f.write(repr(rec) + '\\n')
@@ -6079,7 +6078,7 @@ exec {self.sb.fakebin}/git-real "$@"
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual(len(git_log.read_text(encoding='utf-8').splitlines()), 2)
 
-    def test_get_whisptastic_retries_with_timeouts_cleans_on_sigterm_and_guards_cache_symlink(self):
+    def test_get_whisptastic_cleans_on_sigterm_and_guards_cache_symlink(self):
         dist, script = self._pack_release()
         env = {'HOME': str(self.sb.home), 'PATH': f'{self.sb.fakebin}:/usr/bin:/bin', 'LANG': 'C.UTF-8',
                'XDG_RUNTIME_DIR': str(self.sb.runtime), 'FAKE_RELEASE_DIR': str(dist)}
@@ -6117,29 +6116,41 @@ time.sleep(30)
             self.assertFalse((self.sb.home / '.cache/whisptastic').exists())
             (self.sb.fakebin / 'curl-orig').rename(self.sb.fakebin / 'curl')
 
-        with self.subTest('fetches archive with timeouts and retry-all-errors and allows symlinked ~/.cache'):
+        with self.subTest('allows symlinked ~/.cache'):
             real_cache = self.sb.root / 'real-cache'
             real_cache.mkdir()
             (self.sb.home / '.cache').rmdir()
             (self.sb.home / '.cache').symlink_to(real_cache)
-            log = self.sb.root / 'get-curl-log'
-            self._use_smart_curl(self.sb, '''
-if url.startswith('https://github.com/TwinChoice/whisptastic/releases/'):
-    if not (has_q_first and has_connect_timeout and has_speed_limit and has_speed_time and has_retry and has_retry_all_errors):
-        sys.exit(99)
-    data = good
-    code = 0
-else:
-    data = good[have:]
-    code = 0
-''', log)
+            self._use_smart_curl(self.sb, 'data = good[have:]', self.sb.root / 'get-curl-log')
             res = subprocess.run(['/usr/bin/bash'], input=script, env=env, capture_output=True, timeout=30,
                                  start_new_session=True)
             self.assertEqual(res.returncode, 0, (res.stdout + res.stderr).decode())
-            recs = [r for r in self._read_records(log) if 'releases/' in r['url']]
-            self.assertEqual(len(recs), 1)
-            self.assertTrue(recs[0]['has_retry_all_errors'] and recs[0]['has_speed_time'])
             self.assertFalse((real_cache / 'whisptastic').exists())
+
+    def test_get_whisptastic_starts_curl_anew_after_a_failed_lookup(self):
+        """Bug seen with real curl 8.18: the one-command install gave up after a 0.2 s connection loss, because curl
+        remembers a failed name lookup for 30 s within one process. The stand-in decides once per process and leaves
+        --retry without effect, as the real one did."""
+        dist, script = self._pack_release()
+        env = {'HOME': str(self.sb.home), 'PATH': f'{self.sb.fakebin}:/usr/bin:/bin', 'LANG': 'C.UTF-8',
+               'XDG_RUNTIME_DIR': str(self.sb.runtime), 'FAKE_RELEASE_DIR': str(dist)}
+        for offline, code, tries in ((1, 0, 2), (99, 1, 4)):
+            with self.subTest(failed_lookups=offline):
+                log = self.sb.root / f'lookup-{offline}'
+                self._use_smart_curl(self.sb, f'''
+if 'releases/' in url and nth <= {offline}:
+    sys.exit(6)
+data = good[have:]
+''', log)
+                res = subprocess.run(['/usr/bin/bash'], input=script, env=env, capture_output=True, timeout=60,
+                                     start_new_session=True)
+                out = (res.stdout + res.stderr).decode()
+                self.assertEqual(res.returncode, code, out)
+                recs = [r for r in self._read_records(log) if 'releases/' in r['url']]
+                self.assertEqual(len(recs), tries)
+                self.assertTrue(all(r['has_q_first'] for r in recs))
+                self.assertEqual('Check your connection to github.com' in out, code == 1)
+                self.assertFalse((self.sb.home / '.cache/whisptastic').exists())
 
     def test_disk_space_preflight_blocks_insufficient_space_and_counts_saved_partial(self):
         cat_path = self.sb.src / 'models.json'

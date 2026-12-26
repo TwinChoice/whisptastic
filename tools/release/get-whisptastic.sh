@@ -25,7 +25,7 @@ is_newer() {
 main() {
   local version='@VERSION@' size='@SIZE@' sha256='@SHA256@'
   local releases=https://github.com/TwinChoice/whisptastic/releases
-  local archive="whisptastic-$version.tar.gz" installed='' cmd part path='' status=0
+  local archive="whisptastic-$version.tar.gz" installed='' cmd part path='' status=0 try
   local -a parts=()
 
   [[ $EUID != 0 ]] || die "run this as your own user, not as root: it installs into your home folder."
@@ -59,11 +59,18 @@ main() {
   trap 'exit 143' TERM
   cd -- "$work"
   printf 'Fetching Whisptastic %s\n' "$version"
-  curl -q -fsSL --proto '=https' --proto-redir '=https' \
-    --connect-timeout 15 --speed-limit 1024 --speed-time 30 \
-    --retry 3 --retry-delay 2 --retry-all-errors \
-    --max-filesize "$size" \
-    -o "$work/$archive" "$releases/download/v$version/$archive" || die "the download of $archive failed. Check your connection to github.com and run the command again."
+  # A new curl for each try, not --retry: since 8.16.0 one curl process answers from a failed name lookup for 30 s, so
+  # its retries miss a connection that is back.
+  for try in 1 2 3 4; do
+    if curl -q -fsSL --proto '=https' --proto-redir '=https' \
+      --connect-timeout 15 --speed-limit 1024 --speed-time 30 \
+      --max-filesize "$size" \
+      -o "$work/$archive" "$releases/download/v$version/$archive"; then
+      break
+    fi
+    [[ $try != 4 ]] || die "the download of $archive failed. Check your connection to github.com and run the command again."
+    sleep 2
+  done
   [[ $(stat -c %s -- "$work/$archive") == "$size" ]] || die "$archive has the wrong size, so it was not unpacked. Run the command again; if it happens again, report it on GitHub."
   printf '%s  %s\n' "$sha256" "$work/$archive" | sha256sum --check --status || die "$archive has the wrong SHA-256, so it was not unpacked. Run the command again; if it happens again, do not install it and report it on GitHub under Security > Report a vulnerability."
   mkdir -- "$work/source"
