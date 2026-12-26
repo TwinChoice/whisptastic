@@ -489,6 +489,33 @@ class BackendTests(unittest.TestCase):
                 if a == '--tmpfs':
                     self.assertEqual(box[i - 2], '--size', box[i + 1])
 
+    def engine_environment(self, pressure=None):
+        """What an engine finds in its environment when /proc/pressure/cpu says this, or cannot be read (None)."""
+        file = Path(backend.runtime_dir()) / f'whisptastic-pressuretest-{os.getpid()}'
+        if pressure is not None:
+            file.write_text(pressure)
+            self.addCleanup(file.unlink, missing_ok=True)
+        with patch.object(backend, 'CPU_PRESSURE', file, create=True):
+            args, _ = backend.engine_base(())
+        engine = [*backend.readonly(backend.tool('bash'), '/bin/bash'), *backend.SEAL, '--', '/bin/bash', '-c', 'export -p']
+        result = subprocess.run(args + engine, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={'SECRET': 'x'}, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return set(result.stdout.decode().splitlines())
+
+    def test_engine_threads_sleep_while_they_wait_beside_a_busy_computer(self):
+        """They spun until a build let the thread they waited for run: a sentence took 53 seconds instead of 5."""
+        line = 'some avg10={} avg60=0.00 avg300=0.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n'
+        busy, free = (self.engine_environment(line.format(share)) for share in ('25.00', '24.99'))
+        self.assertEqual(busy - free, {'declare -x OMP_WAIT_POLICY="passive"'})
+        self.assertEqual(free - busy, set())
+        self.assertNotIn('SECRET', str(busy))
+
+    def test_engine_threads_wait_as_before_when_the_load_is_unknown(self):
+        """No such file (a kernel without it), and one that says something else."""
+        for pressure in (None, '', 'some avg10=\n', 'some avg10=high avg60=0.00\n'):
+            with self.subTest(pressure=pressure):
+                self.assertNotIn('OMP_WAIT_POLICY', str(self.engine_environment(pressure)))
+
     def test_gpu_choice_prefers_amd_card_with_most_vram(self):
         root = Path(backend.runtime_dir()) / f'whisptastic-gputest-{os.getpid()}'
         self.addCleanup(subprocess.run, ['/usr/bin/rm', '-r', '--', str(root)], check=False)

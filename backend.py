@@ -748,6 +748,19 @@ def tool(name):
     return next((p for p in (Path('/usr/bin') / name, Path('/bin') / name) if p.is_file()), Path('/usr/bin') / name)
 
 
+# "some avg10" in this file: for how many percent of the last ten seconds a program had to wait for a processor.
+CPU_PRESSURE = Path('/proc/pressure/cpu')
+BUSY_PRESSURE = 25  # measured: below 1 on an idle computer, 25 to 60 beside more work than processors
+
+
+def processors_busy():
+    """False also on a system that does not tell, so that the engine then waits as it always did."""
+    try:
+        return float(CPU_PRESSURE.read_text().split('avg10=')[1].split()[0]) >= BUSY_PRESSURE
+    except (OSError, ValueError, IndexError):
+        return False
+
+
 def engine_base(libs, gpu=None):
     """gpu: None for CPU, or the (render node, sysfs dir) pair from gpu_device()."""
     args = box()
@@ -772,6 +785,10 @@ def engine_base(libs, gpu=None):
         # Bash starts without the loader's --library-path and looks here too. /lib64 is not in the
         # default search path of every distribution's loader (Debian, Ubuntu: /lib/x86_64-linux-gnu).
         args += ['--setenv', 'LD_LIBRARY_PATH', '/lib64']
+        # A waiting OpenMP thread spins. Beside a build it spins away the time the thread it waits for needs, and a
+        # sentence takes many times longer. On a free computer sleeping at once would cost about a tenth, so not there.
+        if processors_busy():
+            args += ['--setenv', 'OMP_WAIT_POLICY', 'passive']
     build = GPU_BUILD if gpu else BUILD
     for lib in libs + (('libggml-vulkan.so.0',) if gpu else ()):
         args += readonly(build / lib, '/whisper/' + lib)

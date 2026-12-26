@@ -47,6 +47,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   input methods such as Fcitx 5 when <kbd>Ctrl+Space</kbd> does not arrive.
 - **Lower CPU use while recording.** The window redraws 20 times a second, when new sound levels reach the meter, not
   with every screen frame. The level bars also move evenly in the small view.
+- **Less waiting on a computer that is busy, for example with a build.** Without a graphics card, the speech engine no
+  longer wastes its processor time while its threads wait for each other. On a computer that is not busy nothing changes.
 - **Lower CPU use while the finished text is shown.** The window no longer redraws for a hidden progress bar.
 - **Cleaner windows with far less text.** One line says what is going on, the footer shows only the keys that work at
   that moment, and Space modes are chosen in Settings or with <kbd>M</kbd>. Settings shows a second line only when there is
