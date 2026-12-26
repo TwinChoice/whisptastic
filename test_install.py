@@ -2696,10 +2696,15 @@ def _drive(argv, env, answers, timeout=90):
         os.execve(argv[0], argv, env)
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 200, 0, 0))
     shown, unanswered, unread, queries, waiting = b'', b'', b'', 0, list(answers)
-    due = None
+    due = key = None  # a key answer waits until the relay of its question listens
+    listening = 0  # queries the relays had asked when the last key was typed
     deadline = time.monotonic() + timeout
     try:
         while time.monotonic() < deadline:
+            # A question's relay listens once it has asked for the flags back, its second query: the same sign and the
+            # same pause as in the installer's own Right Ctrl check.
+            if key is not None and queries >= listening + 2:
+                due, key, listening = (time.monotonic() + 0.2, key), None, queries
             if due is not None and time.monotonic() >= due[0]:
                 os.write(fd, due[1])
                 due = None
@@ -2718,12 +2723,14 @@ def _drive(argv, env, answers, timeout=90):
                 unanswered = unanswered[at + 4:]
                 queries += 1
                 os.write(fd, b'\x1b[?0u\x1b[?62c' if queries % 2 else b'\x1b[?31u')
-            if waiting and due is None and waiting[0][0] in unread:
+            if waiting and due is None and key is None and waiting[0][0] in unread:
                 prompt, answer = waiting.pop(0)
-                # A key counts only once the relay listens. bash 5.3 can lose a Ctrl+C that arrives between its prompt
-                # and its read(), sooner than anybody types.
-                pause = 1.0 if prompt.startswith(b'Press [') or answer == b'\x03' else 0
-                due = (time.monotonic() + pause, answer)
+                if prompt.startswith(b'Press ['):
+                    key = answer
+                else:
+                    # bash 5.3 can lose a Ctrl+C that arrives between its prompt and its read(), sooner than anybody
+                    # types.
+                    due = (time.monotonic() + (1.0 if answer == b'\x03' else 0), answer)
                 unread = b''
         else:
             os.killpg(pid, signal.SIGKILL)

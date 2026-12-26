@@ -5186,10 +5186,10 @@ sys.exit(keytest.main())
             os.close(slave)
             seen = b''
 
-            def read(until, seconds=3.0):
+            def read(until, seconds=3.0, times=1):
                 nonlocal seen
                 end = time.monotonic() + seconds
-                while until not in seen and time.monotonic() < end:
+                while seen.count(until) < times and time.monotonic() < end:
                     if sel.select([fd], [], [], 0.05)[0]:
                         try:
                             seen += os.read(fd, 4096)
@@ -5202,6 +5202,10 @@ sys.exit(keytest.main())
             read(b'Space')
             if key:
                 os.write(fd, key)
+            if key != b'q':  # the Right Ctrl part asks next: a terminal without the protocol ends it at once
+                read(b'\x1b[?u\x1b[c', 10.0, times=2)
+                if seen.count(b'\x1b[?u\x1b[c') == 2:  # an early answer would be taken for a key
+                    os.write(fd, b'\x1b[?62c')
             read(b'\x00never', 4.0)
             code = proc.wait(timeout=10)
             os.close(fd)
@@ -5296,8 +5300,9 @@ class RelayGuardTests(unittest.TestCase):
         flag = self.runtime / 'editor-running'
         script = self.runtime / 'ed.sh'
         daemon = self.runtime / 'daemon.pid'
+        release = self.runtime / 'editor-may-end'
         script.write_text(f'#!/bin/sh\nsleep 30 </dev/null >/dev/null 2>&1 &\necho $! > {daemon}\ntouch {flag}\n'
-                          'sleep 0.6\nexit 3\n')
+                          f'for _ in $(seq 500); do [ -e {release} ] && break; sleep 0.01; done\nexit 3\n')
         script.chmod(0o700)
         env = dict(os.environ, WHISPTASTIC_USER_EDITOR=str(script))
         code = ('from pathlib import Path; import sys, bridge; '
@@ -5309,6 +5314,7 @@ class RelayGuardTests(unittest.TestCase):
         while not flag.exists() and time.monotonic() < end:
             time.sleep(0.02)
         self.assertTrue(self.r.editor_open())
+        release.touch()
         self.assertEqual(proc.wait(), 3)  # the editor's exit status passes through
         self.assertFalse(self.r.editor_open())  # the left-behind sleep has no copy of the lock
         os.kill(int(daemon.read_text()), signal.SIGTERM)  # only the daemon this test started
@@ -5428,7 +5434,6 @@ class RelayEndToEndTests(unittest.TestCase):
     """The real relay on a pseudo terminal: key taken, Whisptastic (fake) asked, Ctrl+G sent, text handed over."""
 
     def test_dictation_key_reaches_whisptastic_and_the_text_the_agent(self):
-        import select as sel
         import shutil
         import tempfile
         base = Path(tempfile.mkdtemp())
@@ -5444,6 +5449,7 @@ class RelayEndToEndTests(unittest.TestCase):
 sys.path.insert(0, {str(here)!r})
 import bridge
 tty.setraw(0)
+os.write(1, b'{{ready}}')
 seen = b''
 while True:
     b = os.read(0, 1)
@@ -5452,36 +5458,22 @@ while True:
     seen += b
     if b == b'\\x07':
         seen += b'[' + (bridge.take_pending() or b'NONE') + b']'
+    os.write(1, b'{{%02x}}' % b[0])
 open({str(log)!r}, 'wb').write(seen)
 sys.exit(7)
 ''')
-        env = private_env(self, base)
-        fd, slave = os.openpty()
-        proc = subprocess.Popen(['/usr/bin/python3', '-EsB', str(here / 'relay.py'), 'Test', '--',
-                                 '/usr/bin/python3', str(agent)], env=env, stdin=slave, stdout=slave,
-                                stderr=slave, start_new_session=True)
-        os.close(slave)
-
-        def drain(seconds):
-            end = time.monotonic() + seconds
-            while time.monotonic() < end:
-                if sel.select([fd], [], [], 0.05)[0]:
-                    try:
-                        os.read(fd, 4096)
-                    except OSError:
-                        return
-        drain(0.8)
-        os.write(fd, b'ab\x1b\x16')
-        drain(2.0)
-        os.write(fd, b'\x07cdq')  # the user's own Ctrl+G: nothing pending any more
-        drain(1.0)
-        code = proc.wait(timeout=10)
-        os.close(fd)
+        term = PtyTerminal(self, ['/usr/bin/python3', '-EsB', str(here / 'relay.py'), 'Test', '--',
+                                  '/usr/bin/python3', str(agent)], private_env(self, base))
+        self.assertTrue(term.read(b'{ready}', seconds=10))
+        os.write(term.fd, b'ab\x1b\x16')
+        self.assertTrue(term.read(b'{07}', seconds=10))  # the dictation arrived
+        os.write(term.fd, b'\x07cdq')  # the user's own Ctrl+G: nothing pending any more
+        term.read(seconds=10)  # to the end of the output
+        code = term.proc.wait(timeout=10)
         self.assertEqual(log.read_bytes(), b'ab\x07[Hallo Relay]\x07[NONE]cd')
         self.assertEqual(code, 7)  # the agent's exit code passes through
 
     def test_meta_space_from_konsole_and_a_key_change_while_running(self):
-        import select as sel
         import shutil
         import tempfile
         base = Path(tempfile.mkdtemp())
@@ -5499,6 +5491,7 @@ sys.exit(7)
 sys.path.insert(0, {str(here)!r})
 import bridge
 tty.setraw(0)
+os.write(1, b'{{ready}}')
 seen = b''
 while True:
     b = os.read(0, 1)
@@ -5507,38 +5500,25 @@ while True:
     seen += b
     if b == b'\\x07':
         seen += b'[' + (bridge.take_pending() or b'NONE') + b']'
+    os.write(1, b'{{%02x}}' % b[0])
 open({str(log)!r}, 'wb').write(seen)
 ''')
-        env = private_env(self, base)
-        fd, slave = os.openpty()
-        proc = subprocess.Popen(['/usr/bin/python3', '-EsB', str(here / 'relay.py'), 'Test', '--',
-                                 '/usr/bin/python3', str(agent)], env=env, stdin=slave, stdout=slave,
-                                stderr=slave, start_new_session=True)
-        os.close(slave)
-
-        def drain(seconds):
-            end = time.monotonic() + seconds
-            while time.monotonic() < end:
-                if sel.select([fd], [], [], 0.05)[0]:
-                    try:
-                        os.read(fd, 4096)
-                    except OSError:
-                        return
-        drain(0.8)
-        os.write(fd, b'a\x18')  # Ctrl+X alone: held 30 ms, then it reaches the agent
-        drain(0.2)
-        os.write(fd, b'\x0bb')
-        drain(0.2)
-        os.write(fd, b'\x18@')  # Konsole's Meta+Space, split over two reads
+        term = PtyTerminal(self, ['/usr/bin/python3', '-EsB', str(here / 'relay.py'), 'Test', '--',
+                                  '/usr/bin/python3', str(agent)], private_env(self, base))
+        self.assertTrue(term.read(b'{ready}', seconds=10))
+        os.write(term.fd, b'a\x18')  # Ctrl+X alone: held 30 ms, then it reaches the agent
+        self.assertTrue(term.read(b'{18}', seconds=10))
+        os.write(term.fd, b'\x0bb')
+        self.assertTrue(term.read(b'{62}', seconds=10))
+        os.write(term.fd, b'\x18@')  # Konsole's Meta+Space, split over two reads
         time.sleep(0.005)
-        os.write(fd, b's ')
-        drain(2.0)
+        os.write(term.fd, b's ')
+        self.assertTrue(term.read(b'{07}', seconds=10))
         (base / '.config/whisptastic/settings.json').write_text('{"dictation_key": ""}')
-        drain(0.1)
-        os.write(fd, b'\x18@s q')  # no extra key any more: typed through
-        drain(1.0)
-        proc.wait(timeout=10)
-        os.close(fd)
+        term.read(seconds=0.1)
+        os.write(term.fd, b'\x18@s q')  # no extra key any more: typed through
+        term.read(seconds=10)
+        term.proc.wait(timeout=10)
         self.assertEqual(log.read_bytes(), b'a\x18\x0bb\x07[Hallo Meta]\x18@s ')
 
     def relay_ends_beside(self, leftover):
@@ -5802,9 +5782,9 @@ class DictationTests(unittest.TestCase):
                   'time.sleep(30)\n')
         d = self.start()
         d.read_text(self.parent_r)
+        d.KILL_AFTER = 0.05
         d.close()
         self.assertTrue(d.poll())  # close() never waits
-        time.sleep(1.3)
         self.assertTrue(self.wait_gone(d, 1))
 
     def test_a_window_outlives_the_ended_agent(self):
@@ -11175,6 +11155,7 @@ while not seen.endswith((b'\\x03', b'\\x1b[99;5u')):  # Ctrl+C ends it
     seen += b
     if b == b'\\x07':
         seen += b'[' + (bridge.take_pending() or b'NONE') + b']'
+        open({str(base / 'taken')!r}, 'w').close()
 os.write(1, b'\\x1b[<u')
 open({str(base / 'agent.log')!r}, 'wb').write(seen)
 ''')
@@ -11186,10 +11167,12 @@ open({str(base / 'agent.log')!r}, 'wb').write(seen)
         term.read(seconds=1.5)
         self.assertEqual(term.proc.wait(timeout=10), 0)
 
-    def wait_for(self, path, seconds=5.0):
+    def wait_for(self, term, name, seconds=10.0):
+        """Until the stand-ins have written the file, with the terminal's output read all along."""
         end = time.monotonic() + seconds
-        while not path.exists() and time.monotonic() < end:
-            time.sleep(0.05)
+        while not (self.base / name).exists() and term.proc.poll() is None and time.monotonic() < end:
+            term.read(seconds=0.02)
+        self.assertTrue((self.base / name).exists(), term.seen)
 
     def test_a_tap_opens_whisptastic_recording_and_the_terminal_gets_the_agents_flags_back(self):
         term = self.session()
@@ -11199,7 +11182,8 @@ open({str(base / 'agent.log')!r}, 'wb').write(seen)
         term.type(b'\x1b[?31u', b'\x1b[228::39;1;228u\x1b[228::39;1:3;228u',
                   b'\x1b[57442;5u\x1b[121::122;5u\x1b[121::122;5:3u\x1b[57442;1:3u')  # ä, Ctrl+Y
         term.type(b'\x1b[57448;5u', pause=0.1)
-        term.type(b'\x1b[57448;1:3u', pause=2.0)
+        term.type(b'\x1b[57448;1:3u')
+        self.wait_for(term, 'taken')
         self.finish(term)
         self.assertEqual((self.base / 'argv.log').read_text(), '--host Test --relay --start-right-ctrl=tap\n')
         # the terminal's answers to the agent's questions, never the one to the relay's
@@ -11216,8 +11200,10 @@ open({str(base / 'agent.log')!r}, 'wb').write(seen)
         term.type(KONSOLE_ANSWERS)
         self.assertTrue(term.read(b'\x1b[=31;1u\x1b[?u'))
         term.type(b'\x1b[?31u')
-        term.type(b'\x1b[57448;5u', pause=0.6)
-        term.type(b'\x1b[57448;1:3u', pause=2.0)
+        term.type(b'\x1b[57448;5u')
+        self.wait_for(term, 'argv.log')  # the window has started: held long enough to count as a hold
+        term.type(b'\x1b[57448;1:3u')
+        self.wait_for(term, 'taken')
         self.finish(term)
         self.assertEqual((self.base / 'argv.log').read_text(), '--host Test --relay --start-right-ctrl=hold\n')
         self.assertEqual((self.base / 'lines.log').read_text(), '{"state": "rctrl_release"}\n')
@@ -11232,7 +11218,8 @@ open({str(base / 'agent.log')!r}, 'wb').write(seen)
                 term = self.session(settings)
                 self.assertTrue(term.read(b'\x1b[c\x1b[<u\x1b[>5u'))
                 term.type(answers, pause=0.3)
-                term.type(ctrl_alt_v, pause=2.0)
+                term.type(ctrl_alt_v)
+                self.wait_for(term, 'taken')
                 term.type(ctrl_c)
                 term.read(seconds=1.5)
                 self.assertEqual(term.proc.wait(timeout=10), 0)
@@ -12063,7 +12050,7 @@ class RightCtrlServiceEndToEndTests(unittest.TestCase):
         stand_in.key((RIGHT_CTRL_KEY, 1))
         session.read(seconds=0.1)
         stand_in.key((RIGHT_CTRL_KEY, 0))
-        session.read(seconds=2.0)
+        RelayRightCtrlEndToEndTests.wait_for(self, session, 'taken')
         session.type(b'\x03')
         session.read(seconds=1.5)
         self.assertEqual(session.proc.wait(timeout=10), 0)
