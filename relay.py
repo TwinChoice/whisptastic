@@ -43,9 +43,9 @@ from backend import VoiceError, disable_core_dumps
 import hotkey
 import keyservice
 import keytest
-from bridge import (AGENTS, ALERT_STATES, FAIL_SECONDS, KEEP_SECONDS, LATE_SECONDS, RELAY_ID, TAKE_SECONDS, TAKING,
-                    Dictation, RelayState, Spare, TextEnum, WaitReason, editor_lock, live_lock, pending_dir, pending_path,
-                    taking_path, write_pending)
+from bridge import (AGENTS, ALERT_STATES, FAIL_SECONDS, KEEP_SECONDS, LATE_SECONDS, RELAY_ID, RETRY_MARK, TAKE_SECONDS,
+                    TAKING, Dictation, RelayState, Spare, TextEnum, WaitReason, editor_lock, live_lock, mark_retry,
+                    pending_dir, pending_path, retry_mark, taking_path, write_pending)
 from i18n import t
 
 CTRL_G = AGENTS['claude'].key  # editor key of launchers that still pass a host name instead of --agent
@@ -952,7 +952,8 @@ def remove_stale():
             lock = name.endswith('.editor') and RELAY_ID.fullmatch(name[:-len('.editor')])
             claim = name.endswith(TAKING) and RELAY_ID.fullmatch(name[:-len(TAKING)])  # editor died while writing
             age = time.time() - entry.stat(follow_symlinks=False).st_mtime
-            owner = temp or lock or claim
+            mark = name.endswith(RETRY_MARK) and RELAY_ID.fullmatch(name[:-len(RETRY_MARK)])
+            owner = temp or lock or claim or mark
             relay_id = owner.group() if owner else name
             # Age only counts without a live lock, and abs() keeps a fresh text after the clock was set back a little (NTP).
             if (RELAY_ID.fullmatch(name) or owner) and (
@@ -1851,6 +1852,11 @@ class Relay:
         except OSError:
             self.report(RelayState.FAILED)  # the text is gone (removed meanwhile): say so instead of waiting forever
             return
+        if self.reported != RelayState.NOT_TAKEN:  # else the keys of the failed delivery can still be queued
+            try:
+                os.unlink(retry_mark(self.relay_id))
+            except (OSError, VoiceError):
+                pass
         self.to_agent += self.editor_key
         now = time.monotonic()
         self.delivery = (path, now + TAKE_SECONDS, now)
@@ -1899,8 +1905,13 @@ class Relay:
             except OSError:
                 fresh = False
             if fresh:
-                self.to_agent += self.editor_key
-                self.retries_sent = 2 if now - start >= 4.5 else 1
+                try:  # before the key: codex-editor must know that it may get one too many
+                    mark_retry(self.relay_id)
+                except (OSError, VoiceError):
+                    pass
+                else:
+                    self.to_agent += self.editor_key
+                    self.retries_sent = 2 if now - start >= 4.5 else 1
         if not os.path.lexists(path) and not os.path.lexists(claim):
             self.delivery = None
             self._sync_enter_block()
@@ -1942,7 +1953,8 @@ class Relay:
     def drop_pending(self):
         self.last_text = None  # the relay ends or the session is over: the last dictation goes with it
         for path in (lambda: pending_path(self.relay_id), lambda: taking_path(pending_path(self.relay_id)),
-                     lambda: editor_lock(self.relay_id), lambda: live_lock(self.relay_id)):
+                     lambda: editor_lock(self.relay_id), lambda: live_lock(self.relay_id),
+                     lambda: retry_mark(self.relay_id)):
             try:
                 os.unlink(path())
             except (OSError, VoiceError):

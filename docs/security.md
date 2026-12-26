@@ -52,7 +52,8 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
 - One exception for the terminal agents (Claude Code, Codex, OpenCode, Aider): between the end of a dictation and the
   agent's editor call, the finished text waits as a `0600` file in `$XDG_RUNTIME_DIR/whisptastic-pending/` (folder 0700,
   written atomically). The editor takes it only while the relay delivers it, at most 8 s after the relay's first editor
-  key (Ctrl+G, in OpenCode Ctrl+Alt+G, in Aider Ctrl+X Ctrl+E). Codex can receive retries within this window.
+  key (Ctrl+G, in OpenCode Ctrl+Alt+G, in Aider Ctrl+X Ctrl+E). Codex can receive retries within this window. An
+  editor start from a retry that comes too late leaves the draft as it is, up to 2 s after the editor run before it.
   After that your own editor key opens your normal editor, and only the next dictation key offers the text again, for up to 10 minutes. It is deleted when it is
   delivered and when the relay ends. The text of a relay that was killed goes at the next dictation key in a relay
   terminal or at the next relay start.

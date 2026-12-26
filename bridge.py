@@ -494,6 +494,9 @@ PENDING_DIR = 'whisptastic-pending'  # in $XDG_RUNTIME_DIR, not in the agent's T
 RELAY_ID = re.compile(r'relay-[0-9a-f]{16}')
 TAKE_SECONDS = 8  # the relay's delivery window, measured from its first editor key
 TAKING = '.taking'  # suffix of a text an editor took and is writing into the draft right now
+RETRY_MARK = '.retry'
+# A queued key is read as soon as the editor before it exits. Longer would swallow more of the user's own Ctrl+G.
+LEFTOVER_SECONDS = 2
 KEEP_SECONDS = 600  # an undelivered text is offered again on the next dictation key for this long
 # The dictation window reports a handover that takes this long, first neutrally, then as not taken (with its sound).
 # Measured over 10 runs per agent: the editor took the text within 0.30 s (Claude Code, first run) and
@@ -628,6 +631,34 @@ def give_back(text):
     except (OSError, VoiceError):
         pass
     _release()  # a claim left behind (the write failed) goes back to the relay at its deadline
+
+
+def retry_mark(relay_id, create=False):
+    """Exists once the relay pressed the editor key again for one text. Its time is that of the last editor run
+    since then (0: none yet)."""
+    return pending_path(relay_id, create).with_suffix(RETRY_MARK)
+
+
+def mark_retry(relay_id):
+    path = retry_mark(relay_id, create=True)
+    os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+    os.utime(path, (0, 0), follow_symlinks=False)
+
+
+def leftover_key():
+    """True if this editor start comes from a key the relay queued behind one an editor has just served."""
+    try:
+        ended = os.stat(retry_mark(os.environ.get('WHISPTASTIC_RELAY', '')), follow_symlinks=False).st_mtime
+    except (OSError, VoiceError):
+        return False
+    return abs(time.time() - ended) <= LEFTOVER_SECONDS
+
+
+def editor_done():
+    try:
+        os.utime(retry_mark(os.environ.get('WHISPTASTIC_RELAY', '')), follow_symlinks=False)
+    except (OSError, VoiceError):
+        pass
 
 
 def editor_lock(relay_id):
