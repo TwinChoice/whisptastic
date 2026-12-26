@@ -1,11 +1,12 @@
 #!/usr/bin/python3
 # Copyright (C) 2026 LabHali
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Run the unit tests in several private sandboxes at once: tools/run_tests.py [-j N] [--repeat N] [NAME...]
+"""Run the unit tests in parallel: tools/run_tests.py [-j N] [--repeat N] [--direct] [--shard K/N] [NAME...]
 
 NAME is what unittest takes (test_voice, test_install.InstallerReleaseTests, one test); without one, everything runs.
-Each worker is one tools/sandbox.sh with a screen, bus and sound server of its own, because tests that share a screen
-take the keyboard focus from each other.
+By default each worker is one tools/sandbox.sh with a screen, bus and sound server of its own, because tests that share
+a screen take the keyboard focus from each other. Inside an isolated CI container with no desktop or sound server in
+reach, --direct runs workers directly with one private headless weston per worker.
 """
 import argparse
 import faulthandler
@@ -13,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import shutil
 import signal
 import subprocess
 import sys
@@ -116,22 +118,99 @@ def worker(wanted):
         print('\n' + MARK + json.dumps(answer), flush=True)
 
 
-class Box:
-    started, stopping, lock = [], False, threading.Lock()
+SESSION_VARS = (
+    'WAYLAND_DISPLAY', 'DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR',
+    'PIPEWIRE_REMOTE', 'PIPEWIRE_RUNTIME_DIR', 'PULSE_SERVER',
+)
 
-    def __init__(self, folder, wanted=()):
+
+def direct_isolation_error(env=None, snd_path=Path('/dev/snd')):
+    """Direct mode runs without bubblewrap, so refuse whenever a real desktop session or sound device is in reach."""
+    env = os.environ if env is None else env
+    found = [name for name in SESSION_VARS if env.get(name)]
+    if snd_path.exists():
+        found.append(str(snd_path))
+    if found:
+        return f'direct mode refused: session or sound in reach ({", ".join(found)}); run inside an isolated container'
+    return None
+
+
+class Box:
+    started, runtimes, stopping, lock = [], [], False, threading.Lock()
+
+    def __init__(self, folder, wanted=(), *, direct=False):
         self.noise, self.out = [], Path(tempfile.mkdtemp(dir=folder))
+        self.process, self.weston_proc, self.runtime = None, None, None
         with Box.lock:
             if Box.stopping:
                 raise RuntimeError('the run is being stopped')
+            if not direct:
+                self.process = subprocess.Popen(
+                    [REPO / 'tools/sandbox.sh', '/usr/bin/python3', '-B', 'tools/run_tests.py', '--worker', *wanted],
+                    cwd=REPO, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                    errors='replace', env={**os.environ, 'SANDBOX_OUT': str(self.out)})
+                Box.started.append(self.process)
+                return
+            shm = Path('/dev/shm')
+            if not (shm.is_dir() and os.access(shm, os.W_OK)):
+                self.noise.append('direct mode requires a writable /dev/shm\n')
+                return
+            self.runtime = Path(tempfile.mkdtemp(prefix='run-tests-rt-', dir=shm))
+            self.runtime.chmod(0o700)
+            Box.runtimes.append(self.runtime)
+            env = {**os.environ, 'XDG_RUNTIME_DIR': str(self.runtime)}
+            log_path = self.out / 'weston.log'
+            with log_path.open('wb') as log_file:
+                self.weston_proc = subprocess.Popen(
+                    ['weston', '--backend=headless', '--socket=wayland-ci', '--idle-time=0'],
+                    stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT, env=env)
+            Box.started.append(self.weston_proc)
+
+        sock = self.runtime / 'wayland-ci'
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            if sock.is_socket() or self.weston_proc.poll() is not None:
+                break
+            time.sleep(0.05)
+        if not sock.is_socket():
+            self._stop_weston()
+            self._collect_logs()
+            self.noise.append('weston did not create wayland-ci socket\n')
+            return
+        env['WAYLAND_DISPLAY'] = 'wayland-ci'
+
+        with Box.lock:
+            if Box.stopping:
+                self._stop_weston()
+                raise RuntimeError('the run is being stopped')
             self.process = subprocess.Popen(
-                [REPO / 'tools/sandbox.sh', '/usr/bin/python3', '-B', 'tools/run_tests.py', '--worker', *wanted],
+                [sys.executable, '-B', str(REPO / 'tools/run_tests.py'), '--worker', *wanted],
                 cwd=REPO, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                errors='replace', env={**os.environ, 'SANDBOX_OUT': str(self.out)})
+                errors='replace', env=env)
             Box.started.append(self.process)
+
+    def _collect_logs(self):
+        for log in sorted(self.out.glob('*.log')):  # deleted with the folder, and they say why a sandbox did not start
+            self.noise += [f'{log.name}: {line}\n' for line in log.read_text(errors='replace').splitlines()[-5:]]
+
+    def _stop_weston(self):
+        if self.weston_proc is not None:
+            if self.weston_proc.poll() is None:
+                self.weston_proc.terminate()
+                try:
+                    self.weston_proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    self.weston_proc.kill()
+                    self.weston_proc.wait()
+            self.weston_proc = None
+        if self.runtime is not None:
+            shutil.rmtree(self.runtime, ignore_errors=True)
+            self.runtime = None
 
     def ask(self, message):
         """The worker's answer, or None once it has died."""
+        if self.process is None:
+            return None
         self.noise = []
         try:
             self.process.stdin.write(json.dumps(message) + '\n')
@@ -142,12 +221,13 @@ class Box:
             if line.startswith(MARK):
                 return json.loads(line[len(MARK):])
             self.noise.append(line)
-        for log in sorted(self.out.glob('*.log')):  # deleted with the folder, and they say why a sandbox did not start
-            self.noise += [f'{log.name}: {line}\n' for line in log.read_text(errors='replace').splitlines()[-5:]]
+        self._collect_logs()
         return None
 
     def close(self):
-        self.process.communicate()
+        if self.process is not None:
+            self.process.communicate()
+        self._stop_weston()
 
     @classmethod
     def stop_all(cls):
@@ -161,26 +241,56 @@ class Box:
             if thread is not threading.main_thread():
                 thread.join()
         for process in cls.started:
-            if not process.stdout.closed:
+            if process.stdout is not None and not process.stdout.closed:
                 process.communicate()  # the output ends only when everything in the sandbox has
+            elif process.poll() is None:
+                process.wait()
+        for runtime in cls.runtimes:
+            shutil.rmtree(runtime, ignore_errors=True)
 
 
 def units_of(tests):
     units = {}
     for name, unit in tests:
         units.setdefault(unit, []).append(name)
-    return sorted(units.values(), key=len, reverse=True)
+    return sorted(units.values(), key=lambda u: (-len(u), u[0]))
+
+
+def parse_shard(spec):
+    parts = spec.split('/')
+    if len(parts) != 2:
+        raise ValueError('shard must be K/N')
+    index, total = int(parts[0]), int(parts[1])
+    if total < 1 or not (1 <= index <= total):
+        raise ValueError('shard must satisfy 1 <= K <= N')
+    return index, total
+
+
+def select_shard(units, index, total):
+    return [unit for pos, unit in enumerate(units) if pos % total == index - 1]
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Run the unit tests in several private sandboxes at once.')
+    parser = argparse.ArgumentParser(description='Run the unit tests in parallel.')
     parser.add_argument('-j', '--jobs', type=int, default=max(1, min(8, (os.cpu_count() or 2) // 2)),
-                        help='sandboxes at once (default: half the processors, at most 8)')
+                        help='workers at once (default: half the processors, at most 8)')
     parser.add_argument('--repeat', type=int, default=1, help='run every test this many times')
+    parser.add_argument('--direct', action='store_true',
+                        help='run workers directly in an isolated container with one headless weston per worker')
+    parser.add_argument('--shard', metavar='K/N',
+                        help='run only shard K of N (1 <= K <= N) of the discovered units')
     parser.add_argument('names', nargs='*', metavar='NAME', help='module, class or test, as for unittest')
     args = parser.parse_args()
     if args.jobs < 1 or args.repeat < 1:
         parser.error('--jobs and --repeat must be at least 1')
+    if args.shard is not None:
+        try:
+            args.shard = parse_shard(args.shard)
+        except ValueError as exc:
+            parser.error(str(exc))
+    if args.direct and (error := direct_isolation_error()):
+        sys.stderr.write(error + '\n')
+        return 2
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that the cleanup below runs then too
     with tempfile.TemporaryDirectory(prefix='run-tests-', ignore_cleanup_errors=True) as folder:
         try:
@@ -191,14 +301,17 @@ def main():
 
 def run(args, folder):
     began = time.monotonic()
-    first = Box(folder, args.names)
+    first = Box(folder, args.names, direct=args.direct)
     tests, unloaded = first.ask(None) or ([], [])
     if not tests and not unloaded:
         first.close()
         sys.stderr.write(''.join(first.noise) + 'no tests found, or the sandbox did not start\n')
         return 2
     todo, rows, lock = queue.SimpleQueue(), list(unloaded), threading.Lock()
-    units = units_of(tests) * args.repeat
+    units = units_of(tests)
+    if args.shard is not None:
+        units = select_shard(units, *args.shard)
+    units = units * args.repeat
     for unit in units:
         todo.put(unit)
     for name, kind, text, _ in unloaded:
@@ -210,7 +323,7 @@ def run(args, folder):
                 unit = todo.get_nowait()
             except queue.Empty:
                 break
-            box = box or Box(folder)
+            box = box or Box(folder, direct=args.direct)
             answer = box.ask(unit)
             lost = answer is None
             answer = answer or []

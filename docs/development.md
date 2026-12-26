@@ -27,11 +27,12 @@ limitation". The render node draws off screen; the `card*` nodes, which drive th
 
 GitHub runs the unit tests only on pushes that change more than `docs/`, `CONTRIBUTING.md`, the issue templates and
 `.claude/` ([tests.yml](../.github/workflows/tests.yml)): Fedora 44, Debian 13, Ubuntu
-24.04 and Arch Linux, each in a container, GTK on a headless Wayland compositor (weston), no mic, no models, no network
-from the tests, with bash, zsh and fish installed for the shell integration tests. The same job runs `bash -n` on
-`install.sh`, `right-ctrl-service` and all eight launchers in `bin/`, parses `shell-init.sh` with bash and zsh and
-`shell-init.fish` with fish, checks the JavaScript harness, and validates the model catalog; a syntax error in any of
-them fails the job.
+24.04 and Arch Linux, each split across two container shards (`--shard 1/2` and `2/2`) running
+`tools/run_tests.py --direct` across the runner's CPU cores with one headless Wayland compositor (weston) per worker,
+no mic, no models, no network from the tests, with bash, zsh and fish installed for the shell integration tests. The
+first shard of each distribution also runs `bash -n` on `install.sh`, `right-ctrl-service` and all eight launchers in
+`bin/`, parses `shell-init.sh` with bash and zsh and `shell-init.fish` with fish, checks the JavaScript harness, and
+validates the model catalog; a syntax error in any of them fails the job.
 
 Covered: Space modes, start on key down, discard with confirmation, start-up guard, focus loss, kept recordings after faults, signal
 loss, the 15 minute limit, the standalone preview (uncopied text, a copied part, the next dictation),

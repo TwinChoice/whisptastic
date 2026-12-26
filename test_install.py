@@ -3984,5 +3984,165 @@ exit "${{FAKE_GH_FAIL:-0}}"
                 self.assertEqual(launcher.stdout, f'Whisptastic {self.version} (commit {self.commit})\n')
 
 
+class ParallelRunnerTests(unittest.TestCase):
+    """Source: CI speedup review; tools/run_tests.py --direct/--shard covers every test, guards sessions, and fails on import errors."""
+
+    @staticmethod
+    def _load_runner():
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('whisptastic_run_tests', REPO / 'tools/run_tests.py')
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    @staticmethod
+    def _make_fake_weston(fakebin, weston_log):
+        _write_exec(fakebin / 'weston', f'''#!/usr/bin/python3
+import os, pathlib, signal, socket, sys, time
+rt = pathlib.Path(os.environ['XDG_RUNTIME_DIR'])
+sock_name = 'wayland-ci'
+for arg in sys.argv[1:]:
+    if arg.startswith('--socket='):
+        sock_name = arg.split('=', 1)[1]
+with open({str(weston_log)!r}, 'a', encoding='utf-8') as f:
+    f.write(f"{{os.getpid()}} {{rt}} {{oct(rt.stat().st_mode & 0o777)}} {{' '.join(sys.argv[1:])}}\\n")
+srv = socket.socket(socket.AF_UNIX)
+srv.bind(str(rt / sock_name))
+srv.listen(1)
+stop = False
+def _stop(*_):
+    global stop
+    stop = True
+signal.signal(signal.SIGTERM, _stop)
+while not stop:
+    time.sleep(0.05)
+srv.close()
+''')
+
+    def test_shards_partition_units_completely_and_disjointly(self):
+        runner = self._load_runner()
+        tests = [
+            ['test_voice.A.test_1', 'test_voice.A'],
+            ['test_voice.A.test_2', 'test_voice.A'],
+            ['test_voice.B.test_1', 'test_voice.B'],
+            ['test_install.X.test_1', 'test_install.X.test_1'],
+            ['test_install.X.test_2', 'test_install.X.test_2'],
+            ['test_install.X.test_3', 'test_install.X.test_3'],
+            ['test_install.InstallerOpeningCheckTests.test_a', 'test_install.InstallerOpeningCheckTests.test_a'],
+        ]
+        units = runner.units_of(tests)
+        expected = sorted(name for name, _ in tests)
+        for total in (1, 2, 3, 4):
+            with self.subTest(total=total):
+                seen = []
+                for idx in range(1, total + 1):
+                    shard_units = runner.select_shard(units, idx, total)
+                    for u in shard_units:
+                        seen.extend(u)
+                self.assertEqual(sorted(seen), expected)
+                self.assertEqual(len(seen), len(set(seen)))
+
+        for bad in ('0/2', '3/2', '1/0', 'abc', '1/2/3'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                runner.parse_shard(bad)
+
+    def test_direct_mode_refuses_real_session_or_sound(self):
+        runner = self._load_runner()
+        root = Path(tempfile.mkdtemp(prefix='whisptastic-runner-guard-'))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        fakebin = root / 'bin'
+        fakebin.mkdir()
+        weston_log = root / 'weston-calls.log'
+        self._make_fake_weston(fakebin, weston_log)
+        for var, val in (
+            ('WAYLAND_DISPLAY', 'wayland-0'),
+            ('DISPLAY', ':0'),
+            ('DBUS_SESSION_BUS_ADDRESS', 'unix:path=/run/user/1000/bus'),
+            ('XDG_RUNTIME_DIR', '/run/user/1000'),
+            ('PIPEWIRE_REMOTE', 'pipewire-0'),
+            ('PIPEWIRE_RUNTIME_DIR', '/run/user/1000'),
+            ('PULSE_SERVER', 'unix:/run/user/1000/pulse/native'),
+        ):
+            with self.subTest(var=var):
+                env = {'HOME': str(root), 'PATH': f'{fakebin}:/usr/bin:/bin', 'LANG': 'C.UTF-8', var: val}
+                res = subprocess.run(
+                    [sys.executable, '-B', str(REPO / 'tools/run_tests.py'), '--direct', '-j', '1',
+                     'test_install.ParallelRunnerTests.test_shards_partition_units_completely_and_disjointly'],
+                    cwd=REPO, env=env, capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+                self.assertIn('direct mode refused', res.stderr)
+                self.assertIn(var, res.stderr)
+                self.assertFalse(weston_log.exists(), f'weston started despite {var}')
+
+        fake_snd = root / 'snd'
+        fake_snd.mkdir()
+        self.assertIn(str(fake_snd), runner.direct_isolation_error(env={}, snd_path=fake_snd))
+        self.assertIsNone(runner.direct_isolation_error(env={}, snd_path=root / 'no-snd'))
+
+    def test_import_failure_exits_nonzero_with_failed(self):
+        root = Path(tempfile.mkdtemp(prefix='whisptastic-runner-import-'))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        fakebin = root / 'bin'
+        fakebin.mkdir()
+        weston_log = root / 'weston-calls.log'
+        self._make_fake_weston(fakebin, weston_log)
+        mods = root / 'mods'
+        mods.mkdir()
+        (mods / 'test_broken_import.py').write_text('import no_such_whisptastic_module_xyz\n', encoding='utf-8')
+        env = {'HOME': str(root), 'PATH': f'{fakebin}:/usr/bin:/bin', 'LANG': 'C.UTF-8', 'PYTHONPATH': str(mods)}
+        for extra in ([], ['--shard', '1/2']):
+            with self.subTest(extra=extra):
+                res = subprocess.run(
+                    [sys.executable, '-B', str(REPO / 'tools/run_tests.py'), '--direct', '-j', '1', *extra,
+                     'test_broken_import'],
+                    cwd=REPO, env=env, capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                self.assertIn('FAILED', res.stdout)
+                self.assertIn('no_such_whisptastic_module_xyz', res.stdout)
+
+    def test_direct_mode_starts_private_compositor_and_cleans_up(self):
+        root = Path(tempfile.mkdtemp(prefix='whisptastic-runner-test-'))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        fakebin = root / 'bin'
+        fakebin.mkdir()
+        weston_log = root / 'weston-calls.log'
+        self._make_fake_weston(fakebin, weston_log)
+        env = {'HOME': str(root), 'PATH': f'{fakebin}:/usr/bin:/bin', 'LANG': 'C.UTF-8'}
+        res = subprocess.run(
+            [sys.executable, '-B', str(REPO / 'tools/run_tests.py'), '--direct', '-j', '2',
+             'test_install.ParallelRunnerTests.test_shards_partition_units_completely_and_disjointly'],
+            cwd=REPO, env=env, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn('OK', res.stdout)
+        calls = weston_log.read_text(encoding='utf-8').splitlines()
+        self.assertTrue(calls)
+        for line in calls:
+            pid_s, rt_dir, mode, flags = line.split(' ', 3)
+            self.assertEqual(mode, '0o700')
+            self.assertIn('--backend=headless', flags)
+            self.assertFalse(Path(rt_dir).exists(), f'private runtime dir leaked: {rt_dir}')
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(pid_s), 0)
+
+    def test_direct_mode_fails_loudly_when_compositor_exits_early(self):
+        root = Path(tempfile.mkdtemp(prefix='whisptastic-runner-fail-'))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        fakebin = root / 'bin'
+        fakebin.mkdir()
+        _write_exec(fakebin / 'weston', '#!/usr/bin/bash\necho "fatal: headless backend missing" >&2\nexit 1\n')
+        env = {'HOME': str(root), 'PATH': f'{fakebin}:/usr/bin:/bin', 'LANG': 'C.UTF-8'}
+        res = subprocess.run(
+            [sys.executable, '-B', str(REPO / 'tools/run_tests.py'), '--direct', '-j', '1',
+             'test_install.ParallelRunnerTests.test_shards_partition_units_completely_and_disjointly'],
+            cwd=REPO, env=env, capture_output=True, text=True, timeout=30,
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn('weston did not create wayland-ci socket', res.stderr)
+        self.assertIn('fatal: headless backend missing', res.stderr)
+
+
 if __name__ == '__main__':
     unittest.main()
