@@ -79,7 +79,8 @@ beside the Space setting lists all keys of the window.
   <kbd>Space</kbd>, <kbd>Enter</kbd> or the record button) is ignored. Letting go of a held key always ends the recording.
 - If PipeWire does not answer at once, the window says “Waiting for the microphone” and the recording begins with the
   answer. Letting go of a held key, pressing any key or the record button, or switching windows calls the waiting start
-  off. After 3 s without an answer it ends with “No microphone found”.
+  off; within 0.4 s of a hands-free start only <kbd>Esc</kbd> and <kbd>Backspace</kbd> do, other keys and the button do
+  not count. Without an answer it ends after about 3 s with “No microphone found”.
 - The draft is appended to text that is already in the input field, with one blank line in between.
 - If an agent behind a terminal launcher ends or crashes while you are dictating, the window stays. <kbd>Enter</kbd>
   transcribes and copies the text to the clipboard; if the window does not have the focus, press **Copy all**.

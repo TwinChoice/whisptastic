@@ -26,9 +26,9 @@ from hotkey import RIGHT_CTRL_HOLD_MS, right_ctrl_dictation
 import i18n
 import keytest
 import sound
-from backend import (AlreadyOpen, Audio, HOLD_SECONDS, NO_SIGNAL_SECONDS, RATE, SilentRecording, VoiceError,
-                     audio_inventory, engine_options, harden_process, lock_runtime, microphone_choices, resolve_microphone,
-                     runtime_dir)
+from backend import (AlreadyOpen, Audio, AudioInventory, HOLD_SECONDS, NO_SIGNAL_SECONDS, RATE, SilentRecording,
+                     VoiceError, audio_inventory, engine_options, harden_process, lock_runtime, microphone_choices,
+                     resolve_microphone, runtime_dir)
 
 os.environ['GDK_BACKEND'] = 'wayland'
 os.environ['GTK_IM_MODULE'] = 'simple'
@@ -92,6 +92,8 @@ DEFAULT_PLACEMENT = 'last'  # the behaviour before the setting existed
 DRAG_THRESHOLD = 4  # px; less is a click with a shaky hand and moves nothing
 LAYER_BOTTOM = 28  # px between the floating layer and the bottom screen edge
 LAYER_EDGE = 8  # px the layer keeps from the left and right screen edges
+START_LIMIT = 3  # s after its key a start that waits for the devices is given up ...
+START_FRESH = 1  # ... but never when they answer within this time: then the window came late, not PipeWire
 MIC_WAIT = 0.1  # s the window waits for the devices (usually 0.02 s) before it goes on without them
 PLACE_RETRY_MS = 16  # first placement retries about once per frame ...
 PLACE_TRIES = 30  # ... for at most ~0.5 s, then the layer shows anyway
@@ -803,11 +805,24 @@ class RightCtrlGesture:
         self.limit_stopped = False
 
 
+def process_started():
+    """time.monotonic() of this process's start, now if the system does not tell."""
+    try:
+        with open('/proc/self/stat', encoding='utf-8', errors='replace') as stat_file:
+            ticks = int(stat_file.read().rpartition(')')[2].split()[19])  # the name before it may hold spaces
+        age = time.clock_gettime(time.CLOCK_BOOTTIME) - ticks / os.sysconf('SC_CLK_TCK')
+    except (OSError, ValueError, IndexError):
+        age = 0
+    return time.monotonic() - age
+
+
 class VoiceWindow:
     again_offered = False  # the relay holds a last dictation that this window may ask for (key R)
     asked = None  # (state line, detail) under a pending "discard?" question
     right_ctrl_enabled = True
     start_gesture = None  # --start-right-ctrl until the window has shown and started recording
+    asked_at = None  # time.monotonic() of the key that a spare window heard of; else the process starts with its key
+    start_until = float('inf')  # time.monotonic() from which a start that still waits is given up
     recording_since = float('-inf')  # time.monotonic() of the last start, also of one that waits
     mic_query = None  # thread that asked for the devices last, None before the first time
     before_waiting = None  # the state line's text while it says that a start waits for the microphone
@@ -1243,7 +1258,8 @@ class VoiceWindow:
                 or self.audio.segments or self.pending_action is not None):
             return
         try:
-            self.start_recording(TERMINAL_HOLD if gesture == 'hold' else None, Gdk.KEY_Control_R)
+            self.start_recording(TERMINAL_HOLD if gesture == 'hold' else None, Gdk.KEY_Control_R,
+                                 process_started() if self.asked_at is None else self.asked_at)
         except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
             self.recover(exc)
             return
@@ -1640,6 +1656,8 @@ class VoiceWindow:
     def request_close(self):
         """Esc and the close button: like Backspace, a long recording or a running transcription is not thrown away
         by one stray press. From RESET_CONFIRM_SECONDS of audio on, the second press within RESET_CONFIRM_WINDOW closes."""
+        self.right_ctrl.starting = None
+        self.show_waiting()
         required = (self.audio is not None and self.state in CLOSE_CONFIRM_STATES
                     and self.total_seconds() >= RESET_CONFIRM_SECONDS)
         if not self.close_guard.step(time.monotonic(), required):
@@ -1807,8 +1825,7 @@ class VoiceWindow:
         if key == Gdk.KEY_Escape:
             if code in self.held:
                 return True  # held Esc never confirms its own discard question
-            self.start_gesture = self.right_ctrl.starting = None
-            self.show_waiting()
+            self.start_gesture = None
             if self.right_ctrl.active:
                 self._cancel_right_ctrl_press(pause_hold=False)
             if self.terminal_hold():
@@ -1986,7 +2003,7 @@ class VoiceWindow:
         answer = []
 
         def ask():
-            answer.append(audio_inventory())
+            answer.append((audio_inventory(), time.monotonic()))
             GLib.idle_add(late)
 
         def late():
@@ -1996,7 +2013,9 @@ class VoiceWindow:
                         self.finish()
                     if not self.window.get_visible():
                         self.right_ctrl.starting = None
-                    self.devices_known(answer[0])
+                    inventory, answered_at = answer[0]
+                    given_up = self.right_ctrl.starting is not None and answered_at > self.start_until
+                    self.devices_known(AudioInventory() if given_up else inventory)
                 except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
                     self.recover(exc)
             return False
@@ -2005,7 +2024,7 @@ class VoiceWindow:
         query.start()
         query.join(MIC_WAIT)
         if answer:
-            self.devices_known(answer[0])
+            self.devices_known(answer[0][0])
 
     def devices_known(self, inventory):
         start, self.right_ctrl.starting = self.right_ctrl.starting, None
@@ -2082,9 +2101,12 @@ class VoiceWindow:
             # The settings are a normal window; the overlay layer would cover it, so it steps aside.
             self.window.set_visible(False)
 
-    def start_recording(self, keycode, start_key=None):
+    def start_recording(self, keycode, start_key=None, asked_at=None):
         """Record at once, or while PipeWire is slow as soon as the devices are known, unless called off before.
-        keycode: the key that has to stay down, None for a hands-free start."""
+        keycode: the key that has to stay down, None for a hands-free start. asked_at: time.monotonic() of the key, if it
+        was pressed before now."""
+        now = time.monotonic()
+        self.start_until = max((now if asked_at is None else asked_at) + START_LIMIT, now + START_FRESH)
         self.right_ctrl.starting = keycode, start_key
         self.ask_microphone()
         self.recording_since = time.monotonic()
@@ -2573,6 +2595,7 @@ class VoiceWindow:
         line = os.read(self.in_fd, 16)
         if line not in gestures or i18n.language() != i18n.resolve(i18n.configured()):
             return False
+        self.asked_at = time.monotonic()
         self.start_gesture = gestures[line] if self.right_ctrl_enabled else None
         os.write(self.out_fd, Spare.ACK)
         if self.layered:

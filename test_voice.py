@@ -3763,6 +3763,7 @@ class MicrophoneNameTests(unittest.TestCase):
         self.answer, self.queries = slow_devices(self, inventory, 'voice')
         self.w = voice.VoiceWindow(SimpleNamespace(host='Codex', language='de', relay=True, start_right_ctrl=gesture))
         self.addCleanup(self.w.window.destroy)
+        self.w.asked_at = time.monotonic()  # this test process began long ago
         self.w.in_fd, self.relay = os.pipe()
         self.addCleanup(os.close, self.w.in_fd)
         self.addCleanup(os.close, self.relay)
@@ -3950,6 +3951,69 @@ class MicrophoneNameTests(unittest.TestCase):
                 self.assertEqual(tapped, [1, 1])  # asked in the background only
                 self.audio.start.assert_called_once_with('usb-mic')
                 self.audio.stop.assert_not_called()
+
+    def answered_after(self, seconds, busy=0):
+        """The devices answer this long after the question; the window, busy for a while, handles all that waits then."""
+        time.sleep(seconds)
+        self.answer.set()
+        self.queries[-1].join(5)
+        time.sleep(busy)
+        while GLib.MainContext.default().pending():
+            GLib.MainContext.default().iteration(False)
+
+    def test_a_window_that_comes_late_gives_a_waiting_start_up_in_time(self):
+        """Bug: the limit ran from the question for the devices, so a window that came late turned the microphone on more
+        than 3 s after the key. A PipeWire that answers a late window promptly still records, as before."""
+        for late, answer, busy, records in ((2.6, 1.2, 0, False), (2.6, 0.2, 0, True), (10, 0.2, 0, True),
+                                            (10, 0.2, 1.2, True), (0, 1.2, 0, True)):
+            with self.subTest(late=late, answer=answer, busy=busy):
+                self.window(self.inventory('usb-mic'), 'tap')
+                self.audio.reset_mock()
+                self.audio.keep.return_value = False
+                self.w.audio, self.w.state = self.audio, voice.WindowState.PAUSE
+                self.w.asked_at -= late
+                with patch.object(self.w.window, 'get_visible', return_value=True):
+                    self.w.show_now()
+                    self.assertTrue(self.w.right_ctrl.start_waits(None))
+                    self.answered_after(answer, busy)
+                self.assertEqual(self.audio.start.called, records)
+                self.assertEqual(self.w.state, voice.WindowState.RECORD if records else voice.WindowState.ERROR)
+
+    def test_a_new_window_counts_from_the_start_of_its_process(self):
+        begin = time.monotonic()
+        started = float(subprocess.check_output(
+            [sys.executable, '-B', '-c', 'import time; time.sleep(1); import voice; print(voice.process_started())'],
+            cwd=Path(voice.__file__).parent))
+        self.assertGreater(started, begin - 0.1)  # the system counts in steps of 0.01 s
+        self.assertLess(started, begin + 0.9)
+        with patch('voice.open', side_effect=OSError, create=True):
+            self.assertAlmostEqual(voice.process_started(), time.monotonic(), delta=0.5)
+
+    def test_asking_to_close_calls_a_waiting_start_off(self):
+        """Bug: after the X button, or Esc in the terminal of an agent without relay, the microphone still came on and the
+        "discard?" question vanished."""
+        def click():
+            self.w.close_button.emit('clicked')
+
+        def terminal_esc():
+            os.write(self.relay, b'esc\n')
+            self.assertTrue(self.w.parent_alive())
+        for close in (click, terminal_esc):
+            with self.subTest(close.__name__):
+                self.window(self.inventory('usb-mic'))
+                self.w.args.relay = False
+                self.audio.reset_mock()
+                self.w.audio, self.w.state = self.audio, voice.WindowState.PAUSE
+                with patch.object(self.w.window, 'get_visible', return_value=True), \
+                        patch.object(self.w, 'total_seconds', return_value=60.0):
+                    self.w.start_recording(None, voice.Gdk.KEY_space)
+                    self.w.show_waiting()
+                    close()
+                    question = self.w.kicker.get_text()
+                    self.answered_after(0)
+                self.audio.start.assert_not_called()
+                self.assertIsNotNone(self.w.asked)
+                self.assertEqual(self.w.kicker.get_text(), question)
 
     def test_a_start_in_the_open_window_waits_without_a_freeze(self):
         """Bug: with a PipeWire that did not answer, a key in the window froze it for up to 3 s. What was pressed meanwhile
