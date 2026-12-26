@@ -12410,6 +12410,34 @@ class TerminalRightCtrlWindowTests(MockWindowTestCase):
                     self.w.press(None, key, code, 0)
                 self.assertEqual(self.w.state, voice.WindowState.CLOSED)
 
+    def test_reset_after_agent_gone_keeps_window_open_when_next_take_is_empty(self):
+        """A user who discarded a take after agent_gone is actively using the window, so an empty pause stays open."""
+        self.w.again_button = Mock()
+        self.w.runtime = Path('/run/test')
+        self.w.lock = None
+        self.w.show_now()
+        self.w.start_recording(None, voice.Gdk.KEY_space)
+        self.w.audio.size = int(voice.RATE * 2)
+        self.w.audio.segments = 1
+        self.now += voice.ACTIVATION_GRACE
+        self.w.press(None, voice.Gdk.KEY_space, 65, 0)
+        self.w.release(None, voice.Gdk.KEY_space, 65, 0)
+        self.relay('agent_gone')
+        self.assertEqual(self.w.state, voice.WindowState.PAUSE)
+        fresh_audio = Mock(size=0, segments=0, size_since_start=0)
+        fresh_audio.stop.return_value = False
+        devnull = os.open(os.devnull, os.O_RDONLY)
+        self.addCleanup(os.close, devnull)
+        with patch('voice.Audio', return_value=fresh_audio), \
+                patch('voice.lock_runtime', return_value=devnull), \
+                patch('voice.os.close'):
+            self.w.reset()
+        self.assertEqual(self.w.state, voice.WindowState.PAUSE)
+        self.w.start_recording(None, voice.Gdk.KEY_space)
+        self.now += voice.ACTIVATION_GRACE
+        self.w.press(None, voice.Gdk.KEY_space, 65, 0)
+        self.assertEqual(self.w.state, voice.WindowState.PAUSE)
+
 
 class RightCtrlKeyTestTests(unittest.TestCase):
     """whisptastic --key-test also checks Right Ctrl alone: whether the key and its release reach programs in this

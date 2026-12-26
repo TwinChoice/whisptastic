@@ -828,6 +828,7 @@ class VoiceWindow:
     before_waiting = None  # the state line's text while it says that a start waits for the microphone
     open_check = False  # --open-check: the installer's window, which closes after its first frame
     ended_agent = None  # the name of the agent that ended while this window stays (agent_ended)
+    ended_during_record = False  # close on pause() only if the agent ended before this recording stopped
     recorded = 0.0  # length of the handed-over recording
     mode_note_until = None  # until then the footer names the Space mode
 
@@ -1790,6 +1791,7 @@ class VoiceWindow:
             return
         self.pending_action = None
         self.record_key = None
+        self.ended_during_record = False
         self.right_ctrl.reset_all()
         self.close_guard.disarm()
         self.payload = None
@@ -2162,7 +2164,9 @@ class VoiceWindow:
         self.right_ctrl.tapped_recording = False
         self.close_guard.disarm()
         self._transition(WindowState.PAUSE)
-        if self.ended_agent and not self.total_seconds():
+        close_empty = self.ended_during_record
+        self.ended_during_record = False
+        if close_empty and not self.total_seconds():
             self.finish()
             return
         self.deadline = None  # recorded audio is never discarded by a timeout; Esc or Backspace does that
@@ -2306,6 +2310,7 @@ class VoiceWindow:
             self.finish()
             return
         self.ended_agent = host
+        self.ended_during_record = self.state == WindowState.RECORD
         self.refresh_again()
         if self.state == WindowState.RECORD and self.record_key == TERMINAL_HOLD:
             try:
