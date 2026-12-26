@@ -26,7 +26,7 @@ from hotkey import RIGHT_CTRL_HOLD_MS, right_ctrl_dictation
 import i18n
 import keytest
 import sound
-from backend import (AlreadyOpen, Audio, AudioInventory, HOLD_SECONDS, NO_SIGNAL_SECONDS, RATE, SilentRecording,
+from backend import (AlreadyOpen, Audio, HOLD_SECONDS, NO_SIGNAL_SECONDS, RATE, SilentRecording,
                      VoiceError, audio_inventory, engine_options, harden_process, lock_runtime, microphone_choices,
                      resolve_microphone, runtime_dir)
 
@@ -2014,8 +2014,9 @@ class VoiceWindow:
                     if not self.window.get_visible():
                         self.right_ctrl.starting = None
                     inventory, answered_at = answer[0]
-                    given_up = self.right_ctrl.starting is not None and answered_at > self.start_until
-                    self.devices_known(AudioInventory() if given_up else inventory)
+                    if answered_at > self.start_until and inventory.microphones:
+                        self.right_ctrl.starting = None  # too late to record, but there is a microphone: no error
+                    self.devices_known(inventory)
                 except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
                     self.recover(exc)
             return False
@@ -2036,7 +2037,8 @@ class VoiceWindow:
         try:
             self.microphone(inventory)
         except VoiceError as exc:
-            self.detail.set_text(str(exc))
+            if self.asked is None:  # else the keys that answer the "discard?" question stand there
+                self.detail.set_text(str(exc))
 
     def show_waiting(self):
         """The state line says that a start waits for the microphone, and after that what it said before."""

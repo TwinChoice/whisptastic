@@ -3963,7 +3963,8 @@ class MicrophoneNameTests(unittest.TestCase):
 
     def test_a_window_that_comes_late_gives_a_waiting_start_up_in_time(self):
         """Bug: the limit ran from the question for the devices, so a window that came late turned the microphone on more
-        than 3 s after the key. A PipeWire that answers a late window promptly still records, as before."""
+        than 3 s after the key. A PipeWire that answers a late window promptly still records, as before.
+        Bug: a start given up despite an answer with a microphone ended in "No microphone found"."""
         for late, answer, busy, records in ((2.6, 1.2, 0, False), (2.6, 0.2, 0, True), (10, 0.2, 0, True),
                                             (10, 0.2, 1.2, True), (0, 1.2, 0, True)):
             with self.subTest(late=late, answer=answer, busy=busy):
@@ -3977,7 +3978,8 @@ class MicrophoneNameTests(unittest.TestCase):
                     self.assertTrue(self.w.right_ctrl.start_waits(None))
                     self.answered_after(answer, busy)
                 self.assertEqual(self.audio.start.called, records)
-                self.assertEqual(self.w.state, voice.WindowState.RECORD if records else voice.WindowState.ERROR)
+                self.assertEqual(self.w.state, voice.WindowState.RECORD if records else voice.WindowState.PAUSE)
+                self.assertIn('usb-mic', self.w.mic_label.get_text())
 
     def test_a_new_window_counts_from_the_start_of_its_process(self):
         begin = time.monotonic()
@@ -3991,16 +3993,17 @@ class MicrophoneNameTests(unittest.TestCase):
 
     def test_asking_to_close_calls_a_waiting_start_off(self):
         """Bug: after the X button, or Esc in the terminal of an agent without relay, the microphone still came on and the
-        "discard?" question vanished."""
+        "discard?" question vanished. Without a microphone the error took the place of the keys that answer it."""
         def click():
             self.w.close_button.emit('clicked')
 
         def terminal_esc():
             os.write(self.relay, b'esc\n')
             self.assertTrue(self.w.parent_alive())
-        for close in (click, terminal_esc):
-            with self.subTest(close.__name__):
-                self.window(self.inventory('usb-mic'))
+        for close, inventory in ((click, self.inventory('usb-mic')), (terminal_esc, self.inventory('usb-mic')),
+                                 (click, backend.AudioInventory())):
+            with self.subTest(close.__name__, microphones=len(inventory.microphones)):
+                self.window(inventory)
                 self.w.args.relay = False
                 self.audio.reset_mock()
                 self.w.audio, self.w.state = self.audio, voice.WindowState.PAUSE
@@ -4009,11 +4012,11 @@ class MicrophoneNameTests(unittest.TestCase):
                     self.w.start_recording(None, voice.Gdk.KEY_space)
                     self.w.show_waiting()
                     close()
-                    question = self.w.kicker.get_text()
+                    question = self.w.kicker.get_text(), self.w.detail.get_text()
                     self.answered_after(0)
                 self.audio.start.assert_not_called()
                 self.assertIsNotNone(self.w.asked)
-                self.assertEqual(self.w.kicker.get_text(), question)
+                self.assertEqual((self.w.kicker.get_text(), self.w.detail.get_text()), question)
 
     def test_a_start_in_the_open_window_waits_without_a_freeze(self):
         """Bug: with a PipeWire that did not answer, a key in the window froze it for up to 3 s. What was pressed meanwhile
