@@ -5787,6 +5787,37 @@ else:
                 ])
                 self.assertEqual(model.read_bytes(), sb.default_model_bytes)
 
+    def test_model_download_retries_a_connection_lost_before_the_first_byte(self):
+        first = self.sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        model = self.sb.home / '.local/share/whisptastic/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+        for rc in (18, 56, 92):
+            with self.subTest(rc=rc):
+                model.unlink(missing_ok=True)
+                log = self.sb.root / f'curl-empty-{rc}'
+                self._use_smart_curl(self.sb, f"""
+if nth == 1:
+    code = {rc}
+else:
+    data = good[have:]
+""", log)
+                res = self.sb.run_install()
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertEqual(model.read_bytes(), self.sb.default_model_bytes)
+
+    def test_saved_bytes_survive_a_login_page_that_breaks_tls(self):
+        first = self.sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        model = self.sb.home / '.local/share/whisptastic/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+        model.unlink()
+        partial = self.sb.home / '.local/state/whisptastic/partial/parakeet-compact.part'
+        partial.parent.mkdir(parents=True)
+        partial.write_bytes(self.sb.default_model_bytes[:23])
+        # curl exit 60: a public Wi-Fi's login page answers with its own certificate
+        self._use_smart_curl(self.sb, "code = 60\nhttp_status = '000'", self.sb.root / 'curl-portal')
+        self.assertNotEqual(self.sb.run_install().returncode, 0)
+        self.assertEqual(partial.read_bytes(), self.sb.default_model_bytes[:23])
+
     def test_model_download_resumes_across_failed_run_and_self_heals_corrupt_partial(self):
         first = self.sb.run_install()
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
@@ -5903,6 +5934,59 @@ else:
             res = sb.run_install()
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertEqual(self._read_records(log)[-1]['have'], 26)
+
+        with self.subTest('fresh bytes after a corrupt partial are handed to stage 4'):
+            sb = InstallerSandbox()
+            self.addCleanup(sb.cleanup)
+            partial = sb.home / '.local/state/whisptastic/partial/parakeet-compact.part'
+            partial.parent.mkdir(parents=True)
+            partial.write_bytes(b'CORRUPT-PREFIX-BYTES')
+            log = sb.root / 'curl-fresh-drop'
+            self._use_smart_curl(sb, """
+if nth == 2:
+    data = good[:22]
+    code = 56
+elif nth in (3, 4, 5):
+    code = 6
+    http_status = '000'
+else:
+    data = good[have:]
+""", log)
+            res = sb.run_install()
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual([r['have'] for r in self._read_records(log)], [20, 0, 22, 22, 22, 22])
+
+        with self.subTest('build failure between two tries of the prefetch'):
+            sb = InstallerSandbox()
+            self.addCleanup(sb.cleanup)
+            marker = sb.root / 'between-tries'
+            (sb.fakebin / 'cmake').rename(sb.fakebin / 'cmake-real')
+            _write_exec(sb.fakebin / 'cmake', f"""#!/usr/bin/python3
+import os, pathlib, sys, time
+if '--build' in sys.argv:
+    deadline = time.monotonic() + 10
+    while not pathlib.Path({str(marker)!r}).exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    sys.exit(1)
+os.execv({str(sb.fakebin / 'cmake-real')!r}, sys.argv)
+""")
+            self._use_smart_curl(sb, """
+data = good[:21]
+code = 56
+""", sb.root / 'curl-between')
+            # The size check right after curl ended: no download job is left for the signal to end.
+            _write_exec(sb.fakebin / 'stat', f"""#!/usr/bin/bash
+if [[ ${{!#}} == */.download.build.*/*.bin && -s ${{!#}} && ! -e {marker} ]]; then
+  : > {marker}
+  sleep 2
+fi
+exec /usr/bin/stat "$@"
+""")
+            self.assertNotEqual(sb.run_install().returncode, 0)
+            self.assertTrue(marker.exists())
+            partial = sb.home / '.local/state/whisptastic/partial/parakeet-compact.part'
+            self.assertTrue(partial.exists(), 'the downloaded bytes are gone')
+            self.assertEqual(partial.read_bytes(), sb.default_model_bytes[:21])
 
         with self.subTest('prefetch partial preserved across failed build'):
             sb = InstallerSandbox()

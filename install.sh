@@ -2647,11 +2647,9 @@ fetch_sleep() {  # interruptible backoff so SIGTERM/SIGHUP stops prefetch immedi
   fi
 }
 
-FETCH_SAVABLE=0
 fetch_model() {  # fetch_model ID FILE: resumes drops/stalls, retries transient outages, falls back if Range fails
   local id=$1 file=$2 expect=${MODEL_BYTES[$1]} have=0 size rc try=0 transient=0 range_fallback=0 http_code=""
   local -a cmd
-  FETCH_SAVABLE=0
   if [[ -f $file && ! -L $file ]]; then
     have=$(stat -c %s -- "$file" 2>/dev/null || echo 0)
     if ((have == expect)) && model_intact "$id" "$file"; then return 0; fi
@@ -2702,7 +2700,7 @@ fetch_model() {  # fetch_model ID FILE: resumes drops/stalls, retries transient 
       transient=0
       continue
     fi
-    if { [[ $rc == @(6|7|28|35|52) ]] || [[ $rc == 22 && $http_code == @(408|429|500|502|503|504) ]]; } \
+    if { [[ $rc == @(6|7|18|28|35|52|56|92) ]] || [[ $rc == 22 && $http_code == @(408|429|500|502|503|504) ]]; } \
        && ((transient < 2 && try < 5)); then
       transient=$((transient + 1))
       fetch_sleep "$transient" || return "$rc"
@@ -2710,9 +2708,6 @@ fetch_model() {  # fetch_model ID FILE: resumes drops/stalls, retries transient 
     fi
     break
   done
-  if ((rc != 0)) && { [[ $rc == @(6|7|18|28|35|52|56|92) ]] || [[ $rc == 22 && $http_code == @(408|429|500|502|503|504) ]]; }; then
-    FETCH_SAVABLE=1
-  fi
   return "$rc"
 }
 
@@ -2783,7 +2778,7 @@ start_prefetch() {
   (
     [[ -z ${LOCK_FD:-} ]] || exec {LOCK_FD}<&-  # drop lock fd so an orphaned prefetch cannot block reruns after SIGKILL
     # Ctrl+C reaches no background command, so on_int ends this job with SIGTERM
-    trap 'kill $(jobs -p) 2>/dev/null; wait; save_partial "$id" "$PREFETCH_FILE"; rm -rf -- "$dir"; exit 1' TERM HUP
+    trap 'kill $(jobs -p) 2>/dev/null || true; wait; save_partial "$id" "$PREFETCH_FILE"; rm -rf -- "$dir"; exit 1' TERM HUP
     resumed=0
     load_partial "$id" "$PREFETCH_FILE" && resumed=1
     rc=0
@@ -2794,19 +2789,16 @@ start_prefetch() {
         put_model "$PREFETCH_FILE" "$path" && rmdir -- "$dir" && exit 0
       elif ((resumed)); then
         rm -f -- "$PREFETCH_FILE"
-        if fetch_model "$id" "$PREFETCH_FILE" && model_intact "$id" "$PREFETCH_FILE"; then
+        fetch_model "$id" "$PREFETCH_FILE" || rc=$?
+        if ((rc == 0)) && model_intact "$id" "$PREFETCH_FILE"; then
           drop_partial "$id"
           put_model "$PREFETCH_FILE" "$path" && rmdir -- "$dir" && exit 0
         fi
       fi
       drop_partial "$id"
-      rm -rf -- "$dir"  # now, not at the end of the build, which may need the space
-      exit 1
     fi
-    if ((FETCH_SAVABLE)); then
-      save_partial "$id" "$PREFETCH_FILE"
-    fi
-    rm -rf -- "$dir"
+    ((rc == 0)) || save_partial "$id" "$PREFETCH_FILE"
+    rm -rf -- "$dir"  # now, not at the end of the build, which may need the space
     exit 1
   ) >/dev/null 2>&1 &
   PREFETCH_PID=$!
@@ -3009,9 +3001,7 @@ for id in "${MODEL_IDS[@]}"; do
     ACTIVE_DOWNLOAD_ID=
     ACTIVE_DOWNLOAD_FILE=
     if ((dl_rc != 0)); then
-      if ((FETCH_SAVABLE)); then
-        save_partial "$id" "$dir/$model"
-      fi
+      save_partial "$id" "$dir/$model"
       run_logged false || true  # shows the end of the log
       rm -rf -- "$dir"; fail "$id: download failed (see $BUILD_LOG). Check your internet connection, then run $RERUN again."
     fi
@@ -3026,9 +3016,7 @@ for id in "${MODEL_IDS[@]}"; do
         ACTIVE_DOWNLOAD_ID=
         ACTIVE_DOWNLOAD_FILE=
         if ((dl_rc != 0)); then
-          if ((FETCH_SAVABLE)); then
-            save_partial "$id" "$dir/$model"
-          fi
+          save_partial "$id" "$dir/$model"
           run_logged false || true
           rm -rf -- "$dir"; fail "$id: download failed (see $BUILD_LOG). Check your internet connection, then run $RERUN again."
         fi
