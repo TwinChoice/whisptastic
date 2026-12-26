@@ -12327,6 +12327,71 @@ class TerminalRightCtrlWindowTests(MockWindowTestCase):
                 self.assertRaises(SystemExit):
             voice.main()
 
+    def test_non_layered_startup_with_agent_gone_does_not_enter_loop(self):
+        """Non-layered show_now() runs before loop.run(), so an early agent_gone must skip loop.run()."""
+        self.w.layered = False
+        self.w.open_check = False
+        self.w.start_gesture = 'hold'
+        self.w.close_audio = Mock()
+        self.w.keep_copy = Mock()
+        self.w.result_due = Mock(return_value=False)
+        self.w.terminate = Mock()
+        os.write(self.relay_w, json.dumps({'state': 'agent_gone'}).encode() + b'\n')
+        devnull = os.open(os.devnull, os.O_RDONLY)
+        with patch('voice.runtime_dir', return_value=Path('/run/test')), \
+                patch('voice.lock_runtime', return_value=devnull), \
+                patch('voice.Audio', return_value=self.w.audio), \
+                patch('voice.add_unix_signal'), \
+                patch('voice.os.close') as close_fd:
+            rc = voice.VoiceWindow.run(self.w)
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.w.state, voice.WindowState.CLOSED)
+        self.w.loop.run.assert_not_called()
+        self.w.window.destroy.assert_called_once()
+        close_fd.assert_called_once_with(devnull)
+
+    def test_empty_pause_with_held_space_or_enter_closes_when_agent_ends(self):
+        """An empty PAUSE window with Space or Enter held down cannot start or transcribe on release."""
+        for key, code in ((voice.Gdk.KEY_space, 65), (voice.Gdk.KEY_Return, 36)):
+            with self.subTest(key=key):
+                self.doCleanups()
+                self.setUp()
+                self.w.again_button = Mock()
+                self.w.show_now()
+                self.w.start_recording(None, key)
+                self.now += voice.ACTIVATION_GRACE
+                self.w.press(None, key, code, 0)
+                self.assertEqual(self.w.state, voice.WindowState.PAUSE)
+                self.assertIsNotNone(self.w.pending_action)
+                self.relay('agent_gone')
+                self.assertEqual(self.w.state, voice.WindowState.CLOSED)
+
+    def test_recorder_error_with_held_space_clears_pending_and_keeps_error_on_agent_gone(self):
+        """fail() clears pending_action and agent_gone never overwrites the error view."""
+        self.w.show_now()
+        self.w.start_recording(None, voice.Gdk.KEY_space)
+        self.now += voice.ACTIVATION_GRACE
+        self.w.audio.stop.side_effect = voice.VoiceError('error.recorder_ended')
+        self.w.audio.keep.return_value = False
+        self.w.close_audio = lambda: setattr(self.w, 'audio', None)
+        self.w.release_lock = Mock()
+        self.w.press(None, voice.Gdk.KEY_space, 65, 0)
+        self.assertEqual(self.w.state, voice.WindowState.ERROR)
+        self.assertIsNone(self.w.pending_action)
+        self.relay('agent_gone')
+        self.assertEqual(self.w.state, voice.WindowState.CLOSED)
+        self.assertNotIn(call(voice.t('detail.agent_gone', agent='Claude Code')),
+                         self.w.detail.set_text.call_args_list)
+
+        # Even if ERROR is reached with non-zero audio, agent_gone must not overwrite the error reason.
+        self.w.state = voice.WindowState.ERROR
+        self.w.audio = Mock(size=100)
+        self.w.again_button = Mock()
+        self.w.detail.set_text.reset_mock()
+        self.w.agent_ended()
+        self.assertNotIn(call(voice.t('detail.agent_gone', agent='Claude Code')),
+                         self.w.detail.set_text.call_args_list)
+
 
 class RightCtrlKeyTestTests(unittest.TestCase):
     """whisptastic --key-test also checks Right Ctrl alone: whether the key and its release reach programs in this
