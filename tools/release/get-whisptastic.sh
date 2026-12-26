@@ -60,7 +60,7 @@ main() {
   cd -- "$work"
   printf 'Fetching Whisptastic %s\n' "$version"
   curl -q -fsSL --proto '=https' --proto-redir '=https' \
-    --connect-timeout 15 --speed-limit 1024 --speed-time 20 \
+    --connect-timeout 15 --speed-limit 1024 --speed-time 30 \
     --retry 3 --retry-delay 2 --retry-all-errors \
     --max-filesize "$size" \
     -o "$work/$archive" "$releases/download/v$version/$archive" || die "the download of $archive failed. Check your connection to github.com and run the command again."

@@ -2660,9 +2660,10 @@ fetch_model() {  # fetch_model ID FILE: resumes drops/stalls, retries transient 
     rc=0
     http_code=
     # -q must come first so ~/.curlrc cannot alter flags or write headers; --max-filesize counts per connection.
+    # No limit on the whole time: a slow line may need long, only a line that stands still counts as dropped.
     # Omit curl --retry because curl < 8.17 discards already-downloaded bytes on stall retries; this loop retries instead.
     cmd=(curl -q -sSL --fail --proto '=https' --proto-redir '=https'
-      --connect-timeout 15 --speed-limit 1024 --speed-time 20
+      --connect-timeout 15 --speed-limit 1024 --speed-time 30
       -w '%{http_code}' --max-filesize $((expect - have)))
     ((range_fallback)) || cmd+=(-C -)
     cmd+=(-o "$file" "${MODEL_URL[$id]}")
@@ -2700,7 +2701,8 @@ fetch_model() {  # fetch_model ID FILE: resumes drops/stalls, retries transient 
       transient=0
       continue
     fi
-    if { [[ $rc == @(6|7|18|28|35|52|56|92) ]] || [[ $rc == 22 && $http_code == @(408|429|500|502|503|504) ]]; } \
+    # Not 28 here: a line that stood still for 30 s without a byte would hold up setup for minutes.
+    if { [[ $rc == @(6|7|18|35|52|56|92) ]] || [[ $rc == 22 && $http_code == @(408|429|500|502|503|504) ]]; } \
        && ((transient < 2 && try < 5)); then
       transient=$((transient + 1))
       fetch_sleep "$transient" || return "$rc"
@@ -2812,7 +2814,7 @@ clone_engine() {  # clone_engine DEST: retries transient network drops and abort
       rm -rf -- "$dest" && mkdir -p -- "$dest"
       sleep "$((try - 1))"
     fi
-    git clone -c advice.detachedHead=false -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 \
+    git clone -c advice.detachedHead=false -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 \
       --quiet --depth 1 --branch "$WHISPER_TAG" \
       https://github.com/ggml-org/whisper.cpp.git "$dest" >> "$BUILD_LOG" 2>&1 || rc=$?
     ((rc == 0 || INTERRUPTED)) && return "$rc"
