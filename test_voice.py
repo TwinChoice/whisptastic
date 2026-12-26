@@ -5202,6 +5202,12 @@ sys.exit(keytest.main())
             read(b'Space')
             if key:
                 os.write(fd, key)
+            if key != b'q':  # the Right Ctrl part asks next: a terminal without the protocol ends it at once
+                end = time.monotonic() + 3.0
+                while seen.count(b'\x1b[?u\x1b[c') < 2 and time.monotonic() < end:
+                    if sel.select([fd], [], [], 0.05)[0]:
+                        seen += os.read(fd, 4096)
+                os.write(fd, b'\x1b[?62c')
             read(b'\x00never', 4.0)
             code = proc.wait(timeout=10)
             os.close(fd)
