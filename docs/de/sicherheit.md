@@ -53,8 +53,9 @@ nur lesbar.
   getippter. Aiders `--input-history-file` und `--chat-history-file` legen fest, wo sie landen.
 - Eine Ausnahme bei den Terminal-Agenten (Claude Code, Codex, OpenCode, Aider): Zwischen Diktatende und Editor-Aufruf
   des Agenten wartet der fertige Text als `0600`-Datei in `$XDG_RUNTIME_DIR/whisptastic-pending/` (Ordner 0700, atomar
-  geschrieben). Der Editor nimmt ihn nur an, solange das Relay ihn übergibt, höchstens 8 s nach der eigenen Editor-Taste
-  des Relays (Strg+G, in OpenCode Strg+Alt+G, in Aider Strg+X Strg+E). Danach öffnet deine eigene Editor-Taste deinen
+  geschrieben). Der Editor nimmt ihn nur an, solange das Relay ihn übergibt, höchstens 8 s nach der ersten Editor-Taste
+  des Relays (Strg+G, in OpenCode Strg+Alt+G, in Aider Strg+X Strg+E). Bei Codex wiederholt das Relay die Taste
+  gegebenenfalls innerhalb dieser Zeit. Danach öffnet deine eigene Editor-Taste deinen
   normalen Editor, und nur die nächste Diktiertaste bietet den Text erneut an, bis zu 10 Minuten lang. Gelöscht
   wird er bei der Übergabe und wenn das Relay endet. Den Text eines hart beendeten Relays entfernt die nächste
   Diktiertaste in einem Relay-Terminal oder der nächste Start eines Relays.

@@ -37,6 +37,7 @@ class Agent:
     points at a private folder named FOLDER_PREFIX + name in $XDG_RUNTIME_DIR (see draft-editor).
     question: a question the harness asks in its own input line, matched against the last line it printed. The
     editor key opens that answer there, so the agent counts as busy until the question is answered.
+    retry_key: retry the editor key during handover. Codex needs this because it ignores the key while loading.
     """
 
     def __init__(self, host, key, draft=None, alone=False, question=None, retry_key=False):
@@ -491,7 +492,7 @@ def fill_draft(draft, produce):
 MAX_REPLY = 2 * MAX_TEXT + 1024
 PENDING_DIR = 'whisptastic-pending'  # in $XDG_RUNTIME_DIR, not in the agent's TMPDIR where its tools write
 RELAY_ID = re.compile(r'relay-[0-9a-f]{16}')
-TAKE_SECONDS = 8  # the editor accepts a pending text only while the relay delivers it, this long after its Ctrl+G
+TAKE_SECONDS = 8  # the relay's delivery window, measured from its first editor key
 TAKING = '.taking'  # suffix of a text an editor took and is writing into the draft right now
 KEEP_SECONDS = 600  # an undelivered text is offered again on the next dictation key for this long
 # The dictation window reports a handover that takes this long, first neutrally, then as not taken (with its sound).
