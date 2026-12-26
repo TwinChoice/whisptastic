@@ -181,7 +181,7 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - **A dictation behind a terminal launcher is no longer lost when the agent ends or crashes.** The window stays, and
   <kbd>Enter</kbd> copies the text to the clipboard. Before, the recording disappeared without a message. With nothing
   recorded yet, the window closes.
-  The line saying that the agent ended stays through a "discard?" question and when sound arrives, and an agent
+  The line saying that the agent ended stays through a "discard?" question, when sound arrives and while the text is recognized, and an agent
   that ends just as the text is finished no longer turns a clean close into an error or, without layer shell,
   crashes the window.
 - A paused recording no longer expires after 8 hours.

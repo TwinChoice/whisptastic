@@ -2185,7 +2185,8 @@ class VoiceWindow:
         self._transition(WindowState.TRANSCRIBE)
         self.preparing = True
         self.quiet_skipped = False
-        self.present_state(t('status.transcribing'), t('detail.local'), 'processing', seconds=self.total_seconds())
+        detail = t('detail.agent_gone', agent=self.ended_agent) if self.ended_agent else t('detail.local')
+        self.present_state(t('status.transcribing'), detail, 'processing', seconds=self.total_seconds())
         self.progress.set_fraction(0)
         self.progress.pulse()
 
@@ -2244,7 +2245,8 @@ class VoiceWindow:
         elif value != self.last_progress:
             self.last_progress = value
             self.progress.set_fraction(value / 100)
-            if not self.close_pending() and not getattr(self, 'quiet_skipped', False):
+            # the bar shows the progress too; a warning or an ended agent is said only here
+            if not (self.close_pending() or getattr(self, 'quiet_skipped', False) or self.ended_agent):
                 self.detail.set_text(t('detail.percent', value=value))
 
     def parent_alive(self):

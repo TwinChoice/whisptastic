@@ -8433,6 +8433,30 @@ class RelayWindowTests(unittest.TestCase):
         self.w.start_recording(None, voice.Gdk.KEY_space)
         sound_arrives()
 
+    def test_the_ended_agent_stays_said_while_the_text_is_recognized(self):
+        """Fault: the progress percentage, or the line saying the work is local, replaced the notice."""
+        gone = 'OpenCode ist beendet · Enter kopiert'
+        for ends in ('before the recognition', 'during the recognition'):
+            with self.subTest(ends=ends):
+                self.doCleanups()
+                self.setUp()
+                self.w.state, self.w.payload = voice.WindowState.PAUSE, None
+                self.w.audio = Mock(segments=1, size=64000, early_on=False)
+                self.w.audio.progress.return_value = 50
+                self.w.audio.transcript.return_value = None
+                if ends == 'before the recognition':
+                    self.send({'state': 'agent_gone'})
+                    self.assertTrue(self.w.tick())
+                with patch.object(self.w, 'after_processing_frame'), patch('voice.load_settings', return_value={}), \
+                        patch('voice.dictation_words', return_value=None):
+                    self.w.transcribe()
+                self.w.preparing = False
+                if ends == 'during the recognition':
+                    self.send({'state': 'agent_gone'})
+                self.assertTrue(self.w.tick())
+                self.assertEqual(self.w.detail.get_text(), gone)
+                self.assertEqual(self.w.progress.get_fraction(), 0.5)
+
     def test_an_esc_from_the_pi_terminal_asks_before_a_long_recording_goes(self):
         """Audit finding 7: from 30 s of audio a second Esc within 2.5 s discards, in the terminal as in the window."""
         self.w.args = SimpleNamespace(host='Pi', language='de', relay=False)
