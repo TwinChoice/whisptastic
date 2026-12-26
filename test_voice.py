@@ -12102,6 +12102,14 @@ socket.socket(socket.AF_UNIX).bind(sys.argv[1])' {str(self.root / 'run/whisptast
             self.assertIn(f'sudo {self.source}/right-ctrl-service {what}', result.stderr)
         self.assertFalse((self.root / 'usr').exists() or (self.base / 'systemctl.log').exists())
 
+    def test_a_system_without_the_input_group_is_told_what_works_instead(self):
+        """Source: the maintainer's installer message check; the message says what to do next."""
+        self.command('getent', 'exit 2')
+        result = self.script('install')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('The service is optional: without it, dictate with Ctrl+Alt+V.', result.stderr)
+        self.assertFalse((self.root / 'usr').exists())
+
     def test_install_update_and_remove(self):
         self.assertIn('not installed', self.script('status').stdout)
         result = self.script('install')

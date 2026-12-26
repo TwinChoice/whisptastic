@@ -23,13 +23,15 @@
 # Foreign files and symlinks are never deleted or overwritten. ~/.local/src/whisper.cpp is never modified.
 set -euo pipefail
 umask 077
+# The command that runs this installer again. get-whisptastic.sh sets it: the folder it runs from is removed.
+RERUN=${WHISPTASTIC_RERUN:-./install.sh}
 [[ ${HOME:-} == /* ]] || {
-  printf 'HOME is not set to an absolute path.\n' >&2
+  printf 'HOME is not set to an absolute path. Set it to your home folder and run %s again.\n' "$RERUN" >&2
   exit 1
 }
 case $HOME in
   *[\'\"\`\$\\]* | *$'\n'*)
-    printf 'Your home folder path contains quotes, $, ` or \\. The desktop entry cannot hold it safely.\n' >&2
+    printf 'Your home folder path contains quotes, $, ` or \\. The desktop entry cannot hold it safely. Install as a user whose home folder path has none of them.\n' >&2
     exit 1 ;;
 esac
 
@@ -74,12 +76,12 @@ for arg in "$@"; do
     --shell-integration | --no-shell-integration)
       want=on; [[ $arg == --no-* ]] && want=off
       [[ -z $SHELL_INT || $SHELL_INT == "$want" ]] || {
-        printf -- '--shell-integration and --no-shell-integration exclude each other\n' >&2; exit 2; }
+        printf -- '--shell-integration and --no-shell-integration exclude each other, pass only one of them\n' >&2; exit 2; }
       SHELL_INT=$want ;;
     *) printf 'Unknown option: %s (allowed: --check, --list-models, --model <id>, --shell-integration, --no-shell-integration, --self-test)\n' "$arg" >&2; exit 2 ;;
   esac
 done
-((expect_model)) && { printf -- '--model needs an id, see --list-models\n' >&2; exit 2; }
+((expect_model)) && { printf -- '--model needs an id, see %s --list-models\n' "$RERUN" >&2; exit 2; }
 
 TMP_PATHS=()
 PROGRESS_PID=
@@ -127,12 +129,9 @@ trap on_exit EXIT
 trap 'exit 129' HUP
 trap 'exit 143' TERM
 
-# The command that runs this installer again. get-whisptastic.sh sets it: the folder it runs from is removed.
-RERUN=${WHISPTASTIC_RERUN:-./install.sh}
-
 if ((SELF_TEST)); then
   [[ -f $HERE/test_voice.py ]] || {
-    printf 'No unit tests here: --self-test runs from a source folder, not from an install or a release.\n' >&2; exit 1; }
+    printf 'No unit tests here: --self-test runs from a source folder, not from an install or a release. Run it from a clone of the repository, or leave out --self-test to install.\n' >&2; exit 1; }
   # without the relay id of a whisptastic-agent session this may run in: no test can reach that session
   if (cd "$HERE" && env -u WHISPTASTIC_RELAY /usr/bin/python3 -B -m unittest); then exit 0; fi
   [[ -n ${WAYLAND_DISPLAY:-} ]] || printf 'WAYLAND_DISPLAY is unset; the GTK tests need a Wayland session (or headless weston).\n' >&2
@@ -178,7 +177,7 @@ offer_packages() {
 
 # The model catalog below needs Python already.
 if [[ ! -x /usr/bin/python3 ]] && ! offer_packages python3; then
-  printf 'Missing: python3\n  %s %s\n' "$PKG" "$BASE_PKGS" >&2
+  printf 'Missing: python3. Install Python 3 and these packages, then run %s again:\n  %s %s\n' "$RERUN" "$PKG" "$BASE_PKGS" >&2
   exit 1
 fi
 
@@ -200,14 +199,14 @@ except ValueError as exc:
     sys.exit(str(exc))
 for m in entries:
     print(m["id"], m["file"], m["sha256"], m["bytes"], int(m.get("default", False)), m["url"])
-' "$HERE") || { printf 'models.json is invalid, stopping.\n' >&2; exit 1; }
+' "$HERE") || { printf 'models.json is invalid, stopping. Get a fresh copy of Whisptastic and run %s again.\n' "$RERUN" >&2; exit 1; }
 while read -r id file sha bytes default url; do
   MODEL_IDS+=("$id"); MODEL_FILE[$id]=$file; MODEL_URL[$id]=$url; MODEL_SHA[$id]=$sha; MODEL_BYTES[$id]=$bytes
   [[ $default == 1 ]] && REQUIRED_MODEL=$id
 done <<< "$catalog"
-[[ -n $REQUIRED_MODEL ]] || { printf 'models.json: no default model\n' >&2; exit 1; }
+[[ -n $REQUIRED_MODEL ]] || { printf 'models.json: no default model. Get a fresh copy of Whisptastic and run %s again.\n' "$RERUN" >&2; exit 1; }
 for id in "${WANTED[@]}"; do
-  [[ -n $id && -n ${MODEL_FILE[$id]:-} ]] || { printf 'Unknown model: %s (see --list-models)\n' "$id" >&2; exit 2; }
+  [[ -n $id && -n ${MODEL_FILE[$id]:-} ]] || { printf 'Unknown model: %s (see %s --list-models)\n' "$id" "$RERUN" >&2; exit 2; }
 done
 if ((LIST_MODELS)); then
   for id in "${MODEL_IDS[@]}"; do
@@ -552,7 +551,7 @@ keep() {  # keep PATH, before the first change of it
   [[ -n $KEEP_DIR && -z ${KEPT[$path]:-} ]] || return 0
   n=${#KEPT_PATHS[@]}
   if [[ -e $path || -L $path ]]; then
-    cp -a -- "$path" "$KEEP_DIR/$n" || fail "could not keep a copy of $path, so it is not replaced"
+    cp -a -- "$path" "$KEEP_DIR/$n" || fail "could not keep a copy of $path, so it is not replaced. Check the permissions and free space in your home folder, then run $RERUN again"
   fi
   KEPT[$path]=$((n + 1))
   KEPT_PATHS+=("$path")
@@ -598,7 +597,7 @@ restore_previous() {
   if ((failed)); then
     local unrestored="$STATE_DIR/unrestored.${dir##*.}"  # a name no later run removes
     mv -- "$dir" "$unrestored" && dir=$unrestored
-    printf 'Not every file could be put back. The earlier copies are in %s\n' "$dir" >&2
+    printf 'Not every file could be put back. The earlier copies are in %s\nCopy what you need from there, then run %s again.\n' "$dir" "$RERUN" >&2
     return 0
   fi
   RESTORED=1
@@ -663,7 +662,7 @@ init_build_log() {
   ((BUILD_LOG_INIT)) && return 0
   mkdir -p -- "$ENGINE_ROOT"
   if [[ -L $BUILD_LOG ]]; then
-    fail "$(disp "$BUILD_LOG") is a symlink; refusing to write to it"
+    fail "$(disp "$BUILD_LOG") is a symlink; refusing to write to it. Remove the link, then run $RERUN again"
   fi
   : > "$BUILD_LOG"
   chmod 600 -- "$BUILD_LOG"
@@ -1358,11 +1357,11 @@ is_owned_put_target() {
 check_put_target() {
   local role=$1 path=$2 new=${3:-} sha=${FILE_SHA[$2]:-} REPLY
   if [[ -L $path ]]; then
-    conflict "$path is a symlink; refusing to overwrite or follow it (inspect or remove it manually)"
+    conflict "$path is a symlink; refusing to overwrite or follow it. Move or remove it yourself, then run $RERUN again"
     return 1
   fi
   if [[ -e $path && ! -f $path ]]; then
-    conflict "$path exists and is not a regular file; refusing to overwrite it"
+    conflict "$path exists and is not a regular file; refusing to overwrite it. Move or remove it yourself, then run $RERUN again"
     return 1
   fi
   [[ -e $path ]] || return 0
@@ -1379,10 +1378,10 @@ put() {  # put <role> <mode> <path> [hash of the content]  (content on stdin)
   local role=$1 mode=$2 path=$3 new=${4:-} tmp= dir stage sha= rel backup_dest grp_name REPLY
   PUT_LAST_STATE=
   if [[ -L $path ]]; then
-    fail "$path is a symlink; refusing to overwrite it"
+    fail "$path is a symlink; refusing to overwrite it. Move or remove it yourself, then run $RERUN again"
   fi
   if [[ -e $path && ! -f $path ]]; then
-    fail "$path exists and is not a regular file; refusing to overwrite it"
+    fail "$path exists and is not a regular file; refusing to overwrite it. Move or remove it yourself, then run $RERUN again"
   fi
   if [[ -f $path ]]; then
     # Hashed now, not taken from FILE_SHA: the file may have changed since the preflight.
@@ -1407,7 +1406,7 @@ put() {  # put <role> <mode> <path> [hash of the content]  (content on stdin)
     return 0
   fi
   if [[ -f $path ]] && ! is_owned_put_target "$role" "$path" "$sha"; then
-    fail "$path does not match any known Whisptastic file or install manifest; left untouched"
+    fail "$path does not match any known Whisptastic file or install manifest; left untouched. Move or back it up yourself, then run $RERUN again"
   fi
   if ((CHECK)); then
     PUT_LAST_STATE=todo
@@ -1660,7 +1659,9 @@ probe_shell_state() {
 shell_integration() {
   SHELL_ACTIVE=0  # a startup file or the fish file loads the integration now
   SHELL_FOUND=0   # a shell to add it to
-  local rc state wanted backup conf
+  local rc state wanted backup conf again=$RERUN
+  [[ $SHELL_INT != on ]] || again+=" --shell-integration"
+  [[ $SHELL_INT != off ]] || again+=" --no-shell-integration"
   for rc in "${RC_FILES[@]}"; do
     state=${RC_STATE[$rc]}
     wanted=0  # a startup file that is there, or the login shell's
@@ -1672,18 +1673,18 @@ shell_integration() {
     [[ -z $SHELL_INT && ( $state == current || $state == outdated ) ]] && wanted=1
     ((wanted)) && SHELL_FOUND=1
     if [[ $state == broken ]]; then
-      todo "$rc: the Whisptastic block markers are unpaired; left untouched. Remove the lines from '# >>> whisptastic >>>' to '# <<< whisptastic <<<' yourself, then run $RERUN again"
+      todo "$rc: the Whisptastic block markers are unpaired; left untouched. Remove the lines from '# >>> whisptastic >>>' to '# <<< whisptastic <<<' yourself, then run $again again"
     elif [[ $state == unreadable ]]; then
       # Only a file the integration should go into, or may still be in, is worth a note.
       if ((wanted)) || [[ $SHELL_INT == off && ( -e $rc || -L $rc ) ]]; then
-        todo "$rc cannot be read or is not a regular file (a dangling link?); left untouched, shell integration not changed there"
+        todo "$rc cannot be read or is not a regular file (a dangling link?); left untouched, shell integration not changed there. Fix or remove it, then run $again"
       fi
     elif [[ $SHELL_INT == off ]]; then
       [[ $state == current || $state == outdated ]] || continue
       if ((CHECK)); then todo "shell integration in $rc (removed with --no-shell-integration)"; continue; fi
       keep "$(realpath -m -- "$rc")"
       if backup=$(rc_block remove "$rc"); then changed "shell integration removed from $rc (backup: $backup)"
-      else todo "could not remove the shell integration from $rc"; fi
+      else todo "could not remove the shell integration from $rc. Check that you may write to it, then run $again, or remove the lines from '# >>> whisptastic >>>' to '# <<< whisptastic <<<' yourself"; fi
     elif ((wanted)); then
       if [[ $state == current ]]; then
         note_shell_file "$rc"
@@ -1691,7 +1692,7 @@ shell_integration() {
       fi
       if ((CHECK)); then todo "shell integration missing or outdated in $rc"; continue; fi
       keep "$(realpath -m -- "$rc")"
-      if ! backup=$(rc_block add "$rc"); then todo "could not add the shell integration to $rc"; continue; fi
+      if ! backup=$(rc_block add "$rc"); then todo "could not add the shell integration to $rc. Check that you may write to it, then run $again"; continue; fi
       SHELL_ACTIVE=1
       note_shell_file "$rc"
       if [[ -n $backup ]]; then changed "shell integration added to $rc (backup: $backup)"
@@ -1868,7 +1869,8 @@ if ((${#missing[@]})) && offer_packages "${missing[*]}"; then
 fi
 if ((${#missing[@]})); then
   fail "Missing: ${missing[*]}
-        $PKG $BASE_PKGS"
+        $PKG $BASE_PKGS
+        Then run $RERUN again."
 fi
 ok "Python/GTK 4, bubblewrap, PipeWire tools, build tools"
 if [[ -f $LIB_DIR/libgtk4-layer-shell.so.0 ]] \
@@ -2002,12 +2004,16 @@ else
       if [[ -e $BWRAP_AA_DST ]]; then
         info "On Ubuntu, reload the profile: sudo apparmor_parser -r $BWRAP_AA_DST"
       elif [[ -L $BWRAP_AA_DST ]]; then
-        :
+        info "$BWRAP_AA_DST is a broken symlink: remove it, then run $RERUN again"
       elif [[ -f $BWRAP_AA_SRC ]] && ! bwrap_aa_src_ok; then
         info "$BWRAP_AA_SRC is not in the expected form, so no copy with mediate_deleted can be made from it"
       else
         info "On Ubuntu 24.04, copy bwrap-userns-restrict with mediate_deleted (LP #2072811): sudo apt install apparmor-profiles && sed 's/flags=(attach_disconnected)/flags=(attach_disconnected,mediate_deleted)/g' $BWRAP_AA_SRC | sudo tee $BWRAP_AA_DST >/dev/null && sudo apparmor_parser -r $BWRAP_AA_DST"
       fi
+    elif bwrap_userns_err; then
+      info "Allow unprivileged user namespaces for bubblewrap on your system, then run $RERUN again"
+    else
+      info "Fix what keeps bubblewrap from running, then run $RERUN again"
     fi
   fi
 fi
@@ -2020,13 +2026,13 @@ else info "$HOME/.local/bin is not on PATH; add it or start directly with: $HOME
 
 step
 if [[ -L $TARGET || ( -e $TARGET && ! -d $TARGET ) ]]; then
-  conflict "$TARGET is a symlink or not a directory; refusing to install into it"
+  conflict "$TARGET is a symlink or not a directory; refusing to install into it. Move or remove it yourself, then run $RERUN again"
 fi
 if [[ -L $ENGINE_ROOT || ( -e $ENGINE_ROOT && ! -d $ENGINE_ROOT ) ]]; then
-  conflict "$ENGINE_ROOT is a symlink or not a directory; refusing to build into it"
+  conflict "$ENGINE_ROOT is a symlink or not a directory; refusing to build into it. Move or remove it yourself, then run $RERUN again"
 fi
 if [[ -L $MODELS_DIR || ( -e $MODELS_DIR && ! -d $MODELS_DIR ) ]]; then
-  conflict "$MODELS_DIR is a symlink or not a directory; refusing to store models there"
+  conflict "$MODELS_DIR is a symlink or not a directory; refusing to store models there. Move or remove it yourself, then run $RERUN again"
 fi
 # On a full disk the engine check below cannot write and would call the engine modified.
 if ((! CHECK)); then
@@ -2044,11 +2050,11 @@ hash_files "${PROGRAM_FILES[@]/#/"$HERE/"}" "${PROGRAM_BINS[@]/#/"$HERE/bin/"}" 
   "${PROGRAM_FILES[@]/#/"$TARGET/"}" "${PROGRAM_BINS[@]/#/"$TARGET/bin/"}" "${LAUNCHERS[@]/#/"$HOME/.local/bin/"}"
 if [[ "$HERE" != "$TARGET" ]]; then
   for f in "${PROGRAM_FILES[@]}"; do
-    [[ -f "$HERE/$f" ]] || fail "Missing source file in $HERE: $f"
+    [[ -f "$HERE/$f" ]] || fail "Missing source file in $HERE: $f. Get a fresh copy of Whisptastic and run $RERUN again"
     check_put_target target "$TARGET/$f" "${FILE_SHA["$HERE/$f"]:-}" < "$HERE/$f" || true
   done
   for f in "${PROGRAM_BINS[@]}"; do
-    [[ -f "$HERE/bin/$f" ]] || fail "Missing source file in $HERE: bin/$f"
+    [[ -f "$HERE/bin/$f" ]] || fail "Missing source file in $HERE: bin/$f. Get a fresh copy of Whisptastic and run $RERUN again"
     check_put_target target "$TARGET/bin/$f" "${FILE_SHA["$HERE/bin/$f"]:-}" < "$HERE/bin/$f" || true
   done
   [[ -z $THIS_COMMIT ]] || check_put_target target "$TARGET/COMMIT" < <(printf '%s\n' "$THIS_COMMIT") || true
@@ -2071,7 +2077,7 @@ if ((WANT_FISH)); then
 fi
 if ((CONFLICTS)); then
   if ! ((CHECK)); then
-    fail "$CONFLICTS conflict(s) found (see CONFLICT above). Nothing was modified."
+    fail "$CONFLICTS conflict(s) found (see CONFLICT above). Nothing was modified. Resolve them and run $RERUN again."
   fi
 else
   ok "no target conflicts"
@@ -2182,12 +2188,12 @@ if verify_engine_dir "$WHISPER_DIR"; then
     TMP_PATHS+=("$vstage")
     long_step_begin "GPU build (Vulkan)" log "" 0 "GPU build (Vulkan) started"
     run_logged cmake -S "$WHISPER_DIR" -B "$vstage" -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF \
-      || fail "GPU build (Vulkan) configure failed (see $BUILD_LOG)"
+      || fail "GPU build (Vulkan) configure failed (see $BUILD_LOG). Fix what it shows, such as a missing package or a full disk, then run $RERUN again"
     run_logged cmake --build "$vstage" --target whisper-cli parakeet-cli -j "$(nproc)" \
-      || fail "GPU build (Vulkan) failed (see $BUILD_LOG)"
+      || fail "GPU build (Vulkan) failed (see $BUILD_LOG). Fix what it shows, such as a missing package or a full disk, then run $RERUN again"
     for f in "${ENGINE_VULKAN_FILES[@]}"; do
       rel=${f#build-vulkan/}
-      [[ -f "$vstage/$rel" ]] || fail "Vulkan build incomplete: missing $rel"
+      [[ -f "$vstage/$rel" ]] || fail "Vulkan build incomplete: missing $rel (see $BUILD_LOG). Run $RERUN again; if it happens again, report it on GitHub"
     done
     SWITCHED_ANY=1
     rm -rf -- "$WHISPER_DIR/build-vulkan"
@@ -2212,40 +2218,40 @@ else
   long_step_begin "Source download" spin "" 0 ""
   run_logged git clone -c advice.detachedHead=false --quiet --depth 1 --branch "$WHISPER_TAG" \
     https://github.com/ggml-org/whisper.cpp.git "$stage" \
-    || fail "whisper.cpp $WHISPER_TAG clone failed (see $BUILD_LOG)"
+    || fail "whisper.cpp $WHISPER_TAG clone failed (see $BUILD_LOG). Check your connection to github.com, then run $RERUN again"
   tag=$(git -C "$stage" describe --tags 2>/dev/null || echo unknown)
   commit=$(git -C "$stage" rev-parse 'HEAD^{commit}' 2>/dev/null || echo unknown)
   if [[ $commit != "$WHISPER_COMMIT" ]]; then
-    fail "whisper.cpp tag $WHISPER_TAG resolved to $tag ($commit), expected $WHISPER_COMMIT. Stopping before building."
+    fail "whisper.cpp tag $WHISPER_TAG resolved to $tag ($commit), expected $WHISPER_COMMIT. Stopping before building. Run $RERUN again; if it happens again, report it on GitHub under Security > Report a vulnerability."
   fi
   status=$(git -C "$stage" status --porcelain 2>/dev/null || echo dirty)
-  [[ -z $status ]] || fail "Fresh whisper.cpp checkout is not clean. Stopping before building."
+  [[ -z $status ]] || fail "Fresh whisper.cpp checkout is not clean. Stopping before building. Run $RERUN again; if it happens again, report it on GitHub."
   long_step_done "source $tag downloaded, commit ${WHISPER_COMMIT:0:12} verified" 0
   start_prefetch
   long_step_begin "CPU build" log "" 0 "CPU build started"
   run_logged cmake -S "$stage" -B "$stage/build" -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF \
-    || fail "CPU configure failed (see $BUILD_LOG)"
+    || fail "CPU configure failed (see $BUILD_LOG). Fix what it shows, such as a missing package or a full disk, then run $RERUN again"
   run_logged cmake --build "$stage/build" --target whisper-cli parakeet-cli -j "$(nproc)" \
-    || fail "CPU build failed (see $BUILD_LOG)"
+    || fail "CPU build failed (see $BUILD_LOG). Fix what it shows, such as a missing package or a full disk, then run $RERUN again"
   for f in "${ENGINE_CPU_FILES[@]}"; do
-    [[ -f "$stage/$f" ]] || fail "CPU build incomplete: missing $f"
+    [[ -f "$stage/$f" ]] || fail "CPU build incomplete: missing $f (see $BUILD_LOG). Run $RERUN again; if it happens again, report it on GitHub"
   done
   long_step_done "CPU build done"
   if ((VULKAN_DEPS)); then
     long_step_begin "GPU build (Vulkan)" log "" 0 "GPU build (Vulkan) started"
     run_logged cmake -S "$stage" -B "$stage/build-vulkan" -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF \
-      || fail "GPU build (Vulkan) configure failed (see $BUILD_LOG)"
+      || fail "GPU build (Vulkan) configure failed (see $BUILD_LOG). Fix what it shows, such as a missing package or a full disk, then run $RERUN again"
     run_logged cmake --build "$stage/build-vulkan" --target whisper-cli parakeet-cli -j "$(nproc)" \
-      || fail "GPU build (Vulkan) failed (see $BUILD_LOG)"
+      || fail "GPU build (Vulkan) failed (see $BUILD_LOG). Fix what it shows, such as a missing package or a full disk, then run $RERUN again"
     for f in "${ENGINE_VULKAN_FILES[@]}"; do
-      [[ -f "$stage/$f" ]] || fail "Vulkan build incomplete: missing $f"
+      [[ -f "$stage/$f" ]] || fail "Vulkan build incomplete: missing $f (see $BUILD_LOG). Run $RERUN again; if it happens again, report it on GitHub"
     done
     long_step_done "GPU build (Vulkan) done"
   else
     detail "No Vulkan build, Whisptastic runs on the CPU"
   fi
   write_engine_stamp "$stage"
-  verify_engine_dir "$stage" || fail "Engine build verification failed; previous installation left untouched."
+  verify_engine_dir "$stage" || fail "Engine build verification failed; previous installation left untouched. Check for a full disk, then run $RERUN again."
   mv -- "$stage" "$WHISPER_DIR"
   switch_engine_current
   ok "switched $ENGINE_CURRENT -> $ENGINE_NAME"
@@ -2281,7 +2287,7 @@ for id in "${MODEL_IDS[@]}"; do
       fail "$id: checksum or size wrong in $path. Do not use the file; inspect or remove it and rerun $RERUN"
     fi
   elif [[ -L "$path" ]]; then
-    fail "$path is a symlink; refusing to overwrite or use it"
+    fail "$path is a symlink; refusing to overwrite or use it. Remove the link, then run $RERUN again"
   elif [[ -f "$legacy_path" && ! -L "$legacy_path" ]] && model_intact "$id" "$legacy_path"; then
     if ((CHECK)); then
       if ((wanted)); then
@@ -2298,10 +2304,10 @@ for id in "${MODEL_IDS[@]}"; do
       long_step_begin "Copying $id" file "$dir/$model" "${MODEL_BYTES[$id]}" \
         "$id: copying ${model_mb} MB from $LEGACY_WHISPER"
       run_logged cp -- "$legacy_path" "$dir/$model" \
-        || { rm -rf -- "$dir"; fail "$id: copy from $legacy_path failed"; }
+        || { rm -rf -- "$dir"; fail "$id: copy from $legacy_path failed (see $BUILD_LOG). Check the free disk space, then run $RERUN again"; }
       if ! model_intact "$id" "$dir/$model"; then
         rm -rf -- "$dir"
-        fail "$id: verification failed while copying from $legacy_path"
+        fail "$id: verification failed while copying from $legacy_path. Check for a full disk, then run $RERUN again"
       fi
       put_model "$dir/$model" "$path"
       SWITCHED_ANY=1
@@ -2325,10 +2331,10 @@ for id in "${MODEL_IDS[@]}"; do
     long_step_begin "Downloading $id" file "$dir/$model" "${MODEL_BYTES[$id]}" \
       "$id: downloading ~${model_mb} MB"
     if ! { fetch_model "$id" "$dir/$model" || run_logged false; }; then  # run_logged false shows the end of the log
-      rm -rf -- "$dir"; fail "$id: download failed."
+      rm -rf -- "$dir"; fail "$id: download failed (see $BUILD_LOG). Check your internet connection, then run $RERUN again."
     fi
     if ! model_intact "$id" "$dir/$model"; then
-      rm -rf -- "$dir"; fail "$id: size or checksum wrong, download discarded."
+      rm -rf -- "$dir"; fail "$id: size or checksum wrong, download discarded. Run $RERUN again; if it happens again, report it on GitHub."
     fi
     put_model "$dir/$model" "$path"; SWITCHED_ANY=1; rmdir -- "$dir"
     long_step_done "$id downloaded and verified"
@@ -2866,7 +2872,7 @@ os.replace(tmp, path)  # atomic: Herdr never sees a half-written config
       info "Herdr uses it after 'herdr server reload-config' or its next start, then $(key_block 'Ctrl+Alt+V') goes to the relay"
     else
       cp -p -- "$backup" "$HERDR_CONFIG"
-      todo "could not remove the old Whisptastic key binding from $HERDR_CONFIG, previous state restored"
+      todo "could not remove the old Whisptastic key binding from $HERDR_CONFIG, previous state restored. Delete the [[keys.command]] entry that runs claude-editor there yourself"
     fi
   fi
 fi
@@ -2986,7 +2992,12 @@ window_failed() {  # window_failed REASON
   WINDOW=failed
   fail_item "the window did not open"
   printf '        %s\n' "$(disp "$1")" >&2
-  ((CHECK)) || printf '        log: %s\n' "$(disp "$OPEN_LOG")" >&2
+  if ((CHECK)); then
+    printf '        Run %s to repair. To see the whole error, start %s in a terminal.\n' \
+      "$RERUN" "$(disp "$HOME/.local/bin/whisptastic")" >&2
+  else
+    printf '        log: %s\n        Read it, then run %s again.\n' "$(disp "$OPEN_LOG")" "$RERUN" >&2
+  fi
 }
 
 check_window() {

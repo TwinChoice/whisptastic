@@ -44,7 +44,7 @@ status() {
 install_service() {
   need_root install
   [[ -d ${DESTDIR:-}/run/systemd/system ]] || fail "The Right Ctrl service needs systemd, which does not run here."
-  getent group input > /dev/null || fail "The Right Ctrl service needs the group input, which this system does not have."
+  getent group input > /dev/null || fail "The Right Ctrl service needs the group input, which this system does not have. The service is optional: without it, dictate with Ctrl+Alt+V."
   [[ -x /usr/bin/python3 ]] || fail "The Right Ctrl service needs /usr/bin/python3."
   install -d -m 755 -- "$PROGRAM_DIR" "$(dirname -- "$UNIT_FILE")"
   install -m 644 -- "$HERE/keyservice.py" "$PROGRAM_DIR/keyservice.py"
