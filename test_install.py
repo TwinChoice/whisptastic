@@ -3984,5 +3984,112 @@ exit "${{FAKE_GH_FAIL:-0}}"
                 self.assertEqual(launcher.stdout, f'Whisptastic {self.version} (commit {self.commit})\n')
 
 
+class ParallelRunnerTests(unittest.TestCase):
+    """Source: CI speedup task; tools/run_tests.py --direct/--weston/--shard must cover every test without focus clashes."""
+
+    @staticmethod
+    def _load_runner():
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('whisptastic_run_tests', REPO / 'tools/run_tests.py')
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_shards_partition_units_completely_and_disjointly(self):
+        runner = self._load_runner()
+        tests = [
+            ['test_voice.A.test_1', 'test_voice.A'],
+            ['test_voice.A.test_2', 'test_voice.A'],
+            ['test_voice.B.test_1', 'test_voice.B'],
+            ['test_install.X.test_1', 'test_install.X.test_1'],
+            ['test_install.X.test_2', 'test_install.X.test_2'],
+            ['test_install.X.test_3', 'test_install.X.test_3'],
+            ['test_install.InstallerOpeningCheckTests.test_a', 'test_install.InstallerOpeningCheckTests.test_a'],
+        ]
+        units = runner.units_of(tests)
+        expected = sorted(name for name, _ in tests)
+        for total in (1, 2, 3, 4):
+            with self.subTest(total=total):
+                seen = []
+                for idx in range(1, total + 1):
+                    shard_units = runner.select_shard(units, idx, total)
+                    for u in shard_units:
+                        seen.extend(u)
+                self.assertEqual(sorted(seen), expected)
+                self.assertEqual(len(seen), len(set(seen)))
+
+        for bad in ('0/2', '3/2', '1/0', 'abc', '1/2/3'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                runner.parse_shard(bad)
+
+    def test_wayland_unit_classification(self):
+        runner = self._load_runner()
+        self.assertTrue(runner.is_wayland_unit(['test_voice.BackendTests.test_text']))
+        self.assertTrue(runner.is_wayland_unit(['test_install.InstallerOpeningCheckTests.test_a']))
+        self.assertFalse(runner.is_wayland_unit(['test_install.ReleaseWorkflowTests.test_x']))
+        self.assertFalse(runner.is_wayland_unit(['test_install.InstallerRepeatRunTests.test_y']))
+
+    def test_direct_weston_mode_starts_private_compositor_and_cleans_up(self):
+        root = Path(tempfile.mkdtemp(prefix='whisptastic-runner-test-'))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        fakebin = root / 'bin'
+        fakebin.mkdir()
+        weston_log = root / 'weston-calls.log'
+        _write_exec(fakebin / 'weston', f'''#!/usr/bin/python3
+import os, pathlib, signal, socket, sys, time
+rt = pathlib.Path(os.environ['XDG_RUNTIME_DIR'])
+sock_name = 'wayland-ci'
+for arg in sys.argv[1:]:
+    if arg.startswith('--socket='):
+        sock_name = arg.split('=', 1)[1]
+with open({str(weston_log)!r}, 'a', encoding='utf-8') as f:
+    f.write(f"{{os.getpid()}} {{rt}} {{oct(rt.stat().st_mode & 0o777)}} {{' '.join(sys.argv[1:])}}\\n")
+srv = socket.socket(socket.AF_UNIX)
+srv.bind(str(rt / sock_name))
+srv.listen(1)
+stop = False
+def _stop(*_):
+    global stop
+    stop = True
+signal.signal(signal.SIGTERM, _stop)
+while not stop:
+    time.sleep(0.05)
+srv.close()
+''')
+        env = {'HOME': str(root), 'PATH': f'{fakebin}:/usr/bin:/bin', 'LANG': 'C.UTF-8'}
+        res = subprocess.run(
+            [sys.executable, '-B', str(REPO / 'tools/run_tests.py'), '--direct', '--weston', '-j', '2',
+             'test_install.ParallelRunnerTests.test_wayland_unit_classification'],
+            cwd=REPO, env=env, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn('OK', res.stdout)
+        calls = weston_log.read_text(encoding='utf-8').splitlines()
+        self.assertTrue(calls)
+        for line in calls:
+            pid_s, rt_dir, mode, flags = line.split(' ', 3)
+            self.assertEqual(mode, '0o700')
+            self.assertIn('--backend=headless', flags)
+            self.assertFalse(Path(rt_dir).exists(), f'private runtime dir leaked: {rt_dir}')
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(pid_s), 0)
+
+    def test_direct_weston_fails_loudly_when_compositor_exits_early(self):
+        root = Path(tempfile.mkdtemp(prefix='whisptastic-runner-fail-'))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        fakebin = root / 'bin'
+        fakebin.mkdir()
+        _write_exec(fakebin / 'weston', '#!/usr/bin/bash\necho "fatal: headless backend missing" >&2\nexit 1\n')
+        env = {'HOME': str(root), 'PATH': f'{fakebin}:/usr/bin:/bin', 'LANG': 'C.UTF-8'}
+        res = subprocess.run(
+            [sys.executable, '-B', str(REPO / 'tools/run_tests.py'), '--direct', '--weston', '-j', '1',
+             'test_install.ParallelRunnerTests.test_wayland_unit_classification'],
+            cwd=REPO, env=env, capture_output=True, text=True, timeout=30,
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn('weston did not create wayland-ci socket', res.stderr)
+        self.assertIn('fatal: headless backend missing', res.stderr)
+
+
 if __name__ == '__main__':
     unittest.main()
