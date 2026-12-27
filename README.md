@@ -256,7 +256,7 @@ Every supported coding tool receives text through its own official draft path. W
 | <kbd>P</kbd> | Toggle standard ↔ mini view |
 | <kbd>S</kbd> | Open Settings (while mic is off) |
 | <kbd>R</kbd> | Offer the relay's last dictation again (relay tools on floating layer) |
-| <kbd>Esc</kbd> | Close without inserting (press twice within 2.5 s from 30 s of audio) |
+| <kbd>Esc</kbd> | Close without inserting (press twice within 2.5 s from 30 s of audio, also for a finished text not yet copied) |
 
 All keys, views, and settings: [docs/usage.md](docs/usage.md).
 

@@ -206,6 +206,12 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   The line saying that the agent ended stays through a "discard?" question, when sound arrives and while the text is recognized, and an agent
   that ends just as the text is finished no longer turns a clean close into an error or, without layer shell,
   crashes the window.
+- **One press no longer discards a long finished text.** In the preview, from 30 s of audio and until the whole text is
+  copied, <kbd>Esc</kbd> and × ask for a second press.
+- **A killed or crashed terminal launcher no longer takes the dictation with it.** A recording stays in the window, and a
+  finished text that could not be handed over is shown with **Copy all**.
+- **An unexpected error no longer drops a recording.** Any failure except silence now keeps what was recorded.
+- **A late <kbd>Esc</kbd> in the Pi or OMP terminal no longer drops the finished text** that arrives as the window closes.
 - A paused recording no longer expires after 8 hours.
 - **<kbd>Esc</kbd> in the Pi or OMP terminal asks before it discards a long recording**, as <kbd>Esc</kbd> in the window does.
 - Pi and OMP also keep a text they could not insert when you start a new session or switch to another one.

@@ -256,7 +256,7 @@ Jedes unterstützte Coding-Tool erhält den Text über seinen eigenen offizielle
 | <kbd>P</kbd> | Zwischen Standard- und Mini-Ansicht wechseln |
 | <kbd>S</kbd> | Einstellungen öffnen (bei ausgeschaltetem Mikrofon) |
 | <kbd>R</kbd> | Letztes Diktat des Relays erneut anbieten (Relay-Tools auf schwebender Ebene) |
-| <kbd>Esc</kbd> | Schließen ohne Einfügen (ab 30 s Audio zweimal binnen 2,5 s drücken) |
+| <kbd>Esc</kbd> | Schließen ohne Einfügen (ab 30 s Audio zweimal binnen 2,5 s drücken, auch bei einem noch nicht kopierten Text) |
 
 Alle Tasten, Ansichten und Einstellungen: [docs/de/bedienung.md](docs/de/bedienung.md).
 

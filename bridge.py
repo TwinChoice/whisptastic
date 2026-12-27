@@ -380,7 +380,7 @@ class Dictation:
             return self._write_locked(state, reason)
 
     def drop_input(self):
-        """EOF for the window: it closes itself."""
+        """EOF for the window: it closes only if it has no recording and no text, else it goes on on its own."""
         with self.lock:
             self._drop_input_locked()
 

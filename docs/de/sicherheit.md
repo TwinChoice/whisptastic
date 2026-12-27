@@ -143,7 +143,9 @@ nur lesbar.
   Fenster, wartet, bis es weg ist, und beendet eines, das 1,2 s lang hängt, hart. Ein Fenster, das offen bleibt, weil der Agent
   beendet ist, lässt es stehen. Ein Fenster, das hängt, während das Relay
   weiterläuft, kann bis dahin weiter aufnehmen, ebenso eines, dessen Relay in diesem Moment hart beendet wird, aber
-  höchstens etwa 15 Minuten lang.
+  höchstens etwa 15 Minuten lang. Ein hart beendetes oder abgestürztes Relay zählt wie ein beendeter Agent: Das Fenster
+  bleibt, wenn es eine Aufnahme oder einen Text hat, und eine Aufnahme im Freihandbetrieb läuft mit offenem Mikrofon
+  weiter, bis du sie beendest oder verwirfst, höchstens etwa 15 Minuten lang.
 - **Bereites Fenster:** Nach einem Diktat startet das Relay einen Fensterprozess für das nächste (`voice.py --spare`). Bis
   zur Diktiertaste zeigt er nichts auf dem Bildschirm, öffnet kein Mikrofon und hält keine Sperre, kein Audio und keinen
   Text. Der Tastendruck schickt ihm eine Zeile (`open`, `tap` oder `hold`), er antwortet mit einem Byte, bevor er die

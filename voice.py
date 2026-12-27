@@ -829,7 +829,7 @@ class VoiceWindow:
     open_check = False  # --open-check: the installer's window, which closes after its first frame
     ended_agent = None  # the name of the agent that ended while this window stays (agent_ended)
     ended_during_record = False  # close on pause() only if the agent ended before this recording stopped
-    recorded = 0.0  # length of the handed-over recording
+    recorded = 0.0  # length of the recording once its recorder is gone (handover, preview)
     mode_note_until = None  # until then the footer names the Space mode
 
     @property
@@ -907,7 +907,7 @@ class VoiceWindow:
         self.relay_input = RelayInput()
         self.handed = False  # --relay: the text went to the relay, the window only shows the handover now
         self.relay_state = None
-        self.recorded = 0.0  # length of the handed-over recording, shown while the handover runs
+        self.recorded = 0.0  # length of the recording once its recorder is gone (handover, preview)
         self.sounded = None  # the error state the sound already played for
         self.player = sound.Player()
         self.deadline = None  # ready can wait with the microphone off
@@ -1455,6 +1455,9 @@ class VoiceWindow:
                 widget.remove_css_class(name)
             if style:
                 widget.add_css_class(style)
+        # A first press whose question this line replaces must not count: the next one has to ask again.
+        self.close_guard.disarm()
+        self.reset_guard.disarm()
         self.asked = None
         self.before_waiting = None
         self.kicker.remove_css_class('voice-ask')
@@ -1661,14 +1664,17 @@ class VoiceWindow:
         self.loop.quit()
 
     def request_close(self):
-        """Esc and the close button: like Backspace, a long recording or a running transcription is not thrown away
-        by one stray press. From RESET_CONFIRM_SECONDS of audio on, the second press within RESET_CONFIRM_WINDOW closes."""
+        """Esc and the close button: like Backspace, a long recording, a running transcription or a text not yet copied
+        as a whole is not thrown away by one stray press. From RESET_CONFIRM_SECONDS of audio on, the second press within
+        RESET_CONFIRM_WINDOW closes."""
         self.right_ctrl.starting = None
         self.show_waiting()
-        required = (self.audio is not None and self.state in CLOSE_CONFIRM_STATES
-                    and self.total_seconds() >= RESET_CONFIRM_SECONDS)
-        if not self.close_guard.step(time.monotonic(), required):
-            self.warn(t('warn.close', length=clock(self.total_seconds())), 'close')
+        preview = self.state == WindowState.PREVIEW  # the recorder is gone there, show_preview() noted the length
+        length = self.recorded if preview else self.total_seconds()
+        unsaved = not self.copied_all if preview else self.state in CLOSE_CONFIRM_STATES
+        if not self.close_guard.step(time.monotonic(), unsaved and length >= RESET_CONFIRM_SECONDS):
+            self.reset_guard.disarm()  # its question gives way to this one
+            self.warn(t('warn.close', length=clock(length)), 'close')
             return
         self.finish()
 
@@ -1737,10 +1743,13 @@ class VoiceWindow:
 
     def fail(self, exc):
         self.right_ctrl.reset_all()
+        if self.state == WindowState.TRANSCRIBE and self.payload is not None and not self.handed:
+            self.keep_text()  # the text exists, only its way out failed
+            return
         self._transition(WindowState.ERROR)
         try:
             self.close_audio()
-        except VoiceError:
+        except Exception:  # noqa: BLE001 - raised through tick, it would end the window's timer
             self.finish()
             return
         self.release_lock()
@@ -1748,6 +1757,14 @@ class VoiceWindow:
         self.play_error()
         self.present_state(t('status.nothing_inserted'), failure_reason(exc, 'error.generic'), 'failed',
                            seconds=self.total_seconds())
+
+    def keep_text(self):
+        """The finished text could not reach the agent: offer it to copy, as after an agent that ended."""
+        if self.args.host:
+            self.ended_agent, self.args.host, self.args.relay = self.args.host, None, False
+            self.again_offered = False
+        self.play_error()
+        self.show_preview(self.payload)
 
     def play_error(self):
         self.player.play(sound.choice(load_settings()))
@@ -1757,9 +1774,9 @@ class VoiceWindow:
 
     def recover(self, exc):
         """A failure never costs recorded audio: it stays in the paused window and Enter transcribes it, again if the
-        recognizer failed. Only without any audio, and after the text exists, the error view follows."""
+        recognizer failed. Only without any audio the error view follows, and once the text exists, fail() decides."""
         if (self.audio is None or self.payload is not None or self.state not in CLOSE_CONFIRM_STATES
-                or not isinstance(exc, (VoiceError, OSError)) or isinstance(exc, SilentRecording)):
+                or isinstance(exc, SilentRecording)):
             self.fail(exc)
             return
         try:
@@ -1783,6 +1800,7 @@ class VoiceWindow:
         """Backspace: discard at once for short takes, ask for a second press once there is real work."""
         required = self.audio is not None and self.total_seconds() >= RESET_CONFIRM_SECONDS
         if not self.reset_guard.step(time.monotonic(), required):
+            self.close_guard.disarm()  # its question gives way to this one
             self.warn(t('warn.reset', length=clock(self.total_seconds())), 'reset')
             return
         self.reset()
@@ -2110,7 +2128,7 @@ class VoiceWindow:
         the device it started with."""
         self.mic_popover.popdown()
         if self.state != 'pause':
-            self.detail.set_text(t('detail.mic_locked'))
+            self.warn(t('detail.mic_locked'), 'microphone')
             return
         choice = self.mic_choices[row.get_index()]
         mic = self.mic_inventory.find(choice)
@@ -2118,7 +2136,7 @@ class VoiceWindow:
         try:
             self.microphone()
         except VoiceError as exc:
-            self.detail.set_text(str(exc))
+            self.warn(str(exc), 'microphone')
 
     def mic_settings_clicked(self, *_):
         self.mic_popover.popdown()
@@ -2254,23 +2272,26 @@ class VoiceWindow:
             return True
         if getattr(self.args, 'relay', False):
             return self.read_relay()
-        if not select.select([self.in_fd], [], [], 0)[0]:
-            return True
         # "esc" is an Esc the harness saw in its terminal: it asks like Esc here. EOF or anything else revokes the
         # private pipe, including on harness SIGKILL.
-        try:
-            data = os.read(self.in_fd, RelayInput.BUFFER)
-        except OSError:
-            return False
-        if not data or data.replace(b'esc\n', b''):
-            return False
-        if self.state != WindowState.CLOSED:
-            self.request_close()
-        return self.state != WindowState.CLOSED
+        was_closed = self.state == WindowState.CLOSED  # then a late Esc must not stop run() from printing the text
+        for _ in range(4):  # an end of file may wait behind an Esc; a flooding harness never blocks the window
+            if not select.select([self.in_fd], [], [], 0)[0]:
+                break
+            try:
+                data = os.read(self.in_fd, RelayInput.BUFFER)
+            except OSError:
+                return False
+            if not data or data.replace(b'esc\n', b''):
+                return False
+            for _ in range(data.count(b'esc\n')):
+                if self.state != WindowState.CLOSED:
+                    self.request_close()
+        return was_closed or self.state != WindowState.CLOSED
 
     def read_relay(self):
-        """--relay: EOF means the relay is gone (also on SIGKILL). Before handover, AGAIN and terminal key lines
-        (TERMINAL_KEYS) count; handover states count once the text is out."""
+        """--relay: EOF means the relay is gone (also on SIGKILL), see relay_lost(). Before handover, AGAIN and terminal
+        key lines (TERMINAL_KEYS) count; handover states count once the text is out."""
         for _ in range(4):  # a flooding relay never blocks the window
             if not select.select([self.in_fd], [], [], 0)[0]:
                 return True
@@ -2279,9 +2300,9 @@ class VoiceWindow:
             except BlockingIOError:
                 return True
             except OSError:
-                return False
+                return self.relay_lost()
             if not data:
-                return False
+                return self.relay_lost()
             for state, reason in self.relay_input.feed(data):
                 if state == RelayState.AGAIN:
                     self.again_offered = True  # the relay holds the last dictation: key R may ask for it
@@ -2297,6 +2318,13 @@ class VoiceWindow:
                 if self.state == WindowState.CLOSED:
                     return True  # a later line or the pipe's end must not change how the window closed
         return True
+
+    def relay_lost(self):
+        """The relay's pipe ended without a word (a crash, kill -9, out of memory): that counts as an ended agent.
+        False once that leaves the window closed."""
+        if self.state != WindowState.CLOSED:
+            self.agent_ended()
+        return self.state != WindowState.CLOSED
 
     def agent_ended(self):
         """The relay's agent is gone. What was said stays in this window, which now works without an agent: finishing
@@ -2361,7 +2389,7 @@ class VoiceWindow:
         """The text exists: give up the microphone and the lock, so another window can dictate while this one is open."""
         try:
             self.close_audio()
-        except VoiceError:
+        except Exception:  # noqa: BLE001
             pass  # the text exists already; the recording file is nameless and goes with this process
         self.release_lock()
 
@@ -2374,16 +2402,16 @@ class VoiceWindow:
     def send_and_close(self):
         """--relay without the floating layer: the text goes out while the window still exists, so a relay that stopped
         reading leaves it here."""
-        self.recorded = self.total_seconds()
-        self.release_recorder()  # the next dictation may start as soon as the relay has the text
         try:
             self.write_reply({'version': 1, 'text': self.payload})
         except OSError:  # its agent ended, or the relay itself
             if not self.parent_alive():
                 self.finish()
-            elif self.args.host:
-                self.agent_ended()
+            elif self.state != WindowState.CLOSED:
+                self.keep_text()
             return
+        # Only now: until the text is out, its length decides whether closing asks.
+        self.release_recorder()  # the next dictation may start at once
         self.finish(0)
 
     def hand_over(self, again=False):
@@ -2399,7 +2427,8 @@ class VoiceWindow:
             self.release_recorder()
             LayerShell.set_keyboard_mode(self.window, LayerShell.KeyboardMode.NONE)
             for view in self.stateful:  # the width stays when the key hints go: no jump while the handover runs
-                view.set_size_request(view.get_width() or -1, -1)
+                if view.get_width():  # a hidden view has none and keeps its smallest width
+                    view.set_size_request(view.get_width(), -1)
             for widget in (self.controls, self.mic_chip, self.settings_button, self.record_button, self.pill_done):
                 widget.set_visible(False)
             self.close_button.set_tooltip_text(t('tip.close').split(' (')[0])  # Esc goes to the terminal now
@@ -2523,11 +2552,11 @@ class VoiceWindow:
     def show_preview(self, text):
         self._transition(WindowState.PREVIEW)
         self.deadline = time.monotonic() + PREVIEW_SECONDS
-        self.present_state(t('status.ready'), '', 'finished', self.total_seconds() or self.recorded)
+        self.recorded = self.total_seconds() or self.recorded  # request_close() asks by it after release_recorder()
+        self.present_state(t('status.ready'), '', 'finished', self.recorded)
         self.toggle_view('studio')
         self.wave_stack.set_visible(False)
-        gone = t('detail.agent_gone_text', agent=self.ended_agent) if self.ended_agent else ''
-        self.detail.set_text(t('warn.quiet_piece') if getattr(self, 'quiet_skipped', False) else gone)
+        self.detail.set_text(self.preview_note())
         scroll = Gtk.ScrolledWindow(min_content_height=160, max_content_height=260,
                                     propagate_natural_height=True, css_classes=['voice-preview'])
         scroll.set_size_request(440, -1)
@@ -2560,6 +2589,12 @@ class VoiceWindow:
         view.grab_focus()
         self.release_recorder()  # the preview can stay open for hours; it must not block the next dictation
 
+    def preview_note(self):
+        """What the preview says beside the timer while nothing was copied."""
+        if getattr(self, 'quiet_skipped', False):
+            return t('warn.quiet_piece')
+        return t('detail.agent_gone_text', agent=self.ended_agent) if self.ended_agent else ''
+
     def preview_due(self):
         """The preview has one timer: when to close after the whole text was copied, otherwise when to cover the text."""
         if self.copied_all:
@@ -2574,16 +2609,25 @@ class VoiceWindow:
 
     def hide_text(self):
         """Nobody may be at the screen: cover the text, but keep it in memory until the window closes."""
+        self.drop_question()
         self.drop_selection()
         self.preview.set_visible_child_name('cover')
         self.detail.set_text(t('detail.text_kept'))
         self.deadline = None
         self.show_button.grab_focus()
 
+    def drop_question(self):
+        """The preview writes its own state line next: a pending "discard?" question goes first, or its end would put
+        the line from before back."""
+        if self.asked is not None:
+            self.close_guard.disarm()
+            self.withdraw_question()
+
     def show_text(self):
+        self.drop_question()
         self.preview.set_visible_child_name('text')
         if self.deadline is None:  # after copying the whole text the window still closes on time
-            self.detail.set_text(t('warn.quiet_piece') if getattr(self, 'quiet_skipped', False) else '')
+            self.detail.set_text(self.preview_note())
             self.deadline = time.monotonic() + PREVIEW_SECONDS
         self.preview_text.grab_focus()
 
@@ -2594,6 +2638,7 @@ class VoiceWindow:
         self.copy(buffer.get_text(*bounds, False) if bounds else text)
 
     def copy(self, text):
+        self.drop_question()
         utf8 = text.encode('utf-8')
         # GTK offers a type without a slash but serves it empty, so Klipper, which reads the hint's content, stores the
         # text. Klipper of Plasma 6.2 and newer also skips every copy that offers its own sync marker, whatever is in
@@ -2701,12 +2746,8 @@ class VoiceWindow:
             if self.state != WindowState.CLOSED:
                 self.loop.run()
         finally:
-            try:
-                self.close_audio()
-            finally:
-                self.window.destroy()
-                if self.lock is not None:
-                    os.close(self.lock)
+            self.release_recorder()  # a failing close must not cost the text printed below
+            self.window.destroy()
         self.keep_copy()
         if self.result_due() and self.parent_alive():
             print(json.dumps({'version': 1, 'text': self.payload}, ensure_ascii=False), flush=True)

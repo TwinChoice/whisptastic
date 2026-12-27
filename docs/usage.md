@@ -35,7 +35,7 @@ view by itself. Light and dark follow the system, also while the window is open 
 | <kbd>P</kbd> | standard ↔ mini (also the picture-in-picture button, in mini the arrows button) |
 | <kbd>S</kbd> | settings (only while the mic is off) |
 | <kbd>R</kbd> | insert the last dictation again (terminal agents only, see below) |
-| <kbd>Esc</kbd> | close and discard. From 30 s of audio, during transcription too: press twice within 2.5 s. The × button asks the same way |
+| <kbd>Esc</kbd> | close and discard. From 30 s of audio, during transcription too and while a finished text in the preview is not copied as a whole: press twice within 2.5 s. The × button asks the same way |
 
 The mic chip at the top opens a menu with all microphones. Switching works between recordings.
 
@@ -72,8 +72,8 @@ beside the Space setting lists all keys of the window.
   graphics take from the same memory. It ends after a pause of one minute, does not start with less than 2 GB of memory
   available and ends below 1 GB. If it is not ready or fails, a new one starts after the stop; if it does not answer
   within a minute, the processor takes over. Both without a message.
-- If the microphone is lost (device unplugged, PipeWire restarted, signal gone) or speech recognition fails, the window
-  pauses and keeps what was recorded. <kbd>Enter</kbd> transcribes it, again after a failure; <kbd>Esc</kbd> or <kbd>Backspace</kbd> discards it.
+- If the microphone is lost (device unplugged, PipeWire restarted, signal gone), speech recognition fails or anything
+  else goes wrong while there is audio, the window pauses and keeps what was recorded. <kbd>Enter</kbd> transcribes it, again after a failure; <kbd>Esc</kbd> or <kbd>Backspace</kbd> discards it.
 - After 2 s of almost no signal (below −72 dBFS) Whisptastic says so: “No signal · microphone muted?” (muted, or gain at zero).
 - A double tap or double click starts one recording: a stop within 0.4 s of a hands-free start (<kbd>Right Ctrl</kbd>,
   <kbd>Space</kbd>, <kbd>Enter</kbd> or the record button) is ignored. Letting go of a held key always ends the recording.
@@ -85,7 +85,8 @@ beside the Space setting lists all keys of the window.
 - If an agent behind a terminal launcher ends or crashes while you are dictating, the window stays. <kbd>Enter</kbd>
   transcribes and copies the text to the clipboard; if the window does not have the focus, press **Copy all**.
   <kbd>Esc</kbd> discards it as usual. If the agent ends after you finished, while the window still waits for it to take the
-  text, the window shows the text with **Copy all**. A window with nothing recorded closes.
+  text, the window shows the text with **Copy all**. A window with nothing recorded closes. The same happens when the
+  terminal launcher itself is killed or crashes.
 - Text that would start with `/`, `!` or `#` gets `Dictation: ` in front, so dictated text never runs as a command.
 - In `whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` and `pi-voice` the window stays after <kbd>Enter</kbd> until the editor
   wrote the draft file (final display in the target program depends on the target reading that file back): "Inserting …"
