@@ -590,7 +590,7 @@ class KeyFilter:
         self.block_enter = False  # while Whisptastic is open: Enter must not send the agent's draft
         self.escapes = 0  # plain Esc presses passed to the agent, counted for the relay (Relay.escaped)
         self.flags = None  # the relay's AgentFlags: while wide, keys go to the agent through narrow()
-        self.gestures = []  # while wide, in order: Right Ctrl, KEY (any other key), BLUR
+        self.gestures = []  # while wide, in order: Right Ctrl, KEY (any other key), CHORD, BLUR
         # Right Ctrl is PRESS, REPEAT or LET_GO from the terminal, PRESS, REPEAT or RELEASE from the service
         self.checked = []  # the terminal's answers to the relay's own CSI ? u (AgentFlags.widen)
         self.focus = Focus()
@@ -861,7 +861,7 @@ class HerdrKeys:
                 if alone:
                     self.follow(event.event)
                 else:
-                    self.seen.follow(CHORD, False, True)  # after right_ctrl(KEY), which only counts a pending press
+                    self.seen.follow(CHORD, False, True)  # the modifier proves a chord even without a pending press
             done = match.end()
         return bytes(out + self.others(data[done:]))
 
