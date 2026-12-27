@@ -31,7 +31,7 @@ done
 [[ -n $binary ]] || { printf '%s not found in PATH.\n' "$program" >&2; exit 127; }
 # REASON [ARGS...]: without what the relay needs the harness still starts by its own name, only without dictation.
 without_relay() {
-  printf 'whisptastic: %s, so %s starts without dictation. `command %s` or WHISPTASTIC_NO_RELAY=1 skips Whisptastic.\n' "$1" "$program" "$program" >&2
+  printf 'whisptastic: %s, so %s starts without dictation. `command %s` or WHISPTASTIC_NO_RELAY=1 skips Whisptastic.\n' "$1" "$program" "$program" >&2 || true
   shift
   # The mark ends a wrapper loop. NO_RELAY lets a shell inside the harness start it again instead of meeting the mark.
   export WHISPTASTIC_AGENT_VOICE="${WHISPTASTIC_AGENT_VOICE:-} $name" WHISPTASTIC_NO_RELAY=1
@@ -94,7 +94,7 @@ print(json.dumps(config))
 ' 2>/dev/null); then
     export OPENCODE_CLI_CONFIG_CONTENT="$merged"
   else
-    printf 'OPENCODE_CLI_CONFIG_CONTENT could not be extended, dictation may not reach the draft.\n' >&2
+    printf 'OPENCODE_CLI_CONFIG_CONTENT could not be extended, dictation may not reach the draft.\n' >&2 || true
   fi
   # OpenCode's background service, started by the first OpenCode that needs it, outlives this session: it would
   # keep this environment (the private folder, the relay). A private server ends with the
