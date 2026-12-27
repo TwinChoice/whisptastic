@@ -347,7 +347,7 @@ exit 0
                      'gtk-update-icon-cache', 'kbuildsycoca6'):
             _write_exec(self.fakebin / tool, '#!/usr/bin/bash\nexit 0\n')
 
-    def run_install(self, *args, extra_env=None, include_local_bin_in_path=True, script=None):
+    def run_install(self, *args, extra_env=None, include_local_bin_in_path=True, script=None, cwd=None):
         path_parts = [str(self.fakebin), '/usr/bin', '/bin']
         if include_local_bin_in_path:
             path_parts.insert(1, str(self.home / '.local/bin'))
@@ -363,6 +363,7 @@ exit 0
         return subprocess.run(
             ['/usr/bin/bash', str(script or self.src / 'install.sh'), *args],
             env=env,
+            cwd=cwd,
             capture_output=True,
             text=True,
             timeout=30,
@@ -517,8 +518,8 @@ class InstallerRequirementTests(unittest.TestCase):
         target.parent.mkdir(parents=True)
         target.symlink_to(self.sb.src)
 
-        unfinished = self.sb.run_install('--model')
-        check = self.sb.run_install('--check')
+        unfinished = self.sb.run_install('--model', cwd=self.sb.src)
+        check = self.sb.run_install('--check', cwd=self.sb.src)
 
         self.assertIn('see ./install.sh --list-models', unfinished.stderr)
         self.assertNotIn('already running from', check.stdout)
@@ -560,6 +561,126 @@ class InstallerRequirementTests(unittest.TestCase):
                 for raw in ('Permission denied', 'Traceback', 'install.sh: line'):
                     self.assertNotIn(raw, result.stdout + result.stderr)
                 self.assertTrue(fish.exists())
+
+    def test_a_symlinked_install_folder_names_an_installer_that_outlives_the_link(self):
+        """Someone moved the program folder to another disk; the refusal then said ./install.sh, which named nothing."""
+        first = self.sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        target = self.sb.home / '.local/share/whisptastic'
+        moved = self.sb.root / 'other disk'
+        target.rename(moved)
+        target.symlink_to(moved)
+
+        refused = self.sb.run_install(script=target / 'install.sh', cwd=self.sb.home)
+
+        self.assertIn(f'then run {self.sb.root}/other\\ disk/install.sh again', refused.stderr)
+        target.unlink()  # what the refusal asks for
+        again = self.sb.run_install(script=moved / 'install.sh', cwd=self.sb.home)
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+
+    def _installed_with_shell_integration(self, sb):
+        bashrc = sb.home / '.bashrc'
+        bashrc.write_text('# mine\n', encoding='utf-8')
+        (sb.home / '.config/fish').mkdir(parents=True)
+        first = sb.run_install('--shell-integration')
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        return bashrc
+
+    def _unreadable(self, path):
+        path.chmod(0)
+        self.addCleanup(lambda: path.exists() and path.chmod(0o600))
+
+    def assert_no_raw_error(self, result):
+        for raw in ('Permission denied', 'Traceback', 'install.sh: line'):
+            self.assertNotIn(raw, result.stdout + result.stderr)
+
+    def test_an_unreadable_manifest_is_named_and_the_integration_can_still_be_turned_off(self):
+        """Every run ended with the shell's own error, so the block stayed in .bashrc."""
+        bashrc = self._installed_with_shell_integration(self.sb)
+        manifest = self.sb.home / '.local/share/whisptastic/.install-manifest.sha256'
+        listed = manifest.read_bytes()
+        self._unreadable(manifest)
+
+        for args in ((), ('--check',)):
+            with self.subTest(args=args):
+                refused = self.sb.run_install(*args)
+                self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+                self.assertIn('.install-manifest.sha256 cannot be read', refused.stderr)
+                self.assert_no_raw_error(refused)
+        off = self.sb.run_install('--no-shell-integration')
+
+        self.assertEqual(off.returncode, 0, off.stdout + off.stderr)
+        self.assert_no_raw_error(off)
+        self.assertEqual(bashrc.read_text(encoding='utf-8'), '# mine\n')
+        self.assertFalse((self.sb.home / '.config/fish/conf.d/whisptastic.fish').exists())
+        manifest.chmod(0o600)
+        self.assertEqual(manifest.read_bytes(), listed)  # not replaced by a list of what this run knew
+
+    def test_an_unreadable_list_of_shell_files_is_named_and_stops_no_run(self):
+        """Every run ended with the shell's own error, so the block stayed in .bashrc."""
+        bashrc = self._installed_with_shell_integration(self.sb)
+        block = bashrc.read_text(encoding='utf-8')
+        self._unreadable(self.sb.home / '.local/state/whisptastic/shell-files')
+
+        update = self.sb.run_install()
+
+        self.assertEqual(update.returncode, 0, update.stdout + update.stderr)
+        self.assertIn('shell-files cannot be read', update.stdout)
+        self.assert_no_raw_error(update)
+        self.assertEqual(bashrc.read_text(encoding='utf-8'), block)
+        off = self.sb.run_install('--no-shell-integration')
+        self.assertEqual(off.returncode, 0, off.stdout + off.stderr)
+        self.assertIn('shell-files cannot be read', off.stdout)
+        self.assert_no_raw_error(off)
+        self.assertEqual(bashrc.read_text(encoding='utf-8'), '# mine\n')
+
+    def test_an_unreadable_file_is_called_unreadable_rather_than_changed(self):
+        """The installer said such a file did not match any it knew, without ever having read it."""
+        installed = '.local/share/whisptastic'
+        engine = f'{installed}/engine/whisper.cpp-*/build/bin/whisper-cli'
+        cases = (
+            ('.local/bin/whisptastic', (), False),
+            ('.local/bin/whisptastic', ('--check',), False),
+            ('.local/share/applications/whisptastic.desktop', (), False),
+            (f'{installed}/backend.py', (), False),
+            (f'{installed}/backend.py', (), True),
+            (f'{installed}/whisptastic.svg', (), True),
+            (f'{installed}/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin', (), False),
+            (engine, (), False),
+            ('.config/fish/conf.d/whisptastic.fish', ('--shell-integration',), False),
+            ('.config/fish/conf.d/whisptastic.fish', ('--no-shell-integration',), False),
+        )
+        for name, args, from_installed_copy in cases:
+            with self.subTest(file=name, args=args, from_installed_copy=from_installed_copy):
+                sb = InstallerSandbox()
+                self.addCleanup(sb.cleanup)
+                self._installed_with_shell_integration(sb)
+                path, = sb.home.glob(name)
+                self._unreadable(path)
+
+                result = sb.run_install(*args, script=sb.home / installed / 'install.sh' if from_installed_copy else None)
+
+                said = result.stdout + result.stderr
+                self.assertIn(f'{path.name} cannot be read', said)
+                for wrong in ('does not match', 'differs from', 'checksum or size wrong', 'modified contents',
+                              'is invalid'):
+                    self.assertNotIn(wrong, said)
+                self.assert_no_raw_error(result)
+                self.assertTrue(path.exists())
+
+    def test_a_fish_file_in_another_config_folder_that_cannot_be_read_is_called_unreadable(self):
+        """It was reported as differing from Whisptastic's."""
+        fish = self.sb.home / 'other-config/fish/conf.d/whisptastic.fish'
+        fish.parent.mkdir(parents=True)
+        first = self.sb.run_install('--shell-integration', extra_env={'XDG_CONFIG_HOME': str(self.sb.home / 'other-config')})
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self._unreadable(fish)
+
+        off = self.sb.run_install('--no-shell-integration')
+
+        self.assertIn('other-config/fish/conf.d/whisptastic.fish cannot be read and was kept', off.stdout)
+        self.assertNotIn('differs from', off.stdout)
+        self.assertTrue(fish.exists())
 
     def test_shell_integration_can_be_turned_off_on_a_python_too_old_to_install(self):
         """Removal needs no recognition; someone on Debian 12 has to be able to get their shell back."""

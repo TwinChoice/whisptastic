@@ -44,6 +44,11 @@ IN_TARGET=0
 [[ -L $TARGET || ! $HERE -ef $TARGET ]] || IN_TARGET=1
 # The installed copy is run from any folder, so ./install.sh would name nothing there.
 [[ -n ${WHISPTASTIC_RERUN:-} ]] || ((!IN_TARGET)) || RERUN='~/.local/share/whisptastic/install.sh'
+# A symlink at TARGET is refused and the advice is to remove it, which takes the path through it along. Run from
+# another folder, only the path of the folder behind it still names this installer then.
+if [[ -z ${WHISPTASTIC_RERUN:-} && -L $TARGET && $HERE -ef $TARGET && ! $PWD -ef $HERE ]]; then
+  printf -v RERUN '%q' "$HERE/install.sh"
+fi
 FILES_COMPARED=0  # until then only the install command finds out what else is in its way
 IS_CHECKOUT=0
 [[ ! -f $HERE/.git && ! -f $HERE/.git/HEAD ]] || IS_CHECKOUT=1  # .git is a file in a linked worktree
@@ -215,6 +220,33 @@ fi
   printf 'Whisptastic needs Python 3.12 or newer, and /usr/bin/python3 is %s. Use a release of your distribution that ships it, such as Ubuntu 24.04 or Debian 13. Nothing was changed.\n' "${python_version:-not working}" >&2
   exit 1
 }
+
+PROGRAM_FILES=(
+  i18n.py keyservice.py backend.py hotkey.py dictionary.py sound.py keytest.py bridge.py
+  opencheck.py voice.py settings_window.py relay.py start_voice.py start_relay.py
+  voice.css harness.mjs agent-editor codex-editor draft-editor
+  right-ctrl-service whisptastic-keys.service
+  shell-init.sh shell-init.fish whisptastic.svg whisptastic-mark.svg
+  icons/whisptastic-mini-symbolic.svg icons/whisptastic-expand-symbolic.svg
+  sounds/bell-window-system.oga sounds/bell-window-system.oga.license
+  sounds/dialog-error.oga sounds/dialog-error.oga.license
+  sounds/dialog-error-serious.oga sounds/dialog-error-serious.oga.license
+  LICENSE LICENSES/CC-BY-SA-4.0.txt THIRD_PARTY.md SECURITY.md
+  install.sh models.json VERSION CHANGELOG.md
+)
+PROGRAM_BINS=(whisptastic whisptastic-agent codex-voice agent-voice opencode-voice aider-voice agy-voice pi-voice)
+LAUNCHERS=(whisptastic whisptastic-agent codex-voice opencode-voice aider-voice agy-voice pi-voice)
+
+# The files of this folder that are installed, and read on the way. Turning the shell integration off needs none of
+# them, so an unreadable one does not stop that.
+if [[ $SHELL_INT != off ]]; then
+  for f in "${PROGRAM_FILES[@]}" "${PROGRAM_BINS[@]/#/bin/}"; do
+    [[ ! -f $HERE/$f || -r $HERE/$f ]] || {
+      printf '%s cannot be read. Nothing was modified. Give yourself read access to it, then run %s again.\n' "$HERE/$f" "$RERUN" >&2
+      exit 1
+    }
+  done
+fi
 
 # Model catalog: models.json is the single source (file, id, URL, SHA256 from Hugging Face LFS, size).
 # One line per model: id file sha256 bytes default url. Only catalog files are ever installed.
@@ -954,27 +986,12 @@ CONFLICTS=0
 FAILURES=0
 
 # Each module comes after the ones it imports, so an update cut off between two files still starts.
-PROGRAM_FILES=(
-  i18n.py keyservice.py backend.py hotkey.py dictionary.py sound.py keytest.py bridge.py
-  opencheck.py voice.py settings_window.py relay.py start_voice.py start_relay.py
-  voice.css harness.mjs agent-editor codex-editor draft-editor
-  right-ctrl-service whisptastic-keys.service
-  shell-init.sh shell-init.fish whisptastic.svg whisptastic-mark.svg
-  icons/whisptastic-mini-symbolic.svg icons/whisptastic-expand-symbolic.svg
-  sounds/bell-window-system.oga sounds/bell-window-system.oga.license
-  sounds/dialog-error.oga sounds/dialog-error.oga.license
-  sounds/dialog-error-serious.oga sounds/dialog-error-serious.oga.license
-  LICENSE LICENSES/CC-BY-SA-4.0.txt THIRD_PARTY.md SECURITY.md
-  install.sh models.json VERSION CHANGELOG.md
-)
 # Installed up to 1.17.0; removed only when the manifest proves them ours.
 OLD_TEST_FILES=(
   test_voice.py test_install.py tests/fixtures/herdr-voice-v1.6.2.tar.gz
   tests/fixtures/v1.4.0/whisptastic-pill-symbolic.svg tests/fixtures/v1.4.0/whisptastic-studio-symbolic.svg
   tests/fixtures/v1.13.2/claude-editor
 )
-PROGRAM_BINS=(whisptastic whisptastic-agent codex-voice agent-voice opencode-voice aider-voice agy-voice pi-voice)
-LAUNCHERS=(whisptastic whisptastic-agent codex-voice opencode-voice aider-voice agy-voice pi-voice)
 ENGINE_CPU_FILES=(
   build/bin/parakeet-cli build/bin/whisper-cli
   build/bin/libparakeet.so.1 build/bin/libwhisper.so.1
@@ -1028,6 +1045,11 @@ if ((! CHECK)) && command -v flock >/dev/null 2>&1; then
   fi
 fi
 
+MANIFEST_UNREADABLE=0
+if [[ -f $MANIFEST && ! -L $MANIFEST && ! -r $MANIFEST ]]; then
+  printf '%s cannot be read. Restore permissions on it, then run %s again.\n' "$(disp "$MANIFEST")" "$RERUN" >&2
+  exit 1
+fi
 if [[ -L $MANIFEST || ( -e $MANIFEST && ( ! -f $MANIFEST || ! -r $MANIFEST || ! -w $MANIFEST ) ) ]]; then
   if ((IN_TARGET && !IS_CHECKOUT)); then
     printf '%s is not a readable, writable regular file. %s.\n' "$(disp "$MANIFEST")" "$(fresh_copy "$MANIFEST")" >&2
@@ -1094,6 +1116,7 @@ note_manifest() {
 
 save_manifest() {
   ((CHECK)) && return 0
+  ((!MANIFEST_UNREADABLE)) || return 0  # its entries are unknown here, writing it would lose them
   ((MANIFEST_DIRTY)) || [[ ! -f $MANIFEST ]] || return 0
   [[ -d $TARGET && ! -L $TARGET && ! -L $MANIFEST && ( ! -e $MANIFEST || -f $MANIFEST ) ]] || return 0
   local tmp k sha
@@ -1238,6 +1261,7 @@ FISH_CONF="$FISH_DIR/conf.d/whisptastic.fish"
 SHELL_FILES="$HOME/.local/state/whisptastic/shell-files"
 RC_FILES=("$BASH_RC" "$ZSH_RC")
 FISH_ELSEWHERE=()
+SHELL_FILES_UNREADABLE=0
 if [[ $SHELL_INT == off ]]; then
   if [[ -d $STATE_DIR && ! -L $STATE_DIR && ( ! -r $STATE_DIR || ! -x $STATE_DIR ) ]]; then
     printf '%s is not readable and writable. Restore permissions on it, then run %s --no-shell-integration again.\n' "$(disp "$STATE_DIR")" "$RERUN" >&2
@@ -1253,6 +1277,7 @@ if [[ $SHELL_INT == off ]]; then
     exit 1
   fi
 fi
+if [[ -f $SHELL_FILES && ! -L $SHELL_FILES && ! -r $SHELL_FILES ]]; then SHELL_FILES_UNREADABLE=1; fi
 if [[ -f $SHELL_FILES && -r $SHELL_FILES && ! -L $SHELL_FILES ]]; then
   while IFS= read -r line || [[ -n $line ]]; do
     [[ $line != '~/'* ]] || line=$HOME/${line#'~/'}
@@ -1263,7 +1288,7 @@ if [[ -f $SHELL_FILES && -r $SHELL_FILES && ! -L $SHELL_FILES ]]; then
   done < "$SHELL_FILES"
 fi
 note_shell_file() {
-  ((!CHECK)) || return 0
+  ((!CHECK && !SHELL_FILES_UNREADABLE)) || return 0
   local entry=$1  # below the home folder as ~/, so a renamed or copied home never points back at the old one
   [[ $entry != "$HOME"/* ]] || entry="~/${entry#"$HOME"/}"
   [[ -f $SHELL_FILES ]] && grep -qxF -- "$entry" "$SHELL_FILES" && return 0
@@ -1516,7 +1541,11 @@ check_put_target() {
     return 1
   fi
   [[ -e $path ]] || return 0
-  if [[ -z $sha && -r $path ]] && read_sha256 < "$path"; then sha=$REPLY; fi
+  if [[ ! -r $path ]]; then
+    conflict "$path cannot be read; left untouched. Give yourself read access to it or move it away, then run $RERUN again"
+    return 1
+  fi
+  if [[ -z $sha ]] && read_sha256 < "$path"; then sha=$REPLY; fi
   if [[ -z $new ]] && read_sha256; then new=$REPLY; fi
   if [[ -n $sha && $new == "$sha" ]]; then return 0; fi
   is_owned_put_target "$role" "$path" "$sha" && return 0
@@ -1534,9 +1563,12 @@ put() {  # put <role> <mode> <path> [hash of the content]  (content on stdin)
   if [[ -e $path && ! -f $path ]]; then
     fail "$path exists and is not a regular file; refusing to overwrite it. Move or remove it yourself, then run $RERUN again"
   fi
+  if [[ -f $path && ! -r $path ]]; then
+    fail "$path cannot be read; left untouched. Give yourself read access to it or move it away, then run $RERUN again"
+  fi
   if [[ -f $path ]]; then
     # Hashed now, not taken from FILE_SHA: the file may have changed since the preflight.
-    if [[ -r $path ]] && read_sha256 < "$path"; then sha=$REPLY; fi
+    if read_sha256 < "$path"; then sha=$REPLY; fi
     if [[ -z $new ]]; then
       tmp=$(mktemp)
       TMP_PATHS+=("$tmp")
@@ -1815,6 +1847,9 @@ shell_integration() {
   local rc state wanted backup conf again=$RERUN
   [[ $SHELL_INT != on ]] || again+=" --shell-integration"
   [[ $SHELL_INT != off ]] || again+=" --no-shell-integration"
+  if ((SHELL_FILES_UNREADABLE)); then
+    todo "$SHELL_FILES cannot be read, so startup files listed only there were not checked. Give yourself read access to it, then run $again"
+  fi
   for rc in "${RC_FILES[@]}"; do
     state=${RC_STATE[$rc]}
     wanted=0  # a startup file that is there, or the login shell's
@@ -1859,6 +1894,8 @@ shell_integration() {
       unset "MANIFEST_MAP[$FISH_CONF]"
       MANIFEST_DIRTY=1
       changed "$FISH_CONF removed"
+    elif [[ -f $FISH_CONF && ! -r $FISH_CONF ]]; then
+      todo "$FISH_CONF cannot be read and was kept. Give yourself read access to it, then run $again, or delete it yourself"
     else
       todo "$FISH_CONF differs from Whisptastic's and was kept: delete it yourself to turn the fish integration off"
     fi
@@ -1873,6 +1910,10 @@ shell_integration() {
   fi
   for conf in "${FISH_ELSEWHERE[@]+"${FISH_ELSEWHERE[@]}"}"; do
     [[ $SHELL_INT == off && -f $conf && ! -L $conf ]] || continue
+    if [[ ! -r $conf ]]; then
+      todo "$conf cannot be read and was kept. Give yourself read access to it, then run $again, or delete it yourself"
+      continue
+    fi
     if ! is_known_fish_conf "$conf"; then
       todo "$conf differs from Whisptastic's and was kept: delete it yourself to turn the fish integration off"
       continue
@@ -2392,8 +2433,13 @@ if ((! CHECK)); then
   fi
 fi
 if [[ -e $WHISPER_DIR || -L $WHISPER_DIR ]]; then
-  if ! verify_engine_dir "$WHISPER_DIR"; then
-    conflict "$WHISPER_DIR exists with unexpected or modified contents and was left untouched. Inspect or move it aside before rerunning $RERUN"
+  if ! verify_engine_dir "$WHISPER_DIR" 2>/dev/null; then
+    unreadable=$(find "$WHISPER_DIR" ! -type l ! -readable -print -quit 2>/dev/null) || true
+    if [[ -n $unreadable ]]; then
+      conflict "$unreadable cannot be read, so the engine could not be checked and was left untouched. Give yourself read access to it or move $WHISPER_DIR aside, then run $RERUN again"
+    else
+      conflict "$WHISPER_DIR exists with unexpected or modified contents and was left untouched. Inspect or move it aside before rerunning $RERUN"
+    fi
   fi
 fi
 if ((!IN_TARGET)); then
@@ -2491,7 +2537,7 @@ fetch_model() {  # fetch_model ID FILE: a dropped connection continues where it 
 }
 
 model_intact() {  # model_intact ID FILE: size and SHA256 as in models.json
-  [[ $(stat -c %s -- "$2") == "${MODEL_BYTES[$1]}" ]] \
+  [[ -r $2 && $(stat -c %s -- "$2") == "${MODEL_BYTES[$1]}" ]] \
     && [[ $(sha256sum -- "$2" | cut -d' ' -f1) == "${MODEL_SHA[$1]}" ]]
 }
 
@@ -2647,6 +2693,7 @@ for id in "${MODEL_IDS[@]}"; do
   [[ $id == "$REQUIRED_MODEL" ]] && wanted=1
   for w in "${WANTED[@]+"${WANTED[@]}"}"; do [[ $w == "$id" ]] && wanted=1; done
   if [[ -f "$path" && ! -L "$path" ]]; then
+    [[ -r $path ]] || fail "$id: $path cannot be read. Give yourself read access to it, then run $RERUN again"
     if model_intact "$id" "$path"; then
       ok "$id (SHA256 verified)"
     else

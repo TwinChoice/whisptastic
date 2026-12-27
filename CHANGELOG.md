@@ -98,6 +98,7 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   the file and the install command. It also stops when a file it uses itself has changed since it was installed,
   instead of putting a damaged launcher over the good one, or when it has no list of its files left to check them
   against. Any other changed program file is an open item in `--check`.
+- **Unreadable files are named as unreadable.** The installer explains how to restore access instead of calling them changed or printing a shell error.
 - **Offline Codex startup.** The relay retries the editor key while Codex is loading, so a pending dictation can be taken once the prompt is ready.
   A repeated key that Codex reads after the dictation was already handled opens no editor, and your own
   <kbd>Ctrl+G</kbd> still opens yours.
