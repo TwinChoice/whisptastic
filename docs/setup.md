@@ -174,7 +174,7 @@ agent, so `codex -p <profile>` and `aider -v` start without dictation: use `code
 Where a launcher cannot run the relay, it prints one line that says why and starts the program without dictation:
 `$XDG_RUNTIME_DIR` is not a private (0700) tmpfs folder of yours, or, for `opencode`, `aider` and `agy`, your home
 folder path holds characters an editor command would have to quote, such as a space. Letters without accents, digits
-and `. _ / + - @ : ,` are fine.
+and `. _ / + - @ : ,` are fine. `codex-voice` only checks that `$XDG_RUNTIME_DIR` holds an absolute path.
 
 Plain `herdr` becomes a function too: a call that shows Herdr in this terminal (no arguments, `--session`, `--remote`,
 `session attach`) starts as `whisptastic-agent herdr`, so [<kbd>Right Ctrl</kbd>](#right-ctrl-in-the-terminal) reaches its panes.

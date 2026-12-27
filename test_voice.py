@@ -6203,6 +6203,11 @@ sys.exit(7)
         self.assertEqual((seen.read_text(), errors.read_text()), ('[True, True, False]', 'oops\n'))
         self.assertEqual(run_on_terminal(relay, env), 0)
         self.assertEqual(seen.read_text(), '[True, True, True]')
+        # /dev/tty names the same terminal: written around the relay, the lines would lose their carriage returns.
+        screen = bytearray()
+        command = f'exec {shlex.join(relay)} 2>/dev/tty'
+        self.assertEqual(run_on_terminal(['sh', '-c', command], env, screen=screen), 0)
+        self.assertIn(b'oops\r\n', screen)
         other, other_end = os.openpty()
         self.addCleanup(os.close, other)
         self.addCleanup(os.close, other_end)
@@ -8131,6 +8136,32 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
         env['PATH'] = f'{fakes}:/usr/bin'
         return base, share, fakes, env
 
+    def test_without_an_absolute_runtime_folder_codex_starts_without_dictation(self):
+        """docs/setup.md: a launcher that cannot run the relay says so in one line and starts the program. A dictation
+        window starts in /, so a relative XDG_RUNTIME_DIR names another folder there."""
+        base, share, fakes, env = self.home()
+        out = base / 'seen.json'
+        codex = fakes / 'codex'
+        codex.write_text('#!/usr/bin/python3\nimport json, os, sys\n'
+                         f'json.dump({{"argv": sys.argv[1:], "visual": os.environ.get("VISUAL"), '
+                         f'"no_relay": os.environ.get("WHISPTASTIC_NO_RELAY")}}, open({str(out)!r}, "w"))\nsys.exit(7)\n')
+        codex.chmod(0o755)
+        env.pop('VISUAL', None)
+        for what, value in (('relative', os.path.relpath(env['XDG_RUNTIME_DIR'])), ('unset', None)):
+            with self.subTest(what):
+                given = {k: v for k, v in env.items() if k != 'XDG_RUNTIME_DIR'}
+                if value:
+                    given['XDG_RUNTIME_DIR'] = value
+                result = subprocess.run([str(share / 'bin/codex-voice'), 'resume', 'a b'], env=given,
+                                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, 7, result.stderr)
+                [line] = result.stderr.splitlines()
+                self.assertIn('codex starts without dictation', line)
+                self.assertIn('`command codex`', line)
+                self.assertIn('WHISPTASTIC_NO_RELAY=1', line)
+                self.assertEqual(json.loads(out.read_text()), {'argv': ['resume', 'a b'], 'visual': None,
+                                                               'no_relay': '1'})  # a shell inside it starts codex again
+
     def test_claude_keeps_the_users_umask_and_gets_a_private_draft_folder(self):
         base, share, fakes, env = self.home()
         out = base / 'seen.json'
@@ -8740,9 +8771,9 @@ with open(os.environ['WHISPTASTIC_TEST_SEEN'], 'a') as f:
 '''
 
 
-def run_on_terminal(argv, env, stdin_terminal=True, stdout_terminal=True, timeout=60):
+def run_on_terminal(argv, env, stdin_terminal=True, stdout_terminal=True, timeout=60, screen=None):
     """argv with a pseudo terminal as its controlling terminal, stdin and stdout (each may be swapped for a pipe), the
-    way a terminal emulator starts a shell. Returns the exit code."""
+    way a terminal emulator starts a shell. Returns the exit code, screen (a bytearray) gets what the terminal showed."""
     import select as sel
     import struct
     import termios
@@ -8764,7 +8795,9 @@ def run_on_terminal(argv, env, stdin_terminal=True, stdout_terminal=True, timeou
                 raise AssertionError(f'{argv} did not end within {timeout} s')
             if sel.select([master], [], [], 0.05)[0]:
                 try:
-                    os.read(master, 65536)
+                    shown = os.read(master, 65536)
+                    if screen is not None:
+                        screen += shown
                 except OSError:  # EIO once nothing holds the terminal open any more: the shell is ending
                     pass
             if not stdout_terminal and sel.select([proc.stdout], [], [], 0)[0]:

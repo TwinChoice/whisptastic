@@ -90,7 +90,7 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - **An agent still starts by its own name where the relay cannot run.** With an unusual runtime folder or home folder
   path, the launcher used to stop with a message. It now says why in one line, names `command NAME` and
   `WHISPTASTIC_NO_RELAY=1`, and starts the program without dictation. A home folder path with `@`, `:` or `,` works
-  with dictation.
+  with dictation. `codex-voice` does the same when `XDG_RUNTIME_DIR` is not an absolute path.
 - A program the agent left running keeps its temporary folder; a later start removes it once nothing uses it.
 - `claude 2>file` sends error output to the file again behind the relay, and so does redirecting it to another
   terminal.

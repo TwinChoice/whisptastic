@@ -1009,6 +1009,22 @@ def terminal_gone(fd=0):
     return False
 
 
+def errors_elsewhere():
+    """The user sent error output to a file or another terminal, it stays there."""
+    if not os.path.exists('/proc/self/fd/2'):
+        return False  # closed: the agent gets its terminal there
+    if not os.isatty(2):
+        return True
+    if os.fstat(2).st_rdev == os.fstat(1).st_rdev:
+        return False
+    try:  # /dev/tty has a device number of its own. Only the controlling terminal answers this.
+        os.tcgetpgrp(1)
+        os.tcgetpgrp(2)
+    except OSError:
+        return True
+    return False
+
+
 def spawn(argv, attrs, size, close):
     """Start argv on a new pseudo terminal. Returns (pid of the session keeper, master fd).
 
@@ -1027,6 +1043,7 @@ def spawn(argv, attrs, size, close):
     # The keeper closes its end once it passes signals on. Before that a SIGHUP is lost or kills it and leaves the agent,
     # so the relay does not look at the terminal or its own signals until then.
     ready, set_up = os.pipe()
+    elsewhere = errors_elsewhere()  # asked here: the keeper gets another controlling terminal
     pid = os.fork()
     if pid == 0:
         code = 127
@@ -1037,8 +1054,7 @@ def spawn(argv, attrs, size, close):
             os.setsid()
             fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
             std = [0, 1, 2]
-            # the user sent error output elsewhere (2>file or another terminal), it stays there
-            if os.path.exists('/proc/self/fd/2') and (not os.isatty(2) or os.fstat(2).st_rdev != os.fstat(1).st_rdev):
+            if elsewhere:
                 std.remove(2)
             for fd in std:
                 os.dup2(slave, fd)

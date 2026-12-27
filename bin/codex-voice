@@ -23,6 +23,12 @@ done
 # A shell inside Codex, or a copy of this script in PATH under the name codex, which would call itself forever.
 [[ -z ${WHISPTASTIC_CODEX_VOICE:-} ]] || { printf 'codex-voice is already running here. Use a new terminal, or remove a copy of it that PATH finds as codex.\n' >&2; exit 1; }
 export WHISPTASTIC_CODEX_VOICE=1
+# The window starts in /, where a relative runtime folder names another one.
+if [[ ${XDG_RUNTIME_DIR-} != /* ]]; then
+  printf 'whisptastic: no private tmpfs runtime folder (XDG_RUNTIME_DIR), so codex starts without dictation. `command codex` or WHISPTASTIC_NO_RELAY=1 skips Whisptastic.\n' >&2
+  export WHISPTASTIC_NO_RELAY=1  # a shell inside Codex starts it again without meeting the mark above
+  exec "$codex" "$@"
+fi
 # Codex creates its draft folder with the caller's umask (measured: 0755 under umask 022), codex-editor only
 # accepts a private one. Create it private up front, the files inside are 0600 by Codex itself.
 drafts="${CODEX_HOME:-$HOME/.codex}/editor"

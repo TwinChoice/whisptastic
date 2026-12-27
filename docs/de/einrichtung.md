@@ -182,7 +182,8 @@ jeden Agenten, daher starten `codex -p <profil>` und `aider -v` ohne Diktat: Daf
 Kann ein Starter das Relay nicht betreiben, meldet er in einer Zeile den Grund und startet das Programm ohne Diktat:
 wenn `$XDG_RUNTIME_DIR` kein privater (0700) tmpfs-Ordner von dir ist oder, bei `opencode`, `aider` und `agy`, wenn der
 Pfad deines Home-Ordners Zeichen enthält, die ein Editor-Befehl in Anführungszeichen setzen müsste, etwa ein
-Leerzeichen. Buchstaben ohne Umlaute und Akzente, Ziffern und `. _ / + - @ : ,` sind in Ordnung.
+Leerzeichen. Buchstaben ohne Umlaute und Akzente, Ziffern und `. _ / + - @ : ,` sind in Ordnung. `codex-voice` prüft
+nur, ob in `$XDG_RUNTIME_DIR` ein absoluter Pfad steht.
 
 Auch einfaches `herdr` wird zur Funktion: Ein Aufruf, der Herdr in diesem Terminal zeigt (ohne Argumente, `--session`,
 `--remote`, `session attach`), startet wie `whisptastic-agent herdr`, damit die
