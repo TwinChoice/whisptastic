@@ -16,7 +16,7 @@ The tests are not installed with the program.
 
 `test_install.py` runs the real installer again and again and takes more than 90 % of the processor time. While you work
 on the dictation window or the settings window, `/usr/bin/python3 -B -m unittest -v test_voice` is enough. For relay
-changes, run both `test_voice` and `test_relay_late_retry`. Run the full suite after any other change to the program,
+changes, run `test_voice`, `test_relay_late_retry` and `test_relay_start`. Run the full suite after any other change to the program,
 such as the installer, `backend.py`, the launchers or the shell integration, and once on the final commit.
 
 Some settings and voice window tests wait for real frames. To run them away from your desktop on a virtual KWin
@@ -84,6 +84,7 @@ number with `-dev`.
 | `tools/release/` | the one-command script and what packs and tries a release |
 | `test_voice.py` | unit and integration tests |
 | `test_relay_late_retry.py` | relay retry timing and pending-file checks |
+| `test_relay_start.py` | relay startup retry configuration |
 | `test_install.py` | installer data-safety, manifest, engine and lifecycle tests |
 
 The code says `studio` for the standard view and `pill` for mini. Those are also the values in `settings.json`.

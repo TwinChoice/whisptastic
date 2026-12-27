@@ -16,7 +16,7 @@ Die Tests werden nicht mit dem Programm installiert.
 
 `test_install.py` startet immer wieder den echten Installer und braucht mehr als 90 % der Rechenzeit. Bei der Arbeit
 am Diktatfenster oder am Einstellungsfenster reicht `/usr/bin/python3 -B -m unittest -v test_voice`. Für Änderungen
-am Relay laufen `test_voice` und `test_relay_late_retry`. Nach jeder anderen Änderung am Programm, etwa am Installer,
+am Relay laufen `test_voice`, `test_relay_late_retry` und `test_relay_start`. Nach jeder anderen Änderung am Programm, etwa am Installer,
 an `backend.py`, an den Startern oder an der Shell-Integration, und einmal auf dem fertigen Commit läuft die ganze Testsuite.
 
 Manche Tests des Einstellungs- und des Diktatfensters warten auf echte Frames. Sollen sie abseits des eigenen Desktops auf einem
@@ -87,6 +87,7 @@ Release `VERSION` auf die nächste Nummer mit `-dev` setzen.
 | `tools/release/` | das Ein-Befehl-Skript und was ein Release packt und ausprobiert |
 | `test_voice.py` | Unit- und Integrationstests |
 | `test_relay_late_retry.py` | Prüfungen für Relay-Wiederholungen und wartende Dateien |
+| `test_relay_start.py` | Retry-Einstellung beim Relay-Start |
 | `test_install.py` | Installer-Datensicherheit, Manifest, Engine- und Lebenszyklustests |
 
 Im Code heißt die Standard-Ansicht `studio` und Mini `pill`. Das sind auch die Werte in `settings.json`.
