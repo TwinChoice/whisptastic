@@ -11,10 +11,12 @@ __pycache__/
 settings.json
 whisptastic-pending*
 
-# Claude state stays local except the verify skill and security-review command; !/.claude/ also overrides a machine-wide ignore.
+# Claude state stays local except shared settings, the verify skill and security-review command.
+# !/.claude/ also overrides a machine-wide ignore.
 .claude/
 !/.claude/
 /.claude/*
+!/.claude/settings.json
 !/.claude/commands/
 /.claude/commands/*
 !/.claude/commands/security-review.md
