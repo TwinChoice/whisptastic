@@ -11916,6 +11916,25 @@ class RelaySuspendTests(unittest.TestCase):
         self.assertEqual(bytes(written[:len(last)]), last)
         stop.assert_called_once_with(os.getpgrp(), signal.SIGTSTP)
 
+    def test_right_ctrl_z_leaves_no_combination_behind(self):
+        """Right Ctrl is let go in the shell, unseen, so the next press after fg may arrive as a repeat."""
+        import bridge
+        relay = load_relay()
+        r = relay.Relay('Claude Code', ['/bin/true'], bridge.AGENTS['claude'].key)
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        r.master, r.pid = master, 999999999
+        r.keys.gestures += [relay.PRESS, relay.KEY]
+        r.gestures()
+        with patch.object(r, 'write_out'), patch.object(r, 'raw'), patch.object(r, 'restore'), \
+                patch.object(r, 'send'), patch.object(relay.os, 'killpg'), \
+                patch.object(relay.termios, 'tcgetattr'), patch.object(relay, 'window_size', return_value=None):
+            r.suspend()
+        r.keys.gestures.append(relay.REPEAT)
+        r.gestures()
+        self.assertIsNotNone(r.rctrl_at)
+
     def test_a_terminal_that_closes_just_after_fg_is_a_hang_up(self):
         """Closed between the check that it is there and the next use of it."""
         import bridge
@@ -14778,6 +14797,40 @@ class RelayRightCtrlTests(unittest.TestCase):
         self.key(b'', 50)
         self.assertEqual(self.opened(), ['tap'])
 
+    def test_one_repeat_after_a_chord_that_began_with_another_modifier_opens_nothing(self):
+        """Asked for: one modifier repeat after a shortcut with Right Ctrl requests no dictation, also when Shift, Alt
+        or Super went down before Right Ctrl and was let go before it."""
+        for name, code, bit in (('shift', 57441, 1), ('alt', 57443, 2), ('super', 57444, 8)):
+            for after in (100, 300):  # the key then goes up as a tap, or stays long enough for a hold
+                self.r = self.make()
+                self.thread.reset_mock()
+                self.start()
+                self.key(b'\x1b[%d;%du\x1b[57448;%du' % (code, 1 + bit, 5 + bit))
+                self.key(b'\x1b[99;%du\x1b[99;%d:3u\x1b[%d;5:3u' % (5 + bit, 5 + bit, code), 80)
+                self.key(KITTY_REPEAT, 100)
+                self.key(b'', after)
+                self.key(KITTY_RELEASE, 20)
+                self.key(b'', 60)
+                self.assertEqual(self.opened(), [], (name, after))
+                self.key(KITTY_PRESS, 500)  # the release ends the combination
+                self.key(KITTY_RELEASE, 80)
+                self.key(b'', 50)
+                self.assertEqual(self.opened(), ['tap'], (name, after))
+
+    def test_a_tap_counts_after_the_terminal_stopped_reporting_right_ctrl(self):
+        """A release can go unseen while Right Ctrl is not reported, so the next press may be a repeat."""
+        self.start()
+        self.key(KITTY_PRESS)
+        self.key(b'\x1b[99;5u', 80)
+        for setting in (False, True):
+            self.r.watcher.right_ctrl = setting
+            self.r.follow_right_ctrl()
+        self.r.user_input(b'\x1b[?31u')
+        self.key(KITTY_REPEAT, 500)
+        self.key(KITTY_RELEASE, 80)
+        self.key(b'', 50)
+        self.assertEqual(self.opened(), ['tap'])
+
     def test_a_repeat_after_a_combination_that_lost_the_focus_is_a_new_tap(self):
         """The release can go to the window that took the focus, so the next press may arrive as a repeat."""
         self.start()
@@ -15230,6 +15283,41 @@ raise SystemExit(7)
         self.now += 1
         self.assertEqual(sent + keys.flush(), b'\x1b[99;5u\x1b[99;5:3u')
 
+    def test_one_repeat_after_a_chord_that_began_with_another_modifier_sends_herdr_no_f25(self):
+        """Asked for: one modifier repeat after a shortcut with Right Ctrl requests no dictation, also through Herdr."""
+        for name, code, bit in (('shift', 57441, 1), ('alt', 57443, 2), ('super', 57444, 8)):
+            for after in (0.1, 0.3):  # the key then goes up as a tap, or stays long enough for a hold
+                keys = self.bridge()
+                sent = keys.feed(b'\x1b[%d;%du\x1b[57448;%du' % (code, 1 + bit, 5 + bit))
+                sent += keys.feed(b'\x1b[99;%du\x1b[99;%d:3u\x1b[%d;5:3u' % (5 + bit, 5 + bit, code))
+                self.now += 0.1
+                sent += keys.feed(KITTY_REPEAT)
+                self.now += after
+                sent += keys.flush() + keys.feed(KITTY_RELEASE)
+                self.assertNotIn(b'\x1b[57388', sent, (name, after))
+                keys.feed(KITTY_PRESS)  # the release ends the combination
+                self.assertEqual(keys.feed(KITTY_RELEASE), HERDR_TAP, (name, after))
+
+    def test_a_tap_counts_after_the_bridge_was_stopped_through_herdr(self):
+        """A release can go unseen while the bridge is stopped, so the next press may arrive as a repeat."""
+        clock = patch.object(self.relay.time, 'monotonic', side_effect=lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
+        bridge = self.relay.KeyBridge(['/bin/true'])
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        bridge.master, bridge.pid = master, 999999999
+        bridge.keys.feed(KITTY_PRESS)
+        bridge.keys.feed(b'\x1b[122;5u')  # Right Ctrl+Z
+        with patch.object(bridge, 'write_out'), patch.object(bridge, 'raw'), patch.object(bridge, 'restore'), \
+                patch.object(bridge, 'send'), patch.object(self.relay.os, 'killpg'), \
+                patch.object(self.relay.termios, 'tcgetattr'), patch.object(self.relay, 'window_size', return_value=None):
+            bridge.suspend()
+        sent = bridge.keys.feed(KITTY_REPEAT)
+        self.now += 0.08
+        self.assertEqual(sent + bridge.keys.feed(KITTY_RELEASE), HERDR_TAP)
+
     def test_one_repeat_after_right_ctrl_c_in_a_hold_sends_herdr_no_tap(self):
         """Asked for: a combination stays cancelled until Right Ctrl is let go, also once the hold has gone out."""
         for chord in ((b'\x1b[99;5u\x1b[99;5:3u',), (b'\x03',), (b'\x1b[99;', b'5u')):  # kitty, legacy, split read
@@ -15252,7 +15340,8 @@ raise SystemExit(7)
         where no focus report says that the window took over."""
         for reports, typed in ((False, b'a'), (False, b'\x1b[99;5u\x1b[99;5:3u'),  # a letter, Left Ctrl+C
                                (True, b'a'), (True, b'\r'), (True, b'\t'), (True, b'\x7f'), (True, b'\x08'),
-                               (True, b'\x1b[A')):  # asked for, but none arrives; without Ctrl it was no held key
+                               (True, b'\x1b[A'),  # asked for, but none arrives; without Ctrl it was no held key
+                               (True, b'\x1b]11;rgb:0000/0000/0000\x07')):  # a terminal's answer, no key
             keys = self.bridge()
             if reports:
                 keys.focus.agent_output(b'\x1b[?1004h')

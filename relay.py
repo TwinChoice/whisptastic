@@ -175,6 +175,7 @@ FOCUS_ANSWER = re.compile(rb'\x1b\[\?1004;([0-9])\$y')
 PRIVATE_CSI = re.compile(rb'\x1b\[[<=>?][0-9:;]*[ -/]*[\x40-\x7e]')  # answers (DA1, DECRQM ...) and SGR mouse reports
 SERVICE_AFTER = 3.0  # s for the agent to ask its terminal for the kitty keyboard protocol (Aider never does)
 KEY, BLUR = 'key', 'blur'  # KeyFilter.gestures besides Right Ctrl's PRESS, REPEAT and RELEASE
+CHORD = 'chord'  # Right Ctrl pressed or repeated while Shift, Alt or Super is down
 HELD = 'held'  # HerdrKeys measured a hold already; a terminal's own REPEAT comes as early as the user's repeat delay
 # A release the terminal reported (RELEASE is the service's, read from the keyboard). Ghostty and Herdr report every key
 # still down as let go right before they report the lost focus, whether the dictation window a hold opens took it or the
@@ -651,7 +652,7 @@ class KeyFilter:
             if event.event == RELEASE:
                 self.gestures.append(LET_GO)
             elif (event.mods - 1) & ~(CTRL | LOCKS):
-                self.gestures.append(KEY)  # another modifier is held (Shift/Alt+Right Ctrl): not a solo press
+                self.gestures.append(CHORD)
             else:
                 self.gestures.append(HELD if held else event.event)
             if not self.flags.flags & 8:
@@ -797,6 +798,9 @@ class RightCtrlSeen:
         repeat that was taken for a press was one of a key held all along."""
         if gesture in (PRESS, RELEASE, LET_GO):
             self.guessed = self.repeating = False
+        elif gesture == CHORD:
+            self.repeating = True  # the modifier may be let go first, and Right Ctrl then repeats on its own
+            return KEY
         elif gesture == KEY and pending:
             self.repeating = True  # only while pending: a release seen elsewhere must not make later typing count
         elif gesture == BLUR:
@@ -856,6 +860,8 @@ class HerdrKeys:
                     out += self.right_ctrl(event.event if alone else KEY)
                 if alone:
                     self.follow(event.event)
+                else:
+                    self.seen.follow(CHORD, False, True)  # after right_ctrl(KEY), which only counts a pending press
             done = match.end()
         return bytes(out + self.others(data[done:]))
 
@@ -875,7 +881,8 @@ class HerdrKeys:
             ctrl = ctrl or bool((event.mods - 1) & CTRL)
             return b'.'
         out = b''
-        rest = CSI.sub(look, PRIVATE_CSI.sub(b'', data))
+        # an OSC answer of the terminal can end in BEL, which would read as a Ctrl key
+        rest = CSI.sub(look, PRIVATE_CSI.sub(b'', OSC.sub(b'', data)))
         if rest:
             out = self.right_ctrl(KEY, ctrl or bool(CTRL_TYPED.search(rest)))
         reports = [r for r in (FOCUS_IN, FOCUS_OUT) if r in data]
@@ -1562,7 +1569,7 @@ class Relay:
         enough = self.received + SUSPEND_BYTES
         while self.received < enough and select.select([self.master], [], [], 0)[0] and self.from_agent():
             pass
-        self.rctrl_at, self.rctrl_hold, self.let_go_at = None, False, None
+        self.forget_right_ctrl()
         self.write_out(self.flags.narrow_terminal())  # the shell gets the terminal as the agent left it
         self.leave_service()
         self.restore()
@@ -1661,8 +1668,13 @@ class Relay:
         if want and not self.flags.wide:
             self.write_out(self.flags.widen())
         elif not want and self.flags.wide:
-            self.rctrl_at, self.rctrl_hold, self.let_go_at = None, False, None
+            self.forget_right_ctrl()
             self.write_out(self.flags.narrow_terminal())
+
+    def forget_right_ctrl(self):
+        """The terminal stops reporting Right Ctrl: a release can go unseen."""
+        self.rctrl_at, self.rctrl_hold, self.let_go_at = None, False, None
+        self.rctrl_seen = RightCtrlSeen()
 
     def check_wide(self):
         """The terminal's answer to the relay's question after widen(): a terminal (or a multiplexer in between) that
@@ -2245,6 +2257,10 @@ class KeyBridge(Relay):
 
     def rctrl_down(self):
         return self.keys.pressed_at is not None or self.keys.holding
+
+    def forget_right_ctrl(self):
+        super().forget_right_ctrl()
+        self.keys.seen = RightCtrlSeen()
 
 
 def main(argv):
