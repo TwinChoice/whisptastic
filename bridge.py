@@ -636,8 +636,8 @@ def give_back(text):
 
 
 def retry_mark(relay_id, create=False):
-    """Exists once the relay pressed the editor key again for one text. Its time is that of the last editor run
-    since then (0: none yet), or USER_KEY."""
+    """Exists once the relay pressed the editor key again for one text, or the user typed it during a handover. Its
+    time is that of the last editor run since then (0: none yet), or USER_KEY."""
     return pending_path(relay_id, create).with_suffix(RETRY_MARK)
 
 
@@ -648,12 +648,26 @@ def mark_retry(relay_id):
         os.utime(path, (0, 0), follow_symlinks=False)
 
 
-def note_user_key(relay_id):
-    """The user typed the editor key: the next editor start without a dictation is theirs."""
+def note_user_key(relay_id, handover):
+    """The user typed the editor key: the next editor start without a dictation is theirs. During a handover a retry
+    can still follow, so the key is kept even before there is one. Otherwise no mark means nothing was retried."""
     try:
-        os.utime(retry_mark(relay_id), (USER_KEY, USER_KEY), follow_symlinks=False)
+        path = retry_mark(relay_id, create=handover)
+        if handover:
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+        os.utime(path, (USER_KEY, USER_KEY), follow_symlinks=False)
     except (OSError, VoiceError):
-        pass  # no mark: nothing was retried, every key opens an editor anyway
+        pass
+
+
+def forget_retries(relay_id):
+    """Drops the mark of an earlier text. A key the user typed that no editor has served yet stays noted."""
+    try:
+        path = retry_mark(relay_id)
+        if os.stat(path, follow_symlinks=False).st_mtime != USER_KEY:
+            os.unlink(path)
+    except (OSError, VoiceError):
+        pass
 
 
 def leftover_key():

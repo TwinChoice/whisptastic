@@ -44,7 +44,7 @@ import hotkey
 import keyservice
 import keytest
 from bridge import (AGENTS, ALERT_STATES, FAIL_SECONDS, KEEP_SECONDS, LATE_SECONDS, RELAY_ID, RETRY_MARK, TAKE_SECONDS,
-                    TAKING, Dictation, RelayState, Spare, TextEnum, WaitReason, editor_lock, live_lock, mark_retry,
+                    TAKING, Dictation, RelayState, Spare, TextEnum, WaitReason, editor_lock, forget_retries, live_lock, mark_retry,
                     note_user_key, pending_dir, pending_path, retry_mark, taking_path, write_pending)
 from i18n import t
 
@@ -1486,7 +1486,7 @@ class Relay:
         self.keys.key = self.fixed_key if self.editor_open() else watched
         out, presses = self.keys.feed(data)
         if self.retry_key and editor_press(out):
-            note_user_key(self.relay_id)  # before the agent gets the key
+            note_user_key(self.relay_id, bool(self.delivery or self.waiting))  # before the agent gets the key
         self.to_agent += out
         # after the read: the protocol answer in it sets the agent's flags first, and keys typed before the terminal
         # turns WIDE on still come in the agent's own form
@@ -1863,10 +1863,7 @@ class Relay:
             self.report(RelayState.FAILED)  # the text is gone (removed meanwhile): say so instead of waiting forever
             return
         if self.reported != RelayState.NOT_TAKEN:  # else the keys of the failed delivery can still be queued
-            try:
-                os.unlink(retry_mark(self.relay_id))
-            except (OSError, VoiceError):
-                pass
+            forget_retries(self.relay_id)
         self.to_agent += self.editor_key
         now = time.monotonic()
         self.delivery = (path, now + TAKE_SECONDS, now)

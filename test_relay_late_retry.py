@@ -151,6 +151,37 @@ class CodexLateRetryTests(unittest.TestCase):
             start()
             user_editor.assert_called_once_with([str(draft)])
 
+    def stalled_handover(self):
+        """The relay has pressed the editor key once and no retry is due yet."""
+        path = bridge.pending_path(self.relay.relay_id, create=True)
+        bridge.write_pending(path, b'Hallo')
+        self.relay.delivery = (path, 108.0, 100.0)
+        return path
+
+    def assert_one_editor_for_the_users_key(self):
+        with self.codex_starts_the_editor() as (start, user_editor, draft):
+            start()  # the relay's first key
+            self.assertIn(b'Hallo', draft.read_bytes())
+            start()  # the user's key
+            start()  # the retry
+            user_editor.assert_called_once_with([str(draft)])
+
+    def test_a_key_typed_before_the_first_retry_opens_the_editor(self):
+        self.stalled_handover()
+        self.relay.user_input(b'\x07')
+        self.check_at(2.0)
+        self.assert_one_editor_for_the_users_key()
+
+    def test_a_key_typed_while_the_text_waits_opens_the_editor(self):
+        path = self.stalled_handover()
+        self.relay.delivery = None
+        with patch.object(self.relay, 'report'), patch.object(self.relay, 'blocked', return_value=bridge.WaitReason.BUSY):
+            self.relay.deliver(path)
+        self.relay.user_input(b'\x07')
+        self.check_at(0.0)  # no longer busy: the relay presses its first key
+        self.check_at(2.0)
+        self.assert_one_editor_for_the_users_key()
+
     def test_a_key_the_relay_did_not_see_opens_the_editor_after_the_quiet_time(self):
         self.queue_two_keys()
         with self.codex_starts_the_editor() as (start, user_editor, draft):
