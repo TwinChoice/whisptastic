@@ -1272,6 +1272,8 @@ class Relay:
                 if not data:
                     user = []
                     self.to_agent += self.keys.flush()
+                    # The terminal is gone. No SIGHUP may come: a launcher that leads the session lives on to tidy up.
+                    self.send(signal.SIGHUP)
                 else:
                     self.user_input(data)
             due = self.keys.deadline()

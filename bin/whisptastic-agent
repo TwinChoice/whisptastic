@@ -66,6 +66,7 @@ work=$(mktemp -d -- "$runtime/whisptastic-claude.XXXXXXXX")
 # Closing fd 9 gives up only the launcher's hold on the lock. A program Claude left running still has its own and
 # TMPDIR in the folder, which then stays for the next start to remove.
 trap 'exec 9>&-; chmod u+rwx -- "$work" 2>/dev/null || true; remove_unused "$work" "$pending/${work##*/}"' EXIT
+trap : HUP  # at a closing terminal, wait for the relay: while it runs it holds the lock
 # Take the lock under a temporary name first: the clean-up above in a parallel launcher only looks at ".lock",
 # so it can never see this folder with a free lock.
 exec 9>"$work/.lock.new"

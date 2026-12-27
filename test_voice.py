@@ -15,6 +15,7 @@ import random
 import re
 from pathlib import Path
 import select
+import shlex
 import shutil
 import signal
 import stat
@@ -6062,7 +6063,6 @@ sys.exit(7)
 
     def test_error_output_sent_to_a_file_stays_there(self):
         """`claude 2>file` behind the relay. With error output on the terminal the agent gets one there."""
-        import shlex
         import tempfile
         base = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, base)
@@ -8069,6 +8069,50 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
         left()
         run('again')
         self.assertEqual(list(runtime.glob('whisptastic-claude.*')), [])
+
+    def test_closing_the_terminal_ends_the_agent_and_removes_its_folder(self):
+        """docs/setup.md: the private folder is removed when the session ends, also by closing the terminal. The launcher
+        is the terminal's own program in one case and a job of an interactive shell in the other."""
+        import termios
+        for launcher, name in ((['whisptastic-agent', 'claude'], 'claude'), (['agent-voice', 'aider'], 'aider')):
+            for started in ('by the terminal', 'from a shell'):
+                with self.subTest(name, started=started):
+                    base, share, fakes, env = self.home()
+                    agent = fakes / name
+                    # agent, session keeper, relay, launcher: each the parent of the one before
+                    agent.write_text('#!/usr/bin/python3\nimport os\n'
+                                     'def parent(pid):\n'
+                                     '    return int(open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[1])\n'
+                                     'os.write(1, f"{{{os.getpid()} {parent(parent(os.getppid()))}}}".encode())\n'
+                                     'while os.read(0, 4096):\n    pass\n')
+                    agent.chmod(0o755)
+                    argv = [str(share / 'bin' / launcher[0]), *launcher[1:]]
+                    if started == 'from a shell':
+                        argv = ['bash', '--norc', '--noprofile', '-i', '-c', f'{shlex.join(argv)}; true']
+                    master, slave = os.openpty()
+                    proc = subprocess.Popen(argv, env=env, stdin=slave, stdout=slave, stderr=slave,
+                                            start_new_session=True,
+                                            preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+                    os.close(slave)
+                    self.addCleanup(proc.wait)
+                    self.addCleanup(proc.kill)
+                    seen = b''
+                    try:
+                        while not (ready := re.search(rb'\{(\d+) (\d+)\}', seen)):
+                            self.assertTrue(select.select([master], [], [], 10)[0], seen)
+                            seen += os.read(master, 4096)
+                        pids = [int(pid) for pid in ready.groups()]
+                        ends = [os.pidfd_open(pid) for pid in pids]
+                        for fd, pid in zip(ends, pids):
+                            self.addCleanup(os.close, fd)
+                            end_on_cleanup(self, pid)
+                        runtime = Path(env['XDG_RUNTIME_DIR'])
+                        self.assertEqual(len(list(runtime.glob(f'whisptastic-{name}.*'))), 1)
+                    finally:
+                        os.close(master)  # the terminal window closes
+                    for fd, who in zip(ends, ('agent', 'launcher')):
+                        self.assertTrue(select.select([fd], [], [], 10)[0], f'the {who} still runs')
+                    self.assertEqual(list(runtime.glob(f'whisptastic-{name}.*')), [])
 
     def test_the_text_reaches_claude_when_the_runtime_path_goes_through_a_link(self):
         """Launcher, relay and agent-editor on a pseudo terminal, XDG_RUNTIME_DIR below a symlinked folder."""
