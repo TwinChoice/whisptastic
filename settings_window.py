@@ -747,6 +747,8 @@ class SettingsWindow:
         if not self.device_timer or not inventory.answered:  # closed while the query ran, or nothing new
             return False
         self.main.inventory = inventory
+        if inventory.microphones:
+            self.main.withdraw_no_microphone()
         changed = (not self.inventory.answered or inventory.microphones != self.inventory.microphones
                    or inventory.default != self.inventory.default
                    or inventory.idle_headsets != self.inventory.idle_headsets)

@@ -4650,6 +4650,14 @@ class SlowDeviceTests(unittest.TestCase):
                     else:
                         menu(self.usb)
                     self.assertEqual(self.w.detail.get_text(), after)
+        self.w.ended_agent = None
+        with patch('voice.audio_inventory', return_value=backend.AudioInventory()), patch('voice.MIC_WAIT', 5):
+            self.w.fill_mic_menu()
+            self.w.open_settings()
+        self.assertEqual(self.w.detail.get_text(), none)
+        self.opened[-1].show_devices(self.usb)  # plugged in while the settings are open
+        self.assertEqual(self.w.detail.get_text(), '')
+        self.opened[-1].close()
         self.w.detail.set_text(i18n.t('status.recording_kept'))
         menu(self.usb)
         self.assertEqual(self.w.detail.get_text(), i18n.t('status.recording_kept'))
