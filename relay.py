@@ -1190,7 +1190,7 @@ class Relay:
         self.reported = None  # the last delay reported for this delivery: None, 'late' or 'not_taken'
         self.window = None  # the dictation window (bridge.Dictation) that shows the handover, owned by the main loop
         self.dictation = None  # the window the dictation thread works with until its result arrives
-        self.last_text = None  # the last dictation, kept for "again" in memory only: never written, logged or sent
+        self.last_text = None  # the last dictation, kept in memory for "again" (written only to the pending file for handover, never logged or sent elsewhere)
         self.live = None  # fd of this relay's live lock (bridge.live_lock), taken before it stores a text
         self.closing = []  # closed windows, reaped without waiting
         self.spare = None  # the next dictation's window (bridge.Spare), started after a dictation

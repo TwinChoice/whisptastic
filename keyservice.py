@@ -12,8 +12,9 @@ whisptastic-keys.service) and this is all that ever leaves it, one byte each:
 - RELEASE: it was let go
 
 Nothing is said about any other key, not even that it was pressed. The keyboards are open only while a relay is
-connected (and CLOSE_AFTER seconds longer), and a relay connects only while its terminal has the focus. Only the user
-of the active session at the screen is served; asked again at every event, so a user switch cuts the others off.
+connected (and CLOSE_AFTER seconds longer), and a relay connects only while its terminal has the focus (staying
+connected until a Right Ctrl pressed there is let go). Only the user of the active session at the screen is served;
+asked again at every event, so a user switch cuts the others off.
 
 The service runs from a copy that only root can change, never from the home folder, and imports nothing but the standard
 library. The relay imports this file for Client: both sides of the socket live here.
