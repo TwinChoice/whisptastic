@@ -11099,10 +11099,11 @@ class RelayProtocolStateBaselineTests(unittest.TestCase):
     """Baseline contract for the documented relay protocol states and wait reasons."""
 
     def test_all_relay_states_and_two_wait_reasons_are_defined(self):
+        """The review repair adds keep_text without removing the existing relay protocol states."""
         self.assertEqual(
             voice.RELAY_STATES,
-            ('delivering', 'waiting', 'late', 'not_taken', 'failed', 'done', 'again', 'agent_gone', 'rctrl_tap',
-             'rctrl_release', 'rctrl_pause'),
+            ('delivering', 'waiting', 'late', 'not_taken', 'failed', 'done', 'again', 'agent_gone', 'keep_text',
+             'rctrl_tap', 'rctrl_release', 'rctrl_pause'),
         )
         self.assertEqual(voice.RELAY_REASONS, ('busy', 'editor'))
 
