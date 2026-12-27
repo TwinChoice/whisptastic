@@ -1768,19 +1768,20 @@ class Relay:
             self.offered_again = True
             self.deliver(path)  # the last text was not taken: offer it again instead of a new dictation
             return False
-        if untaken and self.window is not None and self.window.hides:
-            if not self.window.release_text():
-                notify(t('relay.failed'))
-                return False
-            self.window = None
-        if untaken and not fresh:
+        released_hidden = untaken and self.window is not None and self.window.hides
+        if released_hidden and not self.window.release_text():
+            notify(t('relay.failed'))
+            return False
+        if untaken and (released_hidden or not fresh):
             try:
-                os.unlink(path)  # too old to offer again
+                os.unlink(path)  # a returned copy must not be reoffered after this dictation
             except FileNotFoundError:
                 pass  # the editor took it meanwhile
             except OSError:
                 notify(t('relay.failed'))
                 return False
+        if released_hidden:
+            self.window = None
         self.offered_again = False
         self.close_window()  # the error of the last dictation, the new one gets its own window
         self.dictating = True
@@ -1891,7 +1892,7 @@ class Relay:
         if not (keep_hidden and self.window is not None and self.window.hides):
             self.close_window()
         windows = list(self.closing)
-        if self.dictation is not None:
+        if self.dictation is not None and not (keep_hidden and self.dictation.hides):
             self.dictation.close()
             windows.append(self.dictation)
         deadline = time.monotonic() + Dictation.KILL_AFTER + 0.5  # not for ever: a killed one can be stuck in the kernel
@@ -1903,8 +1904,11 @@ class Relay:
 
     def tend_windows(self):
         """Reap ended windows without waiting, kill closing ones that outlive their grace time."""
-        if self.window is not None and not self.window.poll():
-            self.window, self.alert = None, False  # ended by itself (error timeout, Ctrl+Z): no error shown any more
+        if self.window is not None:
+            released_alive = (self.window.released is True and self.window.child is not None
+                              and self.window.child.poll() is None)
+            if not released_alive and not self.window.poll():
+                self.window, self.alert = None, False  # ended by itself: no error shown any more
         self.closing = [window for window in self.closing if window.poll()]
 
     def tend_spare(self):

@@ -278,8 +278,8 @@ class Dictation:
 
     def agent_ended(self):
         """Tell the window and let it go: it keeps what was said, so close() must not end it afterwards. A window
-        that does not read the line within KILL_AFTER hangs and stays the relay's to kill. One that has not started
-        yet has heard nothing: it never starts."""
+        still recording that does not read the line within KILL_AFTER stays the relay's to kill. A hidden window has
+        already released its recorder and can receive the line later. One that has not started never starts."""
         with self.lock:
             started = self.child is not None
         if not started:
@@ -293,14 +293,17 @@ class Dictation:
 
     def _release(self, state):
         with self.lock:
+            if self.released:
+                return True
             if self.child is None or self.child.poll() is not None or not self._write_locked(state):
                 return False
-            deadline = time.monotonic() + self.KILL_AFTER
-            # FIONREAD: the bytes still unread in the pipe. The window reads it from its main loop.
-            while any(fcntl.ioctl(self.fd, termios.FIONREAD, bytes(4))):
-                if time.monotonic() >= deadline or self.child.poll() is not None:
-                    return False
-                time.sleep(0.005)
+            if not self.hides:
+                deadline = time.monotonic() + self.KILL_AFTER
+                # A window still recording must read the release before the relay leaves it running.
+                while any(fcntl.ioctl(self.fd, termios.FIONREAD, bytes(4))):
+                    if time.monotonic() >= deadline or self.child.poll() is not None:
+                        return False
+                    time.sleep(0.005)
             self.released = True
             self._drop_input_locked()
             return True

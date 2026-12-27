@@ -6997,6 +6997,64 @@ class DictationTests(unittest.TestCase):
 
     HIDDEN_REPLY = 'print(\'{"version": 1, "text": "Hallo", "closes": true, "hides": true}\', flush=True)\n'
 
+    def stopped_hidden_window(self, state):
+        self.fake(self.HIDDEN_REPLY +
+                  'for line in sys.stdin.buffer:\n'
+                  '    sys.stdout.buffer.write(line); sys.stdout.buffer.flush()\n'
+                  'time.sleep(30)\n')
+        d = self.start()
+        answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
+        self.addCleanup(answer.close)
+        self.assertEqual(d.read_text(self.parent_r), b'Hallo')
+        os.kill(d.child.pid, signal.SIGSTOP)
+        self.assertTrue(os.WIFSTOPPED(os.waitpid(d.child.pid, os.WUNTRACED)[1]))
+        d.KILL_AFTER = 0
+        if state == 'keep_text':
+            self.assertTrue(d.release_text())
+        else:
+            d.agent_ended()
+            self.assertTrue(d.released)
+        d.close()
+        os.kill(d.child.pid, signal.SIGCONT)
+        self.assertTrue(select.select([answer], [], [], 3)[0])
+        self.assertEqual(answer.readline(), json.dumps({'state': state}).encode() + b'\n')
+        self.assertIsNone(d.child.poll())
+
+    def test_stalled_hidden_window_keeps_text_when_replacement_starts(self):
+        self.stopped_hidden_window('keep_text')
+
+    def test_stalled_hidden_window_keeps_text_when_agent_ends(self):
+        self.stopped_hidden_window('agent_gone')
+
+    def test_hidden_reply_survives_suspend_before_result_is_handled(self):
+        self.fake(self.HIDDEN_REPLY +
+                  'for line in sys.stdin.buffer:\n'
+                  '    sys.stdout.buffer.write(line); sys.stdout.buffer.flush()\n'
+                  'time.sleep(30)\n')
+        runtime = self.home / 'run'
+        runtime.mkdir(mode=0o700)
+        with patch.object(self.bridge, 'runtime_dir', return_value=runtime):
+            relay = load_relay().Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
+            self.addCleanup(relay.drop_pending)
+            d = self.start()
+            answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
+            self.addCleanup(answer.close)
+            text = d.read_text(self.parent_r)
+            relay.dictation, relay.dictating = d, True
+            relay.results.put((text, None, d))
+            relay.end_windows(keep_hidden=True)
+            self.assertIsNone(d.child.poll())
+            relay.handle_results()
+            self.assertIs(relay.window, d)
+            self.assertTrue(self.bridge.pending_path(relay.relay_id).exists())
+            relay.release_windows()
+            relay.end_windows()
+            self.assertTrue(select.select([answer], [], [], 3)[0])
+            self.assertEqual(answer.readline(), b'{"state": "delivering"}\n')
+            self.assertTrue(select.select([answer], [], [], 3)[0])
+            self.assertEqual(answer.readline(), b'{"state": "agent_gone"}\n')
+            self.assertIsNone(d.child.poll())
+
     def test_a_hidden_window_is_told_when_the_agent_ends_before_it_took_the_text(self):
         """Asked for: the text stays to copy when the agent ends after the relay read it and before the editor took it."""
         self.fake(self.HIDDEN_REPLY +
@@ -7913,6 +7971,55 @@ class RelayHandoverTests(unittest.TestCase):
         self.window.close.assert_not_called()
         self.assertIsNone(self.r.window)
         self.assertTrue(self.r.dictating)
+
+    def test_cancelling_replacement_does_not_reoffer_the_old_text(self):
+        self.window.hides = True
+        self.window.release_text.return_value = True
+        path = self.pending()
+        self.r.offered_again = True
+        with patch.object(self.relay.threading, 'Thread'):
+            self.assertTrue(self.r.pressed())
+            self.assertFalse(path.exists())
+            window = self.r.dictation
+            self.r.results.put((None, False, window))
+            self.r.handle_results()
+            self.assertTrue(self.r.pressed())
+        self.assertTrue(self.r.dictating)
+        self.assertIsNone(self.r.delivery)
+
+    def test_cancelling_replacement_without_hidden_copy_keeps_old_text_available(self):
+        path = self.pending()
+        self.r.offered_again = True
+        with patch.object(self.relay.threading, 'Thread'):
+            self.assertTrue(self.r.pressed())
+            self.assertTrue(path.exists())
+            window = self.r.dictation
+            self.r.results.put((None, False, window))
+            self.r.handle_results()
+            self.assertFalse(self.r.pressed())
+        self.assertFalse(self.r.dictating)
+        self.assertIsNotNone(self.r.delivery)
+
+    def test_replacement_waits_when_the_old_pending_file_cannot_be_removed(self):
+        self.window.hides = True
+        self.window.release_text.return_value = True
+        self.window.released = True
+        self.window.poll.return_value = False
+        self.window.child.poll.return_value = None
+        path = self.pending()
+        self.r.offered_again = True
+        path.parent.chmod(0o500)
+        self.addCleanup(path.parent.chmod, 0o700)
+        with patch.object(self.relay.threading, 'Thread'):
+            self.assertFalse(self.r.pressed())
+            self.assertTrue(path.exists())
+            self.assertFalse(self.r.dictating)
+            self.r.tend_windows()
+            self.assertIs(self.r.window, self.window)
+            path.parent.chmod(0o700)
+            self.assertTrue(self.r.pressed())
+            self.assertFalse(path.exists())
+        self.assertIsNone(self.r.delivery)
 
     def test_new_dictation_waits_if_the_hidden_copy_cannot_be_released(self):
         self.window.hides = True
