@@ -4,6 +4,7 @@
 import argparse
 import cairo
 import errno
+import fcntl
 import math
 from collections import deque, namedtuple
 import json
@@ -14,6 +15,7 @@ import select
 import signal
 import stat
 import sys
+import termios
 import threading
 import time
 
@@ -2332,6 +2334,8 @@ class VoiceWindow:
         host = self.args.host
         self.args.host, self.args.relay = None, False
         self.again_offered, self.start_gesture = False, None
+        if not self.layered:
+            self.handed = False  # a relay whose agent is gone drops the reply: the text is still this window's
         if self.handed:
             if self.state != WindowState.HANDED or self.payload is None:  # None: only the last text was asked for
                 self.finish()
@@ -2400,19 +2404,22 @@ class VoiceWindow:
         self.handed = True
 
     def send_and_close(self):
-        """--relay without the floating layer: the text goes out while the window still exists, so a relay that stopped
-        reading leaves it here."""
-        try:
-            self.write_reply({'version': 1, 'text': self.payload})
-        except OSError:  # its agent ended, or the relay itself
-            if not self.parent_alive():
-                self.finish()
-            elif self.state != WindowState.CLOSED:
-                self.keep_text()
-            return
-        # Only now: until the text is out, its length decides whether closing asks.
-        self.release_recorder()  # the next dictation may start at once
-        self.finish(0)
+        """--relay without the floating layer: the text goes out while the window still exists, and the window closes
+        only once the relay has read it. A relay that stopped reading, or found its agent gone first, leaves it here.
+        Called on every tick until then."""
+        if not self.handed:
+            try:
+                self.write_reply({'version': 1, 'text': self.payload})
+            except OSError:  # its agent ended, or the relay itself
+                if not self.parent_alive():
+                    self.finish()
+                elif self.state != WindowState.CLOSED:
+                    self.keep_text()
+                return
+        if not any(fcntl.ioctl(self.out_fd, termios.FIONREAD, bytes(4))):  # the bytes still unread in the pipe
+            # Only now: until the text is out, its length decides whether closing asks.
+            self.release_recorder()  # the next dictation may start at once
+            self.finish(0)
 
     def hand_over(self, again=False):
         """--relay with the floating layer: the text goes to the relay now and the window stays until the relay reports

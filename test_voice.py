@@ -9335,9 +9335,10 @@ class RelayWindowTests(unittest.TestCase):
 
     def test_without_layer_shell_the_window_closes_as_before(self):
         self.w.layered = False  # a normal window cannot give the keyboard back
-        self.assertFalse(self.w.tick())
-        self.assertEqual((self.w.state, self.w.exit_code), ('closed', 0))
+        self.assertTrue(self.w.tick())
         self.assertEqual(os.read(self.out_r, 4096), b'{"version": 1, "text": "Hallo Welt"}\n')
+        self.assertFalse(self.w.tick())  # the relay has it
+        self.assertEqual((self.w.state, self.w.exit_code), ('closed', 0))
         self.assertFalse(self.w.result_due())  # not a second time on exit
 
     def test_a_failure_after_the_text_went_out_never_says_nothing_inserted(self):
@@ -9415,6 +9416,7 @@ class RelayWindowTests(unittest.TestCase):
         def loop():
             self.w.tick()
             replies.append(os.read(read, 4096))
+            self.w.tick()
             self.send({'state': 'agent_gone'})  # the relay ends before the window has
             os.close(read)
 
@@ -9439,6 +9441,34 @@ class RelayWindowTests(unittest.TestCase):
         self.before_the_write(agent_ends_now)
         self.assertTrue(self.w.tick())
         self.assertTrue(self.w.tick())
+        self.assertEqual(self.w.state, 'preview')
+        buffer = self.w.preview_text.get_buffer()
+        self.assertEqual(buffer.get_text(*buffer.get_bounds(), False), 'Hallo Welt')
+
+    def test_without_layer_shell_an_agent_that_ends_before_the_relay_read_the_text_leaves_it_to_copy(self):
+        """Fault: the relay checks its agent before the reply, and the window had closed right after writing it."""
+        import bridge
+        self.w.layered = False
+        read, self.w.out_fd = os.pipe()
+        self.addCleanup(os.close, self.w.out_fd)
+        relay = bridge.Dictation()
+        relay.child = SimpleNamespace(stdin=os.fdopen(os.dup(self.in_w), 'wb'), stdout=os.fdopen(read, 'rb'),
+                                      poll=lambda: None)
+        self.addCleanup(relay.child.stdin.close)
+        relay.fd = relay.child.stdin.fileno()
+        agent, ended = os.pipe()  # a pidfd turns readable like this when its process ends
+        self.addCleanup(os.close, agent)
+        self.addCleanup(os.close, ended)
+        self.w.tick()  # the reply is in the pipe
+        os.write(ended, b'x')
+        got = []
+        thread = threading.Thread(target=lambda: got.append(relay.read_text(agent)))
+        thread.start()
+        while thread.is_alive():
+            self.w.tick()
+            thread.join(0.01)
+        self.w.tick()
+        self.assertEqual(got, [None])
         self.assertEqual(self.w.state, 'preview')
         buffer = self.w.preview_text.get_buffer()
         self.assertEqual(buffer.get_text(*buffer.get_bounds(), False), 'Hallo Welt')
