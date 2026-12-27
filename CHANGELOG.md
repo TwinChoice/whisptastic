@@ -195,6 +195,7 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - **A killed or crashed terminal launcher no longer takes the dictation with it.** A recording stays in the window, and a
   finished text that could not be handed over is shown with **Copy all**.
 - **An unexpected error no longer drops a recording.** Any failure except silence now keeps what was recorded.
+- **A late <kbd>Esc</kbd> in the Pi or OMP terminal no longer drops the finished text** that arrives as the window closes.
 - A paused recording no longer expires after 8 hours.
 - **<kbd>Esc</kbd> in the Pi or OMP terminal asks before it discards a long recording**, as <kbd>Esc</kbd> in the window does.
 - Pi and OMP also keep a text they could not insert when you start a new session or switch to another one.

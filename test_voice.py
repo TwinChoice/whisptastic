@@ -1862,6 +1862,44 @@ class UiTests(unittest.TestCase):
                     close()
                 self.assertEqual(self.w.state, 'closed')
 
+    def test_a_press_before_the_preview_appeared_does_not_count_for_it(self):
+        """Fault: Esc during recognition armed the discard, the preview took the question away, one more Esc closed."""
+        self.w.audio = SimpleNamespace(segments=1, size=31 * voice.RATE * 2)
+        self.w.state, self.w.payload, self.w.preparing = voice.WindowState.TRANSCRIBE, None, True
+        self.escape()
+        self.w.preparing = False
+        opened = self.open_preview('Hallo Welt', seconds=31)
+        with patch('voice.time.monotonic', return_value=opened + 1):
+            self.escape()
+        self.assertEqual((self.w.state, self.w.kicker.get_text()), ('preview', '00:31 VERWERFEN?'))
+
+    def test_a_press_before_a_fault_does_not_discard_the_recording_it_kept(self):
+        """Fault: the "recording kept" line replaced the question, and one more press discarded without asking."""
+        self.w.runtime, self.w.play_error = self.w.runtime or backend.runtime_dir(), Mock()
+        for press in (self.w.request_close, self.w.request_reset):
+            with self.subTest(press=press.__name__):
+                self.w.audio = SimpleNamespace(segments=1, size=31 * voice.RATE * 2, close=Mock(),
+                                               keep=Mock(return_value=True))
+                self.w.state = voice.WindowState.RECORD
+                press()
+                self.w.recover(RuntimeError('boom'))
+                press()
+                self.assertEqual(self.w.state, 'pause')
+                self.w.audio.close.assert_not_called()
+
+    def test_a_recording_device_that_fails_to_close_does_not_stop_the_window(self):
+        """Fault: any error but VoiceError from closing the audio left tick() and ended the window's timer."""
+        broken = Mock(side_effect=OSError('bad file descriptor'))
+        self.w.audio = SimpleNamespace(segments=0, size=0, close=broken, keep=Mock(return_value=False))
+        self.w.state, self.w.play_error = voice.WindowState.RECORD, Mock()
+        self.w.recover(RuntimeError('boom'))
+        self.assertEqual(self.w.state, 'closed')
+        self.w.audio = SimpleNamespace(segments=1, size=voice.RATE * 2, close=broken, transcript=Mock())
+        self.w.state, self.w.payload, self.w.preparing = voice.WindowState.TRANSCRIBE, 'Hallo Welt', False
+        self.w.args.host = None
+        self.assertTrue(self.w.tick())
+        self.assertEqual((self.w.state, self.preview_shows()), ('preview', 'Hallo Welt'))
+
     def test_a_short_or_wholly_copied_preview_closes_with_one_press(self):
         """Asked for: the second press is only for a long text that is not in the clipboard as a whole."""
         self.addCleanup(lambda: self.w.window.get_clipboard().set_content(None))
@@ -8449,18 +8487,19 @@ class RelayWindowTests(unittest.TestCase):
         self.w.layered = False
         read, self.w.out_fd = os.pipe()
         self.addCleanup(os.close, self.w.out_fd)
-        release = self.w.release_recorder
+        self.w.audio.size = 31 * voice.RATE * 2
 
-        def relay_dies_now():  # after the window last looked, before it writes
-            release()
-            self.w.release_recorder = release
+        def relay_dies_now():
             self.relay_dies()
             os.close(read)
 
-        self.w.release_recorder = relay_dies_now
-        self.assertTrue(self.w.tick())
+        self.before_the_write(relay_dies_now)
         self.assertTrue(self.w.tick())
         self.assertEqual((self.w.state, self.preview_text()), ('preview', 'Hallo Welt'))
+        self.assertEqual(self.w.detail.get_text(), 'OpenCode ist beendet · nicht eingefügt')
+        self.w.player.play.assert_called_once()
+        self.w.request_close()  # one press right away
+        self.assertEqual((self.w.state, self.w.kicker.get_text()), ('preview', '00:31 VERWERFEN?'))
 
     def test_a_relay_that_dies_leaves_a_recording_to_copy(self):
         """Asked for: a bare end of file counts like an ended agent while there is audio."""
@@ -8470,6 +8509,59 @@ class RelayWindowTests(unittest.TestCase):
         self.assertTrue(self.w.tick())
         self.assertEqual((self.w.state, self.w.args.host), ('pause', None))
         self.assertEqual(self.w.detail.get_text(), 'OpenCode ist beendet · Enter kopiert')
+
+    def test_a_relay_that_dies_before_the_first_sound_leaves_a_hands_free_recording_on(self):
+        """Fault: the window closed under someone who had started to speak, unlike after an ended agent."""
+        self.w.state, self.w.payload, self.w.record_key = voice.WindowState.RECORD, None, None
+        self.w.audio = SimpleNamespace(segments=1, size=0, close=Mock())
+        self.relay_dies()
+        self.assertTrue(self.w.parent_alive())
+        self.assertEqual((self.w.state, self.w.args.host), ('record', None))
+
+    def test_a_late_terminal_esc_does_not_cost_the_finished_text(self):
+        """Fault: an Esc the harness saw as the window closed made it print nothing and still exit with 0."""
+        self.w.args = SimpleNamespace(host='Pi', language='de', relay=False)
+        self.w.open_check, self.w.start_gesture = False, None
+
+        def loop():
+            self.assertFalse(self.w.tick())
+            os.write(self.in_w, b'esc\n')
+
+        stdout = io.StringIO()
+        with patch('sys.stdout', stdout), patch.object(self.w.loop, 'run', loop), \
+                patch.object(self.w.window, 'present'), patch.object(self.w, 'show_now'), \
+                patch.object(self.w, 'microphone'), patch('voice.runtime_dir', return_value=self.lock_path.parent), \
+                patch('voice.lock_runtime', return_value=os.open(os.devnull, os.O_RDONLY)), \
+                patch('voice.Audio', return_value=self.w.audio), patch('voice.add_unix_signal'), \
+                patch('voice.GLib.timeout_add'):
+            self.assertEqual(self.w.run(), 0)
+        self.assertEqual(stdout.getvalue(), '{"version": 1, "text": "Hallo Welt"}\n')
+
+    def test_a_preview_shown_again_still_says_that_the_agent_ended(self):
+        """Asked for in review: covering and showing the text kept nothing of why it was not inserted."""
+        self.relay_dies()
+        self.assertTrue(self.w.tick())
+        self.w.hide_text()
+        self.w.show_text()
+        self.assertEqual(self.w.detail.get_text(), 'OpenCode ist beendet · nicht eingefügt')
+
+    def test_a_handover_from_the_pill_keeps_the_width_of_the_window(self):
+        """Fault: the hidden view has no width, which removed its smallest width for a later preview."""
+        self.w.toggle_view('pill')
+        widths = [view.get_size_request()[0] for view in self.w.stateful]
+        self.w.tick()
+        self.assertEqual([view.get_size_request()[0] for view in self.w.stateful], widths)
+
+    def before_the_write(self, action):
+        """Runs `action` after the window last looked at the relay, as it writes the text."""
+        write = self.w.write_reply
+
+        def first(reply):
+            self.w.write_reply = write
+            action()
+            write(reply)
+
+        self.w.write_reply = first
 
     def test_a_relay_that_dies_closes_a_window_with_nothing_said(self):
         self.w.state, self.w.payload = voice.WindowState.PAUSE, None
@@ -8600,15 +8692,11 @@ class RelayWindowTests(unittest.TestCase):
         self.w.layered = False
         read, self.w.out_fd = os.pipe()
         self.addCleanup(os.close, self.w.out_fd)
-        release = self.w.release_recorder
-
-        def agent_ends_now():  # after the window last looked, before it writes
-            release()
-            self.w.release_recorder = release
+        def agent_ends_now():
             self.send({'state': 'agent_gone'})
             os.close(read)
 
-        self.w.release_recorder = agent_ends_now
+        self.before_the_write(agent_ends_now)
         self.assertTrue(self.w.tick())
         self.assertTrue(self.w.tick())
         self.assertEqual(self.w.state, 'preview')

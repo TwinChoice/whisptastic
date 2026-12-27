@@ -135,7 +135,9 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   <kbd>Ctrl+Z</kbd> in the agent cannot stop it with the microphone lock held; it gives up the lock and the microphone as soon
   as the text is out. Before the relay stops (<kbd>Ctrl+Z</kbd>) or ends, it closes the window, waits until it is gone and
   kills one that hangs for 1.2 s. It leaves a window that stays open because the agent ended. A window that hangs while the relay runs on can record on until then,
-  and one whose relay is killed at that moment too, but for at most about 15 minutes.
+  and one whose relay is killed at that moment too, but for at most about 15 minutes. A killed or crashed relay counts
+  like an ended agent: the window stays if it has a recording or a text, and a hands-free recording goes on with the
+  microphone on until you finish or discard it, for at most about 15 minutes.
 - **Ready window:** after a dictation the relay starts one window process for the next one (`voice.py --spare`). Until
   the dictation key it shows nothing on the screen, opens no microphone and holds no lock, audio or text. The key press
   sends it one line (`open`, `tap` or `hold`); it answers with one byte before it takes the dictation lock. If a program
