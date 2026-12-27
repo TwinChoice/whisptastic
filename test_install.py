@@ -1530,7 +1530,7 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                 path.write_bytes(original)
 
     def test_blocked_program_directories_are_named_for_repair(self):
-        """A file or inaccessible directory in place of a program folder must be named and moved aside."""
+        """A file in place of a program folder must be moved aside, while an unreadable directory advises restoring permissions."""
         for folder in ('bin', 'icons', 'sounds', 'LICENSES'):
             for damage in ('file', 'unreadable'):
                 with self.subTest(folder=folder, damage=damage):
@@ -1661,6 +1661,10 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                     if run_installed:
                         said = self.said('--check', *extra_args)
                         self.assertIn(f'~/{rel}', said)
+                        if delete_hotkey:
+                            self.assertIn('hotkey.py', said)
+                            self.assertIn(self.INSTALL_AGAIN, said)
+                            self.assertNotIn(self.ITSELF, said)
                         if is_perm:
                             self.assertIn('Restore permissions', said)
                             self.assertNotIn('out of the way', said)
@@ -1771,6 +1775,22 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
             self.assertNotIn('out of the way', out)
         finally:
             fresh.home.chmod(0o700)
+
+        # Damaged program code with a read-only program directory must still name the file and the install command.
+        hotkey = self.data / 'hotkey.py'
+        orig_hotkey = hotkey.read_bytes()
+        hotkey.write_text('def broken(\n', encoding='utf-8')
+        self.data.chmod(0o500)
+        try:
+            said = self.said('--check')
+            self.assertIn('hotkey.py', said)
+            self.assertIn('Restore permissions on: ~/.local/share/whisptastic', said)
+            self.assertIn('Move ~/.local/share/whisptastic/hotkey.py out of the way', said)
+            self.assertIn(self.INSTALL_AGAIN, said)
+            self.assertNotIn(self.ITSELF, said)
+        finally:
+            self.data.chmod(0o700)
+            hotkey.write_bytes(orig_hotkey)
 
     def test_an_empty_git_folder_does_not_make_it_a_checkout(self):
         """The advice was to restore the files with git, which has none of them."""

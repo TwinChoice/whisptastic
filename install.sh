@@ -1194,22 +1194,22 @@ FISH_CONF="$FISH_DIR/conf.d/whisptastic.fish"
 SHELL_FILES="$HOME/.local/state/whisptastic/shell-files"
 RC_FILES=("$BASH_RC" "$ZSH_RC")
 FISH_ELSEWHERE=()
-shell_retry=$RERUN
-[[ $SHELL_INT != off ]] || shell_retry="$RERUN --no-shell-integration"
-if [[ -d $STATE_DIR && ! -L $STATE_DIR && ( ! -r $STATE_DIR || ! -x $STATE_DIR ) ]]; then
-  printf '%s is not readable and writable. Restore permissions on it, then run %s again.\n' "$(disp "$STATE_DIR")" "$shell_retry" >&2
-  exit 1
-elif [[ -L $SHELL_FILES ]]; then
-  printf '%s is a symlink; refusing to read or overwrite it. Remove the link, then run %s again.\n' "$(disp "$SHELL_FILES")" "$shell_retry" >&2
-  exit 1
-elif [[ -e $SHELL_FILES && ! -f $SHELL_FILES ]]; then
-  printf '%s exists and is not a regular file. Move or remove it yourself, then run %s again.\n' "$(disp "$SHELL_FILES")" "$shell_retry" >&2
-  exit 1
-elif [[ -f $SHELL_FILES && ! -r $SHELL_FILES ]]; then
-  printf '%s cannot be read. Restore permissions on it, then run %s again.\n' "$(disp "$SHELL_FILES")" "$shell_retry" >&2
-  exit 1
+if [[ $SHELL_INT == off ]]; then
+  if [[ -d $STATE_DIR && ! -L $STATE_DIR && ( ! -r $STATE_DIR || ! -x $STATE_DIR ) ]]; then
+    printf '%s is not readable and writable. Restore permissions on it, then run %s --no-shell-integration again.\n' "$(disp "$STATE_DIR")" "$RERUN" >&2
+    exit 1
+  elif [[ -L $SHELL_FILES ]]; then
+    printf '%s is a symlink; refusing to read or overwrite it. Remove the link, then run %s --no-shell-integration again.\n' "$(disp "$SHELL_FILES")" "$RERUN" >&2
+    exit 1
+  elif [[ -e $SHELL_FILES && ! -f $SHELL_FILES ]]; then
+    printf '%s exists and is not a regular file. Move or remove it yourself, then run %s --no-shell-integration again.\n' "$(disp "$SHELL_FILES")" "$RERUN" >&2
+    exit 1
+  elif [[ -f $SHELL_FILES && ! -r $SHELL_FILES ]]; then
+    printf '%s cannot be read. Restore permissions on it, then run %s --no-shell-integration again.\n' "$(disp "$SHELL_FILES")" "$RERUN" >&2
+    exit 1
+  fi
 fi
-if [[ -f $SHELL_FILES && ! -L $SHELL_FILES ]]; then
+if [[ -f $SHELL_FILES && -r $SHELL_FILES && ! -L $SHELL_FILES ]]; then
   while IFS= read -r line || [[ -n $line ]]; do
     [[ $line != '~/'* ]] || line=$HOME/${line#'~/'}
     case $line in
@@ -2143,10 +2143,10 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
   broken_paths+=("${blocked_prog[@]}") used_paths+=("${blocked_prog[@]}")
   ((${#broken[@]} == 0)) || fail "Missing or unreadable in $TARGET: $(join_comma "${broken[@]}").$also$perm_note $(fresh_copy "${broken_paths[@]}").$model_warning"
   ((${#blocked_prog[@]} == 0)) || fail "Not an accessible directory: $(join_comma "${blocked_prog[@]}").$also$perm_note $(fresh_copy "${blocked_prog[@]}" "${in_the_way[@]}" "${broken_paths[@]}").$model_warning"
-  ((${#perm_prog[@]} == 0)) || fail "Permissions prevent using $(join_comma "${perm_prog[@]}").$also Restore permissions on $(join_comma "${perm_paths[@]}"), then run $RERUN again.$model_warning"
   # Going on would also write a manifest without the program files, and the next update would take them for foreign.
-  ((listed || IS_CHECKOUT)) || fail "$MANIFEST is missing or lists no program files, so they cannot be checked. $(fresh_copy "$MANIFEST")."
+  ((listed || IS_CHECKOUT)) || fail "$MANIFEST is missing or lists no program files, so they cannot be checked.$perm_note $(fresh_copy "$MANIFEST")."
   ((${#used[@]} == 0)) || fail "Changed since it was installed, and needed for this run: $(join_comma "${used[@]}").$also$perm_note $(fresh_copy "${used_paths[@]}").$model_warning"
+  ((${#perm_prog[@]} == 0)) || fail "Permissions prevent using $(join_comma "${perm_prog[@]}").$also Restore permissions on $(join_comma "${perm_paths[@]}"), then run $RERUN again.$model_warning"
   FILES_COMPARED=1
 fi
 
