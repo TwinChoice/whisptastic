@@ -275,9 +275,15 @@ class Dictation:
 
     def agent_ended(self):
         """Tell the window and let it go: it keeps what was said, so close() must not end it afterwards. A window
-        that does not read the line within KILL_AFTER hangs and stays the relay's to kill."""
+        that does not read the line within KILL_AFTER hangs and stays the relay's to kill. One that has not started
+        yet has heard nothing: it never starts."""
         with self.lock:
-            if self.child is None or self.child.poll() is not None or not self._write_locked(RelayState.AGENT_GONE):
+            started = self.child is not None
+        if not started:
+            self.close()
+            return
+        with self.lock:
+            if self.child.poll() is not None or not self._write_locked(RelayState.AGENT_GONE):
                 return
             deadline = time.monotonic() + self.KILL_AFTER
             # FIONREAD: the bytes still unread in the pipe. The window reads it from its main loop.

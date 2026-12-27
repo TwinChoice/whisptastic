@@ -179,6 +179,11 @@ Ein Befehl geht ohne Diktat direkt an das Programm, wenn
 jeden Agenten, daher starten `codex -p <profil>` und `aider -v` ohne Diktat: Dafür `codex-voice -p <profil>` und
 `aider-voice -v` nehmen. Eine eigene Shell-Funktion mit einem der fünf Namen bleibt und wird nicht umhüllt.
 
+Kann ein Starter das Relay nicht betreiben, meldet er in einer Zeile den Grund und startet das Programm ohne Diktat:
+wenn `$XDG_RUNTIME_DIR` kein privater (0700) tmpfs-Ordner von dir ist oder, bei `opencode`, `aider` und `agy`, wenn der
+Pfad deines Home-Ordners Zeichen enthält, die ein Editor-Befehl in Anführungszeichen setzen müsste, etwa ein
+Leerzeichen. Buchstaben ohne Umlaute und Akzente, Ziffern und `. _ / + - @ : ,` sind in Ordnung.
+
 Auch einfaches `herdr` wird zur Funktion: Ein Aufruf, der Herdr in diesem Terminal zeigt (ohne Argumente, `--session`,
 `--remote`, `session attach`), startet wie `whisptastic-agent herdr`, damit die
 [rechte <kbd>Strg</kbd>](#rechte-strg-im-terminal) seine Bereiche erreicht. Die übrigen Befehle gehen direkt an Herdr, mit
@@ -256,7 +261,8 @@ von dir gedrückt öffnet weiter deinen normalen Editor.
 
 OpenCode, Aider, Antigravity CLI und Pi (über `pi-voice`) schreiben ihren Entwurf nach `$TMPDIR`. `opencode-voice`,
 `aider-voice`, `agy-voice` und `pi-voice` setzen das auf einen privaten Ordner im Arbeitsspeicher (`$XDG_RUNTIME_DIR`,
-0700), der am Ende der Sitzung gelöscht wird. Programme, die der Agent startet, nutzen ihn ebenfalls.
+0700), der am Ende der Sitzung gelöscht wird. Programme, die der Agent startet, nutzen ihn ebenfalls. Läuft eines davon
+weiter und hält die Sperre des Ordners, bleibt der Ordner liegen, und ein späterer Start desselben Agenten löscht ihn.
 
 ### Lokale Modelle
 

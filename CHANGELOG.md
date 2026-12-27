@@ -87,6 +87,18 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - With Parakeet models, a long stretch of steady noise after speech is now shortened before recognition, so quiet words
   before it are lost less often. Speech that never rises clearly above the noise under it is not trimmed, but very faint
   words more than a second after louder speech can still be cut.
+- **An agent still starts by its own name where the relay cannot run.** With an unusual runtime folder or home folder
+  path, the launcher used to stop with a message. It now says why in one line, names `command NAME` and
+  `WHISPTASTIC_NO_RELAY=1`, and starts the program without dictation. A home folder path with `@`, `:` or `,` works
+  with dictation.
+- A program the agent left running keeps its temporary folder; a later start removes it once nothing uses it.
+- `claude 2>file` sends error output to the file again behind the relay, and so does redirecting it to another
+  terminal.
+- `kill %1` or `kill -HUP %1` ends an agent suspended with <kbd>Ctrl+Z</kbd>. The relay used to stop again and
+  leave the job standing.
+- Claude Code gets the dictated text also when the path of `$XDG_RUNTIME_DIR` goes through a symbolic link.
+- Closing the terminal or logging out leaves no temporary folder behind. An agent that ignores the hang-up sees its
+  terminal end, as it would without the relay, and a dictation it has not taken stays in the window.
 - On GTK versions older than 4.20 (including 4.16 to 4.19), the window stylesheet now resolves to the same light or
   dark theme as the drawn waveform, live dot and settings level meter.
 - **A killed GPU engine build no longer blocks the next installer run.** Leftover temporary GPU build and stamp files

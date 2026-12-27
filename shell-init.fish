@@ -13,7 +13,7 @@ if status is-interactive
     function __whisptastic_relay_wanted
         test -t 0; and test -t 1; or return 1
         test -z "$WHISPTASTIC_NO_RELAY"; and test -z "$WHISPTASTIC_RELAY"; or return 1
-        # The launchers refuse to start without the user's own runtime folder (su keeps the first user's).
+        # The relay needs the user's own runtime folder (su keeps the first user's).
         test -n "$XDG_RUNTIME_DIR"; and test -d "$XDG_RUNTIME_DIR"; and test -O "$XDG_RUNTIME_DIR"; or return 1
         test -x "$HOME/.local/share/whisptastic/bin/agent-voice"; or return 1
         set -l args $argv[2..-1]

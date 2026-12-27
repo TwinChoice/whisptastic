@@ -170,8 +170,9 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
 - Programs of the same user are inside the trust boundary. Helper processes are dumpable again after `exec`. Their audio
   file descriptors would be readable for such programs via `/proc/<pid>/fd`.
 - **Claude Code, OpenCode and Aider** need a named draft file. It lives in a private folder (0700) in memory and is
-  deleted on close. The launchers remove orphaned folders on the next start, only if no process still holds their
-  lock (`flock`). OpenCode names the file after the current time, which is predictable, but only you can write to the
+  deleted on close. While a program the agent left running still holds the folder's lock (`flock`), the folder and the
+  text in it stay. The launchers remove such folders, and those of a crashed session, on a later start once no process
+  holds the lock. OpenCode names the file after the current time, which is predictable, but only you can write to the
   folder.
 - **Aider:** a few milliseconds pass between the relay's check that Aider waits at its prompt and the editor key. If
   Aider starts a program or asks a question in exactly that moment, the key reaches it. In a program it does what

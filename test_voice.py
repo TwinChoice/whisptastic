@@ -15,6 +15,7 @@ import random
 import re
 from pathlib import Path
 import select
+import shlex
 import shutil
 import signal
 import stat
@@ -6060,6 +6061,32 @@ sys.exit(7)
         self.assertEqual(log.read_bytes(), b'ab\x07[Hallo Relay]\x07[NONE]cd')
         self.assertEqual(code, 7)  # the agent's exit code passes through
 
+    def test_error_output_sent_to_a_file_stays_there(self):
+        """`claude 2>file` behind the relay. With error output on the terminal the agent gets one there."""
+        import tempfile
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base)
+        here = Path(__file__).resolve().parent
+        agent = base / 'agent.py'
+        agent.write_text('import os, sys\n'
+                         'open(sys.argv[1], "w").write(repr([os.isatty(fd) for fd in (0, 1, 2)]))\n'
+                         'os.write(2, b"oops\\n")\n')
+        seen, errors = base / 'seen', base / 'errors'
+        relay = ['/usr/bin/python3', '-EsB', str(here / 'relay.py'), 'Test', '--', '/usr/bin/python3', str(agent), str(seen)]
+        env = private_env(self, base)
+        command = f'exec {shlex.join(relay)} 2>{shlex.quote(str(errors))}'
+        self.assertEqual(run_on_terminal(['sh', '-c', command], env), 0)
+        self.assertEqual((seen.read_text(), errors.read_text()), ('[True, True, False]', 'oops\n'))
+        self.assertEqual(run_on_terminal(relay, env), 0)
+        self.assertEqual(seen.read_text(), '[True, True, True]')
+        other, other_end = os.openpty()
+        self.addCleanup(os.close, other)
+        self.addCleanup(os.close, other_end)
+        command = f'exec {shlex.join(relay)} 2>{os.ttyname(other_end)}'
+        self.assertEqual(run_on_terminal(['sh', '-c', command], env), 0)
+        self.assertTrue(select.select([other], [], [], 10)[0], 'nothing reached the other terminal')
+        self.assertEqual(os.read(other, 100), b'oops\r\n')
+
     def test_meta_space_from_konsole_and_a_key_change_while_running(self):
         import shutil
         import tempfile
@@ -7219,6 +7246,14 @@ class RelayHandoverTests(unittest.TestCase):
     def fake_window(alive=True):
         return Mock(send=Mock(return_value=True), poll=Mock(return_value=alive), child=Mock())
 
+    def test_a_window_not_yet_started_when_the_agent_ends_never_starts(self):
+        """A dictation key just before: its window would open, and record, with nothing left to dictate to."""
+        window = self.bridge.Dictation()
+        window.agent_ended()
+        with patch.object(self.bridge, 'launch_window') as launch:
+            window.start('OpenCode')
+        launch.assert_not_called()
+
     def sent(self, window=None):
         return [c.args if len(c.args) > 1 and c.args[1] else c.args[0] for c in (window or self.window).send.call_args_list]
 
@@ -7813,11 +7848,94 @@ class AgentVoiceLauncherTests(unittest.TestCase):
         self.assertEqual((result.returncode, seen), (1, None))
         result, seen = self.launch('aider', PATH='/usr/bin')
         self.assertEqual((result.returncode, seen), (127, None))
-        odd = self.base / 'my home'
-        (odd / '.local/share').mkdir(parents=True)
-        (odd / '.local/share/whisptastic').symlink_to(self.base / '.local/share/whisptastic')
-        result, seen = self.launch('aider', HOME=str(odd))
-        self.assertEqual((result.returncode, seen), (1, None))
+
+    def bare_stand_in(self, name):
+        """A harness that needs no private TMPDIR: behind no launcher it gets none."""
+        (self.bin / name).write_text(
+            '#!/usr/bin/python3\nimport json, os, sys\n'
+            f'json.dump({{"argv": sys.argv[1:], "env": dict(os.environ)}}, open({str(self.out)!r}, "w"))\n')
+
+    def other_home(self, name):
+        home = self.base / name
+        (home / '.local/share').mkdir(parents=True)
+        (home / '.local/share/whisptastic').symlink_to(self.base / '.local/share/whisptastic')
+        return home
+
+    def assert_started_without_dictation(self, result, seen, name):
+        """One line that names both ways around, then the real program without the relay."""
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+        self.assertIn('starts without dictation', result.stderr)
+        self.assertIn(f'`command {name}`', result.stderr)
+        self.assertIn('WHISPTASTIC_NO_RELAY=1', result.stderr)
+        self.assertNotIn('WHISPTASTIC_AGENT_TMP', seen['env'])
+        self.assertNotIn('VISUAL', seen['env'])
+        self.assertEqual(seen['env']['WHISPTASTIC_NO_RELAY'], '1')  # a shell inside it starts the name again
+
+    def test_a_home_path_that_needs_quoting_starts_the_harness_without_dictation(self):
+        for name in ('my home', 'a$b', "o'neil", 'x;y'):
+            with self.subTest(home=name):
+                self.bare_stand_in('opencode')
+                result, seen = self.launch('opencode', '-c', 'my dir', HOME=str(self.other_home(name)))
+                self.assert_started_without_dictation(result, seen, 'opencode')
+                self.assertEqual(seen['argv'], ['-c', 'my dir'])
+
+    def test_a_home_path_with_an_at_sign_keeps_dictation(self):
+        """/home/user@example.com is safe unquoted, both split at spaces and through a shell."""
+        home = self.other_home('user@example.com,a:b')
+        result, seen = self.launch('aider', HOME=str(home))
+        self.assertEqual((result.returncode, result.stderr), (0, ''))
+        words = [f'{home}/.local/share/whisptastic/draft-editor', '--agent=aider']
+        self.assertEqual(seen['env']['VISUAL'].split(), words)
+        shell = subprocess.run(['sh', '-c', f'printf "%s\\n" {seen["env"]["VISUAL"]}'], capture_output=True, text=True,
+                               check=True)
+        self.assertEqual(shell.stdout.splitlines(), words)
+
+    def test_without_a_private_runtime_folder_the_harness_starts_without_dictation(self):
+        self.bare_stand_in('aider')
+        runtime = Path(self.env['XDG_RUNTIME_DIR'])
+        link = self.base / 'runtime-link'
+        link.symlink_to(runtime)
+        for what, value, mode in (('open to others', str(runtime), 0o755), ('itself a link', str(link), 0o700),
+                                  ('gone', str(self.base / 'gone'), 0o700), ('unset', None, 0o700),
+                                  ('relative', os.path.relpath(runtime), 0o700)):
+            with self.subTest(what):
+                runtime.chmod(mode)
+                if value is None:
+                    self.env.pop('XDG_RUNTIME_DIR')
+                    result, seen = self.launch('aider', '--yes')
+                    self.env['XDG_RUNTIME_DIR'] = str(runtime)
+                else:
+                    result, seen = self.launch('aider', '--yes', XDG_RUNTIME_DIR=value)
+                self.assert_started_without_dictation(result, seen, 'aider')
+                self.assertEqual(seen['argv'], ['--yes'])
+        runtime.chmod(0o700)
+
+    def test_a_wrapper_that_starts_the_launcher_still_ends_without_dictation(self):
+        share = self.base / '.local/share/whisptastic'
+        starts = self.base / 'starts'
+        (self.bin / 'aider').write_text(f'#!/usr/bin/bash\necho >> {starts}\n[[ $(wc -l < {starts}) -lt 9 ]] || exit 99\n'
+                                        f'exec {share}/bin/agent-voice aider\n')
+        Path(self.env['XDG_RUNTIME_DIR']).chmod(0o755)
+        result, _ = self.launch('aider')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('aider-voice is already running here.', result.stderr)
+
+    def test_the_folder_stays_while_a_program_left_running_holds_it(self):
+        """The program still has TMPDIR there. The next start removes the folder once nobody holds it."""
+        pid = self.base / 'pid'
+        (self.bin / 'aider').write_text('#!/usr/bin/bash\necho said >"$TMPDIR/kept"\n'
+                                        f'sleep 120 </dev/null >/dev/null 2>&1 &\necho $! >{pid}\nexit 3\n')
+        runtime = Path(self.env['XDG_RUNTIME_DIR'])
+        result, _ = self.launch('aider')
+        self.assertEqual((result.returncode, result.stderr), (3, ''))
+        left = end_on_cleanup(self, int(pid.read_text()))
+        [folder] = runtime.glob('whisptastic-aider.*')
+        self.assertEqual((folder / 'kept').read_text(), 'said\n')
+        left()
+        (self.bin / 'aider').write_text('#!/usr/bin/bash\n')
+        self.launch('aider')
+        self.assertEqual(list(runtime.glob('whisptastic-aider.*')), [])
 
     def test_crashed_sessions_folder_is_cleaned_up_a_live_one_kept(self):
         import fcntl
@@ -7853,6 +7971,19 @@ class AgentVoiceLauncherTests(unittest.TestCase):
 def time_now():
     import time
     return time.time()
+
+
+def end_on_cleanup(test, pid):
+    """A function that kills a process which is not our child and returns once it has ended, also run at cleanup."""
+    fd = os.pidfd_open(pid)
+    test.addCleanup(os.close, fd)
+
+    def end():
+        if not select.select([fd], [], [], 0)[0]:
+            signal.pidfd_send_signal(fd, signal.SIGKILL)
+            select.select([fd], [], [], 10)
+    test.addCleanup(end)
+    return end
 
 
 class ClaudeVoiceLauncherTests(unittest.TestCase):
@@ -7905,6 +8036,506 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(list(Path(env['XDG_RUNTIME_DIR']).glob('whisptastic-claude.*')), [])
 
+
+    def test_without_a_private_runtime_folder_claude_starts_without_dictation(self):
+        """One line naming `command claude` and WHISPTASTIC_NO_RELAY=1, then Claude as it would run alone."""
+        base, share, fakes, env = self.home()
+        out = base / 'seen.json'
+        claude = fakes / 'claude'
+        claude.write_text('#!/usr/bin/python3\nimport json, os, sys\n'
+                          f'json.dump({{"argv": sys.argv[1:], "umask": oct(os.umask(0)), "visual": os.environ.get("VISUAL"), '
+                          f'"no_relay": os.environ.get("WHISPTASTIC_NO_RELAY")}}, open({str(out)!r}, "w"))\nsys.exit(7)\n')
+        claude.chmod(0o755)
+        env.pop('VISUAL', None)
+        runtime = Path(env['XDG_RUNTIME_DIR'])
+        for what, mode, value in (('open to others', 0o755, str(runtime)), ('unset', 0o700, None),
+                                  ('relative', 0o700, os.path.relpath(runtime))):  # a window starts in /
+            with self.subTest(what):
+                runtime.chmod(mode)
+                given = {k: v for k, v in env.items() if k != 'XDG_RUNTIME_DIR'}
+                if value:
+                    given['XDG_RUNTIME_DIR'] = value
+                result = subprocess.run([str(share / 'bin/whisptastic-agent'), 'claude', '--resume', 'a b'], env=given,
+                                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+                                        preexec_fn=lambda: os.umask(0o022))
+                self.assertEqual(result.returncode, 7, result.stderr)
+                [line] = result.stderr.splitlines()
+                self.assertIn('claude starts without dictation', line)
+                self.assertIn('`command claude`', line)
+                self.assertIn('WHISPTASTIC_NO_RELAY=1', line)
+                self.assertEqual(json.loads(out.read_text()), {'argv': ['--resume', 'a b'], 'umask': '0o22', 'visual': None,
+                                                               'no_relay': '1'})  # a shell inside it starts claude again
+                self.assertEqual(list(runtime.glob('whisptastic-*')), [])
+        runtime.chmod(0o700)
+
+    def test_claude_session_folder_stays_while_a_program_left_running_holds_it(self):
+        base, share, fakes, env = self.home()
+        pid = base / 'pid'
+        claude = fakes / 'claude'
+        claude.write_text('#!/usr/bin/bash\n[[ ${1-} != again ]] || exit 0\n'
+                          f'sleep 120 </dev/null >/dev/null 2>&1 &\necho $! >{pid}\n')
+        claude.chmod(0o755)
+        runtime = Path(env['XDG_RUNTIME_DIR'])
+
+        def run(*args):
+            result = subprocess.run([str(share / 'bin/whisptastic-agent'), 'claude', *args], env=env,
+                                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+            self.assertEqual((result.returncode, result.stderr), (0, ''))
+        run()
+        left = end_on_cleanup(self, int(pid.read_text()))
+        self.assertEqual(len(list(runtime.glob('whisptastic-claude.*'))), 1)
+        run('again')  # another session neither takes the folder away nor keeps its own
+        self.assertEqual(len(list(runtime.glob('whisptastic-claude.*'))), 1)
+        left()
+        run('again')
+        self.assertEqual(list(runtime.glob('whisptastic-claude.*')), [])
+
+    # agent, session keeper, relay, launcher: each the parent of the one before
+    AGENT_HEAD = ('#!/usr/bin/python3\nimport os, signal, sys, time\n'
+                  'def parent(pid):\n'
+                  '    return int(open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[1])\n')
+    AGENT_READY = 'os.write(1, f"{{{os.getpid()} {parent(parent(os.getppid()))}}}".encode())\n'
+
+    def in_terminal(self, argv, env, then=None):
+        """argv on a new pseudo terminal, as the terminal's own program or (then: what the shell runs after it) as a job
+        of an interactive shell. SIGHUP as a terminal gives it, whatever the test runner ignores."""
+        import termios
+        if then:
+            argv = ['bash', '--norc', '--noprofile', '-i', '-c', f'{shlex.join(argv)}; {then}']
+
+        def controlling():
+            signal.signal(signal.SIGHUP, signal.SIG_DFL)
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+        master, slave = os.openpty()
+        proc = subprocess.Popen(argv, env=env, stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
+                                preexec_fn=controlling)
+        os.close(slave)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        window = [master]
+        close = lambda: window and os.close(window.pop())
+        self.addCleanup(close)
+        return master, close, proc
+
+    def shown(self, master, pattern, seen=b''):
+        while not (found := re.search(pattern, seen)):
+            self.assertTrue(select.select([master], [], [], 10)[0], seen)
+            seen += os.read(master, 4096)
+        return found
+
+    def waited_for(self, what, condition):
+        deadline = time.monotonic() + 10
+        while not condition():
+            self.assertLess(time.monotonic(), deadline, what)
+            time.sleep(0.01)
+
+    def processes(self, ready):
+        """pidfds of the agent and the launcher it reported, killed at cleanup if the test leaves them behind."""
+        ends = []
+        for pid in map(int, ready.groups()):
+            ends.append(os.pidfd_open(pid))
+            self.addCleanup(os.close, ends[-1])
+            end_on_cleanup(self, pid)
+        return ends
+
+    def assert_all_ended(self, ends, env):
+        for fd, who in zip(ends, ('agent', 'launcher')):
+            self.assertTrue(select.select([fd], [], [], 10)[0], f'the {who} still runs')
+        self.assert_no_session_folder(env)
+
+    def assert_no_session_folder(self, env):
+        self.assertEqual(list(Path(env['XDG_RUNTIME_DIR']).glob('whisptastic-*.*')), [])  # one folder per session
+
+    LAUNCHERS = ((['whisptastic-agent', 'claude'], 'claude'), (['agent-voice', 'aider'], 'aider'))
+
+    def test_closing_the_terminal_ends_the_agent_and_removes_its_folder(self):
+        """docs/setup.md: the private folder is removed when the session ends, also by closing the terminal. The launcher
+        is the terminal's own program or a job of an interactive shell, where the agent may be suspended with Ctrl+Z."""
+        for launcher, name in self.LAUNCHERS:
+            for started, then in (('by the terminal', None), ('from a shell', 'true'),
+                                  # `read` keeps the shell, and with it the stopped job, until the terminal closes
+                                  ('suspended under a shell', 'echo "[stopped]"; read -r _')):
+                with self.subTest(name, started=started):
+                    base, share, fakes, env = self.home()
+                    agent = fakes / name
+                    agent.write_text(self.AGENT_HEAD + self.AGENT_READY + 'while os.read(0, 4096):\n    pass\n')
+                    agent.chmod(0o755)
+                    master, close, _ = self.in_terminal([str(share / 'bin' / launcher[0]), *launcher[1:]], env, then)
+                    ends = self.processes(self.shown(master, rb'\{(\d+) (\d+)\}'))
+                    self.assertEqual(len(list(Path(env['XDG_RUNTIME_DIR']).glob(f'whisptastic-{name}.*'))), 1)
+                    if started == 'suspended under a shell':
+                        os.write(master, b'\x1a')
+                        self.shown(master, rb'\[stopped\]')
+                    close()
+                    self.assert_all_ended(ends, env)
+
+    def test_an_agent_that_ignores_the_hangup_sees_its_terminal_end(self):
+        """An agent behind the relay ends with the terminal as it would without it: one SIGHUP, then the end of its
+        input, also when it ignores the signal."""
+        for started, then in (('by the terminal', None), ('from a shell', 'true')):
+            with self.subTest(started=started):
+                base, share, fakes, env = self.home()
+                hangups = base / 'hangups'
+                agent = fakes / 'claude'
+                agent.write_text(self.AGENT_HEAD
+                                 + f'signal.signal(signal.SIGHUP, lambda *_: open({str(hangups)!r}, "a").write("hup\\n"))\n'
+                                 + self.AGENT_READY
+                                 + 'try:\n    while os.read(0, 4096):\n        pass\n'
+                                 + 'except OSError:\n    pass\n'
+                                 + 'time.sleep(0.3)\n')  # time for a second hang-up to arrive
+                agent.chmod(0o755)
+                master, close, _ = self.in_terminal([str(share / 'bin/whisptastic-agent'), 'claude'], env, then)
+                ends = self.processes(self.shown(master, rb'\{(\d+) (\d+)\}'))
+                close()
+                self.assert_all_ended(ends, env)
+                self.assertEqual(hangups.read_text(), 'hup\n')
+
+    def test_the_end_signal_still_reaches_an_agent_that_printed_while_the_terminal_closed(self):
+        """docs/setup.md: the private folder is removed when the session ends. The relay goes on handling signals when
+        output and the end of the terminal arrive together."""
+        base, share, fakes, env = self.home()
+        cut_off = base / 'cut-off'
+        agent = fakes / 'claude'
+        agent.write_text(self.AGENT_HEAD + 'signal.signal(signal.SIGHUP, signal.SIG_IGN)\n' + self.AGENT_READY
+                         + 'while True:\n'
+                         '    try:\n'
+                         '        os.write(1, b"." * 4096)\n'
+                         '    except OSError:\n'
+                         f'        open({str(cut_off)!r}, "w").close()\n'
+                         '        time.sleep(0.05)\n')
+        agent.chmod(0o755)
+        master, close, proc = self.in_terminal([str(share / 'bin/whisptastic-agent'), 'claude'], env)
+        ends = self.processes(self.shown(master, rb'\{(\d+) (\d+)\}'))
+        close()  # nothing was read meanwhile: the relay holds output of the agent
+        self.waited_for('the agent never lost its terminal', cut_off.exists)
+        os.killpg(proc.pid, signal.SIGTERM)
+        self.assert_all_ended(ends, env)
+
+    def relay_started_through(self, share, code):
+        """start_relay.py replaced by one that runs `code` before the relay."""
+        (share / 'start_relay.py').unlink()
+        (share / 'start_relay.py').write_text('import os, sys, time\nimport relay\n' + code
+                                              + 'sys.argv[0] = relay.__file__\nsys.exit(relay.main(sys.argv))\n')
+
+    def test_a_terminal_closed_while_the_relay_starts_leaves_nothing_behind(self):
+        """Closed before the relay looks at the terminal, before the session keeper has reset its signals, or before it
+        passes them on: the agent does not stay, and neither does the folder."""
+        slow = ('real = relay.{0}\n'
+                'def slow(*args):\n'
+                '    open({1!r}, "w").close()\n'
+                '    time.sleep(0.5)\n'
+                '    return real(*args)\n'
+                'relay.{0} = slow\n')
+        for moment in ('before the relay', 'keep_session', 'foreground'):
+            with self.subTest(moment):
+                base, share, fakes, env = self.home()
+                reached, ran = base / 'reached', base / 'ran'
+                if moment == 'before the relay':
+                    code = (f'open({str(reached)!r}, "w").close()\n'
+                            'while os.isatty(0):\n    time.sleep(0.01)\n')
+                else:
+                    code = slow.format(moment, str(reached))
+                self.relay_started_through(share, code)
+                agent = fakes / 'claude'
+                agent.write_text(f'#!/usr/bin/python3\nimport os\nopen({str(ran)!r}, "w").write(str(os.getpid()))\n'
+                                 'try:\n    while os.read(0, 4096):\n        pass\n'
+                                 'except OSError:\n    pass\n')
+                agent.chmod(0o755)
+                _, close, proc = self.in_terminal([str(share / 'bin/whisptastic-agent'), 'claude'], env)
+                self.waited_for('the relay never got there', reached.exists)
+                close()
+                proc.wait(timeout=10)
+                self.assert_no_session_folder(env)
+                if moment == 'before the relay':
+                    self.assertFalse(ran.exists(), 'the agent was started on a closed terminal')
+                elif ran.exists():
+                    self.waited_for('the agent still runs', lambda: not Path(f'/proc/{ran.read_text()}').exists())
+
+    def test_the_end_signal_to_the_session_removes_the_folder(self):
+        """docs/setup.md: the private folder is removed when the session ends, also by SIGTERM at a logout."""
+        for launcher, name in self.LAUNCHERS:
+            with self.subTest(name):
+                base, share, fakes, env = self.home()
+                agent = fakes / name
+                agent.write_text(self.AGENT_HEAD + self.AGENT_READY + 'while os.read(0, 4096):\n    pass\n')
+                agent.chmod(0o755)
+                master, _, proc = self.in_terminal([str(share / 'bin' / launcher[0]), *launcher[1:]], env)
+                ends = self.processes(self.shown(master, rb'\{(\d+) (\d+)\}'))
+                os.killpg(proc.pid, signal.SIGTERM)
+                self.assert_all_ended(ends, env)
+
+    def test_a_dictation_waiting_for_the_editor_stays_in_the_window_when_the_terminal_closes(self):
+        """The window keeps a text the agent never took. An agent that is slow to end must not be handed it."""
+        base, share, fakes, env = self.home()
+        here = Path(__file__).resolve().parent
+        (share / 'agent-editor').symlink_to(here / 'agent-editor')
+        states, pid = base / 'states', base / 'window.pid'
+        window = base / '.local/bin/whisptastic'
+        window.parent.mkdir(parents=True, exist_ok=True)
+        window.write_text('#!/usr/bin/python3\nimport os, sys\n'
+                          f'open({str(pid)!r}, "w").write(str(os.getpid()))\n'
+                          'print(\'{"version": 1, "text": "keep me"}\', flush=True)\n'
+                          f'log = open({str(states)!r}, "a", buffering=1)\n'
+                          'for line in sys.stdin:\n'
+                          '    log.write(line)\n'
+                          '    if \'"done"\' in line or \'"agent_gone"\' in line:\n'
+                          '        break\n')
+        window.chmod(0o755)
+        agent = fakes / 'claude'
+        # its own editor is open (the lock) until the hang-up, then it takes a moment to end and still reads keys
+        agent.write_text(self.AGENT_HEAD + f'import select, subprocess, tty\nsys.path.insert(0, {str(share)!r})\n'
+                         'import bridge\ntty.setraw(0)\n'
+                         'draft = os.path.join(os.environ["TMPDIR"], f"claude-{os.getuid()}")\n'
+                         'os.mkdir(draft, 0o700)\n'
+                         'draft = os.path.join(draft, "claude-prompt-01234567-0123-0123-0123-0123456789ab.md")\n'
+                         'open(draft, "w").close()\n'
+                         'lock, ending = bridge.take_editor_lock(), []\n'
+                         'def hang_up(*_):\n'
+                         '    os.close(lock)\n'
+                         '    ending.append(time.monotonic() + 1)\n'
+                         'signal.signal(signal.SIGHUP, hang_up)\n'
+                         + self.AGENT_READY +
+                         'while not ending or time.monotonic() < ending[0]:\n'
+                         '    try:\n'
+                         '        key = os.read(0, 1) if select.select([0], [], [], 0.02)[0] else None\n'
+                         '    except OSError:\n'
+                         '        key = b""\n'
+                         '    if key == b"\\x07":\n'
+                         '        subprocess.run([os.environ["VISUAL"], draft])\n'
+                         '    elif key == b"":\n'
+                         '        time.sleep(0.02)\n')
+        agent.chmod(0o755)
+        master, close, _ = self.in_terminal([str(share / 'bin/whisptastic-agent'), 'claude'], env)
+        ends = self.processes(self.shown(master, rb'\{(\d+) (\d+)\}'))
+        self.addCleanup(lambda: pid.exists() and Path(f'/proc/{pid.read_text()}').exists()
+                        and os.kill(int(pid.read_text()), signal.SIGKILL))
+        os.write(master, b'\x1b\x16')
+        self.waited_for('the text never waited for the editor', lambda: states.exists() and 'waiting' in states.read_text())
+        close()
+        self.assert_all_ended(ends, env)
+        self.waited_for('the window was told nothing', lambda: re.search('"done"|"agent_gone"', states.read_text()))
+        self.assertIn('"agent_gone"', states.read_text())
+        self.assertNotIn('"done"', states.read_text())
+
+    def window_program(self, base, body):
+        """~/.local/bin/whisptastic that notes each start (its pid and arguments) and then runs `body`. Returns the notes;
+        whatever still runs is killed at cleanup."""
+        starts = base / 'starts'
+        window = base / '.local/bin/whisptastic'
+        window.parent.mkdir(parents=True, exist_ok=True)
+        window.write_text('#!/usr/bin/python3\nimport os, sys\n'
+                          f'print(os.getpid(), *sys.argv[1:], file=open({str(starts)!r}, "a"), flush=True)\n' + body)
+        window.chmod(0o755)
+
+        def kill():
+            for line in starts.read_text().splitlines() if starts.exists() else ():
+                with contextlib.suppress(OSError):
+                    os.kill(int(line.split()[0]), signal.SIGKILL)
+        self.addCleanup(kill)
+        return starts
+
+    TEXT_WINDOW = ('print(\'{"version": 1, "text": "keep me"}\', flush=True)\n'
+                   'log = open(os.path.expanduser("~/states"), "a", buffering=1)\n'
+                   'for line in sys.stdin:\n'
+                   '    log.write(line)\n'
+                   '    if \'"done"\' in line or \'"agent_gone"\' in line:\n'
+                   '        break\n')
+    # raw terminal, an empty Claude draft, and an agent that takes 0.6 s to end after the hang-up
+    SLOW_AGENT = ('import tty\n'
+                  'tty.setraw(0)\n'
+                  'folder = os.path.join(os.environ["TMPDIR"], f"claude-{os.getuid()}")\n'
+                  'os.mkdir(folder, 0o700)\n'
+                  'draft = os.path.join(folder, "claude-prompt-01234567-0123-0123-0123-0123456789ab.md")\n'
+                  'open(draft, "w").close()\n'
+                  'hung_up = []\n'
+                  'signal.signal(signal.SIGHUP, lambda *_: hung_up.append(time.monotonic()))\n')
+
+    def switch_right_ctrl_on(self, base, env):
+        env.pop('XDG_CONFIG_HOME', None)
+        (base / '.config/whisptastic').mkdir(parents=True)
+        (base / '.config/whisptastic/settings.json').write_text('{"right_ctrl": true}\n')
+
+    KITTY_AGENT = 'os.write(1, b"\\x1b[?u\\x1b[>1u")\n'  # asks for the kitty keyboard protocol, as Claude Code does
+
+    def answer_kitty(self, master):
+        """A terminal with the protocol: it answers the agent, and the relay that then widens the keys."""
+        os.write(master, b'\x1b[?1u')
+        self.shown(master, rb'\x1b\[\?u')
+        os.write(master, b'\x1b[?31u')
+
+    def test_a_right_ctrl_still_down_when_the_terminal_closes_opens_no_window(self):
+        """No microphone window may open once the terminal is closed, also for a key pressed just before."""
+        for what, release in (('hold', b''), ('tap', b'\x1b[57448;1:3u')):
+            with self.subTest(what):
+                base, share, fakes, env = self.home()
+                self.switch_right_ctrl_on(base, env)
+                starts = self.window_program(base, 'sys.stdin.read()\n')
+                agent = fakes / 'claude'
+                agent.write_text(self.AGENT_HEAD + self.SLOW_AGENT + self.KITTY_AGENT
+                                 + self.AGENT_READY + 'while not hung_up or time.monotonic() < hung_up[0] + 0.6:\n'
+                                 '    time.sleep(0.02)\n')
+                agent.chmod(0o755)
+                master, close, proc = self.in_terminal([str(share / 'bin/whisptastic-agent'), 'claude'], env)
+                ends = self.processes(self.shown(master, rb'\{(\d+) (\d+)\}'))
+                self.answer_kitty(master)
+                time.sleep(0.05)
+                os.write(master, b'\x1b[57448;1:1u')
+                time.sleep(0.02)
+                os.write(master, release)
+                time.sleep(0.02)
+                close()
+                proc.wait(timeout=10)
+                self.assert_all_ended(ends, env)
+                self.assertFalse(starts.exists(), starts.exists() and starts.read_text())
+
+    def test_a_text_on_its_way_to_the_agent_stays_only_in_the_window_when_the_terminal_closes(self):
+        """The window is told that the agent is gone and keeps the text: an agent still ending must not take it too."""
+        base, share, fakes, env = self.home()
+        (share / 'agent-editor').symlink_to(Path(__file__).resolve().parent / 'agent-editor')
+        env.update(VISUAL='true', EDITOR='true')  # what agent-editor opens without a waiting text
+        self.window_program(base, self.TEXT_WINDOW)
+        taken = base / 'taken'
+        agent = fakes / 'claude'
+        agent.write_text(self.AGENT_HEAD + self.SLOW_AGENT + 'import subprocess\n' + self.AGENT_READY
+                         + 'while os.read(0, 1) != b"\\x07":\n    pass\n'
+                         'os.write(1, b"{key}")\n'
+                         'while not hung_up:\n    time.sleep(0.01)\n'
+                         'time.sleep(0.2)\n'
+                         'subprocess.run([os.environ["VISUAL"], draft])\n'
+                         f'open({str(taken)!r}, "w").write(open(draft).read())\n')
+        agent.chmod(0o755)
+        master, close, _ = self.in_terminal([str(share / 'bin/whisptastic-agent'), 'claude'], env)
+        ends = self.processes(self.shown(master, rb'\{(\d+) (\d+)\}'))
+        os.write(master, b'\x1b\x16')
+        self.shown(master, rb'\{key\}')
+        close()
+        self.assert_all_ended(ends, env)
+        self.assertEqual(taken.read_text(), '')
+        self.assertIn('agent_gone', (base / 'states').read_text())
+
+    def test_no_next_window_is_prepared_when_the_terminal_closes(self):
+        base, share, fakes, env = self.home()
+        starts = self.window_program(base, 'if "--spare" in sys.argv:\n    sys.stdin.read()\n    sys.exit()\n'
+                                           + self.TEXT_WINDOW)
+        agent = fakes / 'claude'
+        # its own editor stays open (the lock), so the text waits in the window
+        agent.write_text(self.AGENT_HEAD + self.SLOW_AGENT + f'sys.path.insert(0, {str(share)!r})\n'
+                         'import bridge\nlock = bridge.take_editor_lock()\n' + self.AGENT_READY
+                         + 'while not hung_up or time.monotonic() < hung_up[0] + 0.6:\n    time.sleep(0.02)\n')
+        agent.chmod(0o755)
+        master, close, proc = self.in_terminal([str(share / 'bin/whisptastic-agent'), 'claude'], env)
+        ends = self.processes(self.shown(master, rb'\{(\d+) (\d+)\}'))
+        os.write(master, b'\x1b\x16')
+        states = base / 'states'
+        self.waited_for('the text never waited', lambda: states.exists() and 'waiting' in states.read_text())
+        close()
+        proc.wait(timeout=10)
+        self.assert_all_ended(ends, env)
+        self.assertNotIn('--spare', starts.read_text())
+
+    def test_kill_ends_an_agent_suspended_with_ctrl_z(self):
+        """A suspended agent ends on `kill %1` as without the relay, and its folder goes."""
+        for launcher, name in self.LAUNCHERS:
+            for command in ('kill %1', 'kill -HUP %1', 'bg %1; sleep 0.5; kill %1'):
+                with self.subTest(name, command=command):
+                    base, share, fakes, env = self.home()
+                    agent = fakes / name
+                    agent.write_text(self.AGENT_HEAD + self.AGENT_READY + 'while os.read(0, 4096):\n    pass\n')
+                    agent.chmod(0o755)
+                    master, _, _ = self.in_terminal([str(share / 'bin' / launcher[0]), *launcher[1:]], env,
+                                                    f'echo "[stopped]"; read -r _; {command}; echo "[shell]"; read -r _')
+                    ends = self.processes(self.shown(master, rb'\{(\d+) (\d+)\}'))
+                    os.write(master, b'\x1a')
+                    self.shown(master, rb'\[stopped\]')
+                    os.write(master, b'\n')
+                    self.assert_all_ended(ends, env)
+                    after = self.shown(master, rb'\[shell\]\r\n')
+                    rest = after.string[after.end():]
+                    while select.select([master], [], [], 0.3)[0]:
+                        rest += os.read(master, 4096)
+                    self.assertNotIn(b'\x1b', rest)  # no terminal codes into the shell from an agent that printed nothing
+
+    def test_a_killed_suspended_agent_leaves_the_shells_keys_alone(self):
+        """Its goodbye passes through, but the shell that has the terminal gets no other keys from it."""
+        base, share, fakes, env = self.home()
+        self.switch_right_ctrl_on(base, env)
+        agent = fakes / 'claude'
+        agent.write_text(self.AGENT_HEAD
+                         + 'def save(*_):\n    os.write(1, b"[saved]")\n    time.sleep(0.3)\n    sys.exit()\n'
+                         'signal.signal(signal.SIGTERM, save)\n' + self.KITTY_AGENT + self.AGENT_READY
+                         + 'while os.read(0, 4096):\n    pass\n')
+        agent.chmod(0o755)
+        master, _, _ = self.in_terminal([str(share / 'bin/whisptastic-agent'), 'claude'], env,
+                                        'echo "[stopped]"; read -r _; kill %1; read -r _')
+        ends = self.processes(self.shown(master, rb'\{(\d+) (\d+)\}'))
+        self.answer_kitty(master)
+        os.write(master, b'\x1a')
+        stopped = self.shown(master, rb'\[stopped\]')
+        os.write(master, b'\n')
+        rest = self.shown(master, rb'\[saved\]', stopped.string[stopped.end():]).string
+        self.assert_all_ended(ends, env)
+        while select.select([master], [], [], 0.3)[0]:
+            rest += os.read(master, 4096)
+        for what, code in (('a question', b'\x1b[?u'), ('keys reported', b'\x1b[='), ('focus reports', b'\x1b[?1004h')):
+            self.assertNotIn(code, rest, what)
+
+    def test_a_suspended_agent_that_is_killed_can_still_tidy_up_and_one_that_ignores_it_ends(self):
+        """`kill %1` reaches the agent with its terminal still there; one that ignores it does not stay behind."""
+        saved = ('def save(*_):\n    time.sleep(0.3)\n    os.write(1, b"[saved]")\n    sys.exit()\n'
+                 'signal.signal(signal.SIGTERM, save)\n')
+        for what, handler, goodbye in (('tidies up', saved, rb'\[saved\]'),
+                                       ('ignores it', 'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n', None)):
+            with self.subTest(what):
+                base, share, fakes, env = self.home()
+                agent = fakes / 'claude'
+                agent.write_text(self.AGENT_HEAD + handler + self.AGENT_READY + 'while os.read(0, 4096):\n    pass\n')
+                agent.chmod(0o755)
+                master, _, _ = self.in_terminal([str(share / 'bin/whisptastic-agent'), 'claude'], env,
+                                                'echo "[stopped]"; read -r _; kill %1; read -r _')
+                ends = self.processes(self.shown(master, rb'\{(\d+) (\d+)\}'))
+                os.write(master, b'\x1a')
+                self.shown(master, rb'\[stopped\]')
+                os.write(master, b'\n')
+                if goodbye:
+                    self.shown(master, goodbye)
+                self.assert_all_ended(ends, env)
+
+    def test_the_text_reaches_claude_when_the_runtime_path_goes_through_a_link(self):
+        """Launcher, relay and agent-editor on a pseudo terminal, XDG_RUNTIME_DIR below a symlinked folder."""
+        base, share, fakes, env = self.home()
+        here = Path(__file__).resolve().parent
+        (share / 'agent-editor').symlink_to(here / 'agent-editor')
+        (base / '.local/bin').mkdir()
+        fake = base / '.local/bin/whisptastic'
+        fake.write_text('#!/bin/sh\ncat >/dev/null &\nprintf \'{"version":1,"text":"Hallo Link"}\'\n')
+        fake.chmod(0o755)
+        runtime = Path(env['XDG_RUNTIME_DIR'])
+        (base / 'via').symlink_to(runtime.parent)
+        env['XDG_RUNTIME_DIR'] = str(base / 'via' / runtime.name)
+        out = base / 'draft'
+        claude = fakes / 'claude'
+        claude.write_text(f'''#!/usr/bin/python3
+import os, subprocess, tty
+from pathlib import Path
+folder = Path(os.environ['TMPDIR']) / f'claude-{{os.getuid()}}'
+folder.mkdir(mode=0o700)
+draft = folder / 'claude-prompt-01234567-0123-0123-0123-0123456789ab.md'
+draft.write_text('before ')
+tty.setraw(0)
+os.write(1, b'{{ready}}')
+while os.read(0, 1) not in (b'\\x07', b''):
+    pass
+subprocess.run([os.environ['VISUAL'], str(draft)], check=True)
+Path({str(out)!r}).write_text(draft.read_text())
+''')
+        claude.chmod(0o755)
+        term = PtyTerminal(self, [str(share / 'bin/whisptastic-agent'), 'claude'], env)
+        self.assertTrue(term.read(b'{ready}', seconds=10))
+        os.write(term.fd, b'\x1b\x16')
+        term.read(seconds=20)
+        self.assertEqual(term.proc.wait(timeout=10), 0)
+        self.assertEqual(out.read_text(), 'before\n\nHallo Link')
+        self.assertEqual(list(runtime.glob('whisptastic-claude.*')), [])
 
     def test_a_wrapper_that_starts_the_launcher_stops_with_a_message(self):
         """~/bin/claude may be `exec whisptastic-agent claude "$@"`: the launcher ends that loop and names the script."""
@@ -8107,6 +8738,18 @@ class ShellIntegrationTests(unittest.TestCase):
                 for s in seen:
                     self.assertEqual(s['env']['WHISPTASTIC_RELAY'], env.get('WHISPTASTIC_RELAY'), what)
                     self.assertIsNone(s['env']['VISUAL'], what)
+        self.each_shell(check)
+
+    def test_plain_names_still_start_when_the_runtime_folder_does_not_do_for_the_relay(self):
+        """The functions let the call through (own folder), the launcher must not stop it (mode 755)."""
+        Path(self.env['XDG_RUNTIME_DIR']).chmod(0o755)
+        names = ['claude', 'agy', 'opencode', 'aider']
+
+        def check(argv):
+            code, seen = self.run_shell(argv, [f'{name} q' for name in names])
+            self.assertEqual(code, 0)
+            self.assertEqual([(s['name'], s['argv'], s['tty'], s['env']['WHISPTASTIC_RELAY'], s['env']['VISUAL'])
+                              for s in seen], [(name, ['q'], [True, True], None, None) for name in names])
         self.each_shell(check)
 
     def test_scripts_never_get_the_functions(self):
@@ -9374,6 +10017,23 @@ class RelaySuspendTests(unittest.TestCase):
             r.suspend()
         self.assertEqual(bytes(written[:len(last)]), last)
         stop.assert_called_once_with(os.getpgrp(), signal.SIGTSTP)
+
+    def test_a_terminal_that_closes_just_after_fg_is_a_hang_up(self):
+        """Closed between the check that it is there and the next use of it."""
+        import bridge
+        import termios
+        relay = load_relay()
+        r = relay.Relay('Claude Code', ['/bin/true'], bridge.AGENTS['claude'].key)
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        r.master, r.pid = master, 999999999
+        gone = termios.error(errno.EIO, 'Input/output error')
+        with patch.object(r, 'write_out'), patch.object(r, 'send'), patch.object(r, 'hang_up') as hang_up, \
+                patch.object(relay.os, 'killpg'), patch.object(relay, 'terminal_gone', return_value=False), \
+                patch.object(relay.termios, 'tcgetattr', side_effect=gone):
+            r.suspend()
+        hang_up.assert_called_once_with()
 
 
 class RelayLifecycleBaselineTests(unittest.TestCase):

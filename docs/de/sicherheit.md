@@ -181,8 +181,9 @@ nur lesbar.
 - Programme desselben Benutzers liegen innerhalb der Vertrauensgrenze. Helferprozesse sind nach `exec` wieder
   „dumpable“. Ihre Audio-Dateideskriptoren wären für solche Programme über `/proc/<pid>/fd` lesbar.
 - **Claude Code, OpenCode und Aider** brauchen eine Entwurfsdatei mit Namen. Sie liegt in einem privaten Ordner (0700)
-  im Arbeitsspeicher und wird beim Schließen gelöscht. Die Starter räumen verwaiste Ordner beim nächsten Start weg, aber
-  nur, wenn kein Prozess mehr ihre Sperre hält (`flock`). OpenCode benennt die Datei nach der Uhrzeit, das ist
+  im Arbeitsspeicher und wird beim Schließen gelöscht. Solange ein weiterlaufendes Programm des Agenten noch die Sperre
+  des Ordners hält (`flock`), bleiben der Ordner und der Text darin liegen. Solche Ordner und die einer abgestürzten
+  Sitzung räumen die Starter bei einem späteren Start weg, sobald kein Prozess mehr die Sperre hält. OpenCode benennt die Datei nach der Uhrzeit, das ist
   vorhersagbar, aber nur du kannst in den Ordner schreiben.
 - **Aider:** Zwischen der Prüfung des Relays, ob Aider an seiner Eingabezeile wartet, und der Editor-Taste vergehen
   wenige Millisekunden. Startet Aider genau dann ein Programm oder stellt eine Frage, erreicht die Taste diese. In einem
