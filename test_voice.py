@@ -8350,25 +8350,34 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
                   'hung_up = []\n'
                   'signal.signal(signal.SIGHUP, lambda *_: hung_up.append(time.monotonic()))\n')
 
+    def switch_right_ctrl_on(self, base, env):
+        env.pop('XDG_CONFIG_HOME', None)
+        (base / '.config/whisptastic').mkdir(parents=True)
+        (base / '.config/whisptastic/settings.json').write_text('{"right_ctrl": true}\n')
+
+    KITTY_AGENT = 'os.write(1, b"\\x1b[?u\\x1b[>1u")\n'  # asks for the kitty keyboard protocol, as Claude Code does
+
+    def answer_kitty(self, master):
+        """A terminal with the protocol: it answers the agent, and the relay that then widens the keys."""
+        os.write(master, b'\x1b[?1u')
+        self.shown(master, rb'\x1b\[\?u')
+        os.write(master, b'\x1b[?31u')
+
     def test_a_right_ctrl_still_down_when_the_terminal_closes_opens_no_window(self):
         """No microphone window may open once the terminal is closed, also for a key pressed just before."""
         for what, release in (('hold', b''), ('tap', b'\x1b[57448;1:3u')):
             with self.subTest(what):
                 base, share, fakes, env = self.home()
-                env.pop('XDG_CONFIG_HOME', None)
-                (base / '.config/whisptastic').mkdir(parents=True)
-                (base / '.config/whisptastic/settings.json').write_text('{"right_ctrl": true}\n')
+                self.switch_right_ctrl_on(base, env)
                 starts = self.window_program(base, 'sys.stdin.read()\n')
                 agent = fakes / 'claude'
-                agent.write_text(self.AGENT_HEAD + self.SLOW_AGENT + 'os.write(1, b"\\x1b[?u\\x1b[>1u")\n'
+                agent.write_text(self.AGENT_HEAD + self.SLOW_AGENT + self.KITTY_AGENT
                                  + self.AGENT_READY + 'while not hung_up or time.monotonic() < hung_up[0] + 0.6:\n'
                                  '    time.sleep(0.02)\n')
                 agent.chmod(0o755)
                 master, close, proc = self.in_terminal([str(share / 'bin/whisptastic-agent'), 'claude'], env)
                 ends = self.processes(self.shown(master, rb'\{(\d+) (\d+)\}'))
-                os.write(master, b'\x1b[?1u')  # this terminal has the kitty keyboard protocol
-                self.shown(master, rb'\x1b\[\?u')  # asked by the relay after it widened the keys
-                os.write(master, b'\x1b[?31u')
+                self.answer_kitty(master)
                 time.sleep(0.05)
                 os.write(master, b'\x1b[57448;1:1u')
                 time.sleep(0.02)
@@ -8434,12 +8443,41 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
                     agent.write_text(self.AGENT_HEAD + self.AGENT_READY + 'while os.read(0, 4096):\n    pass\n')
                     agent.chmod(0o755)
                     master, _, _ = self.in_terminal([str(share / 'bin' / launcher[0]), *launcher[1:]], env,
-                                                    f'echo "[stopped]"; read -r _; {command}; read -r _')
+                                                    f'echo "[stopped]"; read -r _; {command}; echo "[shell]"; read -r _')
                     ends = self.processes(self.shown(master, rb'\{(\d+) (\d+)\}'))
                     os.write(master, b'\x1a')
                     self.shown(master, rb'\[stopped\]')
                     os.write(master, b'\n')
                     self.assert_all_ended(ends, env)
+                    after = self.shown(master, rb'\[shell\]\r\n')
+                    rest = after.string[after.end():]
+                    while select.select([master], [], [], 0.3)[0]:
+                        rest += os.read(master, 4096)
+                    self.assertNotIn(b'\x1b', rest)  # no terminal codes into the shell from an agent that printed nothing
+
+    def test_a_killed_suspended_agent_leaves_the_shells_keys_alone(self):
+        """Its goodbye passes through, but the shell that has the terminal gets no other keys from it."""
+        base, share, fakes, env = self.home()
+        self.switch_right_ctrl_on(base, env)
+        agent = fakes / 'claude'
+        agent.write_text(self.AGENT_HEAD
+                         + 'def save(*_):\n    os.write(1, b"[saved]")\n    time.sleep(0.3)\n    sys.exit()\n'
+                         'signal.signal(signal.SIGTERM, save)\n' + self.KITTY_AGENT + self.AGENT_READY
+                         + 'while os.read(0, 4096):\n    pass\n')
+        agent.chmod(0o755)
+        master, _, _ = self.in_terminal([str(share / 'bin/whisptastic-agent'), 'claude'], env,
+                                        'echo "[stopped]"; read -r _; kill %1; read -r _')
+        ends = self.processes(self.shown(master, rb'\{(\d+) (\d+)\}'))
+        self.answer_kitty(master)
+        os.write(master, b'\x1a')
+        stopped = self.shown(master, rb'\[stopped\]')
+        os.write(master, b'\n')
+        rest = self.shown(master, rb'\[saved\]', stopped.string[stopped.end():]).string
+        self.assert_all_ended(ends, env)
+        while select.select([master], [], [], 0.3)[0]:
+            rest += os.read(master, 4096)
+        for what, code in (('a question', b'\x1b[?u'), ('keys reported', b'\x1b[='), ('focus reports', b'\x1b[?1004h')):
+            self.assertNotIn(code, rest, what)
 
     def test_a_suspended_agent_that_is_killed_can_still_tidy_up_and_one_that_ignores_it_ends(self):
         """`kill %1` reaches the agent with its terminal still there; one that ignores it does not stay behind."""

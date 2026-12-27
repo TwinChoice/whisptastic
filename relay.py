@@ -1189,6 +1189,7 @@ class Relay:
         self.master = None  # the agent's pseudo terminal, once started
         self.hung_up = False  # the agent's terminal is gone (hang_up)
         self.behind = False  # ended while stopped: the shell has the user's terminal (suspend)
+        self.received_behind = 0  # what self.received was then
         self.hang_up_at = None  # when an agent that is still there then loses its terminal
         self.signals = []  # received, not yet handled (handle_signals)
         self.status = None
@@ -1335,8 +1336,9 @@ class Relay:
                 self.reap(block=True)
         self.drain()
         self.write_out(self.flags.narrow_terminal())
-        if self.status > 128:
-            # killed by a signal: it could not switch its terminal modes back. Same reset a shell would need.
+        if self.status > 128 and not (self.behind and self.received == self.received_behind):
+            # killed by a signal: it could not switch its terminal modes back. Same reset a shell would need. Behind a
+            # shell only after output of the agent: else it would undo what the shell set for its prompt.
             try:
                 os.write(1, b'\x1b[<u\x1b[?2004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?1049l\x1b[?25h')
             except OSError:
@@ -1545,6 +1547,7 @@ class Relay:
         shell keeps its own settings."""
         signal.signal(signal.SIGTTOU, signal.SIG_IGN)  # the agent's goodbye must not stop the relay again
         self.behind = True
+        self.received_behind = self.received
         self.attrs = None
         self.delivery = self.waiting = self.waiting_reason = None
         self.hang_up_at = time.monotonic() + BEHIND_SECONDS
@@ -1589,7 +1592,7 @@ class Relay:
     # Right Ctrl in the terminal
     def follow_right_ctrl(self):
         """WIDE on while the terminal has the protocol and Right Ctrl dictation is switched on, else off."""
-        want = self.kitty and not self.refused and self.watcher.right_ctrl and self.status is None
+        want = self.kitty and not self.refused and self.watcher.right_ctrl and self.status is None and not self.behind
         if want and not self.flags.wide:
             self.write_out(self.flags.widen())
         elif not want and self.flags.wide:
