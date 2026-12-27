@@ -62,7 +62,6 @@ work=$(mktemp -d -- "$runtime/whisptastic-$name.XXXXXXXX")  # 0700
 # Closing fd 9 gives up only the launcher's hold on the lock. A program the harness left running still has its own and
 # TMPDIR in the folder, which then stays for the next start to remove.
 trap 'exec 9>&-; chmod u+rwx -- "$work" 2>/dev/null || true; remove_unused "$work"' EXIT
-trap : HUP  # at a closing terminal, wait for the relay: while it runs it holds the lock
 exec 9>"$work/.lock.new"
 flock -n 9
 mv -- "$work/.lock.new" "$work/.lock"
@@ -106,4 +105,7 @@ print(json.dumps(config))
   done
   set -- ${standalone:+"$standalone"} "$@"
 fi
+# A closing terminal or a logout: wait for the relay, which holds the lock while it runs. Set only here, so that
+# either one before this line still ends the launcher instead of starting the program.
+trap : HUP TERM
 /usr/bin/python3 -EsB "$share/start_relay.py" --agent "$name" -- "$binary" "$@"

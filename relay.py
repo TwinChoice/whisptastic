@@ -999,6 +999,15 @@ def window_size(fd):
         return None
 
 
+def terminal_gone(fd=0):
+    """The terminal behind fd has been closed. isatty() is False for it as for a pipe, only the error tells them apart."""
+    try:
+        termios.tcgetattr(fd)
+    except termios.error as exc:
+        return exc.args[0] == errno.EIO
+    return False
+
+
 def spawn(argv, attrs, size, close):
     """Start argv on a new pseudo terminal. Returns (pid of the session keeper, master fd).
 
@@ -1014,12 +1023,15 @@ def spawn(argv, attrs, size, close):
             fcntl.ioctl(slave, termios.TIOCSWINSZ, size)
     except (OSError, termios.error):
         pass
+    # The keeper closes its end once it passes signals on. Before that a SIGHUP is lost or kills it and leaves the agent,
+    # so the relay does not look at the terminal or its own signals until then.
+    ready, set_up = os.pipe()
     pid = os.fork()
     if pid == 0:
         code = 127
         try:
             signal.set_wakeup_fd(-1)
-            for fd in (master, *close):
+            for fd in (master, ready, *close):
                 os.close(fd)
             os.setsid()
             fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
@@ -1030,11 +1042,14 @@ def spawn(argv, attrs, size, close):
                 os.dup2(slave, fd)
             if slave > 2:
                 os.close(slave)
-            code = keep_session(argv)
+            code = keep_session(argv, set_up)
         except BaseException:
             pass
         os._exit(code)
     os.close(slave)
+    os.close(set_up)
+    os.read(ready, 1)
+    os.close(ready)
     return pid, master
 
 
@@ -1053,7 +1068,7 @@ def foreground(group):
     signal.signal(signal.SIGTTOU, old)
 
 
-def keep_session(argv):
+def keep_session(argv, set_up):
     """Session keeper (runs in the forked child): start the agent, follow it, return its exit status."""
     for sig in AGENT_SIGNALS:
         signal.signal(sig, signal.SIG_DFL)
@@ -1082,6 +1097,7 @@ def keep_session(argv):
         signal.signal(sig, forward)
     for sig in (signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP, signal.SIGTTIN, signal.SIGTTOU):
         signal.signal(sig, signal.SIG_IGN)
+    os.close(set_up)
     while True:
         try:
             _, status = os.waitpid(agent, os.WUNTRACED)
@@ -1169,6 +1185,7 @@ class Relay:
         self.alert = False  # the window shows a red error (not taken, failed): the next plain Esc closes it
         self.attrs = None
         self.master = None  # the agent's pseudo terminal, once started
+        self.hung_up = False  # the user's terminal is gone, and with it the agent's (hang_up)
         self.status = None
         self.received = 0  # bytes read from the agent's pseudo terminal
 
@@ -1252,10 +1269,11 @@ class Relay:
             timeout = max(0.0, due - time.monotonic()) if due else None
             if busy:
                 timeout = 0.25 if timeout is None else min(timeout, 0.25)
+            agent_side = [] if self.hung_up else [self.master]  # after hang_up() it would always read as ended
             want_write = [self.master] if self.to_agent else []
             service = [self.service.sock] if self.service.sock else []
             try:
-                readable, writable, _ = select.select(user + [self.master, wake_r] + service, want_write, [], timeout)
+                readable, writable, _ = select.select(user + agent_side + [wake_r] + service, want_write, [], timeout)
             except InterruptedError:
                 readable, writable = [], []
             if wake_r in readable:
@@ -1267,14 +1285,15 @@ class Relay:
             if 0 in readable:
                 try:
                     data = os.read(0, 65536)
+                except BlockingIOError:
+                    data = None
                 except OSError:
                     data = b''
-                if not data:
+                if data == b'':
                     user = []
-                    self.to_agent += self.keys.flush()
-                    # The terminal is gone. No SIGHUP may come: a launcher that leads the session lives on to tidy up.
-                    self.send(signal.SIGHUP)
-                else:
+                    # No SIGHUP may come: a launcher that leads the session lives on to tidy up.
+                    self.hang_up()
+                elif data:
                     self.user_input(data)
             due = self.keys.deadline()
             if due and time.monotonic() >= due:
@@ -1360,7 +1379,7 @@ class Relay:
                 select.select([], [1], [])
                 continue
             except OSError:
-                break  # the user's terminal is gone; SIGHUP follows
+                break  # the user's terminal is gone: loop() reads its end or gets SIGHUP
             view = view[n:]
 
     def follow_paste_mode(self, data):
@@ -1402,7 +1421,10 @@ class Relay:
                     except OSError:
                         pass
             elif sig == signal.SIGHUP:
-                self.send(sig)
+                if terminal_gone():
+                    self.hang_up()
+                elif not self.hung_up:
+                    self.send(sig)
             elif sig in ENDING:
                 self.send(signal.SIGTERM)  # end the agent cleanly, the relay restores the terminal afterwards
             elif sig == signal.SIGTSTP:  # kill -TSTP from outside: stop the agent, the keeper reports it
@@ -1412,6 +1434,22 @@ class Relay:
                     pass
             elif sig == signal.SIGCONT:
                 pass  # handled where the relay stopped itself, see suspend()
+
+    def hang_up(self):
+        """The user's terminal is gone: the agent's goes too, as it would without the relay. The kernel sends one SIGHUP,
+        through the keeper, and the agent reads the end of its input, also one that ignores the signal. A text the agent
+        has not taken stays with its window."""
+        if self.hung_up:
+            return
+        self.hung_up = True
+        null = os.open(os.devnull, os.O_RDWR)
+        os.dup2(null, self.master)  # closes the pseudo terminal, the number stays valid
+        os.close(null)
+        self.to_agent.clear()
+        self.release_windows()  # after the close: the agent can no longer be handed what the window keeps
+        self.delivery = self.waiting = self.waiting_reason = None
+        self.alert = False
+        self._sync_enter_block()
 
     def send(self, sig):
         """To the session keeper, which passes SIGHUP and SIGTERM on to the agent."""
@@ -1458,6 +1496,10 @@ class Relay:
         except OSError:
             os.kill(os.getpid(), signal.SIGSTOP)
         signal.signal(signal.SIGTSTP, old)
+        if terminal_gone():  # closed while stopped
+            self.hang_up()
+            self.send(signal.SIGCONT)
+            return
         self.resume_delivery(time.monotonic() - stopped_at)
         self.attrs = termios.tcgetattr(0)
         self.raw()
@@ -1528,7 +1570,7 @@ class Relay:
     # Right Ctrl from the service (keyservice.py), where the terminal does not report it
     def service_wanted(self):
         """One source at a time: a terminal that reports Right Ctrl itself never needs the service."""
-        return (self.watcher.right_ctrl and self.status is None and (self.refused or not self.kitty and (
+        return (self.watcher.right_ctrl and self.status is None and not self.hung_up and (self.refused or not self.kitty and (
             self.no_kitty or time.monotonic() >= self.service_at)) and keyservice.available())
 
     def rctrl_down(self):
@@ -1719,7 +1761,7 @@ class Relay:
                 if text is None:
                     self.report(RelayState.FAILED)  # offered by a window that ran before: nothing is left to hand over
                     continue
-            if not text or self.status is not None:
+            if not text or self.status is not None or self.hung_up:
                 if text and self.window is not None:
                     self.window.agent_ended()
                 self.close_window()
@@ -2016,6 +2058,8 @@ def main(argv):
     host, key, alone, question = (agent.host, agent.key, agent.alone, agent.question) if agent else (
         argv[1], CTRL_G, False, None)
     program = argv[first + 1:]
+    if terminal_gone(0) or terminal_gone(1):
+        return 128 + signal.SIGHUP  # closed while this started: the program would run on with nobody there
     if not (os.isatty(0) and os.isatty(1)):
         os.execv(program[0], program)  # no terminal (pipe, script): nothing to relay, no dictation key
     try:

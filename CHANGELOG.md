@@ -90,6 +90,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - A program the agent left running keeps its temporary folder; a later start removes it once nothing uses it.
 - `claude 2>file` sends error output to the file again behind the relay.
 - Claude Code gets the dictated text also when the path of `$XDG_RUNTIME_DIR` goes through a symbolic link.
+- Closing the terminal or logging out leaves no temporary folder behind. An agent that ignores the hang-up sees its
+  terminal end, as it would without the relay, and a dictation it has not taken stays in the window.
 - On GTK versions older than 4.20 (including 4.16 to 4.19), the window stylesheet now resolves to the same light or
   dark theme as the drawn waveform, live dot and settings level meter.
 - **A killed GPU engine build no longer blocks the next installer run.** Leftover temporary GPU build and stamp files
