@@ -479,6 +479,8 @@ class BackendTests(unittest.TestCase):
 
     def test_whisper_copies_its_result_without_an_external_cat(self):
         """Ubuntu 26.04: a cat whose libraries are unavailable must not break Whisper's result handoff."""
+        if not Path('/usr/bin/bwrap').exists():
+            self.skipTest('bubblewrap not installed')
         args = backend.whisper_command('de', 4, Path('/unused-model'))
         filtered = []
         i = 0
@@ -496,6 +498,10 @@ class BackendTests(unittest.TestCase):
 
         text = 'Die blaue Lampe steht neben dem Fenster.\nGrüße aus Köln.\n\n'.encode()
         result = run("printf 'Die blaue Lampe steht neben dem Fenster.\\nGrüße aus Köln.\\n\\n' > /result/text.txt")
+        if result.returncode == 1 and result.stderr.strip() in (
+                b"bwrap: Can't mount devpts on /dev/pts: Permission denied",
+                b"bwrap: Can't mount devpts on /dev/pts: Operation not permitted"):
+            self.skipTest('bubblewrap cannot mount devpts in this container')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, text)
         nul = run("printf 'Hallo\\0Welt' > /result/text.txt")
@@ -2419,6 +2425,12 @@ def frames_seen(window, wanted):
     return len(frames)
 
 
+def require_keyboard(test):
+    seat = voice.Gdk.Display.get_default().get_default_seat()
+    if seat is None or seat.get_keyboard() is None:
+        test.skipTest('the display has no keyboard')
+
+
 def require_frames(test, window, wanted, label='Settings'):
     """Fail unless `window` draws `wanted` frames, and say whether the window or the display is at fault."""
     seen = frames_seen(window, wanted)
@@ -3748,6 +3760,7 @@ class StyleTests(unittest.TestCase):
 
     def test_the_selected_drop_down_row_shows_the_focus_ring(self):
         """WCAG 2.4.7: a drop-down opened with the keyboard shows which row has the focus."""
+        require_keyboard(self)
         drop = voice.Gtk.DropDown.new_from_strings(['Pause', 'Finish', 'Hold'])
         window = self.styled_window(voice.Gtk.Box(halign=voice.Gtk.Align.START, valign=voice.Gtk.Align.START))
         window.get_child().append(drop)
@@ -4323,6 +4336,7 @@ class MicrophoneNameTests(unittest.TestCase):
 
     def test_the_keyboard_that_comes_during_the_query_checks_a_waiting_hold(self):
         """The window gets the keyboard only while the start waits; the release before that reached nobody."""
+        require_keyboard(self)
         self.window(self.inventory('usb-mic'), 'hold')
         self.audio.start.reset_mock()
         came = []
@@ -4340,6 +4354,7 @@ class MicrophoneNameTests(unittest.TestCase):
 
     def test_a_hold_let_go_unseen_during_the_query_records_nothing(self):
         """The window took the keyboard from the terminal, and the release reached nobody."""
+        require_keyboard(self)
         self.window(self.inventory('usb-mic'), 'hold')
         self.audio.start.reset_mock()
         checked = []
