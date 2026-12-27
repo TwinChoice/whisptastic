@@ -93,6 +93,9 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   Debian 12 or Ubuntu 22.04, the install succeeded and the first recording failed. Now it stops before changing anything.
 - **Help that works after the one-command install.** Messages and guides name the installed copy,
   `~/.local/share/whisptastic/install.sh`, instead of a `./install.sh` that is not in your folder.
+- **A missing or damaged program file gets advice that works.** The installed `install.sh` stopped with shell errors,
+  reported success, or said to run itself again, although it has no second copy to restore the file from. Now it names
+  the file and the install command. A program file that changed since it was installed is an open item in `--check`.
 - **Offline Codex startup.** The relay retries the editor key while Codex is loading, so a pending dictation can be taken once the prompt is ready.
   A repeated key that Codex reads after the dictation was already handled opens no editor, and your own
   <kbd>Ctrl+G</kbd> still opens yours.

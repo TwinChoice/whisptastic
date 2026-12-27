@@ -44,6 +44,17 @@ IN_TARGET=0
 [[ -L $TARGET || ! $HERE -ef $TARGET ]] || IN_TARGET=1
 # The installed copy is run from any folder, so ./install.sh would name nothing there.
 [[ -n ${WHISPTASTIC_RERUN:-} ]] || ((!IN_TARGET)) || RERUN='~/.local/share/whisptastic/install.sh'
+# fresh_copy [PATH...]: how to get these program files back. The installed copy has no second copy of them, so it never
+# names itself, and the install command stops on a file it does not recognise, so what is still there has to go first.
+fresh_copy() {
+  local path present= run="Run the install command again: curl -fsSL https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh | bash. If you installed from source, run ./install.sh in that folder instead"
+  if ((!IN_TARGET)); then printf 'Get a fresh copy of Whisptastic and run %s again' "$RERUN"; return; fi
+  for path in "$@"; do
+    [[ ! -e $path && ! -L $path ]] || present+="${present:+, }${path/#"$HOME/"/"~/"}"
+  done
+  if [[ -n $present ]]; then printf 'Move %s out of the way, then %s' "$present" "${run,}"
+  else printf '%s' "$run"; fi
+}
 MANIFEST="$TARGET/.install-manifest.sha256"
 OLD_TARGET="$HOME/.local/share/herdr-voice"  # install folder before 1.7.0
 ENGINE_ROOT="$TARGET/engine"
@@ -199,25 +210,40 @@ fi
 declare -A MODEL_FILE=() MODEL_URL=() MODEL_SHA=() MODEL_BYTES=()
 MODEL_IDS=()
 REQUIRED_MODEL=
+for f in models.json backend.py i18n.py; do
+  [[ -f $HERE/$f && -r $HERE/$f ]] || {
+    printf '%s is missing or cannot be read, stopping. %s.\n' "$f" "$(fresh_copy "$TARGET/$f")" >&2; exit 1; }
+done
 # The same validation as the app (backend.load_catalog, strict): one bad entry stops the installer instead
 # of installing from half a catalog. Captured first, because a failing process substitution would not stop set -e.
+catalog_status=0
 catalog=$(/usr/bin/python3 -I -B -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 from pathlib import Path
-import backend
 try:
-    entries = backend.load_catalog(Path(sys.argv[1]) / "models.json", strict=True)
+    import backend
+    load_catalog = backend.load_catalog
+except Exception as exc:
+    print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
+    sys.exit(3)
+try:
+    entries = load_catalog(Path(sys.argv[1]) / "models.json", strict=True)
 except ValueError as exc:
     sys.exit(str(exc))
 for m in entries:
     print(m["id"], m["file"], m["sha256"], m["bytes"], int(m.get("default", False)), m["url"])
-' "$HERE") || { printf 'models.json is invalid, stopping. Get a fresh copy of Whisptastic and run %s again.\n' "$RERUN" >&2; exit 1; }
+' "$HERE") || catalog_status=$?
+if ((catalog_status == 3)); then
+  printf 'backend.py or i18n.py is damaged, stopping. %s.\n' "$(fresh_copy "$TARGET/backend.py" "$TARGET/i18n.py")" >&2; exit 1
+elif ((catalog_status)); then
+  printf 'models.json is invalid, stopping. %s.\n' "$(fresh_copy "$TARGET/models.json")" >&2; exit 1
+fi
 while read -r id file sha bytes default url; do
   MODEL_IDS+=("$id"); MODEL_FILE[$id]=$file; MODEL_URL[$id]=$url; MODEL_SHA[$id]=$sha; MODEL_BYTES[$id]=$bytes
   [[ $default == 1 ]] && REQUIRED_MODEL=$id
 done <<< "$catalog"
-[[ -n $REQUIRED_MODEL ]] || { printf 'models.json: no default model. Get a fresh copy of Whisptastic and run %s again.\n' "$RERUN" >&2; exit 1; }
+[[ -n $REQUIRED_MODEL ]] || { printf 'models.json: no default model. %s.\n' "$(fresh_copy "$TARGET/models.json")" >&2; exit 1; }
 for id in "${WANTED[@]}"; do
   [[ -n $id && -n ${MODEL_FILE[$id]:-} ]] || { printf 'Unknown model: %s (see %s --list-models)\n' "$id" "$RERUN" >&2; exit 2; }
 done
@@ -851,6 +877,7 @@ put_group_end() {
 }
 
 TODOS=0
+CHANGED_TODOS=0  # those of TODOS that a repair by the installed copy cannot close
 CONFLICTS=0
 FAILURES=0
 
@@ -2084,14 +2111,32 @@ hash_files "${PROGRAM_FILES[@]/#/"$HERE/"}" "${PROGRAM_BINS[@]/#/"$HERE/bin/"}" 
   "${PROGRAM_FILES[@]/#/"$TARGET/"}" "${PROGRAM_BINS[@]/#/"$TARGET/bin/"}" "${LAUNCHERS[@]/#/"$HOME/.local/bin/"}"
 if ((!IN_TARGET)); then
   for f in "${PROGRAM_FILES[@]}"; do
-    [[ -f "$HERE/$f" ]] || fail "Missing source file in $HERE: $f. Get a fresh copy of Whisptastic and run $RERUN again"
+    [[ -f "$HERE/$f" ]] || fail "Missing source file in $HERE: $f. $(fresh_copy)"
     check_put_target target "$TARGET/$f" "${FILE_SHA["$HERE/$f"]:-}" < "$HERE/$f" || true
   done
   for f in "${PROGRAM_BINS[@]}"; do
-    [[ -f "$HERE/bin/$f" ]] || fail "Missing source file in $HERE: bin/$f. Get a fresh copy of Whisptastic and run $RERUN again"
+    [[ -f "$HERE/bin/$f" ]] || fail "Missing source file in $HERE: bin/$f. $(fresh_copy)"
     check_put_target target "$TARGET/bin/$f" "${FILE_SHA["$HERE/bin/$f"]:-}" < "$HERE/bin/$f" || true
   done
   [[ -z $THIS_COMMIT ]] || check_put_target target "$TARGET/COMMIT" < <(printf '%s\n' "$THIS_COMMIT") || true
+else
+  broken=() broken_paths=() changed_files=() changed_paths=()
+  for f in "${PROGRAM_FILES[@]}" "${PROGRAM_BINS[@]/#/bin/}"; do
+    path=$TARGET/$f
+    if [[ ! -f $path || ! -r $path ]]; then
+      broken+=("$f"); broken_paths+=("$path")
+    elif [[ -n ${MANIFEST_MAP[$path]:-} ]] && ! manifest_matches "$path" "${FILE_SHA["$HERE/$f"]:-}"; then
+      changed_files+=("$f"); changed_paths+=("$path")
+    fi
+  done
+  ((${#broken[@]} == 0)) || fail "Missing or unreadable in $TARGET: $(join_comma "${broken[@]}"). $(fresh_copy "${broken_paths[@]}")"
+  # Not a conflict: it may be the user's own edit, and this run does not write these files.
+  if ((${#changed_files[@]})); then
+    CHANGED_TODOS=1
+    record_stage_open "program files changed, see TODO above"
+    hint=$(fresh_copy "${changed_paths[@]}")
+    todo "changed since it was installed: $(join_comma "${changed_files[@]}"). Leave it if you edited it yourself. To get the installed version back: ${hint,}"
+  fi
 fi
 for f in "${LAUNCHERS[@]}"; do
   check_put_target launcher "$HOME/.local/bin/$f" "${FILE_SHA["$HERE/bin/$f"]:-}" < "$HERE/bin/$f" || true
@@ -2913,8 +2958,10 @@ os.replace(tmp, path)  # atomic: Herdr never sees a half-written config
     fi
   fi
 fi
+extra_key() { /usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import hotkey; print(hotkey.label(hotkey.configured()) if hotkey.configured() else "")' "$HERE"; }
+if ((CHANGED_TODOS)); then EXTRA_KEY=$(extra_key 2>/dev/null) || EXTRA_KEY=  # hotkey.py may be the changed file
+else EXTRA_KEY=$(extra_key); fi
 # start <plain> <launcher>: how to start a harness with dictation, plain when the shell integration is on
-EXTRA_KEY=$(/usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import hotkey; print(hotkey.label(hotkey.configured()) if hotkey.configured() else "")' "$HERE")
 start() { if ((SHELL_ACTIVE)); then printf '%s (or %s)' "$1" "$2"; else printf '%s' "$2"; fi; }
 agent_row() {
   local name=$1 cmd=$2 keys colw=25
@@ -3026,14 +3073,16 @@ has_desktop() {
 opencheck() { /usr/bin/python3 -EsB "$TARGET/opencheck.py" "$@"; }
 
 window_failed() {  # window_failed REASON
+  local repair="Run $RERUN to repair" again="run $RERUN again"
+  if ((IN_TARGET)); then repair=$(fresh_copy); again=${repair,}; fi
   WINDOW=failed
   fail_item "the window did not open"
   printf '        %s\n' "$(disp "$1")" >&2
   if ((CHECK)); then
-    printf '        Run %s to repair. To see the whole error, start %s in a terminal.\n' \
-      "$RERUN" "$(disp "$HOME/.local/bin/whisptastic")" >&2
+    printf '        %s. To see the whole error, start %s in a terminal.\n' \
+      "$repair" "$(disp "$HOME/.local/bin/whisptastic")" >&2
   else
-    printf '        log: %s\n        Read it, then run %s again.\n' "$(disp "$OPEN_LOG")" "$RERUN" >&2
+    printf '        log: %s\n        Read it, then %s.\n' "$(disp "$OPEN_LOG")" "$again" >&2
   fi
 }
 
@@ -3052,7 +3101,7 @@ check_window() {
 
 if window_is_open; then
   info "not checked: Whisptastic is open (close its window to check it)"
-elif ((CHECK && TODOS)); then
+elif ((CHECK && TODOS > CHANGED_TODOS)); then
   info "not checked: the installation is missing or not up to date"
 elif ! has_desktop; then
   if [[ -n ${DISPLAY:-} ]]; then
@@ -3239,7 +3288,8 @@ if ((CHECK && TODOS)); then
   ((open_stages == 1)) && _stage_word="stage"
   printf '%sIncomplete or outdated installation: %d open items in %d %s.%s\n' \
     "$C_TODO" "$TODOS" "$open_stages" "$_stage_word" "$C_RST"
-  printf 'Run %s to update or repair.\n' "$RERUN"
+  _rest=; ((!CHANGED_TODOS)) || _rest=" the rest"
+  if ((TODOS > CHANGED_TODOS)); then printf 'Run %s to update or repair%s.\n' "$RERUN" "$_rest"; fi
   exit 1
 fi
 if ((TODOS)); then

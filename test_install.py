@@ -1226,6 +1226,116 @@ echo "$#" >> "{self.sb.root}/hashes"
         self.assertTrue(installed.read_text(encoding='utf-8').endswith('/* mine */\n'))
 
 
+class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
+    """Source: a break attempt on the installer. With a program file missing or damaged, the installed copy printed shell
+    errors, passed, or told people to run the same copy again, which has no other copy to restore a file from."""
+
+    INSTALL_AGAIN = ('un the install command again: curl -fsSL https://github.com/TwinChoice/whisptastic/releases/'
+                     'latest/download/get-whisptastic.sh | bash')
+    ITSELF = 'share/whisptastic/install.sh'
+
+    def setUp(self):
+        self.sb = InstallerSandbox()
+        self.addCleanup(self.sb.cleanup)
+        self.data = self.sb.home / '.local/share/whisptastic'
+        first = self.sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+
+    def said(self, *args, code=1):
+        result = self.sb.run_install(*args, script=self.data / 'install.sh')
+        said = result.stdout + result.stderr
+        self.assertEqual(result.returncode, code, said)
+        for raw in ('No such file or directory', 'Permission denied', 'Traceback', 'install.sh: line'):
+            self.assertNotIn(raw, said)
+        return said
+
+    def assert_installing_again_repairs(self):
+        again = self.sb.run_install()
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.said('--check', code=0)
+
+    def test_a_missing_file_names_the_install_command_which_restores_it(self):
+        for name in ('voice.py', 'opencheck.py', 'hotkey.py', 'whisptastic.svg', 'bin/whisptastic', 'models.json',
+                     'backend.py', 'i18n.py'):
+            with self.subTest(name=name):
+                (self.data / name).unlink()
+                before = _home_state(self.sb.home)
+
+                for args in (('--check',), ()):
+                    said = self.said(*args)
+                    self.assertIn(name, said)
+                    self.assertIn(self.INSTALL_AGAIN, said)
+                    self.assertNotIn(self.ITSELF, said)
+
+                self.assertEqual(_home_state(self.sb.home), before)
+                self.assert_installing_again_repairs()
+
+    def test_a_file_that_cannot_be_used_has_to_be_moved_away_first(self):
+        """The install command leaves a file it does not recognise alone and stops on it."""
+        def unreadable(path):
+            path.chmod(0)
+
+        def cut_off(path):
+            path.write_bytes(path.read_bytes()[:40])
+
+        for name, damage in (('voice.py', unreadable), ('models.json', cut_off), ('backend.py', cut_off),
+                             ('i18n.py', cut_off)):
+            with self.subTest(name=name):
+                path = self.data / name
+                damage(path)
+
+                for args in (('--check',), ()):
+                    said = self.said(*args)
+                    self.assertIn(name, said)
+                    self.assertIn(f'~/.local/share/whisptastic/{name}', said)
+                    self.assertIn('out of the way, then r' + self.INSTALL_AGAIN, said)
+                    self.assertNotIn(self.ITSELF, said)
+
+                path.rename(self.sb.root / f'moved-{path.name}')
+                self.assert_installing_again_repairs()
+
+    def test_a_changed_file_is_named_and_does_not_stop_the_run(self):
+        """It may be the user's own edit, so only --check counts it as open."""
+        # a module's outdated bytecode is a second open item, which the installed copy does repair
+        for name, last in (('voice.css', None), ('hotkey.py', 'install.sh to update or repair the rest.')):
+            with self.subTest(name=name):
+                path = self.data / name
+                path.write_bytes(path.read_bytes()[:40])
+                changed = path.read_bytes()
+
+                check = self.said('--check')
+                repair = self.said(code=0)
+
+                for said in (check, repair):
+                    self.assertIn(f'changed since it was installed: {name}.', said)
+                    self.assertIn(f'~/.local/share/whisptastic/{name}', said)
+                    self.assertIn('out of the way, then r' + self.INSTALL_AGAIN, said)
+                if last:
+                    self.assertIn(last, check)
+                else:
+                    self.assertNotIn('to update or repair', check)
+                self.assertEqual(path.read_bytes(), changed)
+                path.unlink()
+                self.assert_installing_again_repairs()
+
+    def test_a_window_that_does_not_open_names_the_install_command(self):
+        """The hint to run the installed copy looped: it had just found everything it can repair in order."""
+        launcher = self.sb.home / '.local/bin/whisptastic'
+        (self.sb.src / 'bin/whisptastic').write_text('#!/usr/bin/bash\nexit 7\n', encoding='utf-8')
+        update = self.sb.run_install()
+        self.assertEqual(update.returncode, 0, update.stdout + update.stderr)
+        self.assertIn('exit 7', launcher.read_text(encoding='utf-8'))
+        with socket.socket(socket.AF_UNIX) as display:
+            display.bind(str(self.sb.runtime / 'wayland-test'))
+            for args in (('--check',), ()):
+                with self.subTest(args=args):
+                    said = self.said(*args)
+                    self.assertIn('the window did not open', said)
+                    self.assertIn(self.INSTALL_AGAIN, said)
+                    self.assertNotIn(f'{self.ITSELF} to repair', said)
+                    self.assertNotIn(f'Read it, then run ~/.local/{self.ITSELF}', said)
+
+
 class InstallerCompiledModulesTests(unittest.TestCase):
     """The installed programs run with -B and write no bytecode, so install.sh compiles the modules."""
 
