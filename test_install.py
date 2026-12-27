@@ -1516,7 +1516,7 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                     manifest.write_bytes(original)
 
     def test_truncated_catalog_helpers_do_not_leak_or_blame_the_catalog(self):
-        """Cut catalog helper modules and missing translations must name only the damaged helper without leaking tracebacks or blaming models.json."""
+        """Cut catalog helper modules and missing translations must preserve intact helpers without leaking tracebacks."""
         for name, damage in (('backend.py', 'syntax'), ('i18n.py', 'syntax'), ('i18n.py', 'strings')):
             with self.subTest(name=name, damage=damage):
                 path = self.data / name
@@ -1534,6 +1534,31 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                     self.assertNotIn('SyntaxError', said)
                 finally:
                     path.write_bytes(original)
+
+        # Without a manifest to distinguish helpers, an unexpected catalog failure must not tell users to move an intact file.
+        manifest = self.data / '.install-manifest.sha256'
+        orig_manifest = manifest.read_bytes()
+        i18n = self.data / 'i18n.py'
+        orig_i18n = i18n.read_bytes()
+        manifest.unlink()
+        try:
+            for label, code, expected_msg in (
+                ('unexpected-exception', 'import re\ndel re.fullmatch\nSTRINGS = {}\ndef t(k, *a, **kw): return k\n',
+                 'Could not determine whether backend.py or i18n.py is damaged'),
+                ('missing-strings-no-manifest', 'STRINGS = {}\ndef t(k, *a, **kw): return k\n',
+                 'Could not determine whether models.json or i18n.py is invalid'),
+            ):
+                with self.subTest(uncertain=label):
+                    i18n.write_text(code, encoding='utf-8')
+                    said = self.said('--check')
+                    self.assertIn(expected_msg, said)
+                    self.assertIn(self.INSTALL_AGAIN, said)
+                    self.assertIn('If it stops on another file, move that one too and run it again', said)
+                    self.assertNotIn('out of the way', said)
+                    self.assertNotIn(self.ITSELF, said)
+        finally:
+            i18n.write_bytes(orig_i18n)
+            manifest.write_bytes(orig_manifest)
 
     def test_blocked_program_directories_are_named_for_repair(self):
         """A file in place of a program folder must be moved aside, while an unreadable directory advises restoring permissions."""

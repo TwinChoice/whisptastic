@@ -229,9 +229,18 @@ done
 # of installing from half a catalog. Captured first, because a failing process substitution would not stop set -e.
 catalog_status=0
 catalog=$(/usr/bin/python3 -I -B -c '
-import sys
-sys.path.insert(0, sys.argv[1])
+import os, sys, traceback
+here = sys.argv[1]
+sys.path.insert(0, here)
 from pathlib import Path
+
+def deepest_here(exc):
+    found = None
+    for frame in traceback.extract_tb(exc.__traceback__):
+        if os.path.dirname(os.path.abspath(frame.filename)) == os.path.abspath(here):
+            found = os.path.basename(frame.filename)
+    return found
+
 try:
     import i18n
     if not (isinstance(getattr(i18n, "STRINGS", None), dict) and callable(getattr(i18n, "t", None))):
@@ -239,17 +248,23 @@ try:
 except Exception:
     sys.exit(5)
 try:
-    import backend
-    load_catalog = backend.load_catalog
+    compile((Path(here) / "backend.py").read_text(encoding="utf-8"), str(Path(here) / "backend.py"), "exec")
 except Exception:
-    sys.exit(3)
+    sys.exit(6)
 try:
-    for m in load_catalog(Path(sys.argv[1]) / "models.json", strict=True):
+    import backend
+    if not hasattr(backend, "load_catalog"):
+        sys.exit(6)
+    load_catalog = backend.load_catalog
+except Exception as exc:
+    sys.exit(5 if deepest_here(exc) == "i18n.py" else 3)
+try:
+    for m in load_catalog(Path(here) / "models.json", strict=True):
         print(m["id"], m["file"], m["sha256"], m["bytes"], int(m.get("default", False)), m["url"])
 except ValueError:
     try:
         import json
-        entries = json.loads((Path(sys.argv[1]) / "models.json").read_text(encoding="utf-8"))["models"]
+        entries = json.loads((Path(here) / "models.json").read_text(encoding="utf-8"))["models"]
         if isinstance(entries, list) and any(
                 isinstance(entry, dict) and any(isinstance(entry.get(k), str) and entry[k] not in backend.STRINGS
                 for k in backend.TEXT_FIELDS) for entry in entries):
@@ -257,29 +272,42 @@ except ValueError:
     except Exception:
         pass
     sys.exit(1)
-except Exception:  # load_catalog itself is cut off: it reports a bad models.json as ValueError only
-    sys.exit(3)
+except Exception as exc:  # load_catalog itself is cut off or a helper failed unexpectedly
+    sys.exit(5 if deepest_here(exc) == "i18n.py" else 3)
 ' "$HERE") || catalog_status=$?
+manifest_helper_state() {  # prints match, changed, or unknown for one file under $HERE
+  local name=$1 sha
+  if ((IN_TARGET)) && [[ -f $MANIFEST && -r $MANIFEST && ! -L $MANIFEST ]] && command -v sha256sum >/dev/null; then
+    if grep -Fq -- "  $TARGET/$name" "$MANIFEST"; then
+      sha=$(sha256sum -- "$HERE/$name"); sha=${sha%% *}
+      if grep -Fxq -- "$sha  $TARGET/$name" "$MANIFEST"; then printf match; else printf changed; fi
+      return
+    fi
+  fi
+  printf unknown
+}
 if ((catalog_status == 5)); then
   printf 'i18n.py is damaged, stopping. %s.\n' "$(fresh_copy "$TARGET/i18n.py")" >&2; exit 1
-elif ((catalog_status == 3)); then
-  if ((IN_TARGET)) && [[ -f $MANIFEST && -r $MANIFEST && ! -L $MANIFEST ]] && command -v sha256sum >/dev/null; then
-    i18n_sha=$(sha256sum -- "$HERE/i18n.py"); i18n_sha=${i18n_sha%% *}
-    backend_sha=$(sha256sum -- "$HERE/backend.py"); backend_sha=${backend_sha%% *}
-    if grep -Fq -- "  $TARGET/backend.py" "$MANIFEST" && grep -Fxq -- "$backend_sha  $TARGET/backend.py" "$MANIFEST" \
-       && grep -Fq -- "  $TARGET/i18n.py" "$MANIFEST" && ! grep -Fxq -- "$i18n_sha  $TARGET/i18n.py" "$MANIFEST"; then
-      printf 'i18n.py is damaged, stopping. %s.\n' "$(fresh_copy "$TARGET/i18n.py")" >&2; exit 1
-    fi
-  fi
+elif ((catalog_status == 6)); then
   printf 'backend.py is damaged, stopping. %s.\n' "$(fresh_copy "$TARGET/backend.py")" >&2; exit 1
-elif ((catalog_status == 4)); then
-  if ((IN_TARGET)) && [[ -f $MANIFEST && -r $MANIFEST && ! -L $MANIFEST ]] && command -v sha256sum >/dev/null; then
-    i18n_sha=$(sha256sum -- "$HERE/i18n.py"); i18n_sha=${i18n_sha%% *}
-    if grep -Fq -- "  $TARGET/i18n.py" "$MANIFEST" && ! grep -Fxq -- "$i18n_sha  $TARGET/i18n.py" "$MANIFEST"; then
-      printf 'i18n.py may be damaged, stopping. %s.\n' "$(fresh_copy "$TARGET/i18n.py")" >&2; exit 1
-    fi
+elif ((catalog_status == 3)); then
+  b_state=$(manifest_helper_state backend.py)
+  i_state=$(manifest_helper_state i18n.py)
+  if [[ $b_state == match && $i_state == changed ]]; then
+    printf 'i18n.py is damaged, stopping. %s.\n' "$(fresh_copy "$TARGET/i18n.py")" >&2; exit 1
+  elif [[ $i_state == match && $b_state == changed ]]; then
+    printf 'backend.py is damaged, stopping. %s.\n' "$(fresh_copy "$TARGET/backend.py")" >&2; exit 1
   fi
-  printf 'models.json or i18n.py is invalid, stopping. %s.\n' "$(fresh_copy "$TARGET/models.json" "$TARGET/i18n.py")" >&2; exit 1
+  printf 'Could not determine whether backend.py or i18n.py is damaged, stopping. %s.\n' "$(fresh_copy)" >&2; exit 1
+elif ((catalog_status == 4)); then
+  m_state=$(manifest_helper_state models.json)
+  i_state=$(manifest_helper_state i18n.py)
+  if [[ $i_state == changed && $m_state != changed ]]; then
+    printf 'i18n.py may be damaged, stopping. %s.\n' "$(fresh_copy "$TARGET/i18n.py")" >&2; exit 1
+  elif [[ $m_state == changed && $i_state == match ]]; then
+    printf 'models.json is invalid, stopping. %s.\n' "$(fresh_copy "$TARGET/models.json")" >&2; exit 1
+  fi
+  printf 'Could not determine whether models.json or i18n.py is invalid, stopping. %s.\n' "$(fresh_copy)" >&2; exit 1
 elif ((catalog_status)); then
   printf 'models.json is invalid, stopping. %s.\n' "$(fresh_copy "$TARGET/models.json")" >&2; exit 1
 fi
