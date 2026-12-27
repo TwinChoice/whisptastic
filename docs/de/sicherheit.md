@@ -45,7 +45,7 @@ nur lesbar.
 
 - **Netzwerk und Abschottung.** `install.sh` lädt whisper.cpp von GitHub und Modelle von Hugging Face. Wie bei
   jedem Download sehen diese Anbieter deine IP-Adresse. Aufnahme und Erkennung laufen ohne Netzwerk; Agent, Geräteabfrage und Tonwiedergabe liegen außerhalb dieser Sandboxen.
-- **Audio und Diagnose** nutzen namenlose `0600`-Dateien (`O_TMPFILE`) in `$XDG_RUNTIME_DIR`, also im
+- **Audio, Diagnose, Transkript** nutzen namenlose `0600`-Dateien (`O_TMPFILE`) in `$XDG_RUNTIME_DIR`, also im
   Arbeitsspeicher (tmpfs). Whisper schreibt außerdem kurz eine benannte Ergebnisdatei in sein privates Sandbox-tmpfs. Solange eine lange Aufnahme mit einem Parakeet-Modell läuft, liegen Kopien ihrer fertigen
   Stücke und deren Texte zusätzlich in namenlosen Dateien im Speicher und im Speicher von Whisptastic. Wie jeder Speicher kann er im Swap landen, wenn dein System auf die Platte auslagert. Spätestens mit dem Prozessende sind sie weg. Keine Logs mit Transkripten. Aider führt im Projektordner einen eigenen
   Eingabe- und Chatverlauf (`.aider.input.history`, `.aider.chat.history.md`), diktierter Text eingeschlossen, wie
@@ -127,7 +127,7 @@ nur lesbar.
   von 0 lässt sich das nicht einstellen: Das System-Journal kann dann Befehlszeilen, Umgebung, offene Dateinamen und
   Einhängepunkte erfassen. Darin stehen weder Wörter aus dem Wörterbuch noch gesprochener Text.
 - Der Live-Pegel nutzt die laufende Aufnahme. Der getrennte Mikrofontest startet eine eigene Aufnahme.
-- **Fensterzustand** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice): Das Relay meldet dem Fenster, wenn ein
+- **Fensterzustand** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice, agy-voice, pi-voice): Das Relay meldet dem Fenster, wenn ein
   letztes Diktat bereitliegt (`{"state":"again"}`), reicht vor der Übergabe Terminal-Ereignisse für die rechte <kbd>Strg</kbd> und
   <kbd>Esc</kbd> weiter (`rctrl_tap`, `rctrl_release`, `rctrl_pause`) und meldet nach der Textzeile, wie die Übergabe läuft, als JSON-Zeilen auf
   dessen stdin (`{"state":"late"}`). Endet der Agent, meldet das Relay das (`{"state":"agent_gone"}`). Das Fenster nimmt nur elf bekannte Zustände und zwei Gründe an, höchstens
@@ -197,7 +197,7 @@ nur lesbar.
   bleiben, bis sie überschrieben werden. Wenn dir das wichtig ist: Festplattenverschlüsselung. Audio landet nie dort,
   nur der Text.
 - Grafikzugriff vergrößert die Angriffsfläche um den amdgpu-Kerneltreiber. Kernel und Mesa aktuell halten.
-- Endet der Agent während des Diktats, kann das aktive Fenster nach der Erkennung automatisch kopieren. Ohne Fokus oder bei bereits wartendem Text nutze **Alles kopieren**. Die Kopie braucht einen laufenden Anbieter und kann beim Prozessende verschwinden. Die Hinweise unter „Ohne Agent“ gelten auch für dieses Fenster.
+- Endet der Agent während des Diktats, kann das aktive Fenster nach der Erkennung automatisch kopieren. Ohne Fokus oder bei bereits wartendem Text nutze **Alles kopieren**. Den kopierten Text stellt Whisptastic selbst bereit, deshalb kann er beim Prozessende verschwinden. Die Hinweise unter „Ohne Agent“ gelten auch für dieses Fenster.
 - Ohne Agent: Text in der Vorschau markieren setzt die Wayland-Primärauswahl. Der Zwischenablage-Verlauf von Plasma
   speichert sie nur, wenn das in seinen Einstellungen an ist, ab Werk ist es aus. In Plasma 6.8 heißt die Einstellung
   **Im Verlauf speichern: Mit dem Mauszeiger oder der Tastatur ausgewählter Text**, in Versionen wie 6.2 auf Englisch

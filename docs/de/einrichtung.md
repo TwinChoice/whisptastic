@@ -403,7 +403,7 @@ und sagt nur, ob er da und auf dem neuen Stand ist. Danach gestartete Agenten be
 - Er sagt dem Relay drei Dinge: Die rechte <kbd>Strg</kbd> wurde allein gedrückt, eine andere Taste folgte, während sie gehalten
   wurde (nicht welche), und sie wurde losgelassen. Er hat kein Netzwerk, keinen Zugriff auf deinen Home-Ordner und
   schreibt keine Dateien; siehe [sicherheit.md](sicherheit.md#was-wo-bleibt).
-- Das Relay verbindet sich normalerweise für ein Terminal mit Fokus und nur für den aktiven lokalen Benutzer. Beim Halten kann es nach einem Fokuswechsel verbunden bleiben. Auch eine Statusprüfung kann die Tastaturen öffnen; zwei Sekunden nach der letzten Trennung schließen sie.
+- Das Relay verbindet sich normalerweise für ein Terminal mit Fokus und nur für den aktiven lokalen Benutzer. Beim Halten kann es nach einem Fokuswechsel verbunden bleiben. Auch eine Statusprüfung kann die Tastaturen öffnen; zwei Sekunden nach der letzten Trennung schließt der Dienst sie.
 - Ein Agent, der die rechte <kbd>Strg</kbd> von seinem Terminal hört (Konsole, WezTerm), tut das weiter und benutzt den Dienst nie.
 - tmux sagt nur mit dieser Zeile in `~/.tmux.conf`, welches Fenster den Fokus hat: `set -g focus-events on`. In tmux und
   in einem Terminal, das nur Wechsel des Fokus meldet, geht die rechte <kbd>Strg</kbd> ab der ersten Taste, die du im Agenten

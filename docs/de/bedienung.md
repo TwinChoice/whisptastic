@@ -107,7 +107,7 @@ In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeiche
   nächste Diktat-Nutzung fügt ihn ein), fügt den Entwurf ohne Abschicken ein und bestätigt das Einfügen im Chat. <kbd>Esc</kbd> im Terminal tut, was <kbd>Esc</kbd> im Fenster tut, eine lange Aufnahme
   verlangt also einen zweiten Druck. <kbd>Strg+Z</kbd> im Agenten schließt das Fenster; eine noch laufende Aufnahme wird verworfen,
   ein fertiger Text kommt mit der nächsten Diktiertaste erneut.
-- **Letztes Diktat erneut.** Das Relay der Terminal-Agenten hält den zuletzt diktierten Text nur in seinem Arbeitsspeicher
+- **Letztes Diktat erneut.** Das Relay der Terminal-Agenten hält den zuletzt diktierten Text in seinem Arbeitsspeicher
   (siehe [sicherheit.md](sicherheit.md)). Ging ein Diktat im Agenten schief (Entwurf verworfen, falsche Eingabe), das
   Fenster mit der Diktiertaste öffnen und vor jeder Aufnahme <kbd>R</kbd> drücken (oder den Pfeil-Knopf oben in der Standard-Ansicht): Derselbe Text
   kommt wieder in den Entwurf des Agenten, mit allen üblichen Warteregeln. Mit dem Ende der Sitzung ist er weg. Ohne die

@@ -43,7 +43,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
 
 - **Network and isolation.** `install.sh` downloads whisper.cpp from GitHub and models from Hugging Face. Like any
   download, those providers see your IP address. Recording and recognition run without network access; the agent, device queries and sound playback are outside those sandboxes.
-- **Audio and diagnostics** use nameless `0600` files (`O_TMPFILE`) in `$XDG_RUNTIME_DIR`, which is
+- **Audio, diagnostics, transcript** use nameless `0600` files (`O_TMPFILE`) in `$XDG_RUNTIME_DIR`, which is
   in memory (tmpfs). Whisper also briefly writes a named result file in its private sandbox tmpfs. While a long recording runs with a Parakeet model, copies of its finished pieces and their texts
   are in nameless in-memory files and in the memory of Whisptastic too. Like any memory, it can end up in swap if your system swaps to disk. They are gone when the process ends at the latest. No logs with transcripts. Aider keeps its own input and chat
   history in the project folder (`.aider.input.history`, `.aider.chat.history.md`), dictated text included, as with
@@ -60,7 +60,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
 - **Pi and OMP.** Their extension keeps a text it could not insert in the agent's memory until the next use of dictation.
   Like other process memory it can end up in swap or a hibernation image.
 - **Last dictation again.** Besides that file, the relay keeps the last finished text in its own process memory so the
-  window can offer it once more (key R). When offered again, it is written to the hand-over file as for a new dictation; it is not logged, included in a notification or sent in a state line to the window, and dropped when the relay ends. Like
+  window can offer it once more (key R). When offered again, it is written to the hand-over file as for a new dictation; it is not logged, included in a notification or sent in a state line to the window. It is dropped when the relay ends. Like
   any process memory it can end up in swap if your system swaps to disk. The window only learns that a text exists, not
   what it says.
 - **Key bridge around Herdr.** `whisptastic-agent herdr` (plain `herdr` with the shell integration) runs Herdr on a
@@ -121,7 +121,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   journal can record command lines, environment, open file names and mounts, none of which hold dictionary words or
   spoken text.
 - The live level uses the ongoing recording. The separate microphone test starts its own recording.
-- **Window state** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice): the relay tells the window when a last
+- **Window state** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice, agy-voice, pi-voice): the relay tells the window when a last
   dictation is available (`{"state":"again"}`), forwards terminal <kbd>Right Ctrl</kbd> and <kbd>Esc</kbd> events before handover
   (`rctrl_tap`, `rctrl_release`, `rctrl_pause`) and, after the text line, reports how the handover goes, as JSON lines on the
   window's stdin (`{"state":"late"}`). When the agent ends, the relay says so (`{"state":"agent_gone"}`). The window takes only eleven known states and two reasons, at most 256 bytes per
@@ -185,7 +185,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   a copy-on-write or journaling file system deleted data can survive on the disk until it is overwritten. Use full-disk
   encryption if that matters to you. Audio never goes there, only the text.
 - GPU access adds the amdgpu kernel driver to the attack surface. Keep kernel and Mesa up to date.
-- If the agent ends during dictation, the active window can copy automatically after recognition. Without focus, or for text already waiting, use **Copy all**. The copy requires a running clipboard provider and can disappear if that process ends. The Standalone mode notes below apply to it.
+- If the agent ends during dictation, the active window can copy automatically after recognition. Without focus, or for text already waiting, use **Copy all**. Whisptastic itself provides the copied text, so it can disappear when that process ends. The Standalone mode notes below apply to it.
 - Standalone mode: selecting text in the preview sets the Wayland primary selection. Plasma's clipboard history stores it
   only when its settings say so, which they do not by default: **Include in history: Text selected with the pointer or
   keyboard** in Plasma 6.8, **Text selection: Always save in history** in versions such as 6.2. When that is on, use the
