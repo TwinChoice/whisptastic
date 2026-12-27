@@ -9473,6 +9473,19 @@ class RelayWindowTests(unittest.TestCase):
         buffer = self.w.preview_text.get_buffer()
         self.assertEqual(buffer.get_text(*buffer.get_bounds(), False), 'Hallo Welt')
 
+    def test_without_layer_shell_backspace_cannot_reset_a_window_whose_text_is_out(self):
+        """Fault: a reset window counted as handed over, so the next dictation in it was never written."""
+        self.w.layered, self.w.runtime = False, self.lock_path.parent
+        self.w.tick()  # the reply is in the pipe, the relay has not read it yet
+        self.w.shown_at = 0.0  # on screen long enough to take keys
+        with patch.object(self.w.window, 'is_active', return_value=True), \
+                patch('voice.Audio', return_value=SimpleNamespace(segments=0, size=0, close=Mock())) as audio:
+            self.w.press(None, voice.Gdk.KEY_BackSpace, 22, 0)
+        audio.assert_not_called()  # no fresh recorder to dictate into
+        self.assertEqual(os.read(self.out_r, 4096), b'{"version": 1, "text": "Hallo Welt"}\n')
+        self.assertFalse(self.w.tick())
+        self.assertEqual((self.w.state, self.w.exit_code), ('closed', 0))
+
     def test_an_agent_that_ends_during_a_discard_question_is_said_after_it(self):
         """Fault: the notice replaced the question's instruction and went away with the question."""
         for press, way in ((self.w.request_close, 'Nochmal Esc oder × drücken'),

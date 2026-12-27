@@ -1809,7 +1809,8 @@ class VoiceWindow:
 
     def reset(self):
         """Discard all audio (and a running transcription) and return to a fresh, idle window."""
-        if self.state in RESET_BLOCKED_STATES or self.runtime is None:
+        # handed: without layer shell the reply is out while the state is still TRANSCRIBE, and nothing writes a second one
+        if self.state in RESET_BLOCKED_STATES or self.handed or self.runtime is None:
             return
         self.pending_action = None
         self.record_key = None
