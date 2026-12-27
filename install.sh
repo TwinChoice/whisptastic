@@ -37,6 +37,8 @@ esac
 
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 TARGET="$HOME/.local/share/whisptastic"
+# The installed copy is run from any folder, so ./install.sh would name nothing there.
+[[ -n ${WHISPTASTIC_RERUN:-} || $HERE != "$TARGET" ]] || RERUN='~/.local/share/whisptastic/install.sh'
 MANIFEST="$TARGET/.install-manifest.sha256"
 OLD_TARGET="$HOME/.local/share/herdr-voice"  # install folder before 1.7.0
 ENGINE_ROOT="$TARGET/engine"
@@ -180,6 +182,11 @@ if [[ ! -x /usr/bin/python3 ]] && ! offer_packages python3; then
   printf 'Missing: python3. Install Python 3 and these packages, then run %s again:\n  %s %s\n' "$RERUN" "$PKG" "$BASE_PKGS" >&2
   exit 1
 fi
+# Recognition needs math.sumprod, new in 3.12. Without this check the install succeeds and the first recording fails.
+python_version=$(/usr/bin/python3 -I -B -c 'import sys; print("%d.%d" % sys.version_info[:2]); sys.exit(sys.version_info < (3, 12))') || {
+  printf 'Whisptastic needs Python 3.12 or newer, and /usr/bin/python3 is %s. Use a release of your distribution that ships it, such as Ubuntu 24.04 or Debian 13. Nothing was changed.\n' "${python_version:-not working}" >&2
+  exit 1
+}
 
 # Model catalog: models.json is the single source (file, id, URL, SHA256 from Hugging Face LFS, size).
 # One line per model: id file sha256 bytes default url. Only catalog files are ever installed.
@@ -1141,7 +1148,7 @@ emit_rc_block() {
   cat <<'EOF'
 # >>> whisptastic >>>
 # Whisptastic shell integration: plain claude, codex, agy, opencode and aider start with dictation.
-# ./install.sh --no-shell-integration removes this block.
+# ~/.local/share/whisptastic/install.sh --no-shell-integration removes this block.
 if [ -r "$HOME/.local/share/whisptastic/shell-init.sh" ]; then . "$HOME/.local/share/whisptastic/shell-init.sh"; fi
 # <<< whisptastic <<<
 EOF
@@ -1151,7 +1158,7 @@ emit_fish_conf() {
   cat <<'EOF'
 # >>> whisptastic >>>
 # Whisptastic shell integration: plain claude, codex, agy, opencode and aider start with dictation.
-# ./install.sh --no-shell-integration removes this file.
+# ~/.local/share/whisptastic/install.sh --no-shell-integration removes this file.
 if test -r ~/.local/share/whisptastic/shell-init.fish
     source ~/.local/share/whisptastic/shell-init.fish
 end

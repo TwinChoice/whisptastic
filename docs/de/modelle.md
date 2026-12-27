@@ -20,8 +20,8 @@ Katalog-Größe in `~/.local/share/whisptastic/models/` liegt (oder vor einer Mi
 `~/.local/src/whisper.cpp/models/`).
 
 ```sh
-./install.sh --list-models          # Katalog und was installiert ist
-./install.sh --model whisper-turbo  # eins laden, benutzt nur bei passender Größe und SHA256
+~/.local/share/whisptastic/install.sh --list-models          # Katalog und was installiert ist
+~/.local/share/whisptastic/install.sh --model whisper-turbo  # eins laden, benutzt nur bei passender Größe und SHA256
 ```
 
 | ID | Datei | Größe | WER (eigene Messung) | In der Oberfläche |

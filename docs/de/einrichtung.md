@@ -4,7 +4,7 @@
 
 ## Pakete
 
-`./install.sh --check` zeigt den passenden Befehl für deine Distribution. Dieselben Listen hier:
+Fehlt ein Paket, zeigt der Installer den passenden Befehl für deine Distribution. Dieselben Listen hier:
 
 **Fedora**
 
@@ -63,8 +63,8 @@ bash get-whisptastic.sh
 
 ## install.sh
 
-Voraussetzungen für die Erstinstallation: `git`, System-Python (`/usr/bin/python3`), C++-Build-Werkzeuge,
-Internetzugang für den Erstbezug, der Kompilier-Schritt für `whisper.cpp` **v1.9.5** und ca. **416 MB** für das
+Voraussetzungen für die Erstinstallation: `git`, System-Python ab 3.12 (`/usr/bin/python3`; Debian 12 und Ubuntu 22.04
+sind zu alt), C++-Build-Werkzeuge, Internetzugang für den Erstbezug, der Kompilier-Schritt für `whisper.cpp` **v1.9.5** und ca. **416 MB** für das
 Standardmodell (`parakeet-compact`).
 
 ```sh
@@ -75,15 +75,16 @@ cd whisptastic &&
 
 Das ist die ganze Installation. `./install.sh` repariert sie auch und darf beliebig oft laufen; bei Konflikten, oder
 wenn sich das Fenster nicht öffnet, ist der Exit-Code nicht 0. Die folgenden Befehle sind für einzelne Aufgaben, führe
-also nur den aus, den du brauchst:
+also nur den aus, den du brauchst. Beide Installationswege legen eine Kopie des Installers unter
+`~/.local/share/whisptastic/install.sh` ab. Nur `--self-test` braucht den geklonten Ordner:
 
 ```sh
-./install.sh --self-test           # Unit-Tests dieses Ordners, installiert nichts
-./install.sh --check               # nur prüfen, ändert nichts (unterscheidet Erstinstallation von unvollständig/defekt; Exit-Code 1 bis fertig)
-./install.sh --list-models         # Modellkatalog und was installiert ist
-./install.sh --model whisper-turbo # weiteres Katalogmodell laden
-./install.sh --shell-integration   # optional: einfaches claude, codex, ... startet mit Diktat (siehe Shell-Integration)
-./install.sh --no-shell-integration # nimmt das wieder heraus
+./install.sh --self-test                                        # Unit-Tests dieses Ordners, installiert nichts
+~/.local/share/whisptastic/install.sh --check                   # nur prüfen, ändert nichts (unterscheidet Erstinstallation von unvollständig/defekt; Exit-Code 1 bis fertig)
+~/.local/share/whisptastic/install.sh --list-models             # Modellkatalog und was installiert ist
+~/.local/share/whisptastic/install.sh --model whisper-turbo     # weiteres Katalogmodell laden
+~/.local/share/whisptastic/install.sh --shell-integration       # optional: einfaches claude, codex, ... startet mit Diktat (siehe Shell-Integration)
+~/.local/share/whisptastic/install.sh --no-shell-integration    # nimmt das wieder heraus
 ```
 
 Was es macht:
@@ -107,12 +108,12 @@ Was es macht:
 5. Kopiert das Programm nach `~/.local/share/whisptastic/` (abweichende Dateien einer älteren Installation ohne Manifest
    werden vorher nach `~/.local/share/whisptastic/.bak.<Zeitstempel>/` gesichert) und übersetzt die Python-Module dort
    nach `__pycache__/`, damit das nicht jeder Start tun muss. Python gleicht jede übersetzte Datei mit ihrer Quelle ab.
-   Nach einem Upgrade des System-Pythons `./install.sh` erneut ausführen; bis dahin übersetzt jeder Start selbst.
+   Nach einem Upgrade des System-Pythons den Installationsbefehl erneut ausführen; bis dahin übersetzt jeder Start selbst.
 6. Legt `whisptastic`, `whisptastic-agent`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` und `pi-voice` in
    `~/.local/bin/` ab, dazu Icon und Menüeintrag, und entfernt alte VOX-/`herdr-voice`-Dateien nur, wenn sie
    nachweislich von Whisptastic stammen.
 7. Schreibt die Pi- und OMP-Erweiterung, wenn `~/.pi/agent` oder `~/.omp/agent` schon existiert. Wenn du Pi oder OMP
-   erst später installierst oder startest, `./install.sh` danach erneut ausführen, dann in Pi `/reload` bzw. OMP neu
+   erst später installierst oder startest, `~/.local/share/whisptastic/install.sh` danach erneut ausführen, dann in Pi `/reload` bzw. OMP neu
    starten. Mit `--shell-integration` bindet es Whisptastic auch in deine Shells ein, siehe
    [Shell-Integration](#shell-integration).
 8. Öffnet das installierte Fenster mit dem Befehl des Menüeintrags und über das Terminal-Relay mit simulierter rechter
@@ -148,8 +149,8 @@ Optional. Damit starten einfaches `claude`, `codex`, `opencode`, `aider` und `ag
 nicht: Ihre Erweiterungen bringen das Diktat schon mit.
 
 ```sh
-./install.sh --shell-integration     # an, in Shells, die ab jetzt aufgehen
-./install.sh --no-shell-integration  # wieder aus
+~/.local/share/whisptastic/install.sh --shell-integration     # an, in Shells, die ab jetzt aufgehen
+~/.local/share/whisptastic/install.sh --no-shell-integration  # wieder aus
 ```
 
 `--shell-integration` hängt einen markierten Block (von `# >>> whisptastic >>>` bis `# <<< whisptastic <<<`) an das
@@ -158,8 +159,8 @@ Login-Shell gehört, und schreibt `~/.config/fish/conf.d/whisptastic.fish`, wenn
 Bevor es eine Startdatei ändert, legt es eine Kopie daneben (`~/.bashrc.before-whisptastic.<Zeitstempel>`), und außerhalb
 des Blocks ändert sich nichts. Der Block lädt `~/.local/share/whisptastic/shell-init.sh` (fish: `shell-init.fish`), das
 die fünf Befehle in interaktiven Shells zu Shell-Funktionen macht. Die Programme selbst, in `~/.local/bin` oder
-anderswo, bleiben, wie sie sind. Spätere Läufe von `./install.sh` behalten die Integration und frischen sie auf,
-`./install.sh --check` meldet sie. `--no-shell-integration` nimmt Block und fish-Datei wieder heraus. Eine fish-Datei,
+anderswo, bleiben, wie sie sind. Spätere Läufe des Installers behalten die Integration und frischen sie auf,
+`~/.local/share/whisptastic/install.sh --check` meldet sie. `--no-shell-integration` nimmt Block und fish-Datei wieder heraus. Eine fish-Datei,
 die du geändert hast, bleibt mit einem Hinweis liegen.
 
 Sie wirkt in Terminals und Herdr-Bereichen, die danach aufgehen. In einer schon offenen Shell `exec bash`, `exec zsh`
@@ -271,7 +272,7 @@ Beispiel für Update-Prüfungen.
 
 `install.sh` schreibt `~/.pi/agent/extensions/whisptastic.ts` und `~/.omp/agent/extensions/whisptastic.ts`, wenn
 `~/.pi/agent` oder `~/.omp/agent` schon existiert. Wenn du Pi oder OMP erst danach zum ersten Mal startest,
-`./install.sh` erneut ausführen. Danach in Pi `/reload` tippen oder OMP neu starten.
+`~/.local/share/whisptastic/install.sh` erneut ausführen. Danach in Pi `/reload` tippen oder OMP neu starten.
 
 - Pi: `/voice` in einem freien Chat, oder eine der Diktiertasten. Wenn Pi ohne Erweiterung läuft (zum Beispiel mit
   `--no-extensions`), starte es mit `pi-voice` statt `pi`: Das Terminal-Relay übergibt Diktate dann über Pis eigenen
@@ -473,7 +474,7 @@ Nur eindeutig eigene Whisptastic-Dateien entfernen (die genaue Liste der auf die
 in `~/.local/share/whisptastic/.install-manifest.sha256`):
 
 1. Whisptastic schließen. Wenn du die [Shell-Integration](#shell-integration) eingeschaltet hast, zuerst
-   `./install.sh --no-shell-integration` ausführen (oder in `~/.bashrc` und `~/.zshrc` die Zeilen von
+   `~/.local/share/whisptastic/install.sh --no-shell-integration` ausführen (oder in `~/.bashrc` und `~/.zshrc` die Zeilen von
    `# >>> whisptastic >>>` bis `# <<< whisptastic <<<` löschen, dazu `~/.config/fish/conf.d/whisptastic.fish`). Wenn du
    den [Dienst für die rechte Strg](#dienst-für-die-rechte-strg) installiert hast,
    `sudo ~/.local/share/whisptastic/right-ctrl-service remove` ausführen.

@@ -56,7 +56,9 @@ less get-whisptastic.sh &&
 bash get-whisptastic.sh
 ```
 
-Optionen von `install.sh` stehen nach `bash -s --`, zum Beispiel `... | bash -s -- --shell-integration`. Die Ersteinrichtung benötigt `git`, das System-Python 3 sowie Internetzugang, um `whisper.cpp` v1.9.5 zu kompilieren und das Standardmodell (~416 MB, geprüft über Größe und SHA256) herunterzuladen.
+Optionen von `install.sh` stehen nach `bash -s --`, zum Beispiel `... | bash -s -- --shell-integration`. Die Ersteinrichtung benötigt `git`, das System-Python ab 3.12 sowie Internetzugang, um `whisper.cpp` v1.9.5 zu kompilieren und das Standardmodell (~416 MB, geprüft über Größe und SHA256) herunterzuladen.
+
+Beide Installationswege legen eine Kopie des Installers unter `~/.local/share/whisptastic/install.sh` ab. Die Befehle unten, die eine Installation pflegen, benutzen sie.
 
 Eingebaute Paketbefehle gibt es für diese Distributionen:
 
@@ -86,7 +88,7 @@ cd whisptastic &&
 
 | Bereich | Stand |
 | --- | --- |
-| **Architektur & Basis** | Linux `x86_64`, Wayland-Sitzung, PipeWire, GTK 4, privates tmpfs-`$XDG_RUNTIME_DIR`, unprivilegiertes Bubblewrap. |
+| **Architektur & Basis** | Linux `x86_64`, System-Python ab 3.12 (Debian 12 und Ubuntu 22.04 sind zu alt), Wayland-Sitzung, PipeWire, GTK 4, privates tmpfs-`$XDG_RUNTIME_DIR`, unprivilegiertes Bubblewrap. |
 | **Fedora 44 (KDE Plasma 6, PipeWire 1.6)** | Auf echtem Desktop getestet, mit echtem Mikrofon und AMD-Grafikkarte (Mesa RADV, Vulkan). |
 | **Debian 13, Ubuntu 24.04, Arch Linux** | Im Container getestet: Installer, Unit-Tests und Spracherkennung auf der CPU. Noch nicht auf echtem Desktop geprüft. |
 | **Andere `x86_64`-Distributionen** | Ungetestet. ARM und X11 werden nicht unterstützt. |
@@ -99,7 +101,7 @@ Whisptastic ist ein **lokales Diktat-Werkzeug für Linux**. Es nimmt deine Stimm
 
 Whisptastic nimmt lokal auf und sendet den Entwurf nicht ab. Nutze es eigenständig als Diktatfenster mit Kopieren-Knopf oder verbunden mit einem von sieben Coding-Tools im Terminal, in denen der Text als bearbeitbarer Entwurf im Eingabefeld landet. Du liest, korrigierst und drückst selbst <kbd>Enter</kbd>. Das Zielprogramm, in das du einfügst, kann den Text nach dem Einfügen oder Abschicken speichern, protokollieren oder versenden.
 
-„Coding-Tools im Terminal“ meint hier gezielt die Eingabefelder von **OpenCode**, **Aider**, **Pi**, **OMP**, **Claude Code**, **Codex** und **Antigravity CLI**, also keine allgemeine Agenten-Schnittstelle, keine Sprachsteuerung für Befehle und keinen eigenen Modell-Client. Weil Whisptastic nur den Entwurf schreibt, kann die gesamte Kette auf Wunsch lokal bleiben: **OpenCode** und **Aider** lassen sich mit einem lokalen Modell betreiben (zum Beispiel über Ollama, siehe [Lokale Modelle](docs/de/einrichtung.md#lokale-modelle)), und das eigenständige Fenster arbeitet mit jeder lokalen Anwendung zusammen. Weitere Integrationen sind geplant, siehe [Roadmap](#roadmap).
+„Coding-Tools im Terminal“ meint hier gezielt die Eingabefelder von **OpenCode**, **Aider**, **Pi**, **OMP**, **Claude Code**, **Codex** und **Antigravity CLI** (deren Übergabe noch nicht live getestet ist), also keine allgemeine Agenten-Schnittstelle, keine Sprachsteuerung für Befehle und keinen eigenen Modell-Client. Weil Whisptastic nur den Entwurf schreibt, kann die gesamte Kette auf Wunsch lokal bleiben: **OpenCode** und **Aider** lassen sich mit einem lokalen Modell betreiben (zum Beispiel über Ollama, siehe [Lokale Modelle](docs/de/einrichtung.md#lokale-modelle)), und das eigenständige Fenster arbeitet mit jeder lokalen Anwendung zusammen. Weitere Integrationen sind geplant, siehe [Roadmap](#roadmap).
 
 ## Ansichten und Funktionen
 
@@ -232,7 +234,7 @@ Jedes unterstützte Coding-Tool erhält den Text über seinen eigenen offizielle
 | **Codex** | `codex-voice` | <kbd>Strg+Leertaste</kbd> (Reserve <kbd>Strg+Alt+V</kbd>) | Relay → `Strg+G` externer Editor |
 | **Antigravity CLI** | `agy-voice` (Übergabe noch nicht live getestet) | <kbd>Strg+Leertaste</kbd> (Reserve <kbd>Strg+Alt+V</kbd>) | Relay → `Strg+G` externer Editor |
 
-**Ohne Starter zu tippen:** `./install.sh --shell-integration` lässt einfaches `claude`, `codex`, `opencode`, `aider` und `agy` in danach geöffneten bash-, zsh- und fish-Shells mit Diktat starten und einfaches `herdr` die rechte <kbd>Strg</kbd> an seine Bereiche weiterreichen; `./install.sh --no-shell-integration` nimmt das wieder heraus ([Details](docs/de/einrichtung.md#shell-integration)).
+**Ohne Starter zu tippen:** `~/.local/share/whisptastic/install.sh --shell-integration` lässt einfaches `claude`, `codex`, `opencode`, `aider` und `agy` in danach geöffneten bash-, zsh- und fish-Shells mit Diktat starten und einfaches `herdr` die rechte <kbd>Strg</kbd> an seine Bereiche weiterreichen; `~/.local/share/whisptastic/install.sh --no-shell-integration` nimmt das wieder heraus ([Details](docs/de/einrichtung.md#shell-integration)).
 
 **Zu den Diktatkürzeln (mit `whisptastic --key-test` prüfen):**
 
@@ -286,7 +288,7 @@ Gemessen auf einem Laptop mit 8-Kern-x86_64-APU (4 CPU-Threads, `nice -n 19`) un
 
 **Grenzen dieser Messung:** FLEURS besteht aus vorgelesenen Sätzen, nicht aus freiem Diktat. Der deutsche FLEURS-Testsatz enthält nur männliche Sprecher (der englische enthält weibliche und männliche Stimmen). WER und GPU-Geschwindigkeit decken alle 56 Clips ab, CPU-Geschwindigkeit und CPU-RAM wurden an einer festen Teilmenge von 10 Clips gemessen (5 Deutsch, 5 Englisch). Die RAM-Spitze gilt damit für kurze Diktate. Eine Aufnahme über etwa einer halben Minute wird in Stücken von höchstens 32 s erkannt, an Sprechpausen geschnitten, und Parakeet compact bleibt dann bei etwa 650 MiB, auch bei 15 Minuten. Da Whisptastic für jedes Diktat eine frische Sandbox startet, kostet der Vulkan-Start bei kurzen Clips rund 1 s, sodass die CPU bei kurzen Parakeet-Aufnahmen etwas schneller ist als die GPU. Bei längeren Aufnahmen liegt die GPU vorn.
 
-Wer die Messung lokal wiederholen oder die Rohdaten prüfen möchte, findet Skript und Tabelle in [tools/bench/benchmark.py](tools/bench/benchmark.py) und [tools/bench/results.csv](tools/bench/results.csv) (Audiodateien liegen nicht im Repository). Geprüfte Katalogmodelle zeigen und laden: `./install.sh --list-models` und `./install.sh --model <id>`. Modelle stammen ausschließlich aus `models.json` und werden erst nach exakter Größen- und SHA256-Prüfung installiert. Details: [docs/de/modelle.md](docs/de/modelle.md).
+Wer die Messung lokal wiederholen oder die Rohdaten prüfen möchte, findet Skript und Tabelle in [tools/bench/benchmark.py](tools/bench/benchmark.py) und [tools/bench/results.csv](tools/bench/results.csv) (Audiodateien liegen nicht im Repository). Geprüfte Katalogmodelle zeigen und laden: `~/.local/share/whisptastic/install.sh --list-models` und `~/.local/share/whisptastic/install.sh --model <id>`. Modelle stammen ausschließlich aus `models.json` und werden erst nach exakter Größen- und SHA256-Prüfung installiert. Details: [docs/de/modelle.md](docs/de/modelle.md).
 
 ## Datenschutz und Sandboxen
 
@@ -308,7 +310,7 @@ Vollständiges Sicherheitsmodell, Sandbox-Aufbau und akzeptierte Restrisiken: [d
 
 ## Fehlerhilfe
 
-Erster Schritt bei fast jedem Problem: `./install.sh --check` (zeigt fehlende Pakete und den Installationsstand, ohne etwas zu verändern).
+Erster Schritt bei fast jedem Problem: `~/.local/share/whisptastic/install.sh --check` (zeigt fehlende Pakete und den Installationsstand, ohne etwas zu verändern).
 
 | Problem | Ursache und Lösung |
 | --- | --- |
@@ -316,7 +318,7 @@ Erster Schritt bei fast jedem Problem: `./install.sh --check` (zeigt fehlende Pa
 | <kbd>Strg+Leertaste</kbd> oder <kbd>Strg+Alt+V</kbd> bewirkt nichts | Tool wurde ohne `*-voice`-Starter (auch bei `--resume`) und ohne Shell-Integration gestartet oder Desktop/Terminal/Eingabemethode (z. B. Fcitx 5) fängt die Taste ab. `whisptastic --key-test` ausführen, <kbd>Strg+Alt+V</kbd> nutzen oder in den Einstellungen eine andere Taste wählen. |
 | *„Text nicht übernommen“* im Fenster oder als Hinweis | Im Tool war ein Dialog offen. <kbd>Esc</kbd> schließt ihn, danach Diktatkürzel erneut drücken (Entwurf wartet bis 10 Min.). |
 | *„Wartet auf Aider“* | Aider antwortet, führt einen Befehl aus oder stellt eine `(Y)es/(N)o`-Frage. Frage beantworten bzw. Befehl abwarten, dann folgt der Entwurf am nächsten Prompt. |
-| Langsame Erkennung, CPU bei 100 % | GPU in den Einstellungen deaktiviert, keine AMD-GPU oder Vulkan-Build fehlt (`./install.sh --check` prüfen). |
+| Langsame Erkennung, CPU bei 100 % | GPU in den Einstellungen deaktiviert, keine AMD-GPU oder Vulkan-Build fehlt (`~/.local/share/whisptastic/install.sh --check` prüfen). |
 
 Weitere Lösungen (Bluetooth-HFP-Profil, OpenCode-<kbd>Strg+V</kbd>-Timing, Upstream-PyGObject-Warnung): [docs/de/fehlerhilfe.md](docs/de/fehlerhilfe.md).
 
@@ -333,7 +335,7 @@ Aus dem Quellcode: `cd whisptastic && git pull && ./install.sh`. Danach in Pi `/
 
 **Deinstallieren:**
 
-1. Whisptastic schließen. Wenn die Shell-Integration an ist, zuerst `./install.sh --no-shell-integration` ausführen. Wenn du den Dienst für die rechte Strg installiert hast, `sudo ~/.local/share/whisptastic/right-ctrl-service remove` ausführen.
+1. Whisptastic schließen. Wenn die Shell-Integration an ist, zuerst `~/.local/share/whisptastic/install.sh --no-shell-integration` ausführen. Wenn du den Dienst für die rechte Strg installiert hast, `sudo ~/.local/share/whisptastic/right-ctrl-service remove` ausführen.
 2. `~/.local/share/whisptastic/` (enthält auch Whisptastics Engine-Build und Modelle), `~/.config/whisptastic/` und `~/.local/state/whisptastic/` entfernen.
 3. `~/.local/bin/whisptastic`, `~/.local/bin/whisptastic-agent`, `~/.local/bin/codex-voice`, `~/.local/bin/opencode-voice`, `~/.local/bin/aider-voice`, `~/.local/bin/agy-voice`, `~/.local/bin/pi-voice`, `~/.local/share/applications/whisptastic.desktop`, `~/.local/share/icons/hicolor/scalable/apps/whisptastic.svg`, `~/.pi/agent/extensions/whisptastic.ts` und `~/.omp/agent/extensions/whisptastic.ts` entfernen.
 4. Optional: Falls eine ältere Version `~/.local/src/whisper.cpp/` angelegt hat, nur entfernen, wenn darin keine eigenen Daten liegen.

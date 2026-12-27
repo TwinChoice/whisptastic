@@ -63,5 +63,5 @@ body:
   - type: textarea
     id: check
     attributes:
-      label: Output of ./install.sh --check
+      label: Output of ~/.local/share/whisptastic/install.sh --check
       render: text

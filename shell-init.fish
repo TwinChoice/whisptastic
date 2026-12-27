@@ -1,7 +1,7 @@
 # Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Whisptastic shell integration for fish, the counterpart of shell-init.sh. ./install.sh --shell-integration writes
-# conf.d/whisptastic.fish, which sources this file, ./install.sh --no-shell-integration removes it. Plain claude,
+# Whisptastic shell integration for fish, the counterpart of shell-init.sh. install.sh --shell-integration writes
+# conf.d/whisptastic.fish, which sources this file, install.sh --no-shell-integration removes it. Plain claude,
 # codex, agy, opencode and aider then start behind the dictation relay, as whisptastic-agent claude, codex-voice,
 # agy-voice, opencode-voice and aider-voice do. Pi and OMP are not wrapped: their extensions bring dictation already.
 # herdr starts as whisptastic-agent herdr does, so Right Ctrl reaches the agents in its panes.

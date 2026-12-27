@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-# Copyright (C) 2026 LabHali
+# Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Run the unit tests in parallel: tools/run_tests.py [-j N] [--repeat N] [--direct] [--shard K/N] [NAME...]
 

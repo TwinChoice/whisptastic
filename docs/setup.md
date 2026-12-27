@@ -4,7 +4,7 @@
 
 ## Packages
 
-`./install.sh --check` prints the right command for your distribution. The same lists here:
+When a package is missing, the installer prints the right command for your distribution. The same lists here:
 
 **Fedora**
 
@@ -61,8 +61,8 @@ bash get-whisptastic.sh
 
 ## install.sh
 
-Prerequisites for the first install: `git`, system Python (`/usr/bin/python3`), C++ build tools, internet access for the
-first fetch, the `whisper.cpp` **v1.9.5** compile step, and about **416 MB** for the default model (`parakeet-compact`).
+Prerequisites for the first install: `git`, system Python 3.12 or newer (`/usr/bin/python3`; Debian 12 and Ubuntu 22.04
+are too old), C++ build tools, internet access for the first fetch, the `whisper.cpp` **v1.9.5** compile step, and about **416 MB** for the default model (`parakeet-compact`).
 
 ```sh
 git clone https://github.com/TwinChoice/whisptastic.git &&
@@ -71,15 +71,17 @@ cd whisptastic &&
 ```
 
 That is the whole installation. `./install.sh` also repairs it and is safe to run again; it exits non-zero on conflicts
-or if the window does not open. The commands below are for single tasks, so run only the one you need:
+or if the window does not open. The commands below are for single tasks, so run only the one you need.
+Either way of installing leaves a copy of the installer at `~/.local/share/whisptastic/install.sh`. Only `--self-test`
+needs the cloned folder:
 
 ```sh
-./install.sh --self-test           # unit tests of this folder, installs nothing
-./install.sh --check               # report only, changes nothing (distinguishes fresh install from incomplete/broken; exit 1 until ready)
-./install.sh --list-models         # model catalog and what is installed
-./install.sh --model whisper-turbo # download another catalog model
-./install.sh --shell-integration   # optional: plain claude, codex, ... start with dictation (see Shell integration)
-./install.sh --no-shell-integration # takes that out again
+./install.sh --self-test                                        # unit tests of this folder, installs nothing
+~/.local/share/whisptastic/install.sh --check                   # report only, changes nothing (distinguishes fresh install from incomplete/broken; exit 1 until ready)
+~/.local/share/whisptastic/install.sh --list-models             # model catalog and what is installed
+~/.local/share/whisptastic/install.sh --model whisper-turbo     # download another catalog model
+~/.local/share/whisptastic/install.sh --shell-integration       # optional: plain claude, codex, ... start with dictation (see Shell integration)
+~/.local/share/whisptastic/install.sh --no-shell-integration    # takes that out again
 ```
 
 What it does:
@@ -102,13 +104,13 @@ What it does:
    unfinished one is removed, so the data already loaded is lost.
 5. Copies the program to `~/.local/share/whisptastic/` (backing up differing files of an older pre-manifest install into
    `~/.local/share/whisptastic/.bak.<timestamp>/`), and compiles the Python modules into `__pycache__/` there, so that
-   no start has to. Python checks each against its source. After an upgrade of the system Python, run `./install.sh`
+   no start has to. Python checks each against its source. After an upgrade of the system Python, run the install command
    again; until then every start compiles them itself.
 6. Installs `whisptastic`, `whisptastic-agent`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` and `pi-voice` to
    `~/.local/bin/`, plus icon and menu entry, and removes old VOX/`herdr-voice` files only if proven to be Whisptastic's
    own.
 7. Writes the Pi and OMP extensions if `~/.pi/agent` or `~/.omp/agent` already exists. If you install or start Pi or OMP
-   later, run `./install.sh` again, then `/reload` in Pi or restart OMP. With `--shell-integration` it also hooks
+   later, run `~/.local/share/whisptastic/install.sh` again, then `/reload` in Pi or restart OMP. With `--shell-integration` it also hooks
    Whisptastic into your shells, see [Shell integration](#shell-integration).
 8. Opens the installed window from the menu entry's own command and through the terminal relay with a simulated Right
    Ctrl. It opens no microphone and writes no text. If it does not open, every file this run replaced is put back byte
@@ -141,8 +143,8 @@ Optional. With it, plain `claude`, `codex`, `opencode`, `aider` and `agy` start 
 of it: their extensions bring dictation already.
 
 ```sh
-./install.sh --shell-integration     # on, in shells opened from now on
-./install.sh --no-shell-integration  # off again
+~/.local/share/whisptastic/install.sh --shell-integration     # on, in shells opened from now on
+~/.local/share/whisptastic/install.sh --no-shell-integration  # off again
 ```
 
 `--shell-integration` adds a marked block (from `# >>> whisptastic >>>` to `# <<< whisptastic <<<`) to the end of
@@ -151,7 +153,7 @@ of it: their extensions bring dictation already.
 copy next to it (`~/.bashrc.before-whisptastic.<timestamp>`), and nothing outside the block changes. The block loads
 `~/.local/share/whisptastic/shell-init.sh` (fish: `shell-init.fish`), which turns the five commands into shell functions
 in interactive shells. The programs themselves, in `~/.local/bin` or elsewhere, stay as they are. Later runs of
-`./install.sh` keep the integration and refresh it, `./install.sh --check` reports it. `--no-shell-integration` takes
+the installer keep the integration and refresh it, `~/.local/share/whisptastic/install.sh --check` reports it. `--no-shell-integration` takes
 the block and the fish file out again. A fish file you changed stays, with a note.
 
 It works in terminals and Herdr panes opened afterwards. In a shell that is already open, run `exec bash`, `exec zsh` or
@@ -260,7 +262,7 @@ model sends your text out. The agents themselves may still go online, for exampl
 
 `install.sh` writes `~/.pi/agent/extensions/whisptastic.ts` and `~/.omp/agent/extensions/whisptastic.ts` when
 `~/.pi/agent` or `~/.omp/agent` already exists. If you install or start Pi or OMP for the first time afterwards, run
-`./install.sh` again. Then type `/reload` in Pi or restart OMP.
+`~/.local/share/whisptastic/install.sh` again. Then type `/reload` in Pi or restart OMP.
 
 - Pi: `/voice` in an idle chat, or one of the dictation keys. When Pi runs without its extension (for example with
   `--no-extensions`), start it with `pi-voice` instead of `pi`: the terminal relay then hands dictations over through
@@ -451,7 +453,7 @@ Only remove Whisptastic's own files (check `~/.local/share/whisptastic/.install-
 list installed on your machine):
 
 1. Close Whisptastic. If you turned on the [shell integration](#shell-integration), run
-   `./install.sh --no-shell-integration` first (or delete the lines from `# >>> whisptastic >>>` to
+   `~/.local/share/whisptastic/install.sh --no-shell-integration` first (or delete the lines from `# >>> whisptastic >>>` to
    `# <<< whisptastic <<<` in `~/.bashrc` and `~/.zshrc`, and `~/.config/fish/conf.d/whisptastic.fish`). If you
    installed the [Right Ctrl service](#right-ctrl-service), run
    `sudo ~/.local/share/whisptastic/right-ctrl-service remove`.

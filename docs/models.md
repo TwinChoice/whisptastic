@@ -19,8 +19,8 @@ A model can be picked in the settings if it has a valid catalog entry and its fi
 with exactly the catalog size.
 
 ```sh
-./install.sh --list-models          # catalog and what is installed
-./install.sh --model whisper-turbo  # download one, used only if size and SHA256 match
+~/.local/share/whisptastic/install.sh --list-models          # catalog and what is installed
+~/.local/share/whisptastic/install.sh --model whisper-turbo  # download one, used only if size and SHA256 match
 ```
 
 | ID | File | Size | WER (own measurement) | In the UI |

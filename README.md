@@ -56,7 +56,9 @@ less get-whisptastic.sh &&
 bash get-whisptastic.sh
 ```
 
-Options of `install.sh` go after `bash -s --`, for example `... | bash -s -- --shell-integration`. Initial setup needs `git`, system Python 3, and internet access to build `whisper.cpp` v1.9.5 and download the default model (~416 MB, verified by size and SHA256).
+Options of `install.sh` go after `bash -s --`, for example `... | bash -s -- --shell-integration`. Initial setup needs `git`, system Python 3.12 or newer, and internet access to build `whisper.cpp` v1.9.5 and download the default model (~416 MB, verified by size and SHA256).
+
+Both ways of installing leave a copy of the installer at `~/.local/share/whisptastic/install.sh`. The commands below that look after an installation use it.
 
 Built-in package commands exist for these distributions:
 
@@ -86,7 +88,7 @@ cd whisptastic &&
 
 | Area | Status |
 | --- | --- |
-| **Architecture & stack** | Linux `x86_64`, Wayland session, PipeWire, GTK 4, private tmpfs `$XDG_RUNTIME_DIR`, unprivileged Bubblewrap. |
+| **Architecture & stack** | Linux `x86_64`, system Python 3.12 or newer (Debian 12 and Ubuntu 22.04 are too old), Wayland session, PipeWire, GTK 4, private tmpfs `$XDG_RUNTIME_DIR`, unprivileged Bubblewrap. |
 | **Fedora 44 (KDE Plasma 6, PipeWire 1.6)** | Tested on a real desktop with a real microphone and an AMD GPU (Mesa RADV, Vulkan). |
 | **Debian 13, Ubuntu 24.04, Arch Linux** | Tested in containers: installer, unit tests, and CPU recognition. Not yet tested on a real desktop. |
 | **Other `x86_64` distributions** | Untested. ARM and X11 are not supported. |
@@ -99,7 +101,7 @@ Whisptastic is a **local voice dictation tool for Linux**. It records your voice
 
 Whisptastic records locally and never sends the draft. Use it on its own as a dictation window with a copy button, or connect it to one of seven terminal coding tools where the text lands as an editable draft in the input field. You review it, edit it, and press <kbd>Enter</kbd> yourself. The target program you paste or insert into may store, log, or send the text once you submit it.
 
-Here, "terminal coding tools" means the input fields of **OpenCode**, **Aider**, **Pi**, **OMP**, **Claude Code**, **Codex**, and **Antigravity CLI**, rather than a general agent API, voice-controlled command runner, or built-in model client. Because Whisptastic only writes the draft, **OpenCode** and **Aider** can keep the entire workflow local with a local model (for example via Ollama, see [Local models](docs/setup.md#local-models)), and the standalone window works with any local desktop app. More integrations are planned, see [Roadmap](#roadmap).
+Here, "terminal coding tools" means the input fields of **OpenCode**, **Aider**, **Pi**, **OMP**, **Claude Code**, **Codex**, and **Antigravity CLI** (its hand-over is not yet tested live), rather than a general agent API, voice-controlled command runner, or built-in model client. Because Whisptastic only writes the draft, **OpenCode** and **Aider** can keep the entire workflow local with a local model (for example via Ollama, see [Local models](docs/setup.md#local-models)), and the standalone window works with any local desktop app. More integrations are planned, see [Roadmap](#roadmap).
 
 ## Views and features
 
@@ -232,7 +234,7 @@ Every supported coding tool receives text through its own official draft path. W
 | **Codex** | `codex-voice` | <kbd>Ctrl+Space</kbd> (reserve <kbd>Ctrl+Alt+V</kbd>) | Relay → `Ctrl+G` external editor |
 | **Antigravity CLI** | `agy-voice` (handover not yet live-tested) | <kbd>Ctrl+Space</kbd> (reserve <kbd>Ctrl+Alt+V</kbd>) | Relay → `Ctrl+G` external editor |
 
-**Without typing a launcher:** `./install.sh --shell-integration` lets plain `claude`, `codex`, `opencode`, `aider` and `agy` start with dictation in bash, zsh and fish shells opened afterwards, and lets plain `herdr` pass <kbd>Right Ctrl</kbd> on to its panes; `./install.sh --no-shell-integration` takes it out again ([details](docs/setup.md#shell-integration)).
+**Without typing a launcher:** `~/.local/share/whisptastic/install.sh --shell-integration` lets plain `claude`, `codex`, `opencode`, `aider` and `agy` start with dictation in bash, zsh and fish shells opened afterwards, and lets plain `herdr` pass <kbd>Right Ctrl</kbd> on to its panes; `~/.local/share/whisptastic/install.sh --no-shell-integration` takes it out again ([details](docs/setup.md#shell-integration)).
 
 **About dictation shortcuts (verify with `whisptastic --key-test`):**
 
@@ -286,7 +288,7 @@ Measured on a laptop with an 8-core x86_64 APU (4 CPU threads, `nice -n 19`) and
 
 **Limits of this benchmark:** FLEURS consists of read-aloud sentences rather than spontaneous dictation. The German FLEURS test split contains only male speakers (English includes both female and male speakers). WER and GPU speed cover all 56 clips, while CPU speed and CPU peak RAM were measured on a fixed 10-clip subset (5 German, 5 English), so peak RAM holds for short dictations. A recording longer than about half a minute is recognized in pieces of at most 32 s, cut at pauses, and Parakeet compact then stays at about 650 MiB, also for 15 minutes. Because Whisptastic starts a fresh sandbox per dictation, short clips include roughly 1 s of Vulkan startup overhead, which makes CPU slightly faster than GPU for short Parakeet clips. On longer continuous audio the GPU pulls ahead.
 
-To reproduce the run locally or inspect the raw numbers, see [tools/bench/benchmark.py](tools/bench/benchmark.py) and [tools/bench/results.csv](tools/bench/results.csv) (no audio is committed to the repo). Add or switch verified catalog models with `./install.sh --list-models` and `./install.sh --model <id>`. Models come strictly from `models.json` and are moved into place only after exact byte size and SHA256 match. Details: [docs/models.md](docs/models.md).
+To reproduce the run locally or inspect the raw numbers, see [tools/bench/benchmark.py](tools/bench/benchmark.py) and [tools/bench/results.csv](tools/bench/results.csv) (no audio is committed to the repo). Add or switch verified catalog models with `~/.local/share/whisptastic/install.sh --list-models` and `~/.local/share/whisptastic/install.sh --model <id>`. Models come strictly from `models.json` and are moved into place only after exact byte size and SHA256 match. Details: [docs/models.md](docs/models.md).
 
 ## Privacy and sandboxing
 
@@ -308,7 +310,7 @@ Full threat model, sandbox layout, and accepted residual risks: [docs/security.m
 
 ## Troubleshooting
 
-First step for almost any issue: `./install.sh --check` (reports missing packages and install state without changing files).
+First step for almost any issue: `~/.local/share/whisptastic/install.sh --check` (reports missing packages and install state without changing files).
 
 | Problem | Cause and fix |
 | --- | --- |
@@ -316,7 +318,7 @@ First step for almost any issue: `./install.sh --check` (reports missing package
 | <kbd>Ctrl+Space</kbd> or <kbd>Ctrl+Alt+V</kbd> does nothing | Tool was started without its `*-voice` launcher (including `--resume`) and without the shell integration, or desktop/terminal/input method (such as Fcitx 5) intercepted the key. Run `whisptastic --key-test`, use <kbd>Ctrl+Alt+V</kbd>, or pick another key in Settings. |
 | *"Text not taken"* in window or notification | A dialog was open in the tool. Press <kbd>Esc</kbd> to close it, then trigger dictation again (draft waits up to 10 min). |
 | *"Waiting for Aider"* | Aider is answering, running a command, or asking `(Y)es/(N)o`. Answer or let it finish, and the draft inserts at the next prompt. |
-| Slow recognition, CPU at 100 % | GPU disabled in Settings, non-AMD GPU, or Vulkan build missing (check `./install.sh --check`). |
+| Slow recognition, CPU at 100 % | GPU disabled in Settings, non-AMD GPU, or Vulkan build missing (check `~/.local/share/whisptastic/install.sh --check`). |
 
 More fixes (Bluetooth HFP profiles, OpenCode <kbd>Ctrl+V</kbd> timing, PyGObject upstream warning): [docs/troubleshooting.md](docs/troubleshooting.md).
 
@@ -333,7 +335,7 @@ From source: `cd whisptastic && git pull && ./install.sh`. Then run `/reload` in
 
 **Uninstall:**
 
-1. Close Whisptastic. If you turned on the shell integration, run `./install.sh --no-shell-integration` first. If you installed the Right Ctrl service, run `sudo ~/.local/share/whisptastic/right-ctrl-service remove`.
+1. Close Whisptastic. If you turned on the shell integration, run `~/.local/share/whisptastic/install.sh --no-shell-integration` first. If you installed the Right Ctrl service, run `sudo ~/.local/share/whisptastic/right-ctrl-service remove`.
 2. Remove `~/.local/share/whisptastic/` (also holds Whisptastic's engine build and models), `~/.config/whisptastic/`, and `~/.local/state/whisptastic/`.
 3. Remove `~/.local/bin/whisptastic`, `~/.local/bin/whisptastic-agent`, `~/.local/bin/codex-voice`, `~/.local/bin/opencode-voice`, `~/.local/bin/aider-voice`, `~/.local/bin/agy-voice`, `~/.local/bin/pi-voice`, `~/.local/share/applications/whisptastic.desktop`, `~/.local/share/icons/hicolor/scalable/apps/whisptastic.svg`, `~/.pi/agent/extensions/whisptastic.ts`, and `~/.omp/agent/extensions/whisptastic.ts`.
 4. Optional: if an older version created `~/.local/src/whisper.cpp/`, remove it only if it contains no other files you want to keep.

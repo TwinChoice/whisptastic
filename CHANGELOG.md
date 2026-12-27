@@ -9,6 +9,13 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The installer says when Python is too old.** Recognition needs Python 3.12 or newer. On an older system, such as
+  Debian 12 or Ubuntu 22.04, the install succeeded and the first recording failed. Now it stops before changing anything.
+- **Help that works after the one-command install.** Messages and guides name the installed copy,
+  `~/.local/share/whisptastic/install.sh`, instead of a `./install.sh` that is not in your folder.
+
 ### Added
 
 - **One command installs and updates Whisptastic.** `curl -fsSL .../get-whisptastic.sh | bash` fetches the latest
