@@ -2421,14 +2421,16 @@ class VoiceWindow:
                 # closes: the relay must not count on this window to show what happens to the text
                 if not self.write_reply({'version': 1, 'text': self.payload, 'closes': True}):
                     return
+            reader = select.poll()
+            reader.register(self.out_fd, 0)  # POLLERR, reported unasked: the reader closed
+            # Asked before the count: a relay reads the reply and closes at once, and only after the reader is gone
+            # can the count no longer change.
+            gone = reader.poll(0)
             if not any(fcntl.ioctl(self.out_fd, termios.FIONREAD, bytes(4))):  # the bytes still unread in the pipe
                 # Only now: until the text is out, its length decides whether closing asks.
                 self.release_recorder()  # the next dictation may start at once
                 self.finish(0)
-                return
-            gone = select.poll()
-            gone.register(self.out_fd, 0)  # POLLERR, reported unasked: the reader closed, the bytes stay unread
-            if gone.poll(0):
+            elif gone:
                 raise BrokenPipeError
         except OSError:  # its agent ended, or the relay itself
             if not self.parent_alive():

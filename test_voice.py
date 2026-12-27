@@ -9535,6 +9535,24 @@ class RelayWindowTests(unittest.TestCase):
         buffer = self.w.preview_text.get_buffer()
         self.assertEqual(buffer.get_text(*buffer.get_bounds(), False), 'Hallo Welt')
 
+    def test_without_layer_shell_a_relay_that_reads_and_closes_between_the_two_looks_has_the_text(self):
+        """Fault: counted first and asked second, a relay that had just read and closed looked like one that never read."""
+        self.w.layered = False
+        relay, agent, _ended = self.relay_end()
+        ioctl, got = fcntl.ioctl, []
+
+        def relay_reads_after_the_count(*args):
+            count = ioctl(*args)
+            if not got:
+                got.append(relay.read_text(agent))  # reads the line and closes its end
+            return count
+
+        with patch('voice.fcntl.ioctl', relay_reads_after_the_count):
+            self.w.tick()
+        self.w.tick()
+        self.assertEqual(got, [b'Hallo Welt'])
+        self.assertEqual((self.w.state, self.w.exit_code), ('closed', 0))
+
     def test_without_layer_shell_a_notice_is_not_sent_into_the_closing_window(self):
         """Fault: the relay told the window that it was about to close, so no desktop notification appeared."""
         import bridge
