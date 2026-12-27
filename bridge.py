@@ -37,16 +37,18 @@ class Agent:
     points at a private folder named FOLDER_PREFIX + name in $XDG_RUNTIME_DIR (see draft-editor).
     question: a question the harness asks in its own input line, matched against the last line it printed. The
     editor key opens that answer there, so the agent counts as busy until the question is answered.
+    retry_key: retry the editor key during handover. Codex needs this because it ignores the key while loading.
     """
 
-    def __init__(self, host, key, draft=None, alone=False, question=None):
+    def __init__(self, host, key, draft=None, alone=False, question=None, retry_key=False):
         self.host, self.key, self.draft, self.alone = host, key, draft and re.compile(draft), alone
         self.question = question and re.compile(question)
+        self.retry_key = retry_key
 
 
 AGENTS = {
     'claude': Agent('Claude Code', b'\x07'),  # Ctrl+G, measured with Claude Code 2.1.328 (legacy and kitty mode)
-    'codex': Agent('Codex', b'\x07'),  # Ctrl+G, measured with codex-cli 0.165.0
+    'codex': Agent('Codex', b'\x07', retry_key=True),  # Ctrl+G, measured with codex-cli 0.165.0
     # Ctrl+Alt+G, a binding opencode-voice adds next to the default Ctrl+X E (OPENCODE_CLI_CONFIG_CONTENT). One key,
     # so it never types a letter when a dialog has the focus. Source: OpenCode v2, packages/tui/src/editor.ts
     # writes os.tmpdir()/<Date.now()>.md. Measured with OpenCode 2.4.0.
@@ -490,8 +492,13 @@ def fill_draft(draft, produce):
 MAX_REPLY = 2 * MAX_TEXT + 1024
 PENDING_DIR = 'whisptastic-pending'  # in $XDG_RUNTIME_DIR, not in the agent's TMPDIR where its tools write
 RELAY_ID = re.compile(r'relay-[0-9a-f]{16}')
-TAKE_SECONDS = 8  # the editor accepts a pending text only while the relay delivers it, this long after its Ctrl+G
+TAKE_SECONDS = 8  # the relay's delivery window, measured from its first editor key
 TAKING = '.taking'  # suffix of a text an editor took and is writing into the draft right now
+RETRY_MARK = '.retry'
+# A queued key is read once Codex answers again, which can take seconds. The relay marks the keys the user types
+# (note_user_key), so this only limits how long a key it did not recognize stays without an editor.
+LEFTOVER_SECONDS = 30
+USER_KEY = 1  # the retry mark's time while a key the user typed is on its way to the agent
 KEEP_SECONDS = 600  # an undelivered text is offered again on the next dictation key for this long
 # The dictation window reports a handover that takes this long, first neutrally, then as not taken (with its sound).
 # Measured over 10 runs per agent: the editor took the text within 0.30 s (Claude Code, first run) and
@@ -626,6 +633,61 @@ def give_back(text):
     except (OSError, VoiceError):
         pass
     _release()  # a claim left behind (the write failed) goes back to the relay at its deadline
+
+
+def retry_mark(relay_id, create=False):
+    """Exists once the relay pressed the editor key again for one text, or the user typed it during a handover. Its
+    time is that of the last editor run since then (0: none yet), or USER_KEY."""
+    return pending_path(relay_id, create).with_suffix(RETRY_MARK)
+
+
+def mark_retry(relay_id):
+    path = retry_mark(relay_id, create=True)
+    os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+    if os.stat(path, follow_symlinks=False).st_mtime != USER_KEY:
+        os.utime(path, (0, 0), follow_symlinks=False)
+
+
+def note_user_key(relay_id, handover):
+    """The user typed the editor key: the next editor start without a dictation is theirs. During a handover a retry
+    can still follow, so the key is kept even before there is one. Otherwise no mark means nothing was retried."""
+    try:
+        path = retry_mark(relay_id, create=handover)
+        if handover:
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
+        os.utime(path, (USER_KEY, USER_KEY), follow_symlinks=False)
+    except (OSError, VoiceError):
+        pass
+
+
+def forget_retries(relay_id):
+    """Drops the mark of an earlier text. A key the user typed that no editor has served yet stays noted."""
+    try:
+        path = retry_mark(relay_id)
+        if os.stat(path, follow_symlinks=False).st_mtime != USER_KEY:
+            os.unlink(path)
+    except (OSError, VoiceError):
+        pass
+
+
+def leftover_key():
+    """True if this editor start comes from a key the relay queued behind one an editor has already served."""
+    try:
+        ended = os.stat(retry_mark(os.environ.get('WHISPTASTIC_RELAY', '')), follow_symlinks=False).st_mtime
+    except (OSError, VoiceError):
+        return False
+    return ended != USER_KEY and abs(time.time() - ended) <= LEFTOVER_SECONDS
+
+
+def editor_done(users_own):
+    """The quiet time starts here. Only the user's own editor uses up the key they typed: queued behind a dictation,
+    it still has to open one."""
+    try:
+        mark = retry_mark(os.environ.get('WHISPTASTIC_RELAY', ''))
+        if users_own or os.stat(mark, follow_symlinks=False).st_mtime != USER_KEY:
+            os.utime(mark, follow_symlinks=False)
+    except (OSError, VoiceError):
+        pass
 
 
 def editor_lock(relay_id):

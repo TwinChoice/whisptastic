@@ -48,7 +48,8 @@ more than a hundred times. While you work, run what the change can break. The fi
 
 | Changed | Run |
 | --- | --- |
-| `voice.py`, `settings_window.py`, `relay.py`, `bridge.py`, `dictionary.py`, `sound.py`, `voice.css`, `harness.mjs` | `test_voice`; if the window or the relay starts differently, also `test_install.InstallerOpeningCheckTests` |
+| `relay.py`, `bridge.py` | `test_voice` and `test_relay_late_retry`; if the relay starts differently, also `test_install.InstallerOpeningCheckTests` |
+| `voice.py`, `settings_window.py`, `dictionary.py`, `sound.py`, `voice.css`, `harness.mjs` | `test_voice`; if the window starts differently, also `test_install.InstallerOpeningCheckTests` |
 | `README.md`, `README.de.md` | `test_install.ReleaseWorkflowTests`, which runs their download commands |
 | Only `docs/`, `CONTRIBUTING.md`, `.claude/` or the issue templates | none |
 | Anything else, such as `install.sh`, a Python file it runs (`backend.py`, `hotkey.py`, `keytest.py`, `opencheck.py`) or an installed Markdown file (`CHANGELOG.md`, `SECURITY.md`, `THIRD_PARTY.md`) | both files |

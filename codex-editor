@@ -7,8 +7,8 @@ Measured with codex-cli 0.165.0: Codex writes the draft to $CODEX_HOME/editor/.t
 (folder 0700, file 0600), keeps the conversation on screen ("Save and close external editor to continue")
 and loads the file back as the new draft once the editor exits. The file is deleted by Codex afterwards.
 If the relay of codex-voice just finished a dictation (Ctrl+Alt+V) and pressed Ctrl+G itself, the text is
-appended there. Otherwise this is the user's own Ctrl+G and the user's normal editor opens. Sending stays
-the user's own Enter.
+appended there. A second key the relay queued for that text ends at once and leaves the draft as it is. Otherwise
+this is the user's own Ctrl+G and the user's normal editor opens. Sending stays the user's own Enter.
 """
 import os
 from pathlib import Path
@@ -18,7 +18,8 @@ import subprocess
 import sys
 
 from backend import VoiceError
-from bridge import fill_draft, give_back, open_in_private_folder, take_pending, taken, user_editor
+from bridge import (editor_done, fill_draft, give_back, leftover_key, open_in_private_folder, take_pending, taken,
+                    user_editor)
 from i18n import t
 
 DRAFT_NAME = re.compile(r'\.tmp[A-Za-z0-9]{6}\.md')
@@ -90,9 +91,17 @@ def main():
         # Tools started by Codex inherit $VISUAL; anything that is not Codex' own draft gets a normal editor.
         return normal_editor(sys.argv[1:])
     text = take_pending()
-    if text is None:
-        return normal_editor(sys.argv[1:])  # the user's own Ctrl+G
-    path = Path(sys.argv[1])
+    if text is None and leftover_key():
+        return 0
+    try:
+        if text is None:
+            return normal_editor(sys.argv[1:])  # the user's own Ctrl+G
+        return insert(text, Path(sys.argv[1]))
+    finally:  # also on the exit of the user's own editor, which queued keys can follow
+        editor_done(users_own=text is None)
+
+
+def insert(text, path):
     try:
         with open_codex_draft(path.parent.resolve(strict=True), path.name) as draft:
             written = fill_draft(draft, lambda _parent: text)

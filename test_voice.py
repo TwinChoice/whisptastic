@@ -7064,6 +7064,77 @@ class AgentRelayTests(unittest.TestCase):
         self.assertEqual(self.relay.children([999999999]), [])
 
 
+class RelayCodexRetryTests(unittest.TestCase):
+    """The approved offline Codex fix retries only while the handover is safe."""
+
+    def setUp(self):
+        import bridge
+        self.bridge = bridge
+        self.relay = load_relay()
+        self.runtime = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.runtime)
+        runtime = patch.object(bridge, 'runtime_dir', return_value=self.runtime)
+        runtime.start()
+        self.addCleanup(runtime.stop)
+        agent = bridge.AGENTS['codex']
+        self.r = self.relay.Relay(agent.host, ['/bin/true'], agent.key, retry_key=agent.retry_key)
+        self.r.window = Mock(send=Mock(return_value=True), poll=Mock(return_value=True), child=Mock())
+        self.path = bridge.pending_path(self.r.relay_id, create=True)
+        bridge.write_pending(self.path, b'Hallo')
+        with patch.object(self.relay.time, 'monotonic', return_value=100.0):
+            self.r.deliver(self.path)
+        self.r.to_agent.clear()
+
+    def check_at(self, elapsed):
+        with patch.object(self.relay.time, 'monotonic', return_value=100.0 + elapsed):
+            self.r.check_delivery()
+
+    def test_unclaimed_delivery_retries_once_at_each_threshold(self):
+        for elapsed, expected in ((1.99, b''), (2.0, b'\x07'), (2.5, b'\x07'),
+                                  (4.49, b'\x07'), (4.5, b'\x07\x07'), (5.0, b'\x07\x07')):
+            self.check_at(elapsed)
+            self.assertEqual(bytes(self.r.to_agent), expected)
+
+    def test_claimed_or_missing_delivery_is_not_retried(self):
+        self.check_at(2.0)
+        self.assertEqual(bytes(self.r.to_agent), b'\x07')
+        self.path.rename(self.bridge.taking_path(self.path))
+        self.check_at(4.5)
+        self.assertEqual(bytes(self.r.to_agent), b'\x07')
+        self.bridge.taking_path(self.path).unlink()
+        self.check_at(5.0)
+        self.assertEqual(bytes(self.r.to_agent), b'\x07')
+
+    def test_other_agents_do_not_retry(self):
+        self.assertEqual([name for name, agent in self.bridge.AGENTS.items() if agent.retry_key], ['codex'])
+        for name, agent in self.bridge.AGENTS.items():
+            if name == 'codex':
+                continue
+            with self.subTest(agent=name):
+                self.r.retry_key = agent.retry_key
+                self.r.editor_key = agent.key
+                self.check_at(2.0)
+                self.check_at(4.5)
+                self.assertEqual(bytes(self.r.to_agent), b'')
+
+    def test_retry_waits_for_escape_gap_and_unblocked_agent(self):
+        self.r.escape_at = 102.0
+        self.check_at(2.0)
+        self.assertEqual(bytes(self.r.to_agent), b'')
+        with patch.object(self.r, 'blocked', return_value=self.bridge.WaitReason.EDITOR):
+            self.check_at(2.2)
+        self.assertEqual(bytes(self.r.to_agent), b'')
+        self.check_at(2.2)
+        self.assertEqual(bytes(self.r.to_agent), b'\x07')
+
+    def test_overdue_retries_do_not_send_a_burst(self):
+        with patch.object(self.r, 'blocked', return_value=self.bridge.WaitReason.EDITOR):
+            self.check_at(2.0)
+        self.check_at(4.5)
+        self.check_at(4.6)
+        self.assertEqual(bytes(self.r.to_agent), b'\x07')
+
+
 class RelayHandoverTests(unittest.TestCase):
     """The relay reports the handover to the dictation window; a desktop notification only without a window."""
 

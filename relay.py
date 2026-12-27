@@ -43,9 +43,9 @@ from backend import VoiceError, disable_core_dumps
 import hotkey
 import keyservice
 import keytest
-from bridge import (AGENTS, ALERT_STATES, FAIL_SECONDS, KEEP_SECONDS, LATE_SECONDS, RELAY_ID, TAKE_SECONDS, TAKING,
-                    Dictation, RelayState, Spare, TextEnum, WaitReason, editor_lock, live_lock, pending_dir, pending_path,
-                    taking_path, write_pending)
+from bridge import (AGENTS, ALERT_STATES, FAIL_SECONDS, KEEP_SECONDS, LATE_SECONDS, RELAY_ID, RETRY_MARK, TAKE_SECONDS,
+                    TAKING, Dictation, RelayState, Spare, TextEnum, WaitReason, editor_lock, forget_retries, live_lock, mark_retry,
+                    note_user_key, pending_dir, pending_path, retry_mark, taking_path, write_pending)
 from i18n import t
 
 CTRL_G = AGENTS['claude'].key  # editor key of launchers that still pass a host name instead of --agent
@@ -57,6 +57,8 @@ SUSPEND_BYTES = 64 * 1024  # read at most this before Ctrl+Z stops the relay: a 
 PASTE_START, PASTE_END = b'\x1b[200~', b'\x1b[201~'
 CSI = re.compile(rb'\x1b\[([0-9:;]*)([\x40-\x7e])')
 PRIVATE_MODE = re.compile(rb'\x1b\[\?([0-9;]*)([hl])')
+OSC = re.compile(rb'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)')
+CTRL_G_KEY = hotkey.Key(('ctrl+g',))
 # Escape sequences in the agent's output: OSC (title, links), CSI (colours, cursor) and two byte ones.
 ESCAPES = re.compile(rb'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[ -~]')
 SHOWN_TAIL = 4096  # bytes of the agent's output kept to read its last line
@@ -92,6 +94,12 @@ def csi_key(params, final, key):
     except ValueError:
         return None
     return 'press' if event in (b'', b'1') else 'other'
+
+
+def editor_press(data):
+    """True if these bytes for the agent hold a Ctrl+G press, the editor key of the agents that get retries."""
+    data = OSC.sub(b'', data)  # a terminal's answer can end in the same byte as a legacy Ctrl+G
+    return b'\x07' in data or any(csi_key(*match.groups(), CTRL_G_KEY) == 'press' for match in CSI.finditer(data))
 
 
 def escape_press(params, final):
@@ -952,7 +960,8 @@ def remove_stale():
             lock = name.endswith('.editor') and RELAY_ID.fullmatch(name[:-len('.editor')])
             claim = name.endswith(TAKING) and RELAY_ID.fullmatch(name[:-len(TAKING)])  # editor died while writing
             age = time.time() - entry.stat(follow_symlinks=False).st_mtime
-            owner = temp or lock or claim
+            mark = name.endswith(RETRY_MARK) and RELAY_ID.fullmatch(name[:-len(RETRY_MARK)])
+            owner = temp or lock or claim or mark
             relay_id = owner.group() if owner else name
             # Age only counts without a live lock, and abs() keeps a fresh text after the clock was set back a little (NTP).
             if (RELAY_ID.fullmatch(name) or owner) and (
@@ -1110,9 +1119,11 @@ POLL_PHASES = frozenset({RelayPhase.WAITING, RelayPhase.DELIVERING, RelayPhase.L
 class Relay:
     marks_session = True  # WHISPTASTIC_RELAY in the program's environment: an agent's session with its own dictation
 
-    def __init__(self, host, argv, editor_key=CTRL_G, alone=False, question=None):
+    def __init__(self, host, argv, editor_key=CTRL_G, alone=False, question=None, retry_key=False):
         self.host = host
         self.editor_key = editor_key
+        self.retry_key = retry_key
+        self.retries_sent = 0
         self.alone = alone  # busy while the agent has child processes (bridge.Agent.alone)
         self.question = question  # busy while the agent's last line asks this (bridge.Agent.question)
         self.shown = b''  # the end of the agent's output, for question
@@ -1474,6 +1485,8 @@ class Relay:
         # While the user's own editor is open from the agent, the extra key goes there; Ctrl+Alt+V still opens Whisptastic.
         self.keys.key = self.fixed_key if self.editor_open() else watched
         out, presses = self.keys.feed(data)
+        if self.retry_key and editor_press(out):
+            note_user_key(self.relay_id, bool(self.delivery or self.waiting))  # before the agent gets the key
         self.to_agent += out
         # after the read: the protocol answer in it sets the agent's flags first, and keys typed before the terminal
         # turns WIDE on still come in the agent's own form
@@ -1849,9 +1862,12 @@ class Relay:
         except OSError:
             self.report(RelayState.FAILED)  # the text is gone (removed meanwhile): say so instead of waiting forever
             return
+        if self.reported != RelayState.NOT_TAKEN:  # else the keys of the failed delivery can still be queued
+            forget_retries(self.relay_id)
         self.to_agent += self.editor_key
         now = time.monotonic()
         self.delivery = (path, now + TAKE_SECONDS, now)
+        self.retries_sent = 0
         self.reported = None
         self._sync_enter_block()
         self.report(RelayState.DELIVERING)
@@ -1886,6 +1902,23 @@ class Relay:
         path, deadline, start = self.delivery
         now = time.monotonic()
         claim = taking_path(path)  # an editor took it and still writes the draft (bridge.take_pending)
+        if (self.retry_key and self.retries_sent < 2 and now - start < FAIL_SECONDS
+                and now - start >= (2.0, 4.5)[self.retries_sent]
+                and os.path.lexists(path) and not os.path.lexists(claim)
+                and not self.blocked() and not self.keys.held and not self.to_agent.endswith(b'\x1b')
+                and now - self.escape_at >= ESCAPE_GAP):
+            try:
+                fresh = abs(time.time() - os.stat(path, follow_symlinks=False).st_mtime) <= TAKE_SECONDS
+            except OSError:
+                fresh = False
+            if fresh:
+                try:  # before the key: codex-editor must know that it may get one too many
+                    mark_retry(self.relay_id)
+                except (OSError, VoiceError):
+                    pass
+                else:
+                    self.to_agent += self.editor_key
+                    self.retries_sent = 2 if now - start >= 4.5 else 1
         if not os.path.lexists(path) and not os.path.lexists(claim):
             self.delivery = None
             self._sync_enter_block()
@@ -1927,7 +1960,8 @@ class Relay:
     def drop_pending(self):
         self.last_text = None  # the relay ends or the session is over: the last dictation goes with it
         for path in (lambda: pending_path(self.relay_id), lambda: taking_path(pending_path(self.relay_id)),
-                     lambda: editor_lock(self.relay_id), lambda: live_lock(self.relay_id)):
+                     lambda: editor_lock(self.relay_id), lambda: live_lock(self.relay_id),
+                     lambda: retry_mark(self.relay_id)):
             try:
                 os.unlink(path())
             except (OSError, VoiceError):
@@ -1980,7 +2014,8 @@ def main(argv):
     if not (os.isatty(0) and os.isatty(1)):
         os.execv(program[0], program)  # no terminal (pipe, script): nothing to relay, no dictation key
     try:
-        relay = KeyBridge(program) if herdr else Relay(host, program, key, alone, question)
+        options = {'retry_key': True} if agent and agent.retry_key else {}
+        relay = KeyBridge(program) if herdr else Relay(host, program, key, alone, question, **options)
         status = relay.run()
     except (OSError, termios.error) as exc:
         print(f'whisptastic relay: {exc}', file=sys.stderr)
