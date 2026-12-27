@@ -221,6 +221,7 @@ fi
   exit 1
 }
 
+# Each module comes after the ones it imports, so an update cut off between two files still starts.
 PROGRAM_FILES=(
   i18n.py keyservice.py backend.py hotkey.py dictionary.py sound.py keytest.py bridge.py
   opencheck.py voice.py settings_window.py relay.py start_voice.py start_relay.py
@@ -237,22 +238,22 @@ PROGRAM_FILES=(
 PROGRAM_BINS=(whisptastic whisptastic-agent codex-voice agent-voice opencode-voice aider-voice agy-voice pi-voice)
 LAUNCHERS=(whisptastic whisptastic-agent codex-voice opencode-voice aider-voice agy-voice pi-voice)
 
-# The files of this folder that are installed, and read on the way. Turning the shell integration off needs none of
-# them, so an unreadable one does not stop that.
-if [[ $SHELL_INT != off ]]; then
+declare -A MODEL_FILE=() MODEL_URL=() MODEL_SHA=() MODEL_BYTES=()
+MODEL_IDS=()
+REQUIRED_MODEL=
+# Turning the shell integration off needs neither the files of this folder nor the model catalog, so an unreadable one
+# does not stop that.
+if [[ $SHELL_INT != off ]] || ((LIST_MODELS || ${#WANTED[@]})); then
+  # The files of this folder that are installed, and read on the way.
   for f in "${PROGRAM_FILES[@]}" "${PROGRAM_BINS[@]/#/bin/}"; do
     [[ ! -f $HERE/$f || -r $HERE/$f ]] || {
       printf '%s cannot be read. Nothing was modified. Give yourself read access to it, then run %s again.\n' "$HERE/$f" "$RERUN" >&2
       exit 1
     }
   done
-fi
 
 # Model catalog: models.json is the single source (file, id, URL, SHA256 from Hugging Face LFS, size).
 # One line per model: id file sha256 bytes default url. Only catalog files are ever installed.
-declare -A MODEL_FILE=() MODEL_URL=() MODEL_SHA=() MODEL_BYTES=()
-MODEL_IDS=()
-REQUIRED_MODEL=
 for f in models.json backend.py i18n.py; do
   [[ -f $HERE/$f && -r $HERE/$f ]] || {
     printf '%s is missing or cannot be read, stopping. %s.\n' "$f" "$(fresh_copy "$TARGET/$f")" >&2; exit 1; }
@@ -348,6 +349,7 @@ while read -r id file sha bytes default url; do
   [[ $default == 1 ]] && REQUIRED_MODEL=$id
 done <<< "$catalog"
 [[ -n $REQUIRED_MODEL ]] || { printf 'models.json: no default model. %s.\n' "$(fresh_copy "$TARGET/models.json")" >&2; exit 1; }
+fi
 for id in "${WANTED[@]}"; do
   [[ -n $id && -n ${MODEL_FILE[$id]:-} ]] || { printf 'Unknown model: %s (see %s --list-models)\n' "$id" "$RERUN" >&2; exit 2; }
 done
@@ -985,7 +987,6 @@ CHANGED_TODOS=0  # those of TODOS that a repair by the installed copy cannot clo
 CONFLICTS=0
 FAILURES=0
 
-# Each module comes after the ones it imports, so an update cut off between two files still starts.
 # Installed up to 1.17.0; removed only when the manifest proves them ours.
 OLD_TEST_FILES=(
   test_voice.py test_install.py tests/fixtures/herdr-voice-v1.6.2.tar.gz
@@ -3544,6 +3545,8 @@ ask_shell_integration() {
   if [[ -d $FISH_DIR || $LOGIN_SHELL == fish ]] || command -v fish >/dev/null 2>&1; then
     # not check_put_target: a fish file of the user's must not count as a conflict of the verified install
     if [[ ! -e $FISH_CONF && ! -L $FISH_CONF ]] || ((FISH_OURS)); then WANT_FISH=1
+    elif [[ -f $FISH_CONF && ! -r $FISH_CONF ]]; then
+      todo "$FISH_CONF cannot be read and was kept. Give yourself read access to it or move it away, then run $RERUN --shell-integration for fish"
     else todo "$FISH_CONF is not Whisptastic's and was kept: move it away and run $RERUN --shell-integration for fish"; fi
   fi
   shell_integration

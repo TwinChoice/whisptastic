@@ -616,6 +616,20 @@ class InstallerRequirementTests(unittest.TestCase):
         manifest.chmod(0o600)
         self.assertEqual(manifest.read_bytes(), listed)  # not replaced by a list of what this run knew
 
+    def test_turning_the_integration_off_needs_no_readable_file_beside_the_installer(self):
+        """It ended with a traceback and 'models.json is invalid', so the block stayed in .bashrc."""
+        bashrc = self._installed_with_shell_integration(self.sb)
+        folder = self.sb.home / '.local/share/whisptastic'
+        (folder / 'COMMIT').write_text('8aa8e47 of 2026-12-27\n', encoding='utf-8')  # as a packed release carries
+        for name in ('backend.py', 'i18n.py', 'models.json', 'COMMIT'):
+            self._unreadable(folder / name)
+
+        off = self.sb.run_install('--no-shell-integration', script=folder / 'install.sh', cwd=self.sb.home)
+
+        self.assertEqual(off.returncode, 0, off.stdout + off.stderr)
+        self.assert_no_raw_error(off)
+        self.assertEqual(bashrc.read_text(encoding='utf-8'), '# mine\n')
+
     def test_an_unreadable_list_of_shell_files_is_named_and_stops_no_run(self):
         """Every run ended with the shell's own error, so the block stayed in .bashrc."""
         bashrc = self._installed_with_shell_integration(self.sb)
@@ -4071,6 +4085,21 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         self.assertEqual(code, 0, shown)
         self.assertIn('[Right Ctrl] works here', shown)
         self.assertNotIn('[Y/n]', shown)
+
+    def test_the_shell_question_calls_an_unreadable_fish_file_unreadable(self):
+        """Saying yes reported a fish file the installer had not read as not Whisptastic's."""
+        fish = self.sb.home / '.config/fish/conf.d/whisptastic.fish'
+        fish.parent.mkdir(parents=True)
+        fish.write_text('# mine\n', encoding='utf-8')
+        fish.chmod(0)
+        self.addCleanup(fish.chmod, 0o600)
+
+        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')], self.terminal_env(),
+                             [(b'Press [Right Ctrl] now', b'\x1b[57448;5u\x1b[57448;5:3u'), (b'[Y/n]', b'y\r')])
+
+        self.assertIn('whisptastic.fish cannot be read and was kept', shown)
+        self.assertNotIn("is not Whisptastic's", shown)
+        self.assertNotIn('Permission denied', shown)
 
     def test_ctrl_c_at_the_last_question_says_that_everything_is_installed(self):
         """Every file is in place and the window has opened by then: nothing is partly updated."""
