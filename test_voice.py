@@ -15250,8 +15250,12 @@ raise SystemExit(7)
     def test_typing_after_a_hold_released_in_the_window_keeps_the_next_tap_through_herdr(self):
         """Kitty reports the press after a release seen by the window as a repeat; it still counts, also
         where no focus report says that the window took over."""
-        for typed in (b'a', b'\x1b[99;5u\x1b[99;5:3u'):  # a letter, Left Ctrl+C
+        for reports, typed in ((False, b'a'), (False, b'\x1b[99;5u\x1b[99;5:3u'),  # a letter, Left Ctrl+C
+                               (True, b'a'), (True, b'\r'), (True, b'\t'), (True, b'\x7f'), (True, b'\x08'),
+                               (True, b'\x1b[A')):  # asked for, but none arrives; without Ctrl it was no held key
             keys = self.bridge()
+            if reports:
+                keys.focus.agent_output(b'\x1b[?1004h')
             keys.feed(KITTY_PRESS)
             self.now += 0.3
             keys.flush()  # the hold goes out; its release goes to the window
@@ -15261,7 +15265,7 @@ raise SystemExit(7)
             sent = keys.feed(KITTY_REPEAT)
             self.now += 0.08
             sent += keys.feed(KITTY_RELEASE)
-            self.assertEqual(sent, self.relay.HERDR_PRESS + self.relay.HERDR_RELEASE, typed)
+            self.assertEqual(sent, self.relay.HERDR_PRESS + self.relay.HERDR_RELEASE, (reports, typed))
 
     def test_a_repeat_after_a_combination_that_lost_the_focus_is_a_new_tap_through_herdr(self):
         """The release can go to the window that took the focus, so the next press may arrive as a repeat."""

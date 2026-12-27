@@ -132,6 +132,9 @@ RIGHT_CTRL = 57448
 HERDR_RIGHT_CTRL = 57388
 RIGHT_CTRL_CODES = (RIGHT_CTRL, HERDR_RIGHT_CTRL)
 RIGHT_CTRL_KEY = re.compile(rb'\x1b\[(%d(?:[:;][0-9:;]*)?)(u)' % RIGHT_CTRL)
+# What a held Ctrl can send besides a key with the Ctrl bit: a control byte, except those of Backspace, Tab and Enter,
+# or a sequence cut off by the end of a read.
+CTRL_TYPED = re.compile(rb'[\x00-\x07\x0b\x0c\x0e-\x1a\x1c-\x1f]|\x1b\[[0-?]*[ -/]*\Z')
 # The start of a Right Ctrl sequence cut off by the end of a read: held until the rest arrives.
 RIGHT_CTRL_CUT = re.compile(rb'\x1b(?:\[(?:5(?:7(?:4(?:4(?:8[0-9:;]{0,32})?)?)?)?)?)?\Z')
 # What Herdr gets for Right Ctrl. HERDR_OTHER, F25 with Shift, ends a hold without a dictation: another key was pressed.
@@ -859,15 +862,22 @@ class HerdrKeys:
     def others(self, data):
         """Input without Right Ctrl. A key in it makes a Right Ctrl held down a combination; answers of the terminal,
         the mouse and keys let go do not."""
+        ctrl = False
+
         def look(match):
+            nonlocal ctrl
             if match.group(0) == FOCUS_OUT:
                 self.pressed_at = None
                 self.watched = self.seen.repeating = False  # the release may go to whatever took the focus
             event = key_event(match.group(1), match.group(2)) if match.group(2) in KEY_FINALS else None
-            return b'' if event is None or event.event == RELEASE else b'.'
+            if event is None or event.event == RELEASE:
+                return b''
+            ctrl = ctrl or bool((event.mods - 1) & CTRL)
+            return b'.'
         out = b''
-        if CSI.sub(look, PRIVATE_CSI.sub(b'', data)):
-            out = self.right_ctrl(KEY)
+        rest = CSI.sub(look, PRIVATE_CSI.sub(b'', data))
+        if rest:
+            out = self.right_ctrl(KEY, ctrl or bool(CTRL_TYPED.search(rest)))
         reports = [r for r in (FOCUS_IN, FOCUS_OUT) if r in data]
         for report in sorted(reports, key=data.rfind):  # the last one counts
             if not self.focus.report(report):
@@ -886,15 +896,16 @@ class HerdrKeys:
         elif gesture is None:
             self.pressed_at = None
 
-    def right_ctrl(self, event):
-        """PRESS, RELEASE or KEY (another key while it is held). Returns what Herdr gets."""
+    def right_ctrl(self, event, with_ctrl=True):
+        """PRESS, RELEASE or KEY (another key while it is held; with_ctrl: a held Ctrl can have sent it). Returns what
+        Herdr gets."""
         if event == PRESS:
             self.pressed_at, self.holding = time.monotonic(), False
             return b''
         if event == KEY:
-            # A release seen elsewhere leaves holding set while the user types. A hold counts only where focus reports
-            # would have told of that.
-            down = self.pressed_at is not None or self.holding and self.watched and self.focus.on
+            # A release seen elsewhere leaves holding set while the user types, and kitty may send no focus report
+            # then. So a hold counts only for what Ctrl can have sent, where focus reports are on and none came.
+            down = self.pressed_at is not None or with_ctrl and self.holding and self.watched and self.focus.on
             self.seen.follow(event, down, True)
         tap, self.pressed_at = self.pressed_at is not None, None
         hold, self.holding = self.holding, False
