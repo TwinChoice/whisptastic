@@ -302,7 +302,7 @@ elif ((catalog_status == 3)); then
 elif ((catalog_status == 4)); then
   m_state=$(manifest_helper_state models.json)
   i_state=$(manifest_helper_state i18n.py)
-  if [[ $i_state == changed && $m_state != changed ]]; then
+  if [[ $i_state == changed && $m_state == match ]]; then
     printf 'i18n.py may be damaged, stopping. %s.\n' "$(fresh_copy "$TARGET/i18n.py")" >&2; exit 1
   elif [[ $m_state == changed && $i_state == match ]]; then
     printf 'models.json is invalid, stopping. %s.\n' "$(fresh_copy "$TARGET/models.json")" >&2; exit 1

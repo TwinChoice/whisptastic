@@ -1535,13 +1535,15 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                 finally:
                     path.write_bytes(original)
 
-        # Without a manifest to distinguish helpers, an unexpected catalog failure must not tell users to move an intact file.
+        # Without a manifest entry to confirm the other file is intact, uncertain failures must not advise moving any file.
         manifest = self.data / '.install-manifest.sha256'
         orig_manifest = manifest.read_bytes()
         i18n = self.data / 'i18n.py'
         orig_i18n = i18n.read_bytes()
-        manifest.unlink()
+        models = self.data / 'models.json'
+        orig_models = models.read_bytes()
         try:
+            manifest.unlink()
             for label, code, expected_msg in (
                 ('unexpected-exception', 'import re\ndel re.fullmatch\nSTRINGS = {}\ndef t(k, *a, **kw): return k\n',
                  'Could not determine whether backend.py or i18n.py is damaged'),
@@ -1556,7 +1558,21 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                     self.assertIn('If it stops on another file, move that one too and run it again', said)
                     self.assertNotIn('out of the way', said)
                     self.assertNotIn(self.ITSELF, said)
+
+            with self.subTest(uncertain='missing-strings-unknown-catalog'):
+                manifest.write_bytes(b''.join(
+                    line for line in orig_manifest.splitlines(keepends=True) if b'/models.json' not in line
+                ))
+                i18n.write_bytes(orig_i18n + b'\n# local edit\n')
+                models.write_bytes(orig_models.replace(b'model.variant.compact', b'model.variant.missing', 1))
+                said = self.said('--check')
+                self.assertIn('Could not determine whether models.json or i18n.py is invalid', said)
+                self.assertIn(self.INSTALL_AGAIN, said)
+                self.assertIn('If it stops on another file, move that one too and run it again', said)
+                self.assertNotIn('out of the way', said)
+                self.assertNotIn(self.ITSELF, said)
         finally:
+            models.write_bytes(orig_models)
             i18n.write_bytes(orig_i18n)
             manifest.write_bytes(orig_manifest)
 
