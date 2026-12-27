@@ -8170,6 +8170,27 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
                 self.assert_all_ended(ends, env)
                 self.assertEqual(hangups.read_text(), 'hup\n')
 
+    def test_the_end_signal_still_reaches_an_agent_that_printed_while_the_terminal_closed(self):
+        """docs/setup.md: the private folder is removed when the session ends. The relay goes on handling signals when
+        output and the end of the terminal arrive together."""
+        base, share, fakes, env = self.home()
+        cut_off = base / 'cut-off'
+        agent = fakes / 'claude'
+        agent.write_text(self.AGENT_HEAD + 'signal.signal(signal.SIGHUP, signal.SIG_IGN)\n' + self.AGENT_READY
+                         + 'while True:\n'
+                         '    try:\n'
+                         '        os.write(1, b"." * 4096)\n'
+                         '    except OSError:\n'
+                         f'        open({str(cut_off)!r}, "w").close()\n'
+                         '        time.sleep(0.05)\n')
+        agent.chmod(0o755)
+        master, close, proc = self.in_terminal([str(share / 'bin/whisptastic-agent'), 'claude'], env)
+        ends = self.processes(self.shown(master, rb'\{(\d+) (\d+)\}'))
+        close()  # nothing was read meanwhile: the relay holds output of the agent
+        self.waited_for('the agent never lost its terminal', cut_off.exists)
+        os.killpg(proc.pid, signal.SIGTERM)
+        self.assert_all_ended(ends, env)
+
     def relay_started_through(self, share, code):
         """start_relay.py replaced by one that runs `code` before the relay."""
         (share / 'start_relay.py').unlink()

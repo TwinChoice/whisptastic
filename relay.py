@@ -1306,7 +1306,7 @@ class Relay:
             self.gestures()
             self.check_hold()
             self.check_escapes()
-            if self.master in readable:
+            if self.master in readable and not self.hung_up:  # replaced in this round, its end is not the agent's
                 alive = self.from_agent()
             if writable and self.to_agent:
                 try:
