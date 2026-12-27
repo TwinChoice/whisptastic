@@ -2797,8 +2797,10 @@ out.write_bytes(good)
 
     def test_check_writes_nothing_to_home(self):
         """--check must never create or modify any file under $HOME (including build.log)."""
+        # GTK's fontconfig cache is not written by the installer itself.
+        cache_env = {'XDG_CACHE_HOME': str(self.sb.root / 'toolkit-cache')}
         self.assertEqual(list(self.sb.home.rglob('*')), [])
-        fresh = self.sb.run_install('--check')
+        fresh = self.sb.run_install('--check', extra_env=cache_env)
         self.assertEqual(fresh.returncode, 1)
         self.assertEqual(list(self.sb.home.rglob('*')), [], '--check created files in a fresh HOME')
 
@@ -2811,7 +2813,7 @@ out.write_bytes(good)
             p.relative_to(self.sb.home): (p.is_symlink(), p.stat(follow_symlinks=False).st_mtime_ns)
             for p in sorted(self.sb.home.rglob('*'))
         }
-        chk = self.sb.run_install('--check')
+        chk = self.sb.run_install('--check', extra_env=cache_env)
         self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
         snapshot_after = {
             p.relative_to(self.sb.home): (p.is_symlink(), p.stat(follow_symlinks=False).st_mtime_ns)
@@ -3041,7 +3043,7 @@ class InstallerPackageOfferTests(unittest.TestCase):
 
     def _install(self, answer):
         env = {'HOME': str(self.sb.home), 'PATH': f'{self.sb.fakebin}:{self.system}', 'LANG': 'C.UTF-8',
-               'XDG_RUNTIME_DIR': str(self.sb.runtime)}
+               'XDG_RUNTIME_DIR': str(self.sb.runtime), 'XDG_CACHE_HOME': str(self.sb.root / 'toolkit-cache')}
         return _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')], env, [(b'Run it now? [y/N]', answer)])
 
     def test_packages_are_installed_only_after_a_yes(self):
