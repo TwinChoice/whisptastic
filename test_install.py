@@ -439,22 +439,41 @@ class InstallerRequirementTests(unittest.TestCase):
         self.assertEqual(repair.returncode, 0, repair.stdout + repair.stderr)
 
 
-    def test_a_fish_file_from_an_earlier_installer_is_still_removed_without_a_manifest(self):
-        """This release reworded its comment; turning the shell integration off must still recognise the old one."""
-        fish = self.sb.home / '.config/fish/conf.d/whisptastic.fish'
+    def _earlier_fish_file_without_a_manifest(self, sb):
+        fish = sb.home / '.config/fish/conf.d/whisptastic.fish'
         fish.parent.mkdir(parents=True)
-        first = self.sb.run_install('--shell-integration')
+        first = sb.run_install('--shell-integration')
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
         earlier = fish.read_text(encoding='utf-8').replace('~/.local/share/whisptastic/install.sh --no-',
                                                            './install.sh --no-')
         self.assertIn('# ./install.sh --no-shell-integration removes this file.', earlier)
         fish.write_text(earlier, encoding='utf-8')
-        (self.sb.home / '.local/share/whisptastic/.install-manifest.sha256').unlink()
+        # someone deleted the program folder, and the manifest with it, by hand
+        shutil.rmtree(sb.home / '.local/share/whisptastic')
+        return fish
+
+    def test_a_fish_file_from_an_earlier_installer_is_still_removed_without_a_manifest(self):
+        """This release reworded its comment; turning the shell integration off must still recognise the old one."""
+        fish = self._earlier_fish_file_without_a_manifest(self.sb)
 
         result = self.sb.run_install('--no-shell-integration')
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(fish.exists(), result.stdout + result.stderr)
+
+    def test_a_fish_file_from_an_earlier_installer_does_not_stop_a_new_install(self):
+        """It was taken for a foreign file, and the whole install stopped on the conflict."""
+        for args in ((), ('--shell-integration',)):
+            with self.subTest(args=args):
+                sb = InstallerSandbox()
+                self.addCleanup(sb.cleanup)
+                fish = self._earlier_fish_file_without_a_manifest(sb)
+
+                result = sb.run_install(*args)
+
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('# ~/.local/share/whisptastic/install.sh --no-shell-integration removes this file.',
+                              fish.read_text(encoding='utf-8'))
 
 
 class InstallerLegacyDataSafetyTests(unittest.TestCase):

@@ -1342,6 +1342,15 @@ if [[ ! -e $MANIFEST && -d $TARGET && ! -L $TARGET \
   PRE_MANIFEST_TARGET=1
 fi
 
+# Earlier installers wrote ./install.sh in the comment. Without a manifest only that text shows the file is ours.
+is_known_fish_conf() {
+  local sha
+  manifest_matches "$1" && return 0
+  sha=$(file_sha256 "$1")
+  [[ $sha == "$(emit_fish_conf | sha256sum | cut -d' ' -f1)" \
+     || $sha == "$(emit_fish_conf | sed 's|^# .*/install.sh |# ./install.sh |' | sha256sum | cut -d' ' -f1)" ]]
+}
+
 is_owned_put_target() {
   local role=$1 path=$2 sha=$3
   [[ -f $path && ! -L $path ]] || return 1
@@ -1352,6 +1361,7 @@ is_owned_put_target() {
     launcher)  is_known_launcher_hash "${path##*/}" "$(file_sha256 "$path")" && return 0 ;;
     icon)      is_known_svg_hash "$(file_sha256 "$path")" && return 0 ;;
     desktop)   { is_known_whisptastic_desktop "$path" || is_known_pre17_whisptastic_desktop "$path"; } && return 0 ;;
+    fish_conf) is_known_fish_conf "$path" && return 0 ;;
     pi_ext)    is_known_extension pi "$path" && return 0 ;;
     omp_ext)   is_known_extension omp "$path" && return 0 ;;
     old_ed)    is_known_old_claude_editor "$path" && return 0 ;;
@@ -1648,10 +1658,7 @@ probe_shell_state() {
     [[ ${RC_STATE[$rc]} == current || ${RC_STATE[$rc]} == outdated ]] && SHELL_ON=1
   done
   FISH_OURS=0
-  # Earlier installers wrote ./install.sh in the comment. Without a manifest only that text shows the file is ours.
-  if [[ -f $FISH_CONF && ! -L $FISH_CONF ]] \
-     && { manifest_matches "$FISH_CONF" || [[ $(file_sha256 "$FISH_CONF") == "$(emit_fish_conf | sha256sum | cut -d' ' -f1)" ]] \
-          || [[ $(file_sha256 "$FISH_CONF") == "$(emit_fish_conf | sed 's|^# .*/install.sh |# ./install.sh |' | sha256sum | cut -d' ' -f1)" ]]; }; then
+  if [[ -f $FISH_CONF && ! -L $FISH_CONF ]] && is_known_fish_conf "$FISH_CONF"; then
     FISH_OURS=1
     SHELL_ON=1
   fi
