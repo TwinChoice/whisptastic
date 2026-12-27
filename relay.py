@@ -787,7 +787,7 @@ class RightCtrlSeen:
 
     def __init__(self):
         self.guessed = False  # the last press was such a repeat
-        self.repeating = False  # held, seen by its repeats or a combination: no repeat is a press until press or release
+        self.repeating = False  # held, seen by its repeats or a combination: no repeat is a press while this stays
 
     def follow(self, gesture, pending, idle):
         """What gesture stands for. pending: a press waits to become a tap or a hold. idle: no dictation runs. None: the
@@ -796,6 +796,8 @@ class RightCtrlSeen:
             self.guessed = self.repeating = False
         elif gesture == KEY and pending:
             self.repeating = True  # only while pending: a release seen elsewhere must not make later typing count
+        elif gesture == BLUR:
+            self.repeating = False  # the release may go to whatever took the focus
         elif gesture == REPEAT and pending and self.guessed:
             self.repeating = True  # a second repeat: nothing was pressed anew
             return None
@@ -819,6 +821,7 @@ class HerdrKeys:
         self.held_since = 0.0
         self.pressed_at = None  # Right Ctrl is down alone, nothing passed on yet
         self.holding = False  # passed on as a hold, its release is still to come
+        self.watched = False  # the focus has not left since that hold went out
         self.seen = RightCtrlSeen()
         self.gestures = []
         self.escapes = 0
@@ -859,14 +862,9 @@ class HerdrKeys:
         def look(match):
             if match.group(0) == FOCUS_OUT:
                 self.pressed_at = None
+                self.watched = self.seen.repeating = False  # the release may go to whatever took the focus
             event = key_event(match.group(1), match.group(2)) if match.group(2) in KEY_FINALS else None
-            if event is None or event.event == RELEASE:
-                return b''
-            # A hold already passed on still has to stay a combination. Only a key that carries Ctrl shows that: a
-            # release seen elsewhere leaves holding set while the user types.
-            if self.holding and (event.mods - 1) & CTRL:
-                self.seen.repeating = True
-            return b'.'
+            return b'' if event is None or event.event == RELEASE else b'.'
         out = b''
         if CSI.sub(look, PRIVATE_CSI.sub(b'', data)):
             out = self.right_ctrl(KEY)
@@ -894,7 +892,10 @@ class HerdrKeys:
             self.pressed_at, self.holding = time.monotonic(), False
             return b''
         if event == KEY:
-            self.seen.follow(event, self.pressed_at is not None, True)
+            # A release seen elsewhere leaves holding set while the user types. A hold counts only where focus reports
+            # would have told of that.
+            down = self.pressed_at is not None or self.holding and self.watched and self.focus.on
+            self.seen.follow(event, down, True)
         tap, self.pressed_at = self.pressed_at is not None, None
         hold, self.holding = self.holding, False
         if event == RELEASE:
@@ -908,7 +909,7 @@ class HerdrKeys:
         if self.held and now >= self.held_since + ESCAPE_WAIT:
             out, self.held = self.others(self.held), b''
         if self.pressed_at is not None and now >= self.hold_due():
-            self.pressed_at, self.holding = None, True
+            self.pressed_at, self.holding, self.watched = None, True, True
             out += HERDR_PRESS + HERDR_REPEAT
         return out
 
@@ -2078,6 +2079,7 @@ class Relay:
             os.utime(path, follow_symlinks=False)  # opens the short window in which the editor accepts it
         except OSError:
             self.report(RelayState.FAILED)  # the text is gone (removed meanwhile): say so instead of waiting forever
+            self._sync_enter_block()  # a text that waited for the key gap still holds Enter back
             return
         if self.reported != RelayState.NOT_TAKEN:  # else the keys of the failed delivery can still be queued
             forget_retries(self.relay_id)

@@ -8652,6 +8652,18 @@ class RelayHandoverTests(unittest.TestCase):
         self.assertNotIn('done', self.sent())
         self.assertIn('not_taken', self.sent())
 
+    def test_enter_passes_again_when_the_text_is_gone_after_the_escape_gap(self):
+        """Review finding: a failed handover left Enter swallowed until the next dictation."""
+        path = self.pending()
+        with patch.object(self.relay.time, 'monotonic', return_value=100.0):
+            self.r.escape_at = 100.0
+            self.r.deliver(path)
+        path.unlink()
+        with patch.object(self.relay.time, 'monotonic', return_value=100.2):
+            self.r.check_delivery()
+        self.assertEqual(self.sent(), ['failed'])
+        self.assertEqual(self.r.keys.feed(b'\r'), (b'\r', 0))
+
     def test_a_text_taken_right_at_the_deadline_is_done(self):
         """Asked for: the window tells the truth. The editor confirms between the relay's two looks at the file."""
         path = self.pending()
@@ -14766,6 +14778,18 @@ class RelayRightCtrlTests(unittest.TestCase):
         self.key(b'', 50)
         self.assertEqual(self.opened(), ['tap'])
 
+    def test_a_repeat_after_a_combination_that_lost_the_focus_is_a_new_tap(self):
+        """The release can go to the window that took the focus, so the next press may arrive as a repeat."""
+        self.start()
+        self.key(KITTY_PRESS)
+        self.key(b'\x1b[99;5u\x1b[99;5:3u', 80)
+        self.key(b'\x1b[O', 50)
+        self.key(b'\x1b[I', 1000)
+        self.key(KITTY_REPEAT, 500)
+        self.key(KITTY_RELEASE, 80)
+        self.key(b'', 50)
+        self.assertEqual(self.opened(), ['tap'])
+
     def test_in_kitty_a_tap_opens_right_after_a_hold_released_in_the_window(self):
         """Asked for: in kitty every Right Ctrl tap opens the dictation window."""
         for report in (True, False):
@@ -15208,26 +15232,62 @@ raise SystemExit(7)
 
     def test_one_repeat_after_right_ctrl_c_in_a_hold_sends_herdr_no_tap(self):
         """Asked for: a combination stays cancelled until Right Ctrl is let go, also once the hold has gone out."""
+        for chord in ((b'\x1b[99;5u\x1b[99;5:3u',), (b'\x03',), (b'\x1b[99;', b'5u')):  # kitty, legacy, split read
+            keys = self.bridge()
+            keys.focus.agent_output(b'\x1b[?1004h')  # Herdr asks for focus reports
+            keys.feed(KITTY_PRESS)
+            self.now += 0.3
+            keys.flush()  # the hold goes out
+            for data in chord:
+                keys.feed(data)
+            self.now += 0.05
+            sent = keys.feed(KITTY_REPEAT)
+            self.now += 0.02
+            sent += keys.feed(KITTY_RELEASE)
+            self.now += 1
+            self.assertEqual(sent + keys.flush(), b'', chord)
+
+    def test_typing_after_a_hold_released_in_the_window_keeps_the_next_tap_through_herdr(self):
+        """Kitty reports the press after a release seen by the window as a repeat; it still counts, also
+        where no focus report says that the window took over."""
+        for typed in (b'a', b'\x1b[99;5u\x1b[99;5:3u'):  # a letter, Left Ctrl+C
+            keys = self.bridge()
+            keys.feed(KITTY_PRESS)
+            self.now += 0.3
+            keys.flush()  # the hold goes out; its release goes to the window
+            self.now += 2
+            keys.feed(typed)
+            self.now += 1
+            sent = keys.feed(KITTY_REPEAT)
+            self.now += 0.08
+            sent += keys.feed(KITTY_RELEASE)
+            self.assertEqual(sent, self.relay.HERDR_PRESS + self.relay.HERDR_RELEASE, typed)
+
+    def test_a_repeat_after_a_combination_that_lost_the_focus_is_a_new_tap_through_herdr(self):
+        """The release can go to the window that took the focus, so the next press may arrive as a repeat."""
         keys = self.bridge()
+        keys.focus.agent_output(b'\x1b[?1004h')  # Herdr asks for focus reports
+        keys.feed(KITTY_PRESS)
+        keys.feed(b'\x1b[99;5u\x1b[99;5:3u')
+        keys.feed(b'\x1b[O')
+        self.now += 1
+        keys.feed(b'\x1b[I')
+        sent = keys.feed(KITTY_REPEAT)
+        self.now += 0.08
+        sent += keys.feed(KITTY_RELEASE)
+        self.assertEqual(sent, self.relay.HERDR_PRESS + self.relay.HERDR_RELEASE)
+
+    def test_a_ctrl_key_after_the_focus_left_a_hold_keeps_the_next_tap_through_herdr(self):
+        """Once the focus left during a hold, a later Ctrl shortcut says nothing about Right Ctrl."""
+        keys = self.bridge()
+        keys.focus.agent_output(b'\x1b[?1004h')  # Herdr asks for focus reports
         keys.feed(KITTY_PRESS)
         self.now += 0.3
         keys.flush()  # the hold goes out
-        keys.feed(b'\x1b[99;5u\x1b[99;5:3u')
-        self.now += 0.05
-        sent = keys.feed(KITTY_REPEAT)
-        self.now += 0.02
-        sent += keys.feed(KITTY_RELEASE)
-        self.now += 1
-        self.assertEqual(sent + keys.flush(), b'')
-
-    def test_typing_after_a_hold_released_in_the_window_keeps_the_next_tap_through_herdr(self):
-        """Kitty reports the press after a release seen by the window as a repeat; it still counts."""
-        keys = self.bridge()
-        keys.feed(KITTY_PRESS)
-        self.now += 0.3
-        keys.flush()  # the hold goes out; its release goes to the window
+        keys.feed(b'\x1b[O')
         self.now += 2
-        keys.feed(b'\x1b[A')  # arrow up, no Ctrl
+        keys.feed(b'\x1b[I')
+        keys.feed(b'\x1b[99;5u\x1b[99;5:3u')  # Left Ctrl+C
         self.now += 1
         sent = keys.feed(KITTY_REPEAT)
         self.now += 0.08
