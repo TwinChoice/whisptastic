@@ -1777,20 +1777,30 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
             fresh.home.chmod(0o700)
 
         # Damaged program code with a read-only program directory must still name the file and the install command.
-        hotkey = self.data / 'hotkey.py'
-        orig_hotkey = hotkey.read_bytes()
-        hotkey.write_text('def broken(\n', encoding='utf-8')
-        self.data.chmod(0o500)
-        try:
-            said = self.said('--check')
-            self.assertIn('hotkey.py', said)
-            self.assertIn('Restore permissions on: ~/.local/share/whisptastic', said)
-            self.assertIn('Move ~/.local/share/whisptastic/hotkey.py out of the way', said)
-            self.assertIn(self.INSTALL_AGAIN, said)
-            self.assertNotIn(self.ITSELF, said)
-        finally:
-            self.data.chmod(0o700)
-            hotkey.write_bytes(orig_hotkey)
+        for name, used in (('hotkey.py', True), ('voice.py', False)):
+            with self.subTest(program_file=name):
+                target_file = self.data / name
+                orig_bytes = target_file.read_bytes()
+                target_file.write_text('def broken(\n', encoding='utf-8')
+                self.data.chmod(0o500)
+                try:
+                    for args in (('--check',), ()):
+                        said = self.said(*args)
+                        self.assertIn(name, said)
+                        self.assertIn(self.INSTALL_AGAIN, said)
+                        self.assertNotIn('Move ~/.local/share/whisptastic out of the way', said)
+                        self.assertNotIn('move ~/.local/share/whisptastic out of the way', said)
+                        if used:
+                            self.assertIn('Restore permissions on: ~/.local/share/whisptastic', said)
+                            self.assertIn(f'Move ~/.local/share/whisptastic/{name} out of the way', said)
+                            self.assertNotIn(self.ITSELF, said)
+                        else:
+                            self.assertIn('Restore permissions on ~/.local/share/whisptastic', said)
+                            self.assertIn('Leave the changed files if you edited them yourself', said)
+                            self.assertIn(f'move ~/.local/share/whisptastic/{name} out of the way', said)
+                finally:
+                    self.data.chmod(0o700)
+                    target_file.write_bytes(orig_bytes)
 
     def test_an_empty_git_folder_does_not_make_it_a_checkout(self):
         """The advice was to restore the files with git, which has none of them."""

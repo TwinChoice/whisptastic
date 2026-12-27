@@ -2146,7 +2146,13 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
   # Going on would also write a manifest without the program files, and the next update would take them for foreign.
   ((listed || IS_CHECKOUT)) || fail "$MANIFEST is missing or lists no program files, so they cannot be checked.$perm_note $(fresh_copy "$MANIFEST")."
   ((${#used[@]} == 0)) || fail "Changed since it was installed, and needed for this run: $(join_comma "${used[@]}").$also$perm_note $(fresh_copy "${used_paths[@]}").$model_warning"
-  ((${#perm_prog[@]} == 0)) || fail "Permissions prevent using $(join_comma "${perm_prog[@]}").$also Restore permissions on $(join_comma "${perm_paths[@]}"), then run $RERUN again.$model_warning"
+  if ((${#perm_prog[@]})); then
+    if ((${#changed_files[@]})); then
+      hint=$(fresh_copy "${in_the_way[@]}")
+      fail "Permissions prevent using $(join_comma "${perm_prog[@]}"). Changed since it was installed: $(join_comma "${changed_files[@]}"). Restore permissions on $(join_comma "${perm_paths[@]}"). Leave the changed files if you edited them yourself and run $RERUN again, or to get the installed version back: ${hint,}.$model_warning"
+    fi
+    fail "Permissions prevent using $(join_comma "${perm_prog[@]}").$also Restore permissions on $(join_comma "${perm_paths[@]}"), then run $RERUN again.$model_warning"
+  fi
   FILES_COMPARED=1
 fi
 
