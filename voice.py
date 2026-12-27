@@ -4,6 +4,7 @@
 import argparse
 import cairo
 import errno
+import fcntl
 import math
 from collections import deque, namedtuple
 import json
@@ -14,6 +15,7 @@ import select
 import signal
 import stat
 import sys
+import termios
 import threading
 import time
 
@@ -830,6 +832,7 @@ class VoiceWindow:
     ended_agent = None  # the name of the agent that ended while this window stays (agent_ended)
     ended_during_record = False  # close on pause() only if the agent ended before this recording stopped
     recorded = 0.0  # length of the recording once its recorder is gone (handover, preview)
+    handed = False  # --relay: the reply went to the relay, the window takes nothing more
     mode_note_until = None  # until then the footer names the Space mode
 
     @property
@@ -905,7 +908,6 @@ class VoiceWindow:
         self.state = WindowState.PAUSE
         self.in_fd, self.out_fd = 0, 1  # the private pipes of a bound harness (--host)
         self.relay_input = RelayInput()
-        self.handed = False  # --relay: the text went to the relay, the window only shows the handover now
         self.relay_state = None
         self.recorded = 0.0  # length of the recording once its recorder is gone (handover, preview)
         self.sounded = None  # the error state the sound already played for
@@ -1670,7 +1672,7 @@ class VoiceWindow:
         self.right_ctrl.starting = None
         self.show_waiting()
         preview = self.state == WindowState.PREVIEW  # the recorder is gone there, show_preview() noted the length
-        length = self.recorded if preview else self.total_seconds()
+        length = self.recorded if preview else self.take_seconds()
         unsaved = not self.copied_all if preview else self.state in CLOSE_CONFIRM_STATES
         if not self.close_guard.step(time.monotonic(), unsaved and length >= RESET_CONFIRM_SECONDS):
             self.reset_guard.disarm()  # its question gives way to this one
@@ -1758,6 +1760,13 @@ class VoiceWindow:
         self.present_state(t('status.nothing_inserted'), failure_reason(exc, 'error.generic'), 'failed',
                            seconds=self.total_seconds())
 
+    def take_seconds(self):
+        """The take's length, which decides whether discarding asks. A finished text on its way out without the floating
+        layer has no recorder any more: its length was noted before."""
+        if self.state == WindowState.TRANSCRIBE and self.audio is None and self.payload is not None:
+            return self.recorded
+        return self.total_seconds()
+
     def keep_text(self):
         """The finished text could not reach the agent: offer it to copy, as after an agent that ended."""
         if self.args.host:
@@ -1798,10 +1807,12 @@ class VoiceWindow:
 
     def request_reset(self):
         """Backspace: discard at once for short takes, ask for a second press once there is real work."""
-        required = self.audio is not None and self.total_seconds() >= RESET_CONFIRM_SECONDS
-        if not self.reset_guard.step(time.monotonic(), required):
+        if self.handed:  # without layer shell the state is still TRANSCRIBE here, and nothing writes a second reply
+            return
+        length = self.take_seconds()
+        if not self.reset_guard.step(time.monotonic(), length >= RESET_CONFIRM_SECONDS):
             self.close_guard.disarm()  # its question gives way to this one
-            self.warn(t('warn.reset', length=clock(self.total_seconds())), 'reset')
+            self.warn(t('warn.reset', length=clock(length)), 'reset')
             return
         self.reset()
 
@@ -2332,6 +2343,8 @@ class VoiceWindow:
         host = self.args.host
         self.args.host, self.args.relay = None, False
         self.again_offered, self.start_gesture = False, None
+        if not self.layered:
+            self.handed = False  # a relay whose agent is gone drops the reply: the text is still this window's
         if self.handed:
             if self.state != WindowState.HANDED or self.payload is None:  # None: only the last text was asked for
                 self.finish()
@@ -2394,31 +2407,54 @@ class VoiceWindow:
         self.release_lock()
 
     def write_reply(self, reply):
+        """False if the relay said meanwhile that its agent is gone. A long text does not fit into the pipe, and such a
+        relay reads no more of it: waiting inside a blocking write, the window would never hear that."""
         line = memoryview(json.dumps(reply, ensure_ascii=False).encode('utf-8') + b'\n')
         while line:
-            line = line[os.write(self.out_fd, line):]
+            if select.select([], [self.out_fd], [], 0.05)[1]:
+                line = line[os.write(self.out_fd, line[:select.PIPE_BUF]):]  # up to PIPE_BUF never blocks now
+            elif not self.parent_alive():
+                raise BrokenPipeError
+            elif not self.args.relay:
+                return False
         self.handed = True
+        return True
 
     def send_and_close(self):
-        """--relay without the floating layer: the text goes out while the window still exists, so a relay that stopped
-        reading leaves it here."""
+        """--relay without the floating layer: the text goes out while the window still exists, and the window closes
+        only once the relay has read it. A relay that stopped reading, or found its agent gone first, leaves it here.
+        Called on every tick until then."""
         try:
-            self.write_reply({'version': 1, 'text': self.payload})
+            if not self.handed:
+                self.recorded = self.total_seconds()  # closing asks by it until the text is out
+                self.release_recorder()  # before the write: the next dictation may start as soon as the relay reads
+                # closes: the relay must not count on this window to show what happens to the text
+                if not self.write_reply({'version': 1, 'text': self.payload, 'closes': True}):
+                    self.show_finished()  # now: until the next tick, Backspace would still discard the text
+                    return
+            reader = select.poll()
+            reader.register(self.out_fd, 0)  # POLLERR, reported unasked: the reader closed
+            # Asked before the count: a relay reads the reply and closes at once, and only after the reader is gone
+            # can the count no longer change.
+            gone = reader.poll(0)
+            if not any(fcntl.ioctl(self.out_fd, termios.FIONREAD, bytes(4))):  # the bytes still unread in the pipe
+                self.finish(0)
+            elif gone:
+                raise BrokenPipeError
         except OSError:  # its agent ended, or the relay itself
             if not self.parent_alive():
                 self.finish()
             elif self.state != WindowState.CLOSED:
                 self.keep_text()
-            return
-        # Only now: until the text is out, its length decides whether closing asks.
-        self.release_recorder()  # the next dictation may start at once
-        self.finish(0)
 
     def hand_over(self, again=False):
         """--relay with the floating layer: the text goes to the relay now and the window stays until the relay reports
         the end of the handover. The keyboard goes back to the terminal (closing a dialog, Ctrl+Alt+V), the microphone
         is closed and the lock is free for the next dictation. again: no text, only the request for the relay's last one."""
-        self.write_reply({'version': 1, 'again': True} if again else {'version': 1, 'text': self.payload})
+        if not self.write_reply({'version': 1, 'again': True} if again else {'version': 1, 'text': self.payload}):
+            if self.payload is not None:
+                self.show_finished()  # as in send_and_close()
+            return
         # The text is out: from here on a failure only costs looks, never a wrong "nothing inserted".
         try:
             self.recorded = self.total_seconds()
@@ -2531,10 +2567,7 @@ class VoiceWindow:
                     elif self.args.host:
                         self.finish(0)
                     else:
-                        self.show_preview(self.payload)
-                        # without the keyboard Wayland refuses the copy: the Copy button stays
-                        if self.ended_agent and self.window.is_active():
-                            self.copy(self.payload)
+                        self.show_finished()
             elif self.state == 'handed' and self.deadline is None:
                 now = time.monotonic()
                 if now - self.last_pulse >= 0.17:
@@ -2548,6 +2581,13 @@ class VoiceWindow:
         except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
             self.recover(exc)
         return self.state != 'closed'
+
+    def show_finished(self):
+        """The finished text stays in this window, copied at once if the agent ended before it was done."""
+        self.show_preview(self.payload)
+        # without the keyboard Wayland refuses the copy: the Copy button stays
+        if self.ended_agent and self.window.is_active():
+            self.copy(self.payload)
 
     def show_preview(self, text):
         self._transition(WindowState.PREVIEW)

@@ -6481,6 +6481,28 @@ class DictationTests(unittest.TestCase):
         self.assertEqual(self.log.read_bytes(), b'{"state": "late"}\n{"state": "waiting", "reason": "editor"}\n')
         self.assertFalse(d.send('done'))  # closed: the caller falls back to a desktop notification
 
+    def test_a_window_that_said_it_closes_but_stays_is_killed_when_the_relay_ends(self):
+        """Fault: the relay waited for such a window without ever signalling it, and left it running."""
+        self.fake('print(\'{"version": 1, "text": "Hallo", "closes": true}\', flush=True)\n'
+                  'time.sleep(60)\n')
+        d = self.start()
+        d.KILL_AFTER = 0.2
+        relay = load_relay().Relay('OpenCode', ['/bin/true'])
+        self.assertEqual(d.read_text(self.parent_r), b'Hallo')
+        relay.results.put((None, None, d))
+        relay.handle_results()
+        self.assertIsNotNone(d.fd)  # an end of file would read as an ended agent in a window that still runs
+        relay.end_windows()
+        self.assertEqual(d.child.wait(timeout=1), -signal.SIGKILL)
+
+    def test_a_rejected_reply_still_says_that_its_window_closes(self):
+        """Fault: the relay sent the failure to a window on its way out, so nothing told the person."""
+        self.fake('print(\'{"version": 1, "text": 5, "closes": true}\', flush=True)\n')
+        d = self.start()
+        with self.assertRaises(self.bridge.VoiceError):
+            d.read_text(self.parent_r)
+        self.assertTrue(d.closes)
+
     def test_window_that_died_is_reported(self):
         self.fake('print(\'{"version": 1, "text": "Hallo"}\', flush=True)\n')
         d = self.start()
@@ -7314,7 +7336,7 @@ class RelayCodexRetryTests(unittest.TestCase):
         self.addCleanup(runtime.stop)
         agent = bridge.AGENTS['codex']
         self.r = self.relay.Relay(agent.host, ['/bin/true'], agent.key, retry_key=agent.retry_key)
-        self.r.window = Mock(send=Mock(return_value=True), poll=Mock(return_value=True), child=Mock())
+        self.r.window = Mock(send=Mock(return_value=True), poll=Mock(return_value=True), child=Mock(), closes=False)
         self.path = bridge.pending_path(self.r.relay_id, create=True)
         bridge.write_pending(self.path, b'Hallo')
         with patch.object(self.relay.time, 'monotonic', return_value=100.0):
@@ -7392,7 +7414,7 @@ class RelayHandoverTests(unittest.TestCase):
 
     @staticmethod
     def fake_window(alive=True):
-        return Mock(send=Mock(return_value=True), poll=Mock(return_value=alive), child=Mock())
+        return Mock(send=Mock(return_value=True), poll=Mock(return_value=alive), child=Mock(), closes=False)
 
     def test_a_window_not_yet_started_when_the_agent_ends_never_starts(self):
         """A dictation key just before: its window would open, and record, with nothing left to dictate to."""
@@ -9392,9 +9414,10 @@ class RelayWindowTests(unittest.TestCase):
 
     def test_without_layer_shell_the_window_closes_as_before(self):
         self.w.layered = False  # a normal window cannot give the keyboard back
-        self.assertFalse(self.w.tick())
+        self.assertTrue(self.w.tick())
+        self.assertEqual(os.read(self.out_r, 4096), b'{"version": 1, "text": "Hallo Welt", "closes": true}\n')
+        self.assertFalse(self.w.tick())  # the relay has it
         self.assertEqual((self.w.state, self.w.exit_code), ('closed', 0))
-        self.assertEqual(os.read(self.out_r, 4096), b'{"version": 1, "text": "Hallo Welt"}\n')
         self.assertFalse(self.w.result_due())  # not a second time on exit
 
     def test_a_failure_after_the_text_went_out_never_says_nothing_inserted(self):
@@ -9472,6 +9495,7 @@ class RelayWindowTests(unittest.TestCase):
         def loop():
             self.w.tick()
             replies.append(os.read(read, 4096))
+            self.w.tick()
             self.send({'state': 'agent_gone'})  # the relay ends before the window has
             os.close(read)
 
@@ -9483,7 +9507,7 @@ class RelayWindowTests(unittest.TestCase):
                 patch('voice.Audio', return_value=self.w.audio), patch('voice.add_unix_signal'), \
                 patch('voice.GLib.timeout_add'):
             self.assertEqual(self.w.run(), 0)
-        self.assertEqual(replies, [b'{"version": 1, "text": "Hallo Welt"}\n'])
+        self.assertEqual(replies, [b'{"version": 1, "text": "Hallo Welt", "closes": true}\n'])
 
     def test_without_layer_shell_a_text_the_relay_no_longer_reads_stays_in_the_window(self):
         self.w.layered = False
@@ -9499,6 +9523,202 @@ class RelayWindowTests(unittest.TestCase):
         self.assertEqual(self.w.state, 'preview')
         buffer = self.w.preview_text.get_buffer()
         self.assertEqual(buffer.get_text(*buffer.get_bounds(), False), 'Hallo Welt')
+
+    def test_without_layer_shell_an_agent_that_ends_before_the_relay_read_the_text_leaves_it_to_copy(self):
+        """Fault: the relay checks its agent before the reply, and the window had closed right after writing it."""
+        self.w.layered = False
+        relay, agent, ended = self.relay_end()
+        self.w.tick()  # the reply is in the pipe
+        os.write(ended, b'x')
+        got = []
+        thread = threading.Thread(target=lambda: got.append(relay.read_text(agent)))
+        thread.start()
+        while thread.is_alive():
+            self.w.tick()
+            thread.join(0.01)
+        self.w.tick()
+        self.assertEqual(got, [None])
+        self.assertEqual(self.w.state, 'preview')
+        buffer = self.w.preview_text.get_buffer()
+        self.assertEqual(buffer.get_text(*buffer.get_bounds(), False), 'Hallo Welt')
+
+    def test_without_layer_shell_backspace_cannot_reset_a_window_whose_text_is_out(self):
+        """Fault: a reset window counted as handed over, so the next dictation in it was never written."""
+        self.w.layered, self.w.runtime = False, self.lock_path.parent
+        self.w.audio.size = 31 * backend.RATE * 2  # long enough that a discard is asked about
+        self.w.tick()  # the reply is in the pipe, the relay has not read it yet
+        before = self.w.detail.get_text()
+        self.w.shown_at = 0.0  # on screen long enough to take keys
+        with patch.object(self.w.window, 'is_active', return_value=True), \
+                patch('voice.Audio', return_value=SimpleNamespace(segments=0, size=0, close=Mock())) as audio:
+            self.w.press(None, voice.Gdk.KEY_BackSpace, 22, 0)
+        self.assertEqual(self.w.detail.get_text(), before)  # no discard question that could not be kept
+        audio.assert_not_called()  # no fresh recorder to dictate into
+        self.assertEqual(os.read(self.out_r, 4096), b'{"version": 1, "text": "Hallo Welt", "closes": true}\n')
+        self.assertFalse(self.w.tick())
+        self.assertEqual((self.w.state, self.w.exit_code), ('closed', 0))
+
+    def test_without_layer_shell_backspace_still_asks_about_a_long_text_that_came_back(self):
+        """Fault: with a key held, the agent ended and one Backspace discarded the unread text without asking."""
+        self.w.layered, self.w.runtime = False, self.lock_path.parent
+        self.w.audio.size = 31 * backend.RATE * 2
+        self.w.tick()  # the reply is in the pipe, unread
+        self.w.shown_at = 0.0  # on screen long enough to take keys
+        with patch.object(self.w.window, 'is_active', return_value=True), \
+                patch('voice.Audio', return_value=SimpleNamespace(segments=0, size=0, close=Mock())):
+            self.w.press(None, voice.Gdk.KEY_Shift_L, 50, 0)  # held: the preview waits for its release
+            self.send({'state': 'agent_gone'})
+            self.w.tick()
+            self.w.press(None, voice.Gdk.KEY_BackSpace, 22, 0)
+            self.assertEqual(self.w.kicker.get_text(), '00:31 VERWERFEN?')
+            self.w.release(None, voice.Gdk.KEY_BackSpace, 22, 0)
+            self.w.release(None, voice.Gdk.KEY_Shift_L, 50, 0)
+            self.w.tick()
+        self.assertEqual(self.w.state, 'preview')
+        buffer = self.w.preview_text.get_buffer()
+        self.assertEqual(buffer.get_text(*buffer.get_bounds(), False), 'Hallo Welt')
+
+    def relay_end(self):
+        """(dictation, agent, ended): the relay's real reader on this window's pipes, and a stand-in for the agent's
+        pidfd, which turns readable once something is written to `ended`."""
+        import bridge
+        read, self.w.out_fd = os.pipe()
+        self.addCleanup(os.close, self.w.out_fd)
+        relay = bridge.Dictation()
+        relay.child = SimpleNamespace(stdin=os.fdopen(os.dup(self.in_w), 'wb'), stdout=os.fdopen(read, 'rb'),
+                                      poll=lambda: None)
+        self.addCleanup(relay.child.stdin.close)
+        self.addCleanup(relay.child.stdout.close)
+        relay.fd = relay.child.stdin.fileno()
+        agent, ended = os.pipe()
+        self.addCleanup(os.close, agent)
+        self.addCleanup(os.close, ended)
+        return relay, agent, ended
+
+    def agent_ends_mid_reply(self, layered):
+        """Fault: a text larger than the pipe blocked the write, so the window never heard that its agent was gone."""
+        text = 'x' * 70000  # below backend.MAX_TEXT, above the 64 KiB a Linux pipe holds
+        self.w.layered, self.w.payload = layered, text
+        relay, agent, ended = self.relay_end()
+        got = []
+
+        def agent_ends():
+            select.select([relay.child.stdout], [], [], 5)  # the window is writing
+            os.write(ended, b'x')
+            got.append(relay.read_text(agent))
+
+        thread = threading.Thread(target=agent_ends)
+        thread.start()
+        while thread.is_alive():
+            self.w.tick()
+            thread.join(0.01)
+        self.w.tick()
+        self.assertEqual(got, [None])
+        self.assertTrue(relay.released)  # a window the relay could not tell is ended with the dictation
+        self.assertEqual(self.w.state, 'preview')
+        buffer = self.w.preview_text.get_buffer()
+        self.assertEqual(buffer.get_text(*buffer.get_bounds(), False), text)
+
+    def test_without_layer_shell_an_agent_that_ends_while_a_long_text_is_written_leaves_it(self):
+        self.agent_ends_mid_reply(layered=False)
+
+    def test_an_agent_that_ends_while_a_long_text_is_handed_over_leaves_it_to_copy(self):
+        self.agent_ends_mid_reply(layered=True)
+
+    def test_without_layer_shell_the_next_dictation_need_not_wait_for_the_relay_to_read(self):
+        """Fault: the lock stayed until a tick after the read, so a dictation started right then found it taken."""
+        self.w.layered = False
+        self.w.tick()  # the reply is in the pipe, unread
+        other = os.open(self.lock_path, os.O_RDWR)
+        self.addCleanup(os.close, other)
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def backspace_as_soon_as_a_long_write_gave_up(self, layered):
+        """Fault: the text was offered only one tick after the write gave up, and Backspace in between discarded it."""
+        text = 'x' * 70000  # above the 64 KiB a Linux pipe holds
+        self.w.layered, self.w.payload, self.w.runtime = layered, text, self.lock_path.parent
+        relay, agent, ended = self.relay_end()
+
+        def agent_ends():
+            select.select([relay.child.stdout], [], [], 5)  # the window is writing
+            os.write(ended, b'x')
+            relay.read_text(agent)
+
+        thread = threading.Thread(target=agent_ends)
+        thread.start()
+        self.w.tick()  # returns once the window has heard that the agent is gone
+        thread.join(5)
+        self.w.shown_at = 0.0  # on screen long enough to take keys
+        with patch.object(self.w.window, 'is_active', return_value=True), \
+                patch('voice.Audio', return_value=SimpleNamespace(segments=0, size=0, close=Mock())):
+            self.w.press(None, voice.Gdk.KEY_BackSpace, 22, 0)
+        self.assertEqual(self.w.state, 'preview')
+        buffer = self.w.preview_text.get_buffer()
+        self.assertEqual(buffer.get_text(*buffer.get_bounds(), False), text)
+
+    def test_without_layer_shell_backspace_right_after_a_given_up_write_keeps_the_text(self):
+        self.backspace_as_soon_as_a_long_write_gave_up(layered=False)
+
+    def test_backspace_right_after_a_given_up_handover_keeps_the_text(self):
+        self.backspace_as_soon_as_a_long_write_gave_up(layered=True)
+
+    def test_without_layer_shell_a_relay_that_closes_the_pipe_unread_leaves_the_text(self):
+        """Fault: the unread bytes stay counted after the reader is gone, so the window waited for ever."""
+        self.w.layered = False
+        relay, _agent, _ended = self.relay_end()
+        self.w.tick()
+        relay.child.stdout.close()
+        self.w.tick()
+        self.w.tick()
+        self.assertEqual(self.w.state, 'preview')
+        buffer = self.w.preview_text.get_buffer()
+        self.assertEqual(buffer.get_text(*buffer.get_bounds(), False), 'Hallo Welt')
+
+    def test_without_layer_shell_a_relay_that_reads_and_closes_between_the_two_looks_has_the_text(self):
+        """Fault: counted first and asked second, a relay that had just read and closed looked like one that never read."""
+        self.w.layered = False
+        relay, agent, _ended = self.relay_end()
+        ioctl, got = fcntl.ioctl, []
+
+        def relay_reads_after_the_count(*args):
+            count = ioctl(*args)
+            if not got:
+                got.append(relay.read_text(agent))  # reads the line and closes its end
+            return count
+
+        with patch('voice.fcntl.ioctl', relay_reads_after_the_count):
+            self.w.tick()
+        self.w.tick()
+        self.assertEqual(got, [b'Hallo Welt'])
+        self.assertEqual((self.w.state, self.w.exit_code), ('closed', 0))
+
+    def test_without_layer_shell_closing_still_asks_until_the_relay_has_a_long_text(self):
+        """Closing asks about a long text until it is out, and out means read by the relay."""
+        self.w.layered = False
+        self.w.audio.size = 31 * backend.RATE * 2
+        self.w.tick()  # written, not read
+        self.w.request_close()
+        self.assertEqual(self.w.state, 'transcribe')
+        os.read(self.out_r, 4096)
+        self.w.tick()
+        self.assertEqual((self.w.state, self.w.exit_code), ('closed', 0))
+
+    def test_without_layer_shell_a_notice_is_not_sent_into_the_closing_window(self):
+        """Fault: the relay told the window that it was about to close, so no desktop notification appeared."""
+        import bridge
+        self.w.layered = False
+        dictation, agent, _ended = self.relay_end()
+        module = load_relay()
+        runtime = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, runtime)
+        with patch.object(bridge, 'runtime_dir', return_value=runtime), patch.object(module, 'notify') as notify:
+            relay = module.Relay('OpenCode', ['/bin/true'], bridge.AGENTS['opencode'].key)
+            relay.blocked = Mock(return_value=bridge.WaitReason.BUSY)
+            self.w.tick()
+            relay.results.put((dictation.read_text(agent), None, dictation))
+            relay.handle_results()  # before the window's next look at the pipe
+        notify.assert_called_once_with(module.t('relay.agent_busy',
+                                                keys=module.keytest.dictation_keys(brackets=True)))
 
     def test_an_agent_that_ends_during_a_discard_question_is_said_after_it(self):
         """Fault: the notice replaced the question's instruction and went away with the question."""
@@ -9892,7 +10112,7 @@ class LastDictationTests(unittest.TestCase):
 
     @staticmethod
     def window():
-        return Mock(send=Mock(return_value=True), poll=Mock(return_value=True), child=Mock())
+        return Mock(send=Mock(return_value=True), poll=Mock(return_value=True), child=Mock(), closes=False)
 
     def result(self, text, window=None):
         self.r.results.put((text, None, window or self.window()))
@@ -10416,7 +10636,7 @@ class RelayLifecycleBaselineTests(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
         self.r = self.relay.Relay('Claude Code', ['/bin/true'], bridge.AGENTS['claude'].key)
-        self.window = self.r.window = Mock(send=Mock(return_value=True), poll=Mock(return_value=True), child=Mock())
+        self.window = self.r.window = Mock(send=Mock(return_value=True), poll=Mock(return_value=True), child=Mock(), closes=False)
         p_notify = patch.object(self.relay, 'notify')
         self.notify = p_notify.start()
         self.addCleanup(p_notify.stop)
@@ -10437,7 +10657,7 @@ class RelayLifecycleBaselineTests(unittest.TestCase):
             thread.assert_called_once()
 
         # Result arrives while blocked by editor -> waiting: Enter unblocked
-        fake_win = Mock(send=Mock(return_value=True), poll=Mock(return_value=True), child=Mock())
+        fake_win = Mock(send=Mock(return_value=True), poll=Mock(return_value=True), child=Mock(), closes=False)
         self.r.results.put((b'Hallo', None, fake_win))
         with patch.object(self.r, 'blocked', return_value='editor'):
             self.r.handle_results()

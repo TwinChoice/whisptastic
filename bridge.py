@@ -215,7 +215,7 @@ class Dictation:
     far below PIPE_BUF, so it arrives whole or not at all. A window that does not take a line counts as gone.
     The window runs in its own session, so Ctrl+Z in the terminal (killpg) never stops it.
     """
-    KILL_AFTER = 1.2  # s after close() before a window that ignores SIGTERM is killed (by poll)
+    KILL_AFTER = 1.2  # s after close() or expect_exit() before a window that still runs is killed (by poll)
     stderr = subprocess.DEVNULL  # the installer's opening check keeps the window's errors
     AGAIN = object()  # the window's reply when the user asked for the last dictation again (no text in it)
 
@@ -227,6 +227,7 @@ class Dictation:
         self.spare = None  # a Spare that may become this window
         self._starting = False
         self.released = False  # agent_ended(): the window is on its own, close() leaves it
+        self.closes = False  # its reply said so: a window without the floating layer shows no handover states
         # start() runs on the relay's dictation thread while the main loop may already send (a Right Ctrl release):
         # lines sent before the window exists wait here and go out right after it started.
         self.lock = threading.Lock()
@@ -314,6 +315,9 @@ class Dictation:
                     chunks.extend(block)
                     end = chunks.find(b'\n')
                     if end >= 0:
+                        # first: a reply that parse() rejects comes from a window that closes all the same
+                        reply = json.loads(chunks[:end])
+                        self.closes = isinstance(reply, dict) and reply.get('closes') is True
                         return self.parse(chunks[:end])
                     if len(chunks) > MAX_REPLY:
                         raise VoiceError('Dictation too long.')
@@ -369,6 +373,13 @@ class Dictation:
             if self.kill_at is None:
                 self.kill_at = time.monotonic() + self.KILL_AFTER
 
+    def expect_exit(self):
+        """Its reply said it closes by itself: poll() kills it if it has not within KILL_AFTER. Its stdin stays open,
+        because an end of file reads as an ended agent there."""
+        with self.lock:
+            if self.kill_at is None:
+                self.kill_at = time.monotonic() + self.KILL_AFTER
+
     def send(self, state, reason=None):
         """Tell the window a handover state; False if it cannot take it (closed, gone, not reading). Before the window
         started, the line waits for it."""
@@ -385,8 +396,8 @@ class Dictation:
             self._drop_input_locked()
 
     def poll(self):
-        """True while the window runs and is the relay's to end. Reaps it without waiting; kills it once close() gave it
-        KILL_AFTER."""
+        """True while the window runs and is the relay's to end. Reaps it without waiting; kills it once KILL_AFTER has
+        passed since close() or expect_exit()."""
         with self.lock:
             if self.child is None or self.released:
                 return False
