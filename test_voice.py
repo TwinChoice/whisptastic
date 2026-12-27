@@ -7903,6 +7903,54 @@ class RelayHandoverTests(unittest.TestCase):
         self.window.close.assert_not_called()
         self.assertIs(self.r.window, self.window)
 
+    def test_new_dictation_keeps_the_untaken_hidden_window(self):
+        """Review finding: a subsequent dictation must not destroy the previous untaken copy."""
+        self.window.hides = True
+        self.window.release_text.return_value = True
+        self.pending()
+        self.r.offered_again = True
+        with patch.object(self.relay.threading, 'Thread'):
+            self.assertTrue(self.r.pressed())
+        self.window.close.assert_not_called()
+        self.assertIsNone(self.r.window)
+        self.assertTrue(self.r.dictating)
+
+    def test_new_dictation_waits_if_the_hidden_copy_cannot_be_released(self):
+        """The review's untaken copy must not be closed when its window does not acknowledge the release."""
+        self.window.hides = True
+        self.window.release_text.return_value = False
+        path = self.pending()
+        self.r.offered_again = True
+        with patch.object(self.relay.threading, 'Thread') as thread:
+            self.assertFalse(self.r.pressed())
+        self.assertIs(self.r.window, self.window)
+        self.assertTrue(path.exists())
+        self.assertFalse(self.r.dictating)
+        thread.assert_not_called()
+
+    def test_new_dictation_keeps_an_expired_hidden_copy_before_removing_the_pending_file(self):
+        """The review's copy must survive even if the reoffer period expires before the next dictation."""
+        self.window.hides = True
+        self.window.release_text.return_value = True
+        path = self.pending()
+        self.r.hold_live_lock()
+        self.addCleanup(self.r.drop_pending)
+        old = time.time() - self.bridge.KEEP_SECONDS - 1
+        os.utime(path, (old, old))
+        with patch.object(self.relay.threading, 'Thread'):
+            self.assertTrue(self.r.pressed())
+        self.window.close.assert_not_called()
+        self.assertFalse(path.exists())
+        self.assertTrue(self.r.dictating)
+
+    def test_new_dictation_closes_a_hidden_window_after_the_text_was_taken(self):
+        """A taken reply needs no recovery preview when a new dictation starts."""
+        self.window.hides = True
+        with patch.object(self.relay.threading, 'Thread'):
+            self.assertTrue(self.r.pressed())
+        self.window.close.assert_called_once()
+        self.assertTrue(self.r.dictating)
+
     def test_ctrl_z_leaves_a_hidden_window_with_the_text_the_agent_has_not_taken(self):
         """Asked for: the text stays until the agent took it. The agent may still end while stopped or after fg."""
         self.window.hides = True
@@ -9930,6 +9978,16 @@ class RelayWindowTests(unittest.TestCase):
         self.assertEqual((self.w.state, self.preview_text()), ('preview', 'Hallo Welt'))
         self.assertEqual(self.w.detail.get_text(), 'OpenCode ist beendet · nicht eingefügt')
 
+    def test_without_layer_shell_a_new_dictation_preserves_the_previous_text(self):
+        """Review finding: the next dictation must not destroy an untaken hidden copy."""
+        self.hidden_after_the_read()
+        self.send({'state': 'keep_text'})
+        self.assertTrue(self.w.tick())
+        self.assertTrue(self.w.window.get_visible())
+        self.assertEqual((self.w.state, self.preview_text()), ('preview', 'Hallo Welt'))
+        self.assertNotIn('beendet', self.w.detail.get_text())
+        self.assertFalse(self.w.args.relay)
+
     def test_without_layer_shell_a_relay_that_dies_before_the_agent_took_the_text_brings_the_window_back(self):
         """Asked for: the same with a relay that is killed and says nothing."""
         self.hidden_after_the_read()
@@ -9947,8 +10005,8 @@ class RelayWindowTests(unittest.TestCase):
         self.assertFalse(self.w.tick())
         self.assertEqual((self.w.state, self.w.exit_code), ('closed', 0))
 
-    def test_without_layer_shell_a_text_not_taken_waits_hidden_as_long_as_it_is_offered_again(self):
-        """The relay offers an untaken text again for KEEP_SECONDS; the hidden window must not end before, nor stay."""
+    def test_without_layer_shell_an_untaken_text_survives_the_reoffer_period(self):
+        """Review finding: the hidden copy must survive until the agent takes it or ends."""
         import bridge
         self.hidden_after_the_read()
         now = time.monotonic()
@@ -9956,11 +10014,12 @@ class RelayWindowTests(unittest.TestCase):
             self.send({'state': 'not_taken'})
             self.assertTrue(self.w.tick())
         self.assertFalse(self.w.window.get_visible())
-        self.w.player.play.assert_not_called()  # without layer shell the desktop notification speaks
-        with patch('voice.time.monotonic', return_value=now + bridge.KEEP_SECONDS - 1):
+        self.w.player.play.assert_not_called()
+        with patch('voice.time.monotonic', return_value=now + bridge.KEEP_SECONDS + 1):
             self.assertTrue(self.w.tick())
-        with patch('voice.time.monotonic', return_value=now + bridge.KEEP_SECONDS):
-            self.assertFalse(self.w.tick())
+            self.send({'state': 'agent_gone'})
+            self.assertTrue(self.w.tick())
+        self.assertEqual((self.w.state, self.preview_text()), ('preview', 'Hallo Welt'))
 
     def test_without_layer_shell_a_failed_handover_ends_the_hidden_window(self):
         """Nothing is left to hand over: no later agent end would reach a window that stayed."""

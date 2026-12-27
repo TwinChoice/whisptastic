@@ -1759,11 +1759,8 @@ class Relay:
         remove_stale()
         try:
             path = pending_path(self.relay_id, create=True)
-            fresh = False
-            if os.path.lexists(path):
-                fresh = time.time() - os.lstat(path).st_mtime <= KEEP_SECONDS  # negative: the clock was set back
-                if not fresh:
-                    os.unlink(path)  # too old to offer again
+            untaken = os.path.lexists(path)
+            fresh = untaken and time.time() - os.lstat(path).st_mtime <= KEEP_SECONDS  # negative: clock set back
         except (OSError, VoiceError):
             notify(t('relay.failed'))
             return False
@@ -1771,6 +1768,19 @@ class Relay:
             self.offered_again = True
             self.deliver(path)  # the last text was not taken: offer it again instead of a new dictation
             return False
+        if untaken and self.window is not None and self.window.hides:
+            if not self.window.release_text():
+                notify(t('relay.failed'))
+                return False
+            self.window = None
+        if untaken and not fresh:
+            try:
+                os.unlink(path)  # too old to offer again
+            except FileNotFoundError:
+                pass  # the editor took it meanwhile
+            except OSError:
+                notify(t('relay.failed'))
+                return False
         self.offered_again = False
         self.close_window()  # the error of the last dictation, the new one gets its own window
         self.dictating = True

@@ -223,8 +223,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   The line saying that the agent ended stays through a "discard?" question, when sound arrives and while the text is recognized, and an agent
   that ends just as the text is finished no longer turns a clean close into an error or, without layer shell,
   crashes the window.
-  Without layer shell the text then stays in the window, and the window comes back with it if the agent ends before it
-  has taken the text.
+  Without layer shell the text then stays in the window. It comes back to copy if the agent ends before taking it or a
+  new dictation replaces it.
 - **One press no longer discards a long finished text.** In the preview, from 30 s of audio and until the whole text is
   copied, <kbd>Esc</kbd> and × ask for a second press.
 - **A killed or crashed terminal launcher no longer takes the dictation with it.** A recording stays in the window, and a

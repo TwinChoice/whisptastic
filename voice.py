@@ -2358,6 +2358,11 @@ class VoiceWindow:
                 elif state == RelayState.AGENT_GONE:
                     self.agent_ended()
                     return True  # the pipe's end follows and no longer counts
+                elif state == RelayState.KEEP_TEXT and self.handed and not self.layered:
+                    self.args.host, self.args.relay, self.handed = None, False, False
+                    self.show_preview(self.payload)
+                    self.window.present()
+                    return True
                 elif state in TERMINAL_KEYS:
                     if not self.handed:
                         self.terminal_key(state)
@@ -2529,8 +2534,7 @@ class VoiceWindow:
             if state == RelayState.FAILED:
                 self.finish(0)
                 return
-            # Not taken: kept as long as the relay offers it again on the dictation key
-            self.deadline = time.monotonic() + KEEP_SECONDS if state == RelayState.NOT_TAKEN else None
+            self.deadline = None  # the relay may outlive the reoffer period without the agent taking the text
             return
         view = relay_view(state, reason, self.args.host)
         self.relay_state = state

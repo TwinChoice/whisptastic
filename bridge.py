@@ -101,6 +101,7 @@ class RelayState(TextEnum):
     DONE = 'done'
     AGAIN = 'again'  # a last dictation is on offer (key R)
     AGENT_GONE = 'agent_gone'  # the agent ended: the window stays and copies the text to the clipboard
+    KEEP_TEXT = 'keep_text'  # another dictation replaces an untaken reply: show the old text to copy
     # Right Ctrl and Esc in the terminal while the window has no keyboard yet (it opens, or the compositor kept the
     # focus in the terminal). The window acts on them only before the handover (ignored once handed over).
     RCTRL_TAP = 'rctrl_tap'  # Right Ctrl tapped alone: as a tap in the window (start or finish hands-free)
@@ -226,7 +227,7 @@ class Dictation:
         self.closed = False  # close() came first (Ctrl+Z while the window was still starting)
         self.spare = None  # a Spare that may become this window
         self._starting = False
-        self.released = False  # agent_ended(): the window is on its own, close() leaves it
+        self.released = False  # the window keeps the text on its own; close() must leave it
         self.closes = False  # its reply said so: it ends by itself and takes no handover states
         self.hides = False  # its reply said so: without the floating layer it is off the screen and only waits
         # start() runs on the relay's dictation thread while the main loop may already send (a Right Ctrl release):
@@ -284,17 +285,25 @@ class Dictation:
         if not started:
             self.close()
             return
+        self._release(RelayState.AGENT_GONE)
+
+    def release_text(self):
+        """Let a hidden window offer its untaken text before another dictation replaces it."""
+        return self._release(RelayState.KEEP_TEXT)
+
+    def _release(self, state):
         with self.lock:
-            if self.child.poll() is not None or not self._write_locked(RelayState.AGENT_GONE):
-                return
+            if self.child is None or self.child.poll() is not None or not self._write_locked(state):
+                return False
             deadline = time.monotonic() + self.KILL_AFTER
             # FIONREAD: the bytes still unread in the pipe. The window reads it from its main loop.
             while any(fcntl.ioctl(self.fd, termios.FIONREAD, bytes(4))):
                 if time.monotonic() >= deadline or self.child.poll() is not None:
-                    return
+                    return False
                 time.sleep(0.005)
             self.released = True
             self._drop_input_locked()
+            return True
 
     def read_text(self, parent):
         """The cleaned text, AGAIN if the window asked for the last text once more, or None if the dictation was
