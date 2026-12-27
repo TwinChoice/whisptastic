@@ -1196,6 +1196,7 @@ class Audio:
     early_texts = {}  # (start, end) -> text, in order; start_early() gives the recording its own
     early_whisper = False  # with a Whisper model, which only the graphics card runs beside a recording
     early_failed = False  # an early Whisper piece of this recording failed or hangs: none starts before the stop again
+    early_hung = False  # an early Whisper piece hit JOIN_WHISPER_SECONDS: Whisper runs on the processor at the stop
     early_seconds = 0  # the longest an early piece of this recording took
     joined = False  # self.proc is an early engine that was still at work at the stop
     join_seconds = 0  # how long it may go on
@@ -1487,8 +1488,12 @@ class Audio:
     def collect_early(self):
         code = self.early_proc.poll()
         if self.early_whisper and code != 0:
-            self.early_failed = code is not None or time.monotonic() - self.early_started >= JOIN_WHISPER_SECONDS
-            return  # at work, stuck or failed: it keeps its place, and transcript() sees to it after the stop
+            if code is None and time.monotonic() - self.early_started >= JOIN_WHISPER_SECONDS:
+                self.early_failed = self.early_hung = True
+                self.end_early()
+            elif code is not None:
+                self.early_failed = True
+            return  # at work or failed: it keeps its place until the stop; a hung one ends at the limit
         if code is None and time.monotonic() - self.early_started < TRANSCRIBE_SECONDS:
             return
         if code != 0:
@@ -1600,7 +1605,9 @@ class Audio:
         if self.size > RECORDER_FILE_LIMIT - 44 or not self.size or not self.segments:
             raise VoiceError(t('error.invalid_audio'))
         self.early_on = False
-        if self.early_proc is not None and self.early_proc.poll() is not None:
+        if self.early_proc is not None and (
+                self.early_proc.poll() is not None
+                or self.early_whisper and time.monotonic() - self.early_started >= JOIN_WHISPER_SECONDS):
             self.collect_early()
         self.wav.seek(44)
         heard = any(window_rms(block) for block in iter(lambda: self.wav.read(WINDOW_BYTES), b''))
@@ -1627,6 +1634,8 @@ class Audio:
             pieces, self.quiet_skipped = (kept, quiet_skipped) if kept else (non_silent, False)
         self.pieces, self.piece, self.texts = pieces, 0, []
         self.use_early()
+        if self.early_hung and ENGINES.get(options.get('model')) == 'whisper':
+            self.attempt = (language, {**options, 'gpu': False})  # the card hung while recording
         self.joined = self.join_early()
         if not self.joined:
             self.end_early()

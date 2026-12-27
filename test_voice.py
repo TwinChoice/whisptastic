@@ -12278,6 +12278,45 @@ class EarlyWhisperPiecesTests(EarlyPiecesTests):
                 self.assertEqual(self.finish(audio), (text, pieces[1:]))
                 self.assertEqual(self.used_gpu, [True] * 2 + [card] * 4)
 
+    def test_a_hanging_early_piece_is_ended_at_the_limit_and_stays_on_the_processor(self):
+        """A hung Whisper GPU piece is killed at 120 s instead of staying alive, and later memory dips, device
+        losses or setting changes do not send Whisper back onto the hanging card at the stop."""
+        text, pieces = self.after_the_stop(self.TALK)
+        meminfo = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'meminfo'
+        meminfo.write_text('MemAvailable: 900000 kB\n')
+
+        def short_memory(audio):
+            with patch('backend.MEMINFO', meminfo):
+                audio.step_early()
+
+        parakeet = {**self.OPTIONS, 'model': EarlyPiecesTests.OPTIONS['model']}
+        for then, action, options, rest, card in (
+                ('keep recording', None, self.OPTIONS, pieces[1:], False),
+                ('short memory', short_memory, self.OPTIONS, pieces[1:], False),
+                ('lost microphone', backend.Audio.keep, self.OPTIONS, pieces, False),
+                ('other threads', None, {**self.OPTIONS, 'threads': 2}, pieces, False),
+                ('Parakeet', None, parakeet, pieces, True)):
+            with self.subTest(then=then):
+                self.given.clear()
+                self.used_gpu.clear()
+                self.running.clear()
+                audio = self.new_audio()
+                audio.start_early('en', self.OPTIONS)
+                self.codes = [0, None]
+                self.record(self.TALK[:len(self.VOICE) * 70], audio)
+                self.assertIsNotNone(audio.early_proc)
+                audio.early_started -= 120
+                audio.step_early()
+                self.assertIsNone(audio.early_proc)
+                self.assertEqual(self.running, [])
+                if action:
+                    action(audio)
+                self.record(self.TALK[len(self.VOICE) * 70:], audio)
+                self.assertEqual(self.running, [])
+                before = len(self.used_gpu)
+                self.assertEqual(self.finish(audio, options=options), (text, rest))
+                self.assertEqual(self.used_gpu[before:], [card] * len(rest))
+
     def test_a_slow_piece_does_not_end_the_early_work(self):
         """Steady noise takes a healthy card ten times as long as speech."""
         text, pieces = self.after_the_stop(self.TALK)
