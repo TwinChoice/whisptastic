@@ -1671,8 +1671,10 @@ class VoiceWindow:
         RESET_CONFIRM_WINDOW closes."""
         self.right_ctrl.starting = None
         self.show_waiting()
-        preview = self.state == WindowState.PREVIEW  # the recorder is gone there, show_preview() noted the length
-        length = self.recorded if preview else self.total_seconds()
+        preview = self.state == WindowState.PREVIEW
+        # in the preview, and while a finished text goes out, the recorder is gone and the length was noted before
+        noted = preview or self.audio is None and self.payload is not None
+        length = self.recorded if noted else self.total_seconds()
         unsaved = not self.copied_all if preview else self.state in CLOSE_CONFIRM_STATES
         if not self.close_guard.step(time.monotonic(), unsaved and length >= RESET_CONFIRM_SECONDS):
             self.reset_guard.disarm()  # its question gives way to this one
@@ -2419,8 +2421,11 @@ class VoiceWindow:
         Called on every tick until then."""
         try:
             if not self.handed:
+                self.recorded = self.total_seconds()  # closing asks by it until the text is out
+                self.release_recorder()  # before the write: the next dictation may start as soon as the relay reads
                 # closes: the relay must not count on this window to show what happens to the text
                 if not self.write_reply({'version': 1, 'text': self.payload, 'closes': True}):
+                    self.show_finished()  # now: until the next tick, Backspace would still discard the text
                     return
             reader = select.poll()
             reader.register(self.out_fd, 0)  # POLLERR, reported unasked: the reader closed
@@ -2428,8 +2433,6 @@ class VoiceWindow:
             # can the count no longer change.
             gone = reader.poll(0)
             if not any(fcntl.ioctl(self.out_fd, termios.FIONREAD, bytes(4))):  # the bytes still unread in the pipe
-                # Only now: until the text is out, its length decides whether closing asks.
-                self.release_recorder()  # the next dictation may start at once
                 self.finish(0)
             elif gone:
                 raise BrokenPipeError
@@ -2444,6 +2447,8 @@ class VoiceWindow:
         the end of the handover. The keyboard goes back to the terminal (closing a dialog, Ctrl+Alt+V), the microphone
         is closed and the lock is free for the next dictation. again: no text, only the request for the relay's last one."""
         if not self.write_reply({'version': 1, 'again': True} if again else {'version': 1, 'text': self.payload}):
+            if self.payload is not None:
+                self.show_finished()  # as in send_and_close()
             return
         # The text is out: from here on a failure only costs looks, never a wrong "nothing inserted".
         try:
@@ -2557,10 +2562,7 @@ class VoiceWindow:
                     elif self.args.host:
                         self.finish(0)
                     else:
-                        self.show_preview(self.payload)
-                        # without the keyboard Wayland refuses the copy: the Copy button stays
-                        if self.ended_agent and self.window.is_active():
-                            self.copy(self.payload)
+                        self.show_finished()
             elif self.state == 'handed' and self.deadline is None:
                 now = time.monotonic()
                 if now - self.last_pulse >= 0.17:
@@ -2574,6 +2576,13 @@ class VoiceWindow:
         except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
             self.recover(exc)
         return self.state != 'closed'
+
+    def show_finished(self):
+        """The finished text stays in this window, copied at once if the agent ended before it was done."""
+        self.show_preview(self.payload)
+        # without the keyboard Wayland refuses the copy: the Copy button stays
+        if self.ended_agent and self.window.is_active():
+            self.copy(self.payload)
 
     def show_preview(self, text):
         self._transition(WindowState.PREVIEW)

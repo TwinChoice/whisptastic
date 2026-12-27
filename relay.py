@@ -1814,6 +1814,8 @@ class Relay:
             if window.child is not None and window.poll() and not window.closes:
                 self.window = window
             elif window.child is not None:
+                if window.closes:
+                    window.expect_exit()
                 self.closing.append(window)
             if error:
                 self.report(RelayState.FAILED)

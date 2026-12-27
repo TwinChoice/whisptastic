@@ -6467,6 +6467,28 @@ class DictationTests(unittest.TestCase):
         self.assertEqual(self.log.read_bytes(), b'{"state": "late"}\n{"state": "waiting", "reason": "editor"}\n')
         self.assertFalse(d.send('done'))  # closed: the caller falls back to a desktop notification
 
+    def test_a_window_that_said_it_closes_but_stays_is_killed_when_the_relay_ends(self):
+        """Fault: the relay waited for such a window without ever signalling it, and left it running."""
+        self.fake('print(\'{"version": 1, "text": "Hallo", "closes": true}\', flush=True)\n'
+                  'time.sleep(60)\n')
+        d = self.start()
+        d.KILL_AFTER = 0.2
+        relay = load_relay().Relay('OpenCode', ['/bin/true'])
+        self.assertEqual(d.read_text(self.parent_r), b'Hallo')
+        relay.results.put((None, None, d))
+        relay.handle_results()
+        self.assertIsNotNone(d.fd)  # an end of file would read as an ended agent in a window that still runs
+        relay.end_windows()
+        self.assertEqual(d.child.wait(timeout=1), -signal.SIGKILL)
+
+    def test_a_rejected_reply_still_says_that_its_window_closes(self):
+        """Fault: the relay sent the failure to a window on its way out, so nothing told the person."""
+        self.fake('print(\'{"version": 1, "text": 5, "closes": true}\', flush=True)\n')
+        d = self.start()
+        with self.assertRaises(self.bridge.VoiceError):
+            d.read_text(self.parent_r)
+        self.assertTrue(d.closes)
+
     def test_window_that_died_is_reported(self):
         self.fake('print(\'{"version": 1, "text": "Hallo"}\', flush=True)\n')
         d = self.start()
@@ -9525,6 +9547,43 @@ class RelayWindowTests(unittest.TestCase):
 
     def test_an_agent_that_ends_while_a_long_text_is_handed_over_leaves_it_to_copy(self):
         self.agent_ends_mid_reply(layered=True)
+
+    def test_without_layer_shell_the_next_dictation_need_not_wait_for_the_relay_to_read(self):
+        """Fault: the lock stayed until a tick after the read, so a dictation started right then found it taken."""
+        self.w.layered = False
+        self.w.tick()  # the reply is in the pipe, unread
+        other = os.open(self.lock_path, os.O_RDWR)
+        self.addCleanup(os.close, other)
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def backspace_as_soon_as_a_long_write_gave_up(self, layered):
+        """Fault: the text was offered only one tick after the write gave up, and Backspace in between discarded it."""
+        text = 'x' * 70000  # above the 64 KiB a Linux pipe holds
+        self.w.layered, self.w.payload, self.w.runtime = layered, text, self.lock_path.parent
+        relay, agent, ended = self.relay_end()
+
+        def agent_ends():
+            select.select([relay.child.stdout], [], [], 5)  # the window is writing
+            os.write(ended, b'x')
+            relay.read_text(agent)
+
+        thread = threading.Thread(target=agent_ends)
+        thread.start()
+        self.w.tick()  # returns once the window has heard that the agent is gone
+        thread.join(5)
+        self.w.shown_at = 0.0  # on screen long enough to take keys
+        with patch.object(self.w.window, 'is_active', return_value=True), \
+                patch('voice.Audio', return_value=SimpleNamespace(segments=0, size=0, close=Mock())):
+            self.w.press(None, voice.Gdk.KEY_BackSpace, 22, 0)
+        self.assertEqual(self.w.state, 'preview')
+        buffer = self.w.preview_text.get_buffer()
+        self.assertEqual(buffer.get_text(*buffer.get_bounds(), False), text)
+
+    def test_without_layer_shell_backspace_right_after_a_given_up_write_keeps_the_text(self):
+        self.backspace_as_soon_as_a_long_write_gave_up(layered=False)
+
+    def test_backspace_right_after_a_given_up_handover_keeps_the_text(self):
+        self.backspace_as_soon_as_a_long_write_gave_up(layered=True)
 
     def test_without_layer_shell_a_relay_that_closes_the_pipe_unread_leaves_the_text(self):
         """Fault: the unread bytes stay counted after the reader is gone, so the window waited for ever."""

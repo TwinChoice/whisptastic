@@ -315,9 +315,10 @@ class Dictation:
                     chunks.extend(block)
                     end = chunks.find(b'\n')
                     if end >= 0:
-                        text = self.parse(chunks[:end])
-                        self.closes = json.loads(chunks[:end]).get('closes') is True
-                        return text
+                        # first: a reply that parse() rejects comes from a window that closes all the same
+                        reply = json.loads(chunks[:end])
+                        self.closes = isinstance(reply, dict) and reply.get('closes') is True
+                        return self.parse(chunks[:end])
                     if len(chunks) > MAX_REPLY:
                         raise VoiceError('Dictation too long.')
                     continue
@@ -369,6 +370,13 @@ class Dictation:
             self.spare.cancel()
         if self.child is not None and self.child.poll() is None:
             self.child.terminate()
+            if self.kill_at is None:
+                self.kill_at = time.monotonic() + self.KILL_AFTER
+
+    def expect_exit(self):
+        """Its reply said it closes by itself: poll() kills it if it has not within KILL_AFTER. Its stdin stays open,
+        because an end of file reads as an ended agent there."""
+        with self.lock:
             if self.kill_at is None:
                 self.kill_at = time.monotonic() + self.KILL_AFTER
 
