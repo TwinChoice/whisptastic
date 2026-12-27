@@ -25,7 +25,7 @@ done
 export WHISPTASTIC_CODEX_VOICE=1
 # The window starts in /, where a relative runtime folder names another one.
 if [[ ${XDG_RUNTIME_DIR-} != /* ]]; then
-  printf 'whisptastic: no private tmpfs runtime folder (XDG_RUNTIME_DIR), so codex starts without dictation. `command codex` or WHISPTASTIC_NO_RELAY=1 skips Whisptastic.\n' >&2
+  printf 'whisptastic: no private tmpfs runtime folder (XDG_RUNTIME_DIR), so codex starts without dictation. `command codex` or WHISPTASTIC_NO_RELAY=1 skips Whisptastic.\n' >&2 || true
   export WHISPTASTIC_NO_RELAY=1  # a shell inside Codex starts it again without meeting the mark above
   exec "$codex" "$@"
 fi

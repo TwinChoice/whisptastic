@@ -8228,6 +8228,49 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
                 self.assertEqual(list(runtime.glob('whisptastic-*')), [])
         runtime.chmod(0o700)
 
+    def test_fallback_notices_do_not_stop_the_program_when_error_output_is_closed(self):
+        """docs/setup.md: a launcher started with 2>&- where a fallback notice runs still starts the program."""
+        base, share, fakes, env = self.home()
+        out = base / 'seen.json'
+        for name in ('claude', 'codex', 'aider', 'opencode'):
+            fake = fakes / name
+            fake.write_text('#!/usr/bin/python3\nimport json, os, sys\n'
+                            f'json.dump({{"argv": sys.argv[1:], "visual": os.environ.get("VISUAL"), '
+                            f'"no_relay": os.environ.get("WHISPTASTIC_NO_RELAY")}}, open({str(out)!r}, "w"))\nsys.exit(7)\n')
+            fake.chmod(0o755)
+        env.pop('VISUAL', None)
+        no_runtime = {k: v for k, v in env.items() if k != 'XDG_RUNTIME_DIR'}
+        spaced_home = base / 'my home'
+        (spaced_home / '.local/share').mkdir(parents=True)
+        (spaced_home / '.local/share/whisptastic').symlink_to(share)
+        cases = (
+            ('whisptastic-agent', [str(share / 'bin/whisptastic-agent'), 'claude', '--resume', 'a b'],
+             no_runtime, ['--resume', 'a b'], True),
+            ('codex-voice', [str(share / 'bin/codex-voice'), 'resume', 'a b'],
+             no_runtime, ['resume', 'a b'], True),
+            ('agent-voice runtime', [str(share / 'bin/agent-voice'), 'aider', '--yes'],
+             no_runtime, ['--yes'], True),
+            ('agent-voice home', [str(share / 'bin/agent-voice'), 'opencode', '-c', 'my dir'],
+             {**env, 'HOME': str(spaced_home)}, ['-c', 'my dir'], True),
+            ('opencode notice', [str(share / 'bin/agent-voice'), 'opencode', 'a b'],
+             {**env, 'OPENCODE_CLI_CONFIG_CONTENT': '[1]'}, ['--standalone', 'a b'], False),
+        )
+        for label, argv, given, expected_argv, without_relay in cases:
+            with self.subTest(label):
+                if out.exists():
+                    out.unlink()
+                result = subprocess.run(['sh', '-c', f'exec {shlex.join(argv)} 2>&-'], env=given,
+                                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+                self.assertEqual(result.returncode, 7, result.stderr)
+                self.assertEqual((result.stdout, result.stderr), ('', ''))
+                seen = json.loads(out.read_text())
+                self.assertEqual(seen['argv'], expected_argv)
+                if without_relay:
+                    self.assertIsNone(seen['visual'])
+                    self.assertEqual(seen['no_relay'], '1')
+                else:
+                    self.assertIsNone(seen['no_relay'])
+
     def test_claude_session_folder_stays_while_a_program_left_running_holds_it(self):
         base, share, fakes, env = self.home()
         pid = base / 'pid'

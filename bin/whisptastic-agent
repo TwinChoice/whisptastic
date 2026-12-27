@@ -45,7 +45,7 @@ runtime=${XDG_RUNTIME_DIR-}
 if [[ $runtime != /* || ! -d "$runtime" || -L "$runtime" || ! -O "$runtime" ]] || ! runtime=$(realpath -e -- "$runtime") ||
     [[ $(stat -c %a -- "$runtime") != 700 || $(findmnt -n -o FSTYPE --target "$runtime") != tmpfs ]]; then
   # Without what the relay needs the program still starts by its own name, only without dictation.
-  printf 'whisptastic: no private tmpfs runtime folder (XDG_RUNTIME_DIR), so %s starts without dictation. `command %s` or WHISPTASTIC_NO_RELAY=1 skips Whisptastic.\n' "$name" "$name" >&2
+  printf 'whisptastic: no private tmpfs runtime folder (XDG_RUNTIME_DIR), so %s starts without dictation. `command %s` or WHISPTASTIC_NO_RELAY=1 skips Whisptastic.\n' "$name" "$name" >&2 || true
   umask "$user_umask"
   export WHISPTASTIC_NO_RELAY=1  # a shell inside the program starts it again instead of counting up to the loop stop
   exec "$program" "$@"
