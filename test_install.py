@@ -538,7 +538,7 @@ class InstallerRequirementTests(unittest.TestCase):
 
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
         (installed.parent / '.install-manifest.sha256').unlink()
-        unlisted = self.sb.run_install(script=installed, extra_env=slash)
+        unlisted = self.sb.run_install(extra_env=slash)
         self.assertEqual(unlisted.returncode, 0, unlisted.stdout + unlisted.stderr)
 
     def test_unreadable_shell_files_are_reported_without_shell_errors(self):
@@ -1245,7 +1245,7 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
         result = self.sb.run_install(*args, script=self.data / 'install.sh')
         said = result.stdout + result.stderr
         self.assertEqual(result.returncode, code, said)
-        for raw in ('No such file or directory', 'Permission denied', 'Traceback', 'install.sh: line'):
+        for raw in ('No such file or directory', 'Permission denied', 'Traceback', 'SyntaxError', ': line '):
             self.assertNotIn(raw, said)
         return said
 
@@ -1294,10 +1294,79 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                 path.rename(self.sb.root / f'moved-{path.name}')
                 self.assert_installing_again_repairs()
 
+    def test_a_changed_file_that_this_run_uses_stops_it_before_anything_changes(self):
+        """A repair copied a damaged launcher or icon over the good one, took a cut-off opencheck.py for an open window
+        and ended with shell or Python errors, some with exit status 0."""
+        def cut_after_the_catalog(path):
+            path.write_text(''.join(path.read_text(encoding='utf-8').splitlines(True)[:200]), encoding='utf-8')
+
+        def linked(path):
+            path.unlink()
+            path.symlink_to('/etc/hosts')
+
+        def emptied(path):
+            path.write_bytes(b'')
+
+        def broken_syntax(path):
+            path.write_text('def broken(\n', encoding='utf-8')
+
+        for name, damage in (('bin/codex-voice', broken_syntax), ('bin/whisptastic', linked),
+                             ('whisptastic.svg', emptied), ('opencheck.py', emptied), ('opencheck.py', broken_syntax),
+                             ('backend.py', cut_after_the_catalog), ('hotkey.py', broken_syntax),
+                             ('right-ctrl-service', broken_syntax), ('keyservice.py', emptied)):
+            with self.subTest(name=name, damage=damage.__name__):
+                path = self.data / name
+                damage(path)
+                before = _home_state(self.sb.home)
+
+                for args in (('--check',), ()):
+                    said = self.said(*args)
+                    self.assertIn(f'needed for this run: {name}. Move ~/.local/share/whisptastic/{name} out of the '
+                                  f'way, then r{self.INSTALL_AGAIN}', said)
+                    self.assertNotIn(self.ITSELF, said)
+
+                self.assertEqual(_home_state(self.sb.home), before)
+                path.unlink()
+                self.assert_installing_again_repairs()
+
+    def test_without_its_manifest_the_copy_vouches_for_nothing_and_the_install_command_repairs(self):
+        """--check passed a broken voice.py, and a repair wrote a new manifest without the program files, so that the
+        next update took all of them for someone else's."""
+        for version in ('1.18.0-dev', '1.18.0'):  # a release takes the files over and keeps a copy of changed ones
+            with self.subTest(version=version):
+                for folder in (self.sb.src, self.data):
+                    (folder / 'VERSION').write_text(f'{version}\n', encoding='utf-8')
+                voice = self.data / 'voice.py'
+                voice.write_text('def broken(\n', encoding='utf-8')
+                (self.data / '.install-manifest.sha256').unlink()
+                before = _home_state(self.sb.home)
+
+                for args in (('--check',), ()):
+                    said = self.said(*args)
+                    self.assertIn('.install-manifest.sha256 is missing or empty, so the program files cannot be '
+                                  f'checked. R{self.INSTALL_AGAIN}', said)
+                    self.assertNotIn(self.ITSELF, said)
+
+                self.assertEqual(_home_state(self.sb.home), before)
+                if version == '1.18.0-dev':
+                    stopped = self.sb.run_install()
+                    self.assertIn('voice.py already exists and does not match', stopped.stderr)
+                    voice.unlink()
+                self.assert_installing_again_repairs()
+
+    def test_an_unreadable_commit_file_does_not_stop_the_run(self):
+        """It only adds the commit to the version line."""
+        commit = self.data / 'COMMIT'
+        commit.write_text('e4f5a6b\n', encoding='utf-8')
+        commit.chmod(0)
+
+        self.said('--check', code=0)
+        self.said(code=0)
+
     def test_a_changed_file_is_named_and_does_not_stop_the_run(self):
         """It may be the user's own edit, so only --check counts it as open."""
         # a module's outdated bytecode is a second open item, which the installed copy does repair
-        for name, last in (('voice.css', None), ('hotkey.py', 'install.sh to update or repair the rest.')):
+        for name, last in (('voice.css', None), ('sound.py', 'install.sh to update or repair the rest.')):
             with self.subTest(name=name):
                 path = self.data / name
                 path.write_bytes(path.read_bytes()[:40])

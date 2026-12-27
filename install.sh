@@ -341,7 +341,7 @@ if [[ -e $HERE/.git ]] && command -v git >/dev/null 2>&1; then
      && [[ -n $THIS_COMMIT ]]; then
     [[ -z $(GIT_OPTIONAL_LOCKS=0 git -C "$HERE" status --porcelain 2>/dev/null) ]] || THIS_COMMIT+=", with changed files"
   fi
-elif [[ -f $HERE/COMMIT ]]; then
+elif [[ -f $HERE/COMMIT && -r $HERE/COMMIT ]]; then
   THIS_COMMIT=$(head -n 1 -- "$HERE/COMMIT")
 fi
 THIS_LABEL="$THIS_VERSION${THIS_COMMIT:+ (commit $THIS_COMMIT)}"
@@ -1906,6 +1906,32 @@ else
   printf 'Program folder: %s\n\n' "$(disp "$TARGET")"
 fi
 
+# Hashed before the first stage: the stages run and copy these files. Only the model list above had to load backend.py.
+hash_files "${PROGRAM_FILES[@]/#/"$HERE/"}" "${PROGRAM_BINS[@]/#/"$HERE/bin/"}" "${LAUNCHERS[@]/#/"$HERE/bin/"}" \
+  "${PROGRAM_FILES[@]/#/"$TARGET/"}" "${PROGRAM_BINS[@]/#/"$TARGET/bin/"}" "${LAUNCHERS[@]/#/"$HOME/.local/bin/"}"
+if ((IN_TARGET)); then
+  # What this run executes, compares or copies out of the program folder. A changed one would do harm or crash, while
+  # the user's own edit of any other file only has to be named. models.json has had its own validation above.
+  USED_FILES=" backend.py i18n.py hotkey.py keytest.py opencheck.py right-ctrl-service keyservice.py whisptastic-keys.service whisptastic.svg ${PROGRAM_BINS[*]/#/bin/} "
+  broken=() broken_paths=() used=() used_paths=() changed_files=() changed_paths=()
+  for f in "${PROGRAM_FILES[@]}" "${PROGRAM_BINS[@]/#/bin/}"; do
+    path=$TARGET/$f
+    if [[ ! -f $path || ! -r $path ]]; then
+      broken+=("$f"); broken_paths+=("$path")
+    elif manifest_matches "$path" "${FILE_SHA["$path"]:-}"; then
+      continue
+    elif [[ $USED_FILES == *" $f "* ]]; then
+      used+=("$f"); used_paths+=("$path")
+    else
+      changed_files+=("$f"); changed_paths+=("$path")
+    fi
+  done
+  ((${#broken[@]} == 0)) || fail "Missing or unreadable in $TARGET: $(join_comma "${broken[@]}"). $(fresh_copy "${broken_paths[@]}")"
+  # Going on would also write a manifest without the program files, and the next update would take them for foreign.
+  ((${#MANIFEST_MAP[@]})) || fail "$MANIFEST is missing or empty, so the program files cannot be checked. $(fresh_copy)"
+  ((${#used[@]} == 0)) || fail "Changed since it was installed, and needed for this run: $(join_comma "${used[@]}"). $(fresh_copy "${used_paths[@]}")"
+fi
+
 step
 # backend.py runs some tools only from here: one found elsewhere on PATH would pass setup and fail at recording.
 SYSTEM_BIN=/usr/bin
@@ -2107,8 +2133,6 @@ if [[ -e $WHISPER_DIR || -L $WHISPER_DIR ]]; then
     conflict "$WHISPER_DIR exists with unexpected or modified contents and was left untouched. Inspect or move it aside before rerunning $RERUN"
   fi
 fi
-hash_files "${PROGRAM_FILES[@]/#/"$HERE/"}" "${PROGRAM_BINS[@]/#/"$HERE/bin/"}" "${LAUNCHERS[@]/#/"$HERE/bin/"}" \
-  "${PROGRAM_FILES[@]/#/"$TARGET/"}" "${PROGRAM_BINS[@]/#/"$TARGET/bin/"}" "${LAUNCHERS[@]/#/"$HOME/.local/bin/"}"
 if ((!IN_TARGET)); then
   for f in "${PROGRAM_FILES[@]}"; do
     [[ -f "$HERE/$f" ]] || fail "Missing source file in $HERE: $f. $(fresh_copy)"
@@ -2120,16 +2144,6 @@ if ((!IN_TARGET)); then
   done
   [[ -z $THIS_COMMIT ]] || check_put_target target "$TARGET/COMMIT" < <(printf '%s\n' "$THIS_COMMIT") || true
 else
-  broken=() broken_paths=() changed_files=() changed_paths=()
-  for f in "${PROGRAM_FILES[@]}" "${PROGRAM_BINS[@]/#/bin/}"; do
-    path=$TARGET/$f
-    if [[ ! -f $path || ! -r $path ]]; then
-      broken+=("$f"); broken_paths+=("$path")
-    elif [[ -n ${MANIFEST_MAP[$path]:-} ]] && ! manifest_matches "$path" "${FILE_SHA["$HERE/$f"]:-}"; then
-      changed_files+=("$f"); changed_paths+=("$path")
-    fi
-  done
-  ((${#broken[@]} == 0)) || fail "Missing or unreadable in $TARGET: $(join_comma "${broken[@]}"). $(fresh_copy "${broken_paths[@]}")"
   # Not a conflict: it may be the user's own edit, and this run does not write these files.
   if ((${#changed_files[@]})); then
     CHANGED_TODOS=1
@@ -2958,10 +2972,8 @@ os.replace(tmp, path)  # atomic: Herdr never sees a half-written config
     fi
   fi
 fi
-extra_key() { /usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import hotkey; print(hotkey.label(hotkey.configured()) if hotkey.configured() else "")' "$HERE"; }
-if ((CHANGED_TODOS)); then EXTRA_KEY=$(extra_key 2>/dev/null) || EXTRA_KEY=  # hotkey.py may be the changed file
-else EXTRA_KEY=$(extra_key); fi
 # start <plain> <launcher>: how to start a harness with dictation, plain when the shell integration is on
+EXTRA_KEY=$(/usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import hotkey; print(hotkey.label(hotkey.configured()) if hotkey.configured() else "")' "$HERE")
 start() { if ((SHELL_ACTIVE)); then printf '%s (or %s)' "$1" "$2"; else printf '%s' "$2"; fi; }
 agent_row() {
   local name=$1 cmd=$2 keys colw=25
