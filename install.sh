@@ -51,12 +51,15 @@ IS_CHECKOUT=0
 # names itself, and the install command stops on a file it does not recognise, so what is still there has to go first.
 fresh_copy() {
   local path present= run="Run the install command again: curl -fsSL https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh | bash. If you installed from source, run ./install.sh in that folder instead"
+  local -A seen=()
   if ((!IN_TARGET)); then printf 'Get a fresh copy of Whisptastic and run %s again' "$RERUN"; return; fi
   # A checkout in the install folder is its own source, and git has the second copy.
   if ((IS_CHECKOUT)); then
     printf 'Restore the files with git in %s, then run %s again' "${HERE/#"$HOME/"/"~/"}" "$RERUN"; return
   fi
   for path in "$@"; do
+    [[ -n $path && -z ${seen[$path]:-} ]] || continue
+    seen[$path]=1
     [[ ! -e $path && ! -L $path ]] || present+="${present:+, }${path/#"$HOME/"/"~/"}"
   done
   if [[ -n $present ]]; then printf 'Move %s out of the way, then %s' "$present" "${run,}"
@@ -981,16 +984,16 @@ if ((! CHECK)) && command -v flock >/dev/null 2>&1; then
   fi
 fi
 
-if [[ -L $MANIFEST || ( -e $MANIFEST && ( ! -f $MANIFEST || ! -r $MANIFEST ) ) ]]; then
+if [[ -L $MANIFEST || ( -e $MANIFEST && ( ! -f $MANIFEST || ! -r $MANIFEST || ! -w $MANIFEST ) ) ]]; then
   if ((IN_TARGET && !IS_CHECKOUT)); then
-    printf '%s is not a readable regular file. %s.\n' "$(disp "$MANIFEST")" "$(fresh_copy "$MANIFEST")" >&2
+    printf '%s is not a readable, writable regular file. %s.\n' "$(disp "$MANIFEST")" "$(fresh_copy "$MANIFEST")" >&2
   else
-    printf '%s is not a readable regular file. Move it out of the way, then run %s again.\n' "$(disp "$MANIFEST")" "$RERUN" >&2
+    printf '%s is not a readable, writable regular file. Move it out of the way, then run %s again.\n' "$(disp "$MANIFEST")" "$RERUN" >&2
   fi
   exit 1
 fi
 if [[ -f $MANIFEST && ! -L $MANIFEST ]]; then
-  while IFS= read -r line; do
+  while IFS= read -r line || [[ -n $line ]]; do
     [[ $line =~ ^([0-9a-f]{64})[[:space:]][[:space:]](.+)$ ]] || continue
     # An interrupted update leaves a path listed with its old and its new hash; either one is ours.
     MANIFEST_MAP[${BASH_REMATCH[2]}]+="${MANIFEST_MAP[${BASH_REMATCH[2]}]:+ }${BASH_REMATCH[1]}"
@@ -1191,8 +1194,8 @@ FISH_CONF="$FISH_DIR/conf.d/whisptastic.fish"
 SHELL_FILES="$HOME/.local/state/whisptastic/shell-files"
 RC_FILES=("$BASH_RC" "$ZSH_RC")
 FISH_ELSEWHERE=()
-if [[ -f $SHELL_FILES && ! -L $SHELL_FILES ]]; then
-  while IFS= read -r line; do
+if [[ -f $SHELL_FILES && -r $SHELL_FILES && ! -L $SHELL_FILES ]]; then
+  while IFS= read -r line || [[ -n $line ]]; do
     [[ $line != '~/'* ]] || line=$HOME/${line#'~/'}
     case $line in
       /*/.zshrc | /*/.bashrc) [[ $line == "$BASH_RC" || $line == "$ZSH_RC" ]] || RC_FILES+=("$line") ;;
@@ -1830,11 +1833,93 @@ shell_integration() {
   fi
 }
 
+# Shared preflight for every directory and special file this installer writes to,
+# used by both the installed-copy check and Stage 2 so nothing fails mid-install.
+BLOCKED_WRITE_PATHS=()
+BLOCKED_WRITE_REASONS=()
+
+add_blocked_write_path() {
+  local path=$1 reason=$2 existing
+  for existing in "${BLOCKED_WRITE_PATHS[@]+"${BLOCKED_WRITE_PATHS[@]}"}"; do
+    [[ $existing == "$path" ]] && return 0
+  done
+  BLOCKED_WRITE_PATHS+=("$path")
+  BLOCKED_WRITE_REASONS+=("$reason")
+}
+
+check_writable_dir() {  # check_writable_dir <owned:0|1> <path>
+  local owned=$1 path=$2 p
+  if [[ -L $path || -e $path ]]; then
+    if ((owned)) && [[ -L $path ]]; then
+      add_blocked_write_path "$path" "is a symlink; refusing to install into it"
+    elif [[ ! -d $path || ! -r $path || ! -w $path || ! -x $path ]]; then
+      add_blocked_write_path "$path" "is not an accessible directory"
+    fi
+    return 0
+  fi
+  p=${path%/*}
+  while [[ $p != / && $p != "$HOME" && ! -e $p && ! -L $p ]]; do p=${p%/*}; done
+  if [[ ! -d $p || ! -r $p || ! -w $p || ! -x $p ]]; then
+    add_blocked_write_path "$p" "is not an accessible directory"
+  fi
+}
+
+check_writable_file() {  # check_writable_file <need_read:0|1> <path>
+  local need_read=$1 path=$2
+  if [[ -L $path || ( -e $path && ( ! -f $path || ! -w $path || ( need_read && ! -r $path ) ) ) ]]; then
+    if ((need_read)); then
+      add_blocked_write_path "$path" "is not a readable, writable regular file"
+    else
+      add_blocked_write_path "$path" "is not a writable regular file"
+    fi
+  fi
+}
+
+collect_blocked_write_paths() {  # collect_blocked_write_paths [all|program|other]
+  local scope=${1:-all} dir
+  BLOCKED_WRITE_PATHS=()
+  BLOCKED_WRITE_REASONS=()
+  if [[ $scope == all || $scope == program ]]; then
+    for dir in "$TARGET" "$TARGET/bin" "$TARGET/icons" "$TARGET/sounds" "$TARGET/LICENSES"; do
+      check_writable_dir 1 "$dir"
+    done
+  fi
+  if [[ $scope == all || $scope == other ]]; then
+    for dir in "$ENGINE_ROOT" "$MODELS_DIR" "$STATE_DIR"; do
+      check_writable_dir 1 "$dir"
+    done
+    for dir in "$HOME/.local/bin" "$HOME/.local/share/icons/hicolor/scalable/apps" "$HOME/.local/share/applications"; do
+      check_writable_dir 0 "$dir"
+    done
+    [[ -d $HOME/.pi/agent ]] && check_writable_dir 0 "$HOME/.pi/agent/extensions"
+    [[ -d $HOME/.omp/agent ]] && check_writable_dir 0 "$HOME/.omp/agent/extensions"
+    if [[ ${WANT_FISH:-0} == 1 || ( $SHELL_INT == on && -d $FISH_DIR ) ]]; then
+      check_writable_dir 0 "$FISH_DIR/conf.d"
+    fi
+    # switch_engine_current uses mv -Tf to swap a symlink atomically, which fails if a non-symlink is in its place.
+    if [[ ! -L $ENGINE_CURRENT && -e $ENGINE_CURRENT ]]; then
+      add_blocked_write_path "$ENGINE_CURRENT" "exists and is not a symlink"
+    fi
+    check_writable_file 0 "$BUILD_LOG"
+    check_writable_file 1 "$SHELL_FILES"
+    check_writable_file 1 "$ANSWER_FILE"
+    check_writable_file 0 "$STATE_DIR/open.log"
+  fi
+}
+
 if [[ $SHELL_INT == off ]]; then
   STAGES=("Shell|Shell integration")
   STAGE_TOTAL=1
   step
   probe_shell_state
+  if ((!CHECK)); then
+    BLOCKED_WRITE_PATHS=() BLOCKED_WRITE_REASONS=()
+    check_writable_dir 1 "$STATE_DIR"
+    check_writable_file 1 "$ANSWER_FILE"
+    if ((${#BLOCKED_WRITE_PATHS[@]})); then
+      fail "${BLOCKED_WRITE_PATHS[0]} ${BLOCKED_WRITE_REASONS[0]}. Move it out of the way, then run $RERUN --no-shell-integration again"
+    fi
+  fi
   shell_integration
   # An empty manifest would keep the next update from taking over the files of an install that has none.
   [[ ! -e $MANIFEST ]] || save_manifest
@@ -1956,13 +2041,11 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
   # What this run executes, reads, compares or copies out of the program folder. A changed one would do harm, crash or
   # blame an intact file, while the user's own edit of any other file only has to be named.
   USED_FILES=" models.json backend.py i18n.py bridge.py relay.py hotkey.py keytest.py opencheck.py right-ctrl-service keyservice.py whisptastic-keys.service whisptastic.svg ${PROGRAM_BINS[*]/#/bin/} "
-  broken=() broken_paths=() used=() used_paths=() listed=0 unlisted=0
-  for folder in bin icons sounds LICENSES; do
-    path=$TARGET/$folder
-    if [[ -L $path || ( -e $path && ( ! -d $path || ! -r $path || ! -w $path || ! -x $path ) ) ]]; then
-      broken+=("$folder"); broken_paths+=("$path")
-    fi
-  done
+  broken=() broken_paths=() used=() used_paths=() blocked_prog=() listed=0 unlisted=0
+  if ((!IS_CHECKOUT)); then
+    collect_blocked_write_paths program
+    blocked_prog=("${BLOCKED_WRITE_PATHS[@]+"${BLOCKED_WRITE_PATHS[@]}"}")
+  fi
   for f in "${PROGRAM_FILES[@]}" "${PROGRAM_BINS[@]/#/bin/}"; do
     path=$TARGET/$f
     if [[ -z ${MANIFEST_MAP[$path]:-} ]]; then unlisted=1; else listed=1; fi
@@ -1980,16 +2063,18 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
   done
   # A partial list cannot establish ownership of its missing entries.
   if ((listed && unlisted && !IS_CHECKOUT)) && [[ -f $MANIFEST && ! -L $MANIFEST ]]; then
-    fail "$MANIFEST does not list every program file, so they cannot be checked. $(fresh_copy "$MANIFEST")"
+    fail "$MANIFEST does not list every program file, so they cannot be checked. $(fresh_copy "$MANIFEST")."
   fi
   # The install command takes unlisted program files over only when there is no manifest at all.
   ((listed)) || broken_paths+=("$MANIFEST")
   also= model_warning=
-  if ((listed && !IS_CHECKOUT && ${#broken[@]} + ${#used[@]})); then
+  in_the_way=()
+  if ((listed && !IS_CHECKOUT && ${#broken[@]} + ${#used[@]} + ${#blocked_prog[@]})); then
     # The install command stops on each of these, so one message names them all.
     FILES_COMPARED=1
     in_the_way=("${changed_paths[@]}")
     ((${#broken[@]} == 0)) || in_the_way+=("${used_paths[@]}")
+    ((${#broken[@]} + ${#used[@]} == 0)) || in_the_way+=("${blocked_prog[@]}")
     for entry in "target:$TARGET/COMMIT" "${LAUNCHERS[@]/#/"launcher:$HOME/.local/bin/"}" \
       "icon:$HOME/.local/share/icons/hicolor/scalable/apps/whisptastic.svg" \
       "desktop:$HOME/.local/share/applications/whisptastic.desktop" \
@@ -1997,11 +2082,10 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
       path=${entry#*:}
       [[ ! -e $path && ! -L $path ]] || is_owned_put_target "${entry%%:*}" "$path" "" || in_the_way+=("$path")
     done
-    for path in "$ENGINE_ROOT" "$MODELS_DIR"; do
-      [[ ! -L $path && ( ! -e $path || ( -d $path && -r $path && -w $path && -x $path ) ) ]] || in_the_way+=("$path")
-    done
+    collect_blocked_write_paths other
+    in_the_way+=("${BLOCKED_WRITE_PATHS[@]+"${BLOCKED_WRITE_PATHS[@]}"}")
     [[ ! -e $WHISPER_DIR && ! -L $WHISPER_DIR ]] || verify_engine_dir "$WHISPER_DIR" || in_the_way+=("$WHISPER_DIR")
-    if [[ -d $MODELS_DIR && ! -L $MODELS_DIR && -r $MODELS_DIR && -x $MODELS_DIR ]]; then
+    if [[ -d $MODELS_DIR && ! -L $MODELS_DIR && -r $MODELS_DIR && -w $MODELS_DIR && -x $MODELS_DIR ]]; then
       for id in "${MODEL_IDS[@]}"; do
         path=$MODELS_DIR/${MODEL_FILE[$id]}
         if [[ -L $path || ( -e $path && ( ! -f $path || ! -r $path || $(stat -c %s -- "$path" 2>/dev/null || echo 0) != "${MODEL_BYTES[$id]}" ) ) ]]; then
@@ -2015,9 +2099,11 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
     ((${#in_the_way[@]} == 0)) || also=" Also changed, and in the way of a new install: $(join_comma "${in_the_way[@]}")."
     broken_paths+=("${in_the_way[@]}") used_paths+=("${in_the_way[@]}")
   fi
+  broken_paths+=("${blocked_prog[@]}") used_paths+=("${blocked_prog[@]}")
   ((${#broken[@]} == 0)) || fail "Missing or unreadable in $TARGET: $(join_comma "${broken[@]}").$also $(fresh_copy "${broken_paths[@]}").$model_warning"
+  ((${#blocked_prog[@]} == 0)) || fail "Not an accessible directory: $(join_comma "${blocked_prog[@]}").$also $(fresh_copy "${blocked_prog[@]}" "${in_the_way[@]}" "${broken_paths[@]}").$model_warning"
   # Going on would also write a manifest without the program files, and the next update would take them for foreign.
-  ((listed || IS_CHECKOUT)) || fail "$MANIFEST is missing or lists no program files, so they cannot be checked. $(fresh_copy "$MANIFEST")"
+  ((listed || IS_CHECKOUT)) || fail "$MANIFEST is missing or lists no program files, so they cannot be checked. $(fresh_copy "$MANIFEST")."
   ((${#used[@]} == 0)) || fail "Changed since it was installed, and needed for this run: $(join_comma "${used[@]}").$also $(fresh_copy "${used_paths[@]}").$model_warning"
   FILES_COMPARED=1
 fi
@@ -2202,15 +2288,10 @@ if ((ON_PATH)); then ok "$HOME/.local/bin is on PATH"
 else info "$HOME/.local/bin is not on PATH; add it or start directly with: $HOME/.local/bin/whisptastic"; fi
 
 step
-if [[ -L $TARGET || ( -e $TARGET && ! -d $TARGET ) ]]; then
-  conflict "$TARGET is a symlink or not a directory; refusing to install into it. Move or remove it yourself, then run $RERUN again"
-fi
-if [[ -L $ENGINE_ROOT || ( -e $ENGINE_ROOT && ( ! -d $ENGINE_ROOT || ! -r $ENGINE_ROOT || ! -w $ENGINE_ROOT || ! -x $ENGINE_ROOT ) ) ]]; then
-  conflict "$ENGINE_ROOT is a symlink or not an accessible directory; refusing to build into it. Move or remove it yourself, then run $RERUN again"
-fi
-if [[ -L $MODELS_DIR || ( -e $MODELS_DIR && ( ! -d $MODELS_DIR || ! -r $MODELS_DIR || ! -w $MODELS_DIR || ! -x $MODELS_DIR ) ) ]]; then
-  conflict "$MODELS_DIR is a symlink or not an accessible directory; refusing to store models there. Move or remove it yourself, then run $RERUN again"
-fi
+collect_blocked_write_paths all
+for i in "${!BLOCKED_WRITE_PATHS[@]}"; do
+  conflict "${BLOCKED_WRITE_PATHS[i]} ${BLOCKED_WRITE_REASONS[i]}. Move it out of the way, then run $RERUN again"
+done
 # On a full disk the engine check below cannot write and would call the engine modified.
 if ((! CHECK)); then
   free_kb=$(df -Pk -- "$HOME" 2>/dev/null | { read -r _; read -r _ _ _ free _; printf '%s' "${free:-}"; }) || free_kb=
@@ -2224,12 +2305,6 @@ if [[ -e $WHISPER_DIR || -L $WHISPER_DIR ]]; then
   fi
 fi
 if ((!IN_TARGET)); then
-  for folder in bin icons sounds LICENSES; do
-    path=$TARGET/$folder
-    if [[ -L $path || ( -e $path && ( ! -d $path || ! -r $path || ! -w $path || ! -x $path ) ) ]]; then
-      conflict "$path is not an accessible directory. Move it out of the way, then run $RERUN again"
-    fi
-  done
   for f in "${PROGRAM_FILES[@]}"; do
     [[ -f "$HERE/$f" ]] || fail "Missing source file in $HERE: $f. $(fresh_copy)"
     check_put_target target "$TARGET/$f" "${FILE_SHA["$HERE/$f"]:-}" < "$HERE/$f" || true
@@ -2262,6 +2337,13 @@ fi
 # Shell integration as it stands: on when a startup file carries the block or the fish file is Whisptastic's own.
 probe_shell_state
 if ((WANT_FISH)); then
+  if [[ $SHELL_INT != on ]]; then
+    BLOCKED_WRITE_PATHS=() BLOCKED_WRITE_REASONS=()
+    check_writable_dir 0 "$FISH_DIR/conf.d"
+    for i in "${!BLOCKED_WRITE_PATHS[@]}"; do
+      conflict "${BLOCKED_WRITE_PATHS[i]} ${BLOCKED_WRITE_REASONS[i]}. Move it out of the way, then run $RERUN again"
+    done
+  fi
   check_put_target fish_conf "$FISH_CONF" < <(emit_fish_conf) || true
 fi
 if ((CONFLICTS)); then

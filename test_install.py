@@ -1467,13 +1467,15 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                 path.write_bytes(kept)
 
     def test_broken_manifest_is_named_without_changing_the_install(self):
-        """Unreadable, directory, symlink and partial file lists must not blame intact program files."""
+        """Unreadable, read-only, directory, symlink and partial file lists must not blame intact program files."""
         manifest = self.data / '.install-manifest.sha256'
         original = manifest.read_bytes()
-        for damage in ('unreadable', 'directory', 'symlink', 'partial'):
+        for damage in ('unreadable', 'readonly', 'directory', 'symlink', 'partial'):
             with self.subTest(damage=damage):
                 if damage == 'unreadable':
                     manifest.chmod(0)
+                elif damage == 'readonly':
+                    manifest.chmod(0o400)
                 elif damage == 'directory':
                     manifest.unlink()
                     manifest.mkdir()
@@ -1503,7 +1505,7 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                     self.assertEqual(os.lstat(manifest).st_mode, before_mode)
                     self.assertEqual((self.data / 'voice.py').read_bytes(), before_voice)
                 finally:
-                    if damage == 'unreadable':
+                    if damage in ('unreadable', 'readonly'):
                         manifest.chmod(0o600)
                     elif damage == 'directory':
                         manifest.rmdir()
@@ -1590,6 +1592,104 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
         self.assertIn('out of the way', said)
         self.assertNotIn('Model checksums are checked during the install command', said)
         model.unlink()
+        self.assert_installing_again_repairs()
+
+    def test_shared_write_path_preflight_catches_every_blocked_destination(self):
+        """Table-driven check that every write destination fails cleanly in installed preflight and Stage 2."""
+        cases = (
+            ('.local/share/whisptastic', 'chmod500', (), True, True),
+            ('.local/share/whisptastic', 'chmod500', (), True, False),
+            ('.local/share/whisptastic', 'chmod000', (), False, False),
+            ('.local/share/whisptastic/bin', 'chmod500', (), True, False),
+            ('.local/share/whisptastic/engine', 'chmod500', (), True, True),
+            ('.local/share/whisptastic/engine/current', 'dir', (), True, True),
+            ('.local/share/whisptastic/engine/build.log', 'dir', (), True, True),
+            ('.local/share/whisptastic/models', 'chmod500', (), True, True),
+            ('.local/bin', 'chmod000', (), True, True),
+            ('.local/bin', 'chmod000', (), True, False),
+            ('.local/bin', 'file', (), True, True),
+            ('.local/share/applications', 'file', (), True, True),
+            ('.local/share/icons/hicolor/scalable/apps', 'file', (), True, True),
+            ('.local/state/whisptastic', 'file', (), True, True),
+            ('.local/state/whisptastic', 'chmod500', (), True, True),
+            ('.local/state/whisptastic/shell-files', 'chmod000', (), True, True),
+            ('.local/state/whisptastic/shell-integration-answer', 'dir', (), True, True),
+            ('.local/state/whisptastic/open.log', 'dir', (), True, True),
+            ('.pi/agent/extensions', 'file', (), True, True),
+            ('.omp/agent/extensions', 'file', (), True, True),
+            ('.config/fish/conf.d', 'file', ('--shell-integration',), True, True),
+        )
+        hotkey = self.data / 'hotkey.py'
+        orig_hotkey = hotkey.read_bytes()
+        for rel, damage, extra_args, run_installed, delete_hotkey in cases:
+            with self.subTest(rel=rel, damage=damage):
+                path = self.sb.home / rel
+                saved = self.sb.root / ('saved-' + rel.replace('/', '_'))
+                created_parent = None
+                if not path.parent.exists():
+                    path.parent.mkdir(parents=True)
+                    created_parent = path.parent
+                existed = os.path.lexists(path)
+                orig_mode = os.lstat(path).st_mode if existed else None
+                if delete_hotkey and hotkey.exists():
+                    hotkey.unlink()
+                if damage in ('file', 'dir'):
+                    if existed:
+                        path.rename(saved)
+                    if damage == 'file':
+                        path.write_text('blocking', encoding='utf-8')
+                    else:
+                        path.mkdir()
+                else:
+                    if not existed:
+                        if rel.endswith(('whisptastic', 'bin', 'engine', 'models', 'applications', 'apps',
+                                         'extensions', 'conf.d')):
+                            path.mkdir()
+                        else:
+                            path.write_text('', encoding='utf-8')
+                    path.chmod(0 if damage == 'chmod000' else 0o500)
+                try:
+                    if run_installed:
+                        said = self.said('--check', *extra_args)
+                        self.assertIn(f'~/{rel}', said)
+                        self.assertIn('out of the way', said)
+                        self.assertNotIn('If it stops on another file', said)
+                        if rel == '.local/share/whisptastic/models':
+                            self.assertNotIn('Model checksums are checked during the install command', said)
+                    for args in (('--check', *extra_args), extra_args):
+                        source = self.sb.run_install(*args)
+                        out = source.stdout + source.stderr
+                        self.assertEqual(source.returncode, 1, out)
+                        self.assertIn(f'~/{rel}', out)
+                        self.assertIn('out of the way', out)
+                        for raw in ('Permission denied', 'File exists', 'cannot overwrite directory',
+                                    'Not every file could be put back'):
+                            self.assertNotIn(raw, out)
+                    state_dir = self.sb.home / '.local/state/whisptastic'
+                    if state_dir.is_dir() and os.access(state_dir, os.R_OK | os.X_OK):
+                        self.assertEqual(list(state_dir.glob('unrestored.*')), [])
+                finally:
+                    if damage in ('chmod000', 'chmod500'):
+                        path.chmod(0o700 if path.is_dir() else 0o600)
+                        if not existed:
+                            if path.is_dir():
+                                path.rmdir()
+                            else:
+                                path.unlink()
+                        elif orig_mode is not None:
+                            path.chmod(orig_mode & 0o777)
+                    else:
+                        if path.is_dir() and not path.is_symlink():
+                            path.rmdir()
+                        else:
+                            path.unlink()
+                        if existed:
+                            saved.rename(path)
+                    if created_parent is not None:
+                        shutil.rmtree(created_parent.parent if created_parent.name in ('agent', 'fish')
+                                      else created_parent, ignore_errors=True)
+                    if not hotkey.exists():
+                        hotkey.write_bytes(orig_hotkey)
         self.assert_installing_again_repairs()
 
     def test_an_empty_git_folder_does_not_make_it_a_checkout(self):
