@@ -36,7 +36,7 @@ Leisten.
 | <kbd>P</kbd> | Standard ↔ Mini (auch der Bild-im-Bild-Knopf, in Mini der Pfeile-Knopf) |
 | <kbd>S</kbd> | Einstellungen (nur bei ausgeschaltetem Mikro) |
 | <kbd>R</kbd> | letztes Diktat erneut einfügen (nur Terminal-Agenten, siehe unten) |
-| <kbd>Esc</kbd> | schließen und verwerfen. Ab 30 s Audio, auch während der Erkennung: zweimal innerhalb von 2,5 s drücken. Der ×-Knopf fragt genauso |
+| <kbd>Esc</kbd> | schließen und verwerfen. Ab 30 s Audio, auch während der Erkennung und solange ein fertiger Text in der Vorschau nicht vollständig kopiert ist: zweimal innerhalb von 2,5 s drücken. Der ×-Knopf fragt genauso |
 
 Der Mikrofon-Chip oben öffnet ein Menü mit allen Mikrofonen. Umschalten geht zwischen zwei Aufnahmen.
 
@@ -77,8 +77,8 @@ In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeiche
   startet nicht, wenn weniger als 2 GB Arbeitsspeicher verfügbar sind, und endet unter 1 GB. Ist sie nicht bereit oder
   scheitert sie, startet nach dem Stopp eine neue; antwortet sie eine Minute lang nicht, übernimmt der Prozessor. Beides
   ohne Meldung.
-- Fällt das Mikrofon aus (Gerät abgezogen, PipeWire neu gestartet, Signal weg) oder schlägt die Erkennung fehl,
-  pausiert das Fenster und behält das Aufgenommene. <kbd>Enter</kbd> verarbeitet es, nach einem Fehlschlag auch erneut; <kbd>Esc</kbd> oder
+- Fällt das Mikrofon aus (Gerät abgezogen, PipeWire neu gestartet, Signal weg), schlägt die Erkennung fehl oder geht
+  sonst etwas schief, während Audio da ist, pausiert das Fenster und behält das Aufgenommene. <kbd>Enter</kbd> verarbeitet es, nach einem Fehlschlag auch erneut; <kbd>Esc</kbd> oder
   <kbd>⌫</kbd> verwirft es.
 - Nach 2 s fast ohne Signal (unter −72 dBFS) sagt Whisptastic Bescheid: „Kein Signal · Mikrofon stumm?“ (stumm oder Verstärkung auf null).
 - Doppeltippen oder Doppelklicken startet eine Aufnahme: Ein Stopp binnen 0,4 s nach einem freihändigen Start (rechte
@@ -92,6 +92,7 @@ In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeiche
   <kbd>Enter</kbd> erkennt den Text und kopiert ihn in die Zwischenablage; hat das Fenster den Fokus nicht, drücke
   **Alles kopieren**. <kbd>Esc</kbd> verwirft wie gewohnt. Endet der Agent, nachdem du fertig warst und während das Fenster
   noch auf die Übernahme wartet, zeigt das Fenster den Text mit **Alles kopieren**. Ein Fenster ohne Aufnahme schließt sich.
+  Dasselbe gilt, wenn der Terminal-Starter selbst beendet wird oder abstürzt.
 - Text, der mit `/`, `!` oder `#` anfangen würde, bekommt `Diktat: ` davor. So wird Diktiertes nie als Befehl ausgeführt.
 - In `whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` und `pi-voice` bleibt das Fenster nach <kbd>Enter</kbd> offen, bis der
   Editor die Entwurfsdatei geschrieben hat (die sichtbare Anzeige im Zielprogramm hängt davon ab, dass das Ziel sie
