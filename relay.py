@@ -1810,7 +1810,8 @@ class Relay:
             self.spare_due = True
             self.rctrl_hold = False
             self._sync_enter_block()
-            if window.child is not None and window.poll():  # not one that Ctrl+Z closed meanwhile
+            # not one that Ctrl+Z closed meanwhile, nor one about to close: a notification says what it cannot
+            if window.child is not None and window.poll() and not window.closes:
                 self.window = window
             elif window.child is not None:
                 self.closing.append(window)

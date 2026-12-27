@@ -832,6 +832,7 @@ class VoiceWindow:
     ended_agent = None  # the name of the agent that ended while this window stays (agent_ended)
     ended_during_record = False  # close on pause() only if the agent ended before this recording stopped
     recorded = 0.0  # length of the recording once its recorder is gone (handover, preview)
+    handed = False  # --relay: the reply went to the relay, the window takes nothing more
     mode_note_until = None  # until then the footer names the Space mode
 
     @property
@@ -907,7 +908,6 @@ class VoiceWindow:
         self.state = WindowState.PAUSE
         self.in_fd, self.out_fd = 0, 1  # the private pipes of a bound harness (--host)
         self.relay_input = RelayInput()
-        self.handed = False  # --relay: the text went to the relay, the window only shows the handover now
         self.relay_state = None
         self.recorded = 0.0  # length of the recording once its recorder is gone (handover, preview)
         self.sounded = None  # the error state the sound already played for
@@ -2399,34 +2399,49 @@ class VoiceWindow:
         self.release_lock()
 
     def write_reply(self, reply):
+        """False if the relay said meanwhile that its agent is gone. A long text does not fit into the pipe, and such a
+        relay reads no more of it: waiting inside a blocking write, the window would never hear that."""
         line = memoryview(json.dumps(reply, ensure_ascii=False).encode('utf-8') + b'\n')
         while line:
-            line = line[os.write(self.out_fd, line):]
+            if select.select([], [self.out_fd], [], 0.05)[1]:
+                line = line[os.write(self.out_fd, line[:select.PIPE_BUF]):]  # up to PIPE_BUF never blocks now
+            elif not self.parent_alive():
+                raise BrokenPipeError
+            elif not self.args.relay:
+                return False
         self.handed = True
+        return True
 
     def send_and_close(self):
         """--relay without the floating layer: the text goes out while the window still exists, and the window closes
         only once the relay has read it. A relay that stopped reading, or found its agent gone first, leaves it here.
         Called on every tick until then."""
-        if not self.handed:
-            try:
-                self.write_reply({'version': 1, 'text': self.payload})
-            except OSError:  # its agent ended, or the relay itself
-                if not self.parent_alive():
-                    self.finish()
-                elif self.state != WindowState.CLOSED:
-                    self.keep_text()
+        try:
+            if not self.handed:
+                # closes: the relay must not count on this window to show what happens to the text
+                if not self.write_reply({'version': 1, 'text': self.payload, 'closes': True}):
+                    return
+            if not any(fcntl.ioctl(self.out_fd, termios.FIONREAD, bytes(4))):  # the bytes still unread in the pipe
+                # Only now: until the text is out, its length decides whether closing asks.
+                self.release_recorder()  # the next dictation may start at once
+                self.finish(0)
                 return
-        if not any(fcntl.ioctl(self.out_fd, termios.FIONREAD, bytes(4))):  # the bytes still unread in the pipe
-            # Only now: until the text is out, its length decides whether closing asks.
-            self.release_recorder()  # the next dictation may start at once
-            self.finish(0)
+            gone = select.poll()
+            gone.register(self.out_fd, 0)  # POLLERR, reported unasked: the reader closed, the bytes stay unread
+            if gone.poll(0):
+                raise BrokenPipeError
+        except OSError:  # its agent ended, or the relay itself
+            if not self.parent_alive():
+                self.finish()
+            elif self.state != WindowState.CLOSED:
+                self.keep_text()
 
     def hand_over(self, again=False):
         """--relay with the floating layer: the text goes to the relay now and the window stays until the relay reports
         the end of the handover. The keyboard goes back to the terminal (closing a dialog, Ctrl+Alt+V), the microphone
         is closed and the lock is free for the next dictation. again: no text, only the request for the relay's last one."""
-        self.write_reply({'version': 1, 'again': True} if again else {'version': 1, 'text': self.payload})
+        if not self.write_reply({'version': 1, 'again': True} if again else {'version': 1, 'text': self.payload}):
+            return
         # The text is out: from here on a failure only costs looks, never a wrong "nothing inserted".
         try:
             self.recorded = self.total_seconds()

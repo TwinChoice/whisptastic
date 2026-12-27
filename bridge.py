@@ -227,6 +227,7 @@ class Dictation:
         self.spare = None  # a Spare that may become this window
         self._starting = False
         self.released = False  # agent_ended(): the window is on its own, close() leaves it
+        self.closes = False  # its reply said so: a window without the floating layer shows no handover states
         # start() runs on the relay's dictation thread while the main loop may already send (a Right Ctrl release):
         # lines sent before the window exists wait here and go out right after it started.
         self.lock = threading.Lock()
@@ -314,7 +315,9 @@ class Dictation:
                     chunks.extend(block)
                     end = chunks.find(b'\n')
                     if end >= 0:
-                        return self.parse(chunks[:end])
+                        text = self.parse(chunks[:end])
+                        self.closes = json.loads(chunks[:end]).get('closes') is True
+                        return text
                     if len(chunks) > MAX_REPLY:
                         raise VoiceError('Dictation too long.')
                     continue
