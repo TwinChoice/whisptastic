@@ -1551,7 +1551,7 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                             out = source.stdout + source.stderr
                             self.assertEqual(source.returncode, 1, out)
                             self.assertIn(f'~/.local/share/whisptastic/{folder}', out)
-                            self.assertIn('out of the way', out)
+                            self.assertIn('Move or remove it yourself', out)
                             self.assertNotIn('Permission denied', out)
                             self.assertNotIn('File exists', out)
                     finally:
@@ -1652,7 +1652,10 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                     if run_installed:
                         said = self.said('--check', *extra_args)
                         self.assertIn(f'~/{rel}', said)
-                        self.assertIn('out of the way', said)
+                        if delete_hotkey or rel.startswith('.local/share/whisptastic'):
+                            self.assertIn('out of the way', said)
+                        else:
+                            self.assertIn('Move or remove it yourself', said)
                         self.assertNotIn('If it stops on another file', said)
                         if rel == '.local/share/whisptastic/models':
                             self.assertNotIn('Model checksums are checked during the install command', said)
@@ -1661,7 +1664,7 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                         out = source.stdout + source.stderr
                         self.assertEqual(source.returncode, 1, out)
                         self.assertIn(f'~/{rel}', out)
-                        self.assertIn('out of the way', out)
+                        self.assertIn('Move or remove it yourself', out)
                         for raw in ('Permission denied', 'File exists', 'cannot overwrite directory',
                                     'Not every file could be put back'):
                             self.assertNotIn(raw, out)

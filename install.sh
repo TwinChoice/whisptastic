@@ -1851,26 +1851,28 @@ check_writable_dir() {  # check_writable_dir <owned:0|1> <path>
   local owned=$1 path=$2 p
   if [[ -L $path || -e $path ]]; then
     if ((owned)) && [[ -L $path ]]; then
-      add_blocked_write_path "$path" "is a symlink; refusing to install into it"
+      add_blocked_write_path "$path" "is a symlink; refusing to install into it. Move or remove it yourself"
     elif [[ ! -d $path || ! -r $path || ! -w $path || ! -x $path ]]; then
-      add_blocked_write_path "$path" "is not an accessible directory"
+      add_blocked_write_path "$path" "is not an accessible directory. Move or remove it yourself"
     fi
     return 0
   fi
   p=${path%/*}
   while [[ $p != / && $p != "$HOME" && ! -e $p && ! -L $p ]]; do p=${p%/*}; done
   if [[ ! -d $p || ! -r $p || ! -w $p || ! -x $p ]]; then
-    add_blocked_write_path "$p" "is not an accessible directory"
+    add_blocked_write_path "$p" "is not an accessible directory. Move or remove it yourself"
   fi
 }
 
 check_writable_file() {  # check_writable_file <need_read:0|1> <path>
   local need_read=$1 path=$2
-  if [[ -L $path || ( -e $path && ( ! -f $path || ! -w $path || ( need_read && ! -r $path ) ) ) ]]; then
+  if [[ -L $path ]]; then
+    add_blocked_write_path "$path" "is a symlink; refusing to overwrite or follow it. Remove the link"
+  elif [[ -e $path && ( ! -f $path || ! -w $path || ( need_read && ! -r $path ) ) ]]; then
     if ((need_read)); then
-      add_blocked_write_path "$path" "is not a readable, writable regular file"
+      add_blocked_write_path "$path" "is not a readable, writable regular file. Move or remove it yourself"
     else
-      add_blocked_write_path "$path" "is not a writable regular file"
+      add_blocked_write_path "$path" "is not a writable regular file. Move or remove it yourself"
     fi
   fi
 }
@@ -1898,7 +1900,7 @@ collect_blocked_write_paths() {  # collect_blocked_write_paths [all|program|othe
     fi
     # switch_engine_current uses mv -Tf to swap a symlink atomically, which fails if a non-symlink is in its place.
     if [[ ! -L $ENGINE_CURRENT && -e $ENGINE_CURRENT ]]; then
-      add_blocked_write_path "$ENGINE_CURRENT" "exists and is not a symlink"
+      add_blocked_write_path "$ENGINE_CURRENT" "exists and is not a symlink. Move or remove it yourself"
     fi
     check_writable_file 0 "$BUILD_LOG"
     check_writable_file 1 "$SHELL_FILES"
@@ -1917,7 +1919,7 @@ if [[ $SHELL_INT == off ]]; then
     check_writable_dir 1 "$STATE_DIR"
     check_writable_file 1 "$ANSWER_FILE"
     if ((${#BLOCKED_WRITE_PATHS[@]})); then
-      fail "${BLOCKED_WRITE_PATHS[0]} ${BLOCKED_WRITE_REASONS[0]}. Move it out of the way, then run $RERUN --no-shell-integration again"
+      fail "${BLOCKED_WRITE_PATHS[0]} ${BLOCKED_WRITE_REASONS[0]}, then run $RERUN --no-shell-integration again"
     fi
   fi
   shell_integration
@@ -2290,7 +2292,7 @@ else info "$HOME/.local/bin is not on PATH; add it or start directly with: $HOME
 step
 collect_blocked_write_paths all
 for i in "${!BLOCKED_WRITE_PATHS[@]}"; do
-  conflict "${BLOCKED_WRITE_PATHS[i]} ${BLOCKED_WRITE_REASONS[i]}. Move it out of the way, then run $RERUN again"
+  conflict "${BLOCKED_WRITE_PATHS[i]} ${BLOCKED_WRITE_REASONS[i]}, then run $RERUN again"
 done
 # On a full disk the engine check below cannot write and would call the engine modified.
 if ((! CHECK)); then
@@ -2341,7 +2343,7 @@ if ((WANT_FISH)); then
     BLOCKED_WRITE_PATHS=() BLOCKED_WRITE_REASONS=()
     check_writable_dir 0 "$FISH_DIR/conf.d"
     for i in "${!BLOCKED_WRITE_PATHS[@]}"; do
-      conflict "${BLOCKED_WRITE_PATHS[i]} ${BLOCKED_WRITE_REASONS[i]}. Move it out of the way, then run $RERUN again"
+      conflict "${BLOCKED_WRITE_PATHS[i]} ${BLOCKED_WRITE_REASONS[i]}, then run $RERUN again"
     done
   fi
   check_put_target fish_conf "$FISH_CONF" < <(emit_fish_conf) || true
