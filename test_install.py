@@ -1427,6 +1427,54 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                 self.assertNotIn('command not found', said)
                 self.assertNotIn('Changed since it was installed', said)
 
+    def test_following_one_message_is_enough_when_several_files_are_damaged(self):
+        """It named one of them, and the install command then stopped on the other. Moves only what the message names."""
+        def edited(path):
+            path.write_text(path.read_text(encoding='utf-8') + '# mine\n', encoding='utf-8')
+
+        launcher = self.sb.home / '.local/bin/codex-voice'
+        entry = self.sb.home / '.local/share/applications/whisptastic.desktop'
+        voice, hotkey, opencheck = (self.data / name for name in ('voice.py', 'hotkey.py', 'opencheck.py'))
+        for first, damage, others in ((hotkey, Path.unlink, (voice,)), (hotkey, edited, (voice,)),
+                                      (hotkey, edited, (launcher,)), (hotkey, Path.unlink, (opencheck, launcher, entry))):
+            with self.subTest(first=first.name, damage=damage.__name__, others=[path.name for path in others]):
+                damage(first)
+                for path in others:
+                    edited(path)
+                before = _home_state(self.sb.home)
+
+                check, said = self.said('--check'), self.said()
+
+                self.assertEqual(_home_state(self.sb.home), before)
+                self.assertIn('Also changed, and in the way of a new install: ', said)
+                self.assertNotIn('If it stops on another file', said)
+                named = re.search(r'\. Move (.+?) out of the way', said)[1].split(', ')
+                self.assertIn(f'Move {", ".join(named)} out of the way', check)
+                for path in named:
+                    Path(path.replace('~', str(self.sb.home), 1)).unlink()
+                self.assert_installing_again_repairs()
+
+    def test_damage_that_prevents_the_comparison_warns_of_further_files(self):
+        """Without the file list or the model list, only the install command finds out what else is in its way."""
+        for name in ('.install-manifest.sha256', 'backend.py', 'models.json'):
+            with self.subTest(name=name):
+                path = self.data / name
+                kept = path.read_bytes()
+                path.write_bytes(b'')
+                said = self.said()
+                self.assertIn(name, said)
+                self.assertIn('in that folder instead. If it stops on another file, move that one too and run it again', said)
+                path.write_bytes(kept)
+
+    def test_an_empty_git_folder_does_not_make_it_a_checkout(self):
+        """The advice was to restore the files with git, which has none of them."""
+        (self.data / '.git').mkdir()
+        (self.data / 'hotkey.py').unlink()
+        said = self.said()
+        self.assertIn('hotkey.py', said)
+        self.assertIn(self.INSTALL_AGAIN, said)
+        self.assertNotIn('with git', said)
+
     def test_an_unreadable_commit_file_does_not_stop_the_run(self):
         """It only adds the commit to the version line."""
         commit = self.data / 'COMMIT'
@@ -1482,6 +1530,10 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                     self.assertIn(self.INSTALL_AGAIN, said)
                     self.assertNotIn(f'{self.ITSELF} to repair', said)
                     self.assertNotIn(f'Read it, then run ~/.local/{self.ITSELF}', said)
+            voice = self.data / 'voice.py'  # the install command stops on an edited one
+            voice.write_text(voice.read_text(encoding='utf-8') + '# mine\n', encoding='utf-8')
+            self.assertIn('Read it, then move ~/.local/share/whisptastic/voice.py out of the way, then r'
+                          + self.INSTALL_AGAIN, self.said())
 
 
 class CheckoutInTheInstallFolderTests(unittest.TestCase):

@@ -44,13 +44,16 @@ IN_TARGET=0
 [[ -L $TARGET || ! $HERE -ef $TARGET ]] || IN_TARGET=1
 # The installed copy is run from any folder, so ./install.sh would name nothing there.
 [[ -n ${WHISPTASTIC_RERUN:-} ]] || ((!IN_TARGET)) || RERUN='~/.local/share/whisptastic/install.sh'
+FILES_COMPARED=0  # until then only the install command finds out what else is in its way
+IS_CHECKOUT=0
+[[ ! -f $HERE/.git && ! -f $HERE/.git/HEAD ]] || IS_CHECKOUT=1  # .git is a file in a linked worktree
 # fresh_copy [PATH...]: how to get these program files back. The installed copy has no second copy of them, so it never
 # names itself, and the install command stops on a file it does not recognise, so what is still there has to go first.
 fresh_copy() {
   local path present= run="Run the install command again: curl -fsSL https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh | bash. If you installed from source, run ./install.sh in that folder instead"
   if ((!IN_TARGET)); then printf 'Get a fresh copy of Whisptastic and run %s again' "$RERUN"; return; fi
   # A checkout in the install folder is its own source, and git has the second copy.
-  if [[ -e $HERE/.git ]]; then
+  if ((IS_CHECKOUT)); then
     printf 'Restore the files with git in %s, then run %s again' "${HERE/#"$HOME/"/"~/"}" "$RERUN"; return
   fi
   for path in "$@"; do
@@ -58,6 +61,7 @@ fresh_copy() {
   done
   if [[ -n $present ]]; then printf 'Move %s out of the way, then %s' "$present" "${run,}"
   else printf '%s' "$run"; fi
+  ((FILES_COMPARED)) || printf '. If it stops on another file, move that one too and run it again'
 }
 MANIFEST="$TARGET/.install-manifest.sha256"
 OLD_TARGET="$HOME/.local/share/herdr-voice"  # install folder before 1.7.0
@@ -1935,7 +1939,7 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
     [[ -z ${MANIFEST_MAP[$path]:-} ]] || listed=1
     if [[ ! -f $path || ! -r $path ]]; then
       broken+=("$f"); broken_paths+=("$path")
-    elif [[ -e $HERE/.git ]]; then
+    elif ((IS_CHECKOUT)); then
       continue  # a checkout: its files are in no manifest, and git shows what changed
     elif manifest_matches "$path" "${FILE_SHA["$path"]:-}"; then
       continue
@@ -1947,10 +1951,28 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
   done
   # The install command takes unlisted program files over only when there is no manifest at all.
   ((listed)) || broken_paths+=("$MANIFEST")
-  ((${#broken[@]} == 0)) || fail "Missing or unreadable in $TARGET: $(join_comma "${broken[@]}"). $(fresh_copy "${broken_paths[@]}")"
+  also=
+  if ((listed && !IS_CHECKOUT && ${#broken[@]} + ${#used[@]})); then
+    # The install command stops on each of these, so one message names them all.
+    FILES_COMPARED=1
+    in_the_way=("${changed_paths[@]}")
+    ((${#broken[@]} == 0)) || in_the_way+=("${used_paths[@]}")
+    for entry in "target:$TARGET/COMMIT" "${LAUNCHERS[@]/#/"launcher:$HOME/.local/bin/"}" \
+      "icon:$HOME/.local/share/icons/hicolor/scalable/apps/whisptastic.svg" \
+      "desktop:$HOME/.local/share/applications/whisptastic.desktop" \
+      "pi_ext:$HOME/.pi/agent/extensions/whisptastic.ts" "omp_ext:$HOME/.omp/agent/extensions/whisptastic.ts"; do
+      path=${entry#*:}
+      [[ ! -e $path && ! -L $path ]] || is_owned_put_target "${entry%%:*}" "$path" "" || in_the_way+=("$path")
+    done
+    [[ ! -e $WHISPER_DIR && ! -L $WHISPER_DIR ]] || verify_engine_dir "$WHISPER_DIR" || in_the_way+=("$WHISPER_DIR")
+    ((${#in_the_way[@]} == 0)) || also=" Also changed, and in the way of a new install: $(join_comma "${in_the_way[@]}")."
+    broken_paths+=("${in_the_way[@]}") used_paths+=("${in_the_way[@]}")
+  fi
+  ((${#broken[@]} == 0)) || fail "Missing or unreadable in $TARGET: $(join_comma "${broken[@]}").$also $(fresh_copy "${broken_paths[@]}")"
   # Going on would also write a manifest without the program files, and the next update would take them for foreign.
-  ((listed)) || [[ -e $HERE/.git ]] || fail "$MANIFEST is missing or lists no program files, so they cannot be checked. $(fresh_copy "$MANIFEST")"
-  ((${#used[@]} == 0)) || fail "Changed since it was installed, and needed for this run: $(join_comma "${used[@]}"). $(fresh_copy "${used_paths[@]}")"
+  ((listed || IS_CHECKOUT)) || fail "$MANIFEST is missing or lists no program files, so they cannot be checked. $(fresh_copy "$MANIFEST")"
+  ((${#used[@]} == 0)) || fail "Changed since it was installed, and needed for this run: $(join_comma "${used[@]}").$also $(fresh_copy "${used_paths[@]}")"
+  FILES_COMPARED=1
 fi
 
 step
@@ -3107,7 +3129,7 @@ opencheck() { /usr/bin/python3 -EsB "$TARGET/opencheck.py" "$@"; }
 
 window_failed() {  # window_failed REASON
   local repair="Run $RERUN to repair" again="run $RERUN again"
-  if ((IN_TARGET)); then repair=$(fresh_copy); again=${repair,}; fi
+  if ((IN_TARGET)); then repair=$(fresh_copy "${changed_paths[@]}"); again=${repair,}; fi
   WINDOW=failed
   fail_item "the window did not open"
   printf '        %s\n' "$(disp "$1")" >&2
