@@ -42,6 +42,22 @@ class CodexLateRetryTests(unittest.TestCase):
         with patch.object(self.relay, 'report'), patch.object(relay.time, 'monotonic', return_value=100.0 + elapsed):
             self.relay.check_delivery()
 
+    def test_retry_waits_for_an_incomplete_key(self):
+        self.relay.keys.held = b'\x1b['
+        self.check_at(2.0)
+        self.assertEqual(bytes(self.relay.to_agent), b'')
+        self.relay.keys.held = b''
+        self.check_at(2.1)
+        self.assertEqual(bytes(self.relay.to_agent), self.relay.editor_key)
+
+    def test_retry_waits_for_a_trailing_escape(self):
+        self.relay.to_agent += b'a\x1b'
+        self.check_at(2.0)
+        self.assertEqual(bytes(self.relay.to_agent), b'a\x1b')
+        self.relay.to_agent.clear()
+        self.check_at(2.1)
+        self.assertEqual(bytes(self.relay.to_agent), self.relay.editor_key)
+
     def test_blocked_retry_does_not_fire_at_or_after_not_taken(self):
         with patch.object(self.relay, 'blocked', return_value=bridge.WaitReason.EDITOR):
             self.check_at(2.0)
