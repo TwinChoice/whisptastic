@@ -220,7 +220,7 @@ wenn keiner gesetzt war). <kbd>Strg+Z</kbd>, Größenänderung und der Exit-Stat
 Codex mit `codex-voice` statt `codex` starten (oder einfach `codex` mit der [Shell-Integration](#shell-integration)).
 Alle Argumente gehen durch. Im Eingabefeld <kbd>Strg+Leertaste</kbd> (Reserve <kbd>Strg+Alt+V</kbd>) drücken. Es
 funktioniert wie bei Claude Code (Relay, <kbd>Strg+G</kbd> bleibt Codex' normale Editor-Taste). Getestet mit codex-cli 0.177.3.
-Codex legt seine Entwurfsdatei in `~/.codex/editor/` auf der Festplatte ab, siehe [sicherheit.md](sicherheit.md).
+Codex legt seine Entwurfsdatei in `<Projekt>/.codex/editor/` auf der Festplatte ab; 0.165.x nutzt `$CODEX_HOME/editor/` (standardmäßig `~/.codex/editor/`). Bei einem Absturz kann sie liegen bleiben; siehe [sicherheit.md](sicherheit.md).
 
 ### OpenCode
 
@@ -404,7 +404,7 @@ und sagt nur, ob er da und auf dem neuen Stand ist. Danach gestartete Agenten be
 - Er sagt dem Relay drei Dinge: Die rechte <kbd>Strg</kbd> wurde allein gedrückt, eine andere Taste folgte, während sie gehalten
   wurde (nicht welche), und sie wurde losgelassen. Er hat kein Netzwerk, keinen Zugriff auf deinen Home-Ordner und
   schreibt keine Dateien; siehe [sicherheit.md](sicherheit.md#was-wo-bleibt).
-- Nur das Terminal mit dem Fokus hört zu, und nur für den Benutzer am Bildschirm.
+- Das Relay verbindet sich normalerweise für ein Terminal mit Fokus und nur für den aktiven lokalen Benutzer. Beim Halten kann es nach einem Fokuswechsel verbunden bleiben. Auch eine Statusprüfung kann die Tastaturen öffnen; zwei Sekunden nach der letzten Trennung schließt der Dienst sie.
 - Ein Agent, der die rechte <kbd>Strg</kbd> von seinem Terminal hört (Konsole, WezTerm), tut das weiter und benutzt den Dienst nie.
 - tmux sagt nur mit dieser Zeile in `~/.tmux.conf`, welches Fenster den Fokus hat: `set -g focus-events on`. In tmux und
   in einem Terminal, das nur Wechsel des Fokus meldet, geht die rechte <kbd>Strg</kbd> ab der ersten Taste, die du im Agenten

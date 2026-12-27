@@ -211,7 +211,7 @@ Start Codex with `codex-voice` instead of `codex` (or plain `codex` with the [sh
 All arguments pass through. Press <kbd>Ctrl+Space</kbd> (reserve <kbd>Ctrl+Alt+V</kbd>) in
 the input field.
 It works like Claude Code (relay, <kbd>Ctrl+G</kbd> stays Codex' normal editor key). Tested with codex-cli 0.177.3. Codex writes
-its draft file to `~/.codex/editor/` on disk, see [security.md](security.md).
+its draft file in `<project>/.codex/editor/` on disk; 0.165.x uses `$CODEX_HOME/editor/` (default `~/.codex/editor/`). A crash can leave it behind; see [security.md](security.md).
 
 ### OpenCode
 
@@ -388,7 +388,7 @@ only says whether it is there and up to date. Agents started afterwards use it.
 - It tells the relay three things: <kbd>Right Ctrl</kbd> was pressed alone, another key followed while it was held (not which), and
   <kbd>Right Ctrl</kbd> was let go. It has no network, no access to your home folder and writes no files; see
   [security.md](security.md#what-stays-where).
-- Only the terminal that has the focus listens, and only for the user at the screen.
+- The relay normally connects for a focused terminal and only for the active local user. A hold can keep it connected after focus changes. A status check can also open the keyboards; they close 2 seconds after the last connection ends.
 - An agent that hears <kbd>Right Ctrl</kbd> from its terminal (Konsole, WezTerm) goes on like that and never uses the service.
 - tmux says which window has the focus only with this line in `~/.tmux.conf`: `set -g focus-events on`. In tmux, and in
   a terminal that reports only changes of the focus, <kbd>Right Ctrl</kbd> works from the first key you typed in the agent.
