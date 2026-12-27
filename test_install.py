@@ -421,6 +421,41 @@ class InstallerRequirementTests(unittest.TestCase):
         unfinished = self.sb.run_install('--model', script=installed)
         self.assertIn('see ~/.local/share/whisptastic/install.sh --list-models', unfinished.stderr)
 
+    def test_a_home_folder_behind_a_symlink_still_names_the_installed_copy(self):
+        """Some computers keep /home on another disk behind a symlink; ./install.sh names nothing there either."""
+        real = self.sb.root / 'other-disk'
+        self.sb.home.rename(real)
+        self.sb.home.symlink_to(real)
+        first = self.sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        installed = self.sb.home / '.local/share/whisptastic/install.sh'
+
+        unfinished = self.sb.run_install('--model', script=installed)
+
+        self.assertIn('see ~/.local/share/whisptastic/install.sh --list-models', unfinished.stderr)
+        slash = self.sb.run_install('--model', script=installed, extra_env={'HOME': f'{self.sb.home}/'})
+        self.assertIn('see ~/.local/share/whisptastic/install.sh --list-models', slash.stderr)
+        repair = self.sb.run_install(script=installed)
+        self.assertEqual(repair.returncode, 0, repair.stdout + repair.stderr)
+
+
+    def test_a_fish_file_from_an_earlier_installer_is_still_removed_without_a_manifest(self):
+        """This release reworded its comment; turning the shell integration off must still recognise the old one."""
+        fish = self.sb.home / '.config/fish/conf.d/whisptastic.fish'
+        fish.parent.mkdir(parents=True)
+        first = self.sb.run_install('--shell-integration')
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        earlier = fish.read_text(encoding='utf-8').replace('~/.local/share/whisptastic/install.sh --no-',
+                                                           './install.sh --no-')
+        self.assertIn('# ./install.sh --no-shell-integration removes this file.', earlier)
+        fish.write_text(earlier, encoding='utf-8')
+        (self.sb.home / '.local/share/whisptastic/.install-manifest.sha256').unlink()
+
+        result = self.sb.run_install('--no-shell-integration')
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(fish.exists(), result.stdout + result.stderr)
+
 
 class InstallerLegacyDataSafetyTests(unittest.TestCase):
     """Legacy cleanup must never remove foreign files or symlinks."""

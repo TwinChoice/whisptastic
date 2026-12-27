@@ -38,7 +38,7 @@ esac
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 TARGET="$HOME/.local/share/whisptastic"
 # The installed copy is run from any folder, so ./install.sh would name nothing there.
-[[ -n ${WHISPTASTIC_RERUN:-} || $HERE != "$TARGET" ]] || RERUN='~/.local/share/whisptastic/install.sh'
+[[ -n ${WHISPTASTIC_RERUN:-} || ! $HERE -ef $TARGET ]] || RERUN='~/.local/share/whisptastic/install.sh'
 MANIFEST="$TARGET/.install-manifest.sha256"
 OLD_TARGET="$HOME/.local/share/herdr-voice"  # install folder before 1.7.0
 ENGINE_ROOT="$TARGET/engine"
@@ -1648,8 +1648,10 @@ probe_shell_state() {
     [[ ${RC_STATE[$rc]} == current || ${RC_STATE[$rc]} == outdated ]] && SHELL_ON=1
   done
   FISH_OURS=0
+  # Earlier installers wrote ./install.sh in the comment. Without a manifest only that text shows the file is ours.
   if [[ -f $FISH_CONF && ! -L $FISH_CONF ]] \
-     && { manifest_matches "$FISH_CONF" || [[ $(file_sha256 "$FISH_CONF") == "$(emit_fish_conf | sha256sum | cut -d' ' -f1)" ]]; }; then
+     && { manifest_matches "$FISH_CONF" || [[ $(file_sha256 "$FISH_CONF") == "$(emit_fish_conf | sha256sum | cut -d' ' -f1)" ]] \
+          || [[ $(file_sha256 "$FISH_CONF") == "$(emit_fish_conf | sed 's|^# .*/install.sh |# ./install.sh |' | sha256sum | cut -d' ' -f1)" ]]; }; then
     FISH_OURS=1
     SHELL_ON=1
   fi
@@ -2055,7 +2057,7 @@ if [[ -e $WHISPER_DIR || -L $WHISPER_DIR ]]; then
 fi
 hash_files "${PROGRAM_FILES[@]/#/"$HERE/"}" "${PROGRAM_BINS[@]/#/"$HERE/bin/"}" "${LAUNCHERS[@]/#/"$HERE/bin/"}" \
   "${PROGRAM_FILES[@]/#/"$TARGET/"}" "${PROGRAM_BINS[@]/#/"$TARGET/bin/"}" "${LAUNCHERS[@]/#/"$HOME/.local/bin/"}"
-if [[ "$HERE" != "$TARGET" ]]; then
+if [[ ! "$HERE" -ef "$TARGET" ]]; then
   for f in "${PROGRAM_FILES[@]}"; do
     [[ -f "$HERE/$f" ]] || fail "Missing source file in $HERE: $f. Get a fresh copy of Whisptastic and run $RERUN again"
     check_put_target target "$TARGET/$f" "${FILE_SHA["$HERE/$f"]:-}" < "$HERE/$f" || true
@@ -2373,7 +2375,7 @@ fi
 if ((! CHECK && ! FRESH_INSTALL)); then arm_restore; fi
 
 step
-if [[ "$HERE" != "$TARGET" ]]; then
+if [[ ! "$HERE" -ef "$TARGET" ]]; then
   put_group_begin "$TARGET"
   for f in "${PROGRAM_FILES[@]}"; do
     mode=600; [[ $f == *-editor || $f == right-ctrl-service || $f == install.sh ]] && mode=700
@@ -2709,7 +2711,7 @@ elif ((${#claude_voice_retire[@]} == 1)); then
   retire "${claude_voice_retire[0]}" "old launcher, now whisptastic-agent claude"
 fi
 old="$TARGET/claude-editor"
-if [[ $HERE != "$TARGET" && ( -e $old || -L $old ) ]]; then
+if [[ ! $HERE -ef $TARGET && ( -e $old || -L $old ) ]]; then
   if is_known_old_claude_editor "$old"; then
     PUT_GROUP_ACTIVE=2
     put old_ed 755 "$old" < <(emit_editor_forwarder)
