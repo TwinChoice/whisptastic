@@ -12086,7 +12086,7 @@ class EarlyPiecesTests(unittest.TestCase):
                 self.outputs = [heard]
                 audio = self.new_audio()
                 audio.wav.write(self.TALK)
-                audio.transcribe('en', self.OPTIONS)
+                audio.transcribe('en', EarlyPiecesTests.OPTIONS)
                 with self.assertRaises(backend.VoiceError):
                     for _ in range(10):
                         if audio.transcript() is not None:
@@ -12104,7 +12104,7 @@ class EarlyPiecesTests(unittest.TestCase):
                 self.outputs = [heard]
                 audio = self.new_audio()
                 audio.wav.write(self.TALK)
-                text, pieces = self.finish(audio, options={**self.OPTIONS, 'gpu': True})
+                text, pieces = self.finish(audio, options={**EarlyPiecesTests.OPTIONS, 'gpu': True})
                 self.assertEqual(self.used_gpu[:2], [True, False])
                 self.assertNotIn('Half', text)
                 self.assertEqual(b''.join(pieces[1:]), self.TALK)
@@ -12229,7 +12229,7 @@ class EarlyWhisperPiecesTests(EarlyPiecesTests):
                     self.given.clear()
                     audio = self.new_audio()
                     audio.start_early('en', self.OPTIONS)
-                    self.codes, self.outputs = [0, code], [b' early', output] if output else []
+                    self.codes, self.outputs = [0, code], [b' early\n', output] if output else []
                     self.record(self.TALK[:len(self.VOICE) * 70], audio)
                     if trouble == 'hanging':
                         audio.early_started -= 120
