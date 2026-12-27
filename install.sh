@@ -49,6 +49,10 @@ IN_TARGET=0
 fresh_copy() {
   local path present= run="Run the install command again: curl -fsSL https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh | bash. If you installed from source, run ./install.sh in that folder instead"
   if ((!IN_TARGET)); then printf 'Get a fresh copy of Whisptastic and run %s again' "$RERUN"; return; fi
+  # A checkout in the install folder is its own source, and git has the second copy.
+  if [[ -e $HERE/.git ]]; then
+    printf 'Restore the files with git in %s, then run %s again' "${HERE/#"$HOME/"/"~/"}" "$RERUN"; return
+  fi
   for path in "$@"; do
     [[ ! -e $path && ! -L $path ]] || present+="${present:+, }${path/#"$HOME/"/"~/"}"
   done
@@ -228,11 +232,13 @@ except Exception as exc:
     print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
     sys.exit(3)
 try:
-    entries = load_catalog(Path(sys.argv[1]) / "models.json", strict=True)
+    for m in load_catalog(Path(sys.argv[1]) / "models.json", strict=True):
+        print(m["id"], m["file"], m["sha256"], m["bytes"], int(m.get("default", False)), m["url"])
 except ValueError as exc:
     sys.exit(str(exc))
-for m in entries:
-    print(m["id"], m["file"], m["sha256"], m["bytes"], int(m.get("default", False)), m["url"])
+except Exception as exc:  # load_catalog itself is cut off: it reports a bad models.json as ValueError only
+    print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
+    sys.exit(3)
 ' "$HERE") || catalog_status=$?
 if ((catalog_status == 3)); then
   printf 'backend.py or i18n.py is damaged, stopping. %s.\n' "$(fresh_copy "$TARGET/backend.py" "$TARGET/i18n.py")" >&2; exit 1
@@ -1913,11 +1919,14 @@ if ((IN_TARGET)); then
   # What this run executes, compares or copies out of the program folder. A changed one would do harm or crash, while
   # the user's own edit of any other file only has to be named. models.json has had its own validation above.
   USED_FILES=" backend.py i18n.py hotkey.py keytest.py opencheck.py right-ctrl-service keyservice.py whisptastic-keys.service whisptastic.svg ${PROGRAM_BINS[*]/#/bin/} "
-  broken=() broken_paths=() used=() used_paths=() changed_files=() changed_paths=()
+  broken=() broken_paths=() used=() used_paths=() changed_files=() changed_paths=() listed=0
   for f in "${PROGRAM_FILES[@]}" "${PROGRAM_BINS[@]/#/bin/}"; do
     path=$TARGET/$f
+    [[ -z ${MANIFEST_MAP[$path]:-} ]] || listed=1
     if [[ ! -f $path || ! -r $path ]]; then
       broken+=("$f"); broken_paths+=("$path")
+    elif [[ -e $HERE/.git ]]; then
+      continue  # a checkout: its files are in no manifest, and git shows what changed
     elif manifest_matches "$path" "${FILE_SHA["$path"]:-}"; then
       continue
     elif [[ $USED_FILES == *" $f "* ]]; then
@@ -1926,9 +1935,11 @@ if ((IN_TARGET)); then
       changed_files+=("$f"); changed_paths+=("$path")
     fi
   done
+  # The install command takes unlisted program files over only when there is no manifest at all.
+  ((listed)) || broken_paths+=("$MANIFEST")
   ((${#broken[@]} == 0)) || fail "Missing or unreadable in $TARGET: $(join_comma "${broken[@]}"). $(fresh_copy "${broken_paths[@]}")"
   # Going on would also write a manifest without the program files, and the next update would take them for foreign.
-  ((${#MANIFEST_MAP[@]})) || fail "$MANIFEST is missing or empty, so the program files cannot be checked. $(fresh_copy)"
+  ((listed)) || [[ -e $HERE/.git ]] || fail "$MANIFEST is missing or lists no program files, so they cannot be checked. $(fresh_copy "$MANIFEST")"
   ((${#used[@]} == 0)) || fail "Changed since it was installed, and needed for this run: $(join_comma "${used[@]}"). $(fresh_copy "${used_paths[@]}")"
 fi
 

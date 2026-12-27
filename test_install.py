@@ -1278,15 +1278,22 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
         def cut_off(path):
             path.write_bytes(path.read_bytes()[:40])
 
+        def cut_in_the_catalog_loader(path):
+            lines = path.read_text(encoding='utf-8').splitlines(True)
+            end = lines.index('    catalog, files, ids = [], set(), set()\n')
+            path.write_text(''.join(lines[:end]), encoding='utf-8')
+
         for name, damage in (('voice.py', unreadable), ('models.json', cut_off), ('backend.py', cut_off),
-                             ('i18n.py', cut_off)):
-            with self.subTest(name=name):
+                             ('backend.py', cut_in_the_catalog_loader), ('i18n.py', cut_off)):
+            with self.subTest(name=name, damage=damage.__name__):
                 path = self.data / name
                 damage(path)
 
                 for args in (('--check',), ()):
                     said = self.said(*args)
                     self.assertIn(name, said)
+                    if name != 'models.json':
+                        self.assertNotIn('models.json', said)
                     self.assertIn(f'~/.local/share/whisptastic/{name}', said)
                     self.assertIn('out of the way, then r' + self.INSTALL_AGAIN, said)
                     self.assertNotIn(self.ITSELF, said)
@@ -1343,8 +1350,8 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
 
                 for args in (('--check',), ()):
                     said = self.said(*args)
-                    self.assertIn('.install-manifest.sha256 is missing or empty, so the program files cannot be '
-                                  f'checked. R{self.INSTALL_AGAIN}', said)
+                    self.assertIn('.install-manifest.sha256 is missing or lists no program files, so they '
+                                  f'cannot be checked. R{self.INSTALL_AGAIN}', said)
                     self.assertNotIn(self.ITSELF, said)
 
                 self.assertEqual(_home_state(self.sb.home), before)
@@ -1352,6 +1359,37 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                     stopped = self.sb.run_install()
                     self.assertIn('voice.py already exists and does not match', stopped.stderr)
                     voice.unlink()
+                self.assert_installing_again_repairs()
+
+    def test_a_manifest_that_lists_no_program_files_has_to_be_moved_away_first(self):
+        """The install command takes unlisted files over only without a manifest; an empty one, or one an earlier repair
+        wrote without the program files, made it stop on every file that differs."""
+        def emptied(lines):
+            return []
+
+        def without_program_files(lines):
+            return [line for line in lines if '/share/whisptastic/' not in line]
+
+        for folder in (self.sb.src, self.data):
+            (folder / 'VERSION').write_text('1.18.0\n', encoding='utf-8')
+        manifest = self.data / '.install-manifest.sha256'
+        for damage, missing in ((emptied, None), (without_program_files, None), (emptied, 'sound.py')):
+            with self.subTest(damage=damage.__name__, missing=missing):
+                lines = manifest.read_text(encoding='utf-8').splitlines(True)
+                manifest.write_text(''.join(damage(lines)), encoding='utf-8')
+                (self.data / 'voice.py').write_text('# an earlier release\n', encoding='utf-8')
+                if missing:
+                    (self.data / missing).unlink()
+
+                for args in (('--check',), ()):
+                    said = self.said(*args)
+                    self.assertIn(missing or 'lists no program files, so they cannot be checked.', said)
+                    self.assertIn('Move ~/.local/share/whisptastic/.install-manifest.sha256 out of the way, then '
+                                  f'r{self.INSTALL_AGAIN}', said)
+                    self.assertNotIn(self.ITSELF, said)
+
+                self.assertIn('voice.py already exists and does not match', self.sb.run_install().stderr)
+                manifest.unlink()
                 self.assert_installing_again_repairs()
 
     def test_an_unreadable_commit_file_does_not_stop_the_run(self):
@@ -1403,6 +1441,37 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                     self.assertIn(self.INSTALL_AGAIN, said)
                     self.assertNotIn(f'{self.ITSELF} to repair', said)
                     self.assertNotIn(f'Read it, then run ~/.local/{self.ITSELF}', said)
+
+
+class CheckoutInTheInstallFolderTests(unittest.TestCase):
+    """Intent: the installer never sends people to a copy that cannot help. A checkout placed in the install folder has no
+    manifest of its files, yet it can install, and git restores a missing one."""
+
+    def test_it_installs_and_sends_a_missing_file_to_git(self):
+        sb = InstallerSandbox()
+        self.addCleanup(sb.cleanup)
+        data = sb.home / '.local/share/whisptastic'
+        shutil.copytree(sb.src, data)
+        git = ['/usr/bin/git', '-C', str(data), '-c', 'user.name=test', '-c', 'user.email=test@example.invalid']
+        for args in (['init', '-q'], ['add', '-A'], ['commit', '-qm', 'test']):
+            subprocess.run(git + args, check=True, capture_output=True, timeout=30)
+        installer = data / 'install.sh'
+
+        for args in ((), ('--check',)):
+            result = sb.run_install(*args, script=installer)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for name in ('voice.py', 'backend.py'):
+            with self.subTest(name=name):
+                (data / name).unlink()
+                stopped = sb.run_install(script=installer)
+                self.assertEqual(stopped.returncode, 1, stopped.stdout + stopped.stderr)
+                self.assertIn(name, stopped.stderr)
+                self.assertIn('Restore the files with git in ~/.local/share/whisptastic, then run '
+                              '~/.local/share/whisptastic/install.sh again', stopped.stderr)
+
+                subprocess.run([*git, 'checkout', '--', name], check=True, capture_output=True, timeout=30)
+                again = sb.run_install(script=installer)
+                self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
 
 
 class InstallerCompiledModulesTests(unittest.TestCase):
