@@ -826,11 +826,12 @@ def parakeet_command(threads=4, model=None, gpu=None, warm_up=False):
     return args
 
 
-def transcriber_command(language, options):
+def transcriber_command(language, options, gpu=None):
     model = MODELS / options['model']
     if not model_ready(options["model"]):
         raise VoiceError(t('error.no_model'))
-    gpu = gpu_device() if options.get('gpu') else None
+    if gpu is None and options.get('gpu'):
+        gpu = gpu_device()
     if ENGINES[options['model']] == 'parakeet':
         return parakeet_command(options['threads'], model, gpu)
     return whisper_command(language, options['threads'], model, gpu, options.get('prompt'))
@@ -1435,7 +1436,8 @@ class Audio:
         self.warm_wanted = self.warm_proc is None and gpu and not self.early_whisper
 
     def step_early(self):
-        """One short step beside the recorder. A failure here is never shown: transcribe() then does every piece."""
+        """One short step beside the recorder. A failure here is never shown: transcribe() then does any unfinished
+        pieces, or all of them after a Parakeet failure or invalid text."""
         if not self.early_on:
             return
         if self.warm_wanted:
@@ -1448,7 +1450,7 @@ class Audio:
             if self.early_proc is not None:
                 self.collect_early()
                 if self.early_whisper and self.early_proc is not None and available_memory() < WARM_KEEP_MEMORY:
-                    self.end_early()  # this piece and the rest wait for the stop
+                    self.end_early()  # this piece and the rest of this take wait until the stop or a resumed take
                     self.early_on = False
             elif self.early_piece is not None:
                 self.run_early()
@@ -1456,13 +1458,16 @@ class Audio:
                 end = next_cut(self.wav.fileno(), self.early_at, self.size)
                 self.early_piece = None if end is None else (self.early_at, end)
         except (VoiceError, OSError):
+            self.early_failed = self.early_failed or self.early_whisper
             self.drop_early()
 
     def run_early(self):
         if still_ending():
             return
-        if self.early_whisper and (self.early_failed or available_memory() < WARM_START_MEMORY or gpu_device() is None):
-            return
+        gpu = None
+        if self.early_whisper:
+            if self.early_failed or available_memory() < WARM_START_MEMORY or (gpu := gpu_device()) is None:
+                return
         start, end = self.early_piece
         language, options = self.early
         trimmed_end = end if self.early_whisper else trim_trailing_noise(self.wav.fileno(), start, end)
@@ -1479,7 +1484,7 @@ class Audio:
                 raise OSError('Incomplete nameless file write')
             recording = os.open(f'/proc/self/fd/{piece.fileno()}', os.O_RDONLY | os.O_CLOEXEC)
         try:
-            self.early_proc = spawn(limited(transcriber_command(language, options), ENGINE_FILE_LIMIT),
+            self.early_proc = spawn(limited(transcriber_command(language, options, gpu=gpu), ENGINE_FILE_LIMIT),
                                     stdin=recording, stdout=self.early_out)
         finally:
             os.close(recording)
@@ -1749,8 +1754,11 @@ class Audio:
         if self.joined and (code is not None or time.monotonic() - self.started >= self.join_seconds):
             heard = self.early_text(self.out) if code == 0 else None
             if heard is None:
-                if code is None and self.early_whisper:
-                    self.attempt = (self.attempt[0], {**self.attempt[1], 'gpu': False})  # the card hangs
+                if self.early_whisper:
+                    self.early_failed = True
+                    if code is None:
+                        self.early_hung = True
+                        self.attempt = (self.attempt[0], {**self.attempt[1], 'gpu': False})  # the card hangs
                 with suppress(VoiceError):
                     self.close_process()  # it only reads its own copy
                 self.next_engine()

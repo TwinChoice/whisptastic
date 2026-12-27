@@ -71,8 +71,10 @@ beside the Space setting lists all keys of the window.
   only the rest is.
 - On the processor, Whisper models start after the stop, because they can be slower than you speak. On the graphics card
   Whisper Small and Turbo take 850 to 1000 MB of graphics memory while they work, which integrated graphics take from
-  the same memory. No piece starts early with less than 2 GB of memory available, and below 1 GB the rest waits for the
-  stop. Once a piece fails or takes more than 2 minutes, no other starts early in this recording.
+  the same memory. No piece starts early with less than 2 GB of memory available; below 1 GB a running piece stops and
+  the rest of this take waits for the stop, while resuming after a pause can start early pieces again once at least
+  2 GB are available. Once a piece fails or takes more than 2 minutes, no other starts early in this recording; pieces
+  already finished still count unless the text itself is invalid or settings change.
 - With a Parakeet model on the graphics card, a speech engine loads when the recording starts and waits for the stop, so
   short dictations are ready sooner. It holds about 120 MB of memory and 500 to 900 MB of graphics memory, which integrated
   graphics take from the same memory. It ends after a pause of one minute, does not start with less than 2 GB of memory

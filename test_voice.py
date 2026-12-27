@@ -12382,6 +12382,33 @@ class EarlyWhisperPiecesTests(EarlyPiecesTests):
                     self.assertEqual(self.given, [])
                     self.assertEqual(self.finish(audio, options=options), (text, pieces))
 
+    def test_early_whisper_probes_the_card_once_and_never_falls_back_to_cpu(self):
+        """A card disappearing between the guard and command build must not start Whisper on the processor."""
+        probe = Mock(side_effect=[('/dev/dri/renderD128', '/sys/devices'), None])
+        self.given.clear()
+        self.used_gpu.clear()
+        audio = self.new_audio()
+        audio.start_early('en', self.OPTIONS)
+        with patch('backend.gpu_device', probe):
+            self.record(self.TALK[:len(self.VOICE) * 35], audio)
+        self.assertEqual(probe.call_count, 1)
+        self.assertEqual(len(self.given), 1)
+        self.assertEqual(self.used_gpu, [True])
+
+    def test_a_launch_error_stops_early_whisper_for_this_recording(self):
+        """A launch failure in step_early() persists early_failed across a resumed take."""
+        text, pieces = self.after_the_stop(self.TALK)
+        self.given.clear()
+        audio = self.new_audio()
+        audio.start_early('en', self.OPTIONS)
+        with patch('backend.model_ready', return_value=False):
+            self.record(self.TALK[:len(self.VOICE) * 35], audio)
+        self.assertTrue(audio.early_failed)
+        audio.start_early('en', self.OPTIONS)
+        self.record(self.TALK[len(self.VOICE) * 35:], audio)
+        self.assertEqual(self.given, [])
+        self.assertEqual(self.finish(audio), (text, pieces))
+
     def test_short_memory_leaves_the_rest_for_after_the_stop_and_keeps_the_texts(self):
         text, pieces = self.after_the_stop(self.TALK)
         meminfo = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'meminfo'
@@ -12902,6 +12929,40 @@ class JoinedPieceTests(unittest.TestCase):
                 rest = 'New CPU engine' if hangs else 'New GPU engine'
                 engines = ['First engine'] * done + [rest if hangs else 'Joined engine'] + [rest] * (2 - done)
                 self.assertEqual(wait_for_text(self, audio), self.text(*zip(engines, range(3))))
+                self.assertEqual((self.most_at_once, self.running()), (1, []))
+
+    def test_a_joined_whisper_hang_or_failure_persists_across_keep_and_retry(self):
+        """After a joined Whisper hang or failure and VoiceWindow.recover()->keep(), resuming never starts early
+        Whisper again and retrying a hung card stays on the processor."""
+        whisper = {**self.OPTIONS, 'model': 'ggml-small.bin'}
+        command = backend.parakeet_command
+        self.enterContext(patch('backend.whisper_command', lambda language, *args: command(*args[:3])))
+        wait = f'while [ ! -e {self.go} ]; do sleep 0.01; done; '
+        for case, script, hangs in (('hang', None, True),
+                                    ('failure', wait + 'exit 1', False),
+                                    ('invalid text', wait + "printf 'Half \\377'", False)):
+            with self.subTest(case):
+                self.go.unlink(missing_ok=True)
+                audio = self.at_work(whisper, script, done=1)
+                audio.early_started -= 20
+                audio.transcribe('de', whisper)
+                if hangs:
+                    audio.started -= 100
+                else:
+                    self.go.touch()
+                    wait_until(self, lambda: self.engine.poll() is not None, 'joined engine never exited')
+                self.assertIsNone(audio.transcript())
+                self.assertTrue(audio.early_failed)
+                self.assertEqual(audio.early_hung, hangs)
+                self.assertTrue(audio.keep())
+                audio.start_early('de', whisper)
+                for _ in range(4):
+                    audio.step_early()
+                self.assertIsNone(audio.early_proc)
+                self.go.touch()
+                audio.transcribe('de', whisper)
+                engine = 'New CPU engine' if hangs else 'New GPU engine'
+                self.assertEqual(wait_for_text(self, audio), self.text(*zip([engine] * 3, range(3))))
                 self.assertEqual((self.most_at_once, self.running()), (1, []))
 
     def test_an_engine_that_cannot_be_ended_does_not_cost_the_text(self):

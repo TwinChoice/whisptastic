@@ -75,8 +75,10 @@ In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeiche
 - Auf dem Prozessor beginnen Whisper-Modelle erst nach dem Stopp, weil sie langsamer sein können, als du sprichst. Auf der
   Grafikkarte belegen Whisper Small und Turbo beim Erkennen 850 bis 1000 MB Grafikspeicher, den eine integrierte Grafik
   vom selben Arbeitsspeicher nimmt. Sind weniger als 2 GB Arbeitsspeicher verfügbar, beginnt kein Stück vorzeitig; unter
-  1 GB wartet der Rest auf den Stopp. Sobald ein Stück scheitert oder mehr als 2 Minuten dauert, beginnt in
-  dieser Aufnahme kein weiteres vorzeitig.
+  1 GB endet ein laufendes Stück und der Rest dieses Durchgangs wartet auf den Stopp. Nach einer Pause können wieder
+  Stücke vorzeitig beginnen, sobald wieder mindestens 2 GB verfügbar sind. Sobald ein Stück scheitert oder mehr als
+  2 Minuten dauert, beginnt in dieser Aufnahme kein weiteres vorzeitig; bereits vorher fertige Stücke zählen weiter,
+  außer das Ergebnis selbst war ungültig oder Einstellungen ändern sich.
 - Mit einem Parakeet-Modell auf der Grafikkarte lädt eine Erkennung schon beim Start der Aufnahme und wartet auf den
   Stopp, kurze Diktate sind dadurch schneller fertig. Sie belegt etwa 120 MB Arbeitsspeicher und 500 bis 900 MB
   Grafikspeicher, den eine integrierte Grafik vom selben Arbeitsspeicher nimmt. Sie endet nach einer Minute Pause,
