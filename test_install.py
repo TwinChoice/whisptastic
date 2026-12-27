@@ -1295,6 +1295,8 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                     self.assertIn(name, said)
                     if name != 'models.json':
                         self.assertNotIn('models.json', said)
+                    if name in ('backend.py', 'i18n.py'):
+                        self.assertNotIn('i18n.py' if name == 'backend.py' else 'backend.py', said)
                     self.assertIn(f'~/.local/share/whisptastic/{name}', said)
                     self.assertIn('out of the way, then r' + self.INSTALL_AGAIN, said)
                     self.assertNotIn(self.ITSELF, said)
@@ -1514,20 +1516,24 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                     manifest.write_bytes(original)
 
     def test_truncated_catalog_helpers_do_not_leak_or_blame_the_catalog(self):
-        """Cut catalog helper modules and missing translations must not leak tracebacks or blame models.json."""
+        """Cut catalog helper modules and missing translations must name only the damaged helper without leaking tracebacks or blaming models.json."""
         for name, damage in (('backend.py', 'syntax'), ('i18n.py', 'syntax'), ('i18n.py', 'strings')):
             with self.subTest(name=name, damage=damage):
                 path = self.data / name
+                other = 'i18n.py' if name == 'backend.py' else 'backend.py'
                 original = path.read_bytes()
                 if damage == 'syntax':
                     path.write_text('def broken(\n', encoding='utf-8')
                 else:
                     path.write_text('STRINGS = {}\ndef t(k, *a, **kw): return k\n', encoding='utf-8')
-                said = self.said('--check')
-                self.assertIn(name, said)
-                self.assertNotIn('models.json is invalid', said)
-                self.assertNotIn('SyntaxError', said)
-                path.write_bytes(original)
+                try:
+                    said = self.said('--check')
+                    self.assertIn(f'~/.local/share/whisptastic/{name}', said)
+                    self.assertNotIn(other, said)
+                    self.assertNotIn('models.json is invalid', said)
+                    self.assertNotIn('SyntaxError', said)
+                finally:
+                    path.write_bytes(original)
 
     def test_blocked_program_directories_are_named_for_repair(self):
         """A file in place of a program folder must be moved aside, while an unreadable directory advises restoring permissions."""

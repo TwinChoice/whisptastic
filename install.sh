@@ -233,6 +233,12 @@ import sys
 sys.path.insert(0, sys.argv[1])
 from pathlib import Path
 try:
+    import i18n
+    if not (isinstance(getattr(i18n, "STRINGS", None), dict) and callable(getattr(i18n, "t", None))):
+        sys.exit(5)
+except Exception:
+    sys.exit(5)
+try:
     import backend
     load_catalog = backend.load_catalog
 except Exception:
@@ -254,8 +260,18 @@ except ValueError:
 except Exception:  # load_catalog itself is cut off: it reports a bad models.json as ValueError only
     sys.exit(3)
 ' "$HERE") || catalog_status=$?
-if ((catalog_status == 3)); then
-  printf 'backend.py or i18n.py is damaged, stopping. %s.\n' "$(fresh_copy "$TARGET/backend.py" "$TARGET/i18n.py")" >&2; exit 1
+if ((catalog_status == 5)); then
+  printf 'i18n.py is damaged, stopping. %s.\n' "$(fresh_copy "$TARGET/i18n.py")" >&2; exit 1
+elif ((catalog_status == 3)); then
+  if ((IN_TARGET)) && [[ -f $MANIFEST && -r $MANIFEST && ! -L $MANIFEST ]] && command -v sha256sum >/dev/null; then
+    i18n_sha=$(sha256sum -- "$HERE/i18n.py"); i18n_sha=${i18n_sha%% *}
+    backend_sha=$(sha256sum -- "$HERE/backend.py"); backend_sha=${backend_sha%% *}
+    if grep -Fq -- "  $TARGET/backend.py" "$MANIFEST" && grep -Fxq -- "$backend_sha  $TARGET/backend.py" "$MANIFEST" \
+       && grep -Fq -- "  $TARGET/i18n.py" "$MANIFEST" && ! grep -Fxq -- "$i18n_sha  $TARGET/i18n.py" "$MANIFEST"; then
+      printf 'i18n.py is damaged, stopping. %s.\n' "$(fresh_copy "$TARGET/i18n.py")" >&2; exit 1
+    fi
+  fi
+  printf 'backend.py is damaged, stopping. %s.\n' "$(fresh_copy "$TARGET/backend.py")" >&2; exit 1
 elif ((catalog_status == 4)); then
   if ((IN_TARGET)) && [[ -f $MANIFEST && -r $MANIFEST && ! -L $MANIFEST ]] && command -v sha256sum >/dev/null; then
     i18n_sha=$(sha256sum -- "$HERE/i18n.py"); i18n_sha=${i18n_sha%% *}
