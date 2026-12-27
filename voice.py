@@ -2282,8 +2282,8 @@ class VoiceWindow:
         return self.state != WindowState.CLOSED
 
     def read_relay(self):
-        """--relay: EOF means the relay is gone (also on SIGKILL), see relay_lost(). Before handover, AGAIN and terminal key lines
-        (TERMINAL_KEYS) count; handover states count once the text is out."""
+        """--relay: EOF means the relay is gone (also on SIGKILL), see relay_lost(). Before handover, AGAIN and terminal
+        key lines (TERMINAL_KEYS) count; handover states count once the text is out."""
         for _ in range(4):  # a flooding relay never blocks the window
             if not select.select([self.in_fd], [], [], 0)[0]:
                 return True

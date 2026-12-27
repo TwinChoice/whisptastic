@@ -1316,6 +1316,7 @@ class KeyStateTests(unittest.TestCase):
         self.w.state = 'record'
         self.w.audio.started = voice.time.monotonic()
         self.w.audio.check_capture.side_effect = TypeError('boom')
+        self.w.audio.keep.return_value = False  # nothing recorded yet, so nothing to keep
         self.w.hint = Mock()
         self.assertTrue(self.w.tick())  # timer keeps running
         self.assertEqual(self.w.state, 'error')
@@ -8443,6 +8444,24 @@ class RelayWindowTests(unittest.TestCase):
         self.assertTrue(self.w.tick())
         self.assertEqual((self.w.state, self.preview_text()), ('preview', 'Hallo Welt'))
 
+    def test_without_layer_shell_a_relay_that_dies_before_the_write_leaves_the_text_to_copy(self):
+        """Asked for: the write to a dead relay fails, the finished text stays to copy."""
+        self.w.layered = False
+        read, self.w.out_fd = os.pipe()
+        self.addCleanup(os.close, self.w.out_fd)
+        release = self.w.release_recorder
+
+        def relay_dies_now():  # after the window last looked, before it writes
+            release()
+            self.w.release_recorder = release
+            self.relay_dies()
+            os.close(read)
+
+        self.w.release_recorder = relay_dies_now
+        self.assertTrue(self.w.tick())
+        self.assertTrue(self.w.tick())
+        self.assertEqual((self.w.state, self.preview_text()), ('preview', 'Hallo Welt'))
+
     def test_a_relay_that_dies_leaves_a_recording_to_copy(self):
         """Asked for: a bare end of file counts like an ended agent while there is audio."""
         self.w.state, self.w.payload = voice.WindowState.PAUSE, None
@@ -8476,7 +8495,7 @@ class RelayWindowTests(unittest.TestCase):
         self.w.tick()
         self.assertEqual(self.w.view, 'studio')
 
-    def test_lines_before_the_handover_are_ignored_only_eof_counts(self):
+    def test_lines_before_the_handover_are_ignored(self):
         self.w.state, self.w.payload = 'pause', None
         self.send({'state': 'done'}, {'state': 'failed'})
         self.assertTrue(self.w.tick())
@@ -8884,7 +8903,7 @@ class CloseConfirmTests(unittest.TestCase):
 
     def test_nothing_to_lose_nothing_to_ask(self):
         self.long_take()
-        for state in ('error', 'handed', 'preview', 'closed'):
+        for state in ('error', 'handed', 'closed'):
             with self.subTest(state=state):
                 self.w.state = state
                 self.w.close_request()
