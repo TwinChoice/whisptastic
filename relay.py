@@ -54,6 +54,7 @@ ESCAPE_WAIT = 0.03  # a lone ESC at the end of a read waits this long for the re
 DRAIN_SECONDS = 0.5  # how long the relay waits for more output after the agent exited, at most (Relay.drain)
 DRAIN_BYTES = 256 * 1024  # and how much it reads at most: far more than a pseudo terminal holds
 SUSPEND_BYTES = 64 * 1024  # read at most this before Ctrl+Z stops the relay: a Linux pty holds about 20 KiB
+BEHIND_SECONDS = 2.0  # what an agent ended from behind the shell gets before its terminal goes
 PASTE_START, PASTE_END = b'\x1b[200~', b'\x1b[201~'
 CSI = re.compile(rb'\x1b\[([0-9:;]*)([\x40-\x7e])')
 PRIVATE_MODE = re.compile(rb'\x1b\[\?([0-9;]*)([hl])')
@@ -1036,8 +1037,9 @@ def spawn(argv, attrs, size, close):
             os.setsid()
             fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
             std = [0, 1, 2]
-            if not os.isatty(2) and os.path.exists('/proc/self/fd/2'):
-                std.remove(2)  # the user sent error output elsewhere (2>file), it stays there
+            # the user sent error output elsewhere (2>file or another terminal), it stays there
+            if os.path.exists('/proc/self/fd/2') and (not os.isatty(2) or os.fstat(2).st_rdev != os.fstat(1).st_rdev):
+                std.remove(2)
             for fd in std:
                 os.dup2(slave, fd)
             if slave > 2:
@@ -1185,7 +1187,10 @@ class Relay:
         self.alert = False  # the window shows a red error (not taken, failed): the next plain Esc closes it
         self.attrs = None
         self.master = None  # the agent's pseudo terminal, once started
-        self.hung_up = False  # the user's terminal is gone, and with it the agent's (hang_up)
+        self.hung_up = False  # the agent's terminal is gone (hang_up)
+        self.behind = False  # ended while stopped: the shell has the user's terminal (suspend)
+        self.hang_up_at = None  # when an agent that is still there then loses its terminal
+        self.signals = []  # received, not yet handled (handle_signals)
         self.status = None
         self.received = 0  # bytes read from the agent's pseudo terminal
 
@@ -1233,7 +1238,6 @@ class Relay:
             wake_r, wake_w = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
             self.wake_w = wake_w
             signal.set_wakeup_fd(wake_w, warn_on_full_buffer=False)
-            self.signals = []
             for sig in (signal.SIGCHLD, signal.SIGWINCH, signal.SIGHUP, signal.SIGCONT, signal.SIGTSTP) + ENDING:
                 signal.signal(sig, lambda s, _f: self.signals.append(s))
             signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl+C is a byte for the agent; kill -INT is ignored
@@ -1263,8 +1267,8 @@ class Relay:
         user = [0]  # the user's terminal; dropped after EOF or an error, so select does not spin
         while self.status is None:
             self.follow_service()
-            due = min((d for d in (self.keys.deadline(), self.flags.deadline(), self.rctrl_due(), self.service_due())
-                       if d), default=None)
+            due = min((d for d in (self.keys.deadline(), self.flags.deadline(), self.rctrl_due(), self.service_due(),
+                                   self.hang_up_at) if d), default=None)
             busy = self.phase in POLL_PHASES or bool(self.closing)
             timeout = max(0.0, due - time.monotonic()) if due else None
             if busy:
@@ -1273,7 +1277,8 @@ class Relay:
             want_write = [self.master] if self.to_agent else []
             service = [self.service.sock] if self.service.sock else []
             try:
-                readable, writable, _ = select.select(user + agent_side + [wake_r] + service, want_write, [], timeout)
+                typed = [] if self.behind else user  # reading from behind the shell would stop the relay
+                readable, writable, _ = select.select(typed + agent_side + [wake_r] + service, want_write, [], timeout)
             except InterruptedError:
                 readable, writable = [], []
             if wake_r in readable:
@@ -1306,6 +1311,9 @@ class Relay:
             self.gestures()
             self.check_hold()
             self.check_escapes()
+            if self.hang_up_at and time.monotonic() >= self.hang_up_at:
+                self.hang_up_at = None
+                self.hang_up()
             if self.master in readable and not self.hung_up:  # replaced in this round, its end is not the agent's
                 alive = self.from_agent()
             if writable and self.to_agent:
@@ -1436,7 +1444,7 @@ class Relay:
                 pass  # handled where the relay stopped itself, see suspend()
 
     def hang_up(self):
-        """The user's terminal is gone: the agent's goes too, as it would without the relay. The kernel sends one SIGHUP,
+        """The agent's terminal goes, as it would without the relay when the user's is closed. The kernel sends one SIGHUP,
         through the keeper, and the agent reads the end of its input, also one that ignores the signal. A text the agent
         has not taken stays with its window."""
         if self.hung_up:
@@ -1478,7 +1486,9 @@ class Relay:
 
     def suspend(self):
         """The agent stopped itself (Ctrl+Z): give the terminal back to the shell, resume on fg. The dictation window
-        runs in its own session and would stay on screen: it closes, a text not yet taken is offered again."""
+        runs in its own session and would stay on screen: it closes, a text not yet taken is offered again.
+
+        `kill %1` also continues the stopped job, with the shell still in front: the session then ends from there."""
         self.end_windows()
         # The agent's last output (leave alt screen, key modes) goes out before the shell prompt. The pty already holds it,
         # ahead of anything printed later, so the limit only cuts off a program that keeps printing: that waits until fg.
@@ -1491,17 +1501,35 @@ class Relay:
         self.restore()
         stopped_at = time.monotonic()
         old = signal.signal(signal.SIGTSTP, signal.SIG_DFL)
-        try:
-            os.killpg(os.getpgrp(), signal.SIGTSTP)  # stops the launcher and this relay; fg continues both
-        except OSError:
-            os.kill(os.getpid(), signal.SIGSTOP)
+        while True:
+            self.signals[:] = [sig for sig in self.signals if sig != signal.SIGCONT]
+            try:
+                os.killpg(os.getpgrp(), signal.SIGTSTP)  # stops the launcher and this relay; fg continues both
+            except OSError:
+                os.kill(os.getpid(), signal.SIGSTOP)
+            try:
+                behind = os.tcgetpgrp(0) != os.getpgrp()
+            except OSError:
+                behind = False  # the terminal is gone, see below
+            ending = any(sig == signal.SIGHUP or sig in ENDING for sig in self.signals)
+            # `bg` alone stops again, the agent cannot be used from there. Without a SIGCONT the group never stopped:
+            # the kernel does not stop an orphaned one.
+            if not behind or ending or signal.SIGCONT not in self.signals:
+                break
         signal.signal(signal.SIGTSTP, old)
-        if terminal_gone():  # closed while stopped
+        try:
+            if behind and ending:
+                self.end_from_behind()
+                return
+            attrs = termios.tcgetattr(0)
+        except termios.error:
+            attrs = None
+        if attrs is None or terminal_gone():  # closed while stopped
             self.hang_up()
             self.send(signal.SIGCONT)
             return
         self.resume_delivery(time.monotonic() - stopped_at)
-        self.attrs = termios.tcgetattr(0)
+        self.attrs = attrs
         self.raw()
         self.follow_right_ctrl()
         size = window_size(0)
@@ -1510,6 +1538,16 @@ class Relay:
                 fcntl.ioctl(self.master, termios.TIOCSWINSZ, size)
             except OSError:
                 pass
+        self.send(signal.SIGCONT)
+
+    def end_from_behind(self):
+        """The signal reaches the agent through handle_signals(). It keeps its terminal for a moment to tidy up, and the
+        shell keeps its own settings."""
+        signal.signal(signal.SIGTTOU, signal.SIG_IGN)  # the agent's goodbye must not stop the relay again
+        self.behind = True
+        self.attrs = None
+        self.delivery = self.waiting = self.waiting_reason = None
+        self.hang_up_at = time.monotonic() + BEHIND_SECONDS
         self.send(signal.SIGCONT)
 
     def resume_delivery(self, away):
@@ -1580,7 +1618,7 @@ class Relay:
         """Connected only while the terminal has the focus, and until a Right Ctrl pressed there is let go: a hold opens
         the window, which takes the focus. Focus reports are also on while the terminal reports Right Ctrl itself
         (LET_GO)."""
-        wanted = self.service_wanted()
+        wanted = not self.behind and self.service_wanted()  # focus reports would go to the shell
         self.write_out(self.keys.focus.request(wanted or self.flags.wide))
         if wanted and (self.keys.focus.here or self.rctrl_down()):
             self.service.connect()
@@ -1692,6 +1730,8 @@ class Relay:
     def pressed(self, right_ctrl=None):
         """A dictation key: a new dictation (True), or the last text offered again. right_ctrl: 'tap' or 'hold' when
         Right Ctrl alone opened it."""
+        if self.hung_up:
+            return False  # a Right Ctrl still pending when the terminal closed: no window may open any more
         if self.phase in BUSY_PHASES:
             return False  # one dictation at a time; Whisptastic itself allows only one window as well
         remove_stale()
@@ -1789,13 +1829,15 @@ class Relay:
 
     def release_windows(self):
         """The agent ended: a window still dictating, or holding a text the agent never took, stays on its own."""
-        if self.dictation is not None:
-            self.dictation.agent_ended()
+        untaken = False
         try:
             path = pending_path(self.relay_id)
             untaken = os.path.lexists(path) or os.path.lexists(taking_path(path))
+            os.unlink(path)  # before the window hears of it: an editor of an agent that is still ending gets nothing
         except (OSError, VoiceError):
-            return
+            pass  # no text, or an editor has it
+        if self.dictation is not None:
+            self.dictation.agent_ended()
         if untaken and self.window is not None:
             self.window.agent_ended()
 
@@ -1832,8 +1874,8 @@ class Relay:
         if self.spare is not None and self.spare.child.poll() is not None:
             self.spare.end()
             self.spare = None
-        if (self.spare_due and self.status is None and self.phase == RelayPhase.IDLE and self.window is None
-                and not self.closing):
+        if (self.spare_due and self.status is None and not (self.hung_up or self.behind) and self.phase == RelayPhase.IDLE
+                and self.window is None and not self.closing):
             self.spare_due = False
             try:
                 self.spare = Spare(self.host)

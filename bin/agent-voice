@@ -42,7 +42,7 @@ without_relay() {
 # The draft path below the runtime folder reaches the shell in Aider as well. Resolved, as draft-editor compares it
 # resolved, and checked after that: a link may lead to a path that needs quoting.
 runtime=${XDG_RUNTIME_DIR-}
-if [[ -L "$runtime" ]] || ! runtime=$(realpath -e -- "$runtime" 2>/dev/null) || [[ ! $runtime =~ ^[A-Za-z0-9._/+-]+$ ||
+if [[ $runtime != /* || -L "$runtime" ]] || ! runtime=$(realpath -e -- "$runtime" 2>/dev/null) || [[ ! $runtime =~ ^[A-Za-z0-9._/+-]+$ ||
     ! -d "$runtime" || ! -O "$runtime" || $(stat -c %a -- "$runtime") != 700 || $(findmnt -n -o FSTYPE --target "$runtime") != tmpfs ]]; then
   without_relay 'no private tmpfs runtime folder (XDG_RUNTIME_DIR)' "$@"
 fi

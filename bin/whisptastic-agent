@@ -42,11 +42,12 @@ user_umask=$(umask)
 umask 077  # only for the launcher's own folders, Claude gets the user's umask back below
 runtime=${XDG_RUNTIME_DIR-}
 # Resolved: agent-editor compares the draft folder with the resolved runtime folder.
-if [[ ! -d "$runtime" || -L "$runtime" || ! -O "$runtime" ]] || ! runtime=$(realpath -e -- "$runtime") ||
+if [[ $runtime != /* || ! -d "$runtime" || -L "$runtime" || ! -O "$runtime" ]] || ! runtime=$(realpath -e -- "$runtime") ||
     [[ $(stat -c %a -- "$runtime") != 700 || $(findmnt -n -o FSTYPE --target "$runtime") != tmpfs ]]; then
   # Without what the relay needs the program still starts by its own name, only without dictation.
   printf 'whisptastic: no private tmpfs runtime folder (XDG_RUNTIME_DIR), so %s starts without dictation. `command %s` or WHISPTASTIC_NO_RELAY=1 skips Whisptastic.\n' "$name" "$name" >&2
   umask "$user_umask"
+  export WHISPTASTIC_NO_RELAY=1  # a shell inside the program starts it again instead of counting up to the loop stop
   exec "$program" "$@"
 fi
 pending="$runtime/whisptastic-pending"  # before 1.10.0 undelivered texts of the Herdr key were named after the draft folder
