@@ -578,6 +578,33 @@ class InstallerRequirementTests(unittest.TestCase):
         again = self.sb.run_install(script=moved / 'install.sh', cwd=self.sb.home)
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
 
+    def test_the_hint_for_a_folder_with_an_umlaut_can_be_typed_in_the_c_locale(self):
+        """It shortened the home folder inside $'...', where the shell expands no ~, so the path named nothing."""
+        checkout = self.sb.home / 'Entw\u00fcrfe/repo'
+        checkout.parent.mkdir()
+        self.sb.src.rename(checkout)
+        target = self.sb.home / '.local/share/whisptastic'
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.symlink_to(checkout)
+
+        refused = self.sb.run_install(script=target / 'install.sh', cwd=self.sb.home,
+                                      extra_env={'LANG': 'C', 'LC_ALL': 'C'})
+
+        self.assertIn(f"then run $'{self.sb.home}/Entw\\303\\274rfe/repo/install.sh' again", refused.stderr)
+
+    def test_listing_the_models_needs_only_the_catalog_to_be_readable(self):
+        """An unreadable changelog stopped --list-models, which never reads it."""
+        self._unreadable(self.sb.src / 'CHANGELOG.md')
+
+        listed = self.sb.run_install('--list-models')
+
+        self.assertEqual(listed.returncode, 0, listed.stdout + listed.stderr)
+        self.assertIn('parakeet-compact', listed.stdout)
+        self._unreadable(self.sb.src / 'backend.py')
+        refused = self.sb.run_install('--list-models')
+        self.assertIn('backend.py cannot be read', refused.stderr)
+        self.assert_no_raw_error(refused)
+
     def _installed_with_shell_integration(self, sb):
         bashrc = sb.home / '.bashrc'
         bashrc.write_text('# mine\n', encoding='utf-8')
@@ -661,6 +688,8 @@ class InstallerRequirementTests(unittest.TestCase):
             (f'{installed}/whisptastic.svg', (), True),
             (f'{installed}/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin', (), False),
             (engine, (), False),
+            (engine, ('--check',), False),
+            (f'{installed}/engine/whisper.cpp-*/.whisptastic-build.sha256', ('--check',), False),
             ('.config/fish/conf.d/whisptastic.fish', ('--shell-integration',), False),
             ('.config/fish/conf.d/whisptastic.fish', ('--no-shell-integration',), False),
         )

@@ -244,8 +244,10 @@ REQUIRED_MODEL=
 # Turning the shell integration off needs neither the files of this folder nor the model catalog, so an unreadable one
 # does not stop that.
 if [[ $SHELL_INT != off ]] || ((LIST_MODELS || ${#WANTED[@]})); then
-  # The files of this folder that are installed, and read on the way.
-  for f in "${PROGRAM_FILES[@]}" "${PROGRAM_BINS[@]/#/bin/}"; do
+  # The files of this folder that are installed, and read on the way. Listing the models reads only the catalog's.
+  files=("${PROGRAM_FILES[@]}" "${PROGRAM_BINS[@]/#/bin/}")
+  ((!LIST_MODELS)) || files=(i18n.py backend.py models.json)
+  for f in "${files[@]}"; do
     [[ ! -f $HERE/$f || -r $HERE/$f ]] || {
       printf '%s cannot be read. Nothing was modified. Give yourself read access to it, then run %s again.\n' "$HERE/$f" "$RERUN" >&2
       exit 1
@@ -466,7 +468,10 @@ STAGE_NOTE=()
 disp() {
   local s=$1 home_no_slash=${HOME%/}
   if [[ -n $home_no_slash ]]; then
+    # A path quoted as $'...' keeps HOME in full: the shell expands no ~ inside the quotes.
+    s=${s//"\$'$home_no_slash/"/$'\1'}
     s=${s//"$home_no_slash/"/"~/"}
+    s=${s//$'\1'/"\$'$home_no_slash/"}
     [[ $s == "$home_no_slash" ]] && s="~"
   fi
   printf '%s' "$s"
@@ -2573,7 +2578,7 @@ start_prefetch() {
 }
 
 step
-if verify_engine_dir "$WHISPER_DIR"; then
+if verify_engine_dir "$WHISPER_DIR" 2>/dev/null; then
   # interrupted earlier GPU build or stamp write
   ((CHECK)) || rm -rf -- "$WHISPER_DIR"/.build-vulkan.tmp.* "$WHISPER_DIR"/.whisptastic-build.tmp.*
   ok "whisper.cpp $WHISPER_TAG verified (commit ${WHISPER_COMMIT:0:12})"
