@@ -29,6 +29,8 @@ RERUN=${WHISPTASTIC_RERUN:-./install.sh}
   printf 'HOME is not set to an absolute path. Set it to your home folder and run %s again.\n' "$RERUN" >&2
   exit 1
 }
+# Every path below is built from HOME: a trailing slash would end up doubled in the menu entry and compiled files.
+while [[ $HOME == ?*/ ]]; do HOME=${HOME%/}; done
 case $HOME in
   *[\'\"\`\$\\]* | *$'\n'*)
     printf 'Your home folder path contains quotes, $, ` or \\. The desktop entry cannot hold it safely. Install as a user whose home folder path has none of them.\n' >&2
@@ -37,6 +39,11 @@ esac
 
 HERE=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 TARGET="$HOME/.local/share/whisptastic"
+# Compared as folders, since HOME may lie behind a symlink. A symlink at TARGET itself is a conflict, not the copy.
+IN_TARGET=0
+[[ -L $TARGET || ! $HERE -ef $TARGET ]] || IN_TARGET=1
+# The installed copy is run from any folder, so ./install.sh would name nothing there.
+[[ -n ${WHISPTASTIC_RERUN:-} ]] || ((!IN_TARGET)) || RERUN='~/.local/share/whisptastic/install.sh'
 MANIFEST="$TARGET/.install-manifest.sha256"
 OLD_TARGET="$HOME/.local/share/herdr-voice"  # install folder before 1.7.0
 ENGINE_ROOT="$TARGET/engine"
@@ -180,6 +187,12 @@ if [[ ! -x /usr/bin/python3 ]] && ! offer_packages python3; then
   printf 'Missing: python3. Install Python 3 and these packages, then run %s again:\n  %s %s\n' "$RERUN" "$PKG" "$BASE_PKGS" >&2
   exit 1
 fi
+# Recognition needs math.sumprod, new in 3.12. Without this check the install succeeds and the first recording fails.
+# Turning the shell integration off stays possible on an older system.
+[[ $SHELL_INT == off ]] || python_version=$(/usr/bin/python3 -I -B -c 'import sys; print("%d.%d" % sys.version_info[:2]); sys.exit(sys.version_info < (3, 12))') || {
+  printf 'Whisptastic needs Python 3.12 or newer, and /usr/bin/python3 is %s. Use a release of your distribution that ships it, such as Ubuntu 24.04 or Debian 13. Nothing was changed.\n' "${python_version:-not working}" >&2
+  exit 1
+}
 
 # Model catalog: models.json is the single source (file, id, URL, SHA256 from Hugging Face LFS, size).
 # One line per model: id file sha256 bytes default url. Only catalog files are ever installed.
@@ -881,7 +894,7 @@ read_sha256() {
 }
 file_sha256() {
   local REPLY
-  read_sha256 < "$1" && printf '%s\n' "$REPLY"
+  [[ -r $1 ]] && read_sha256 < "$1" && printf '%s\n' "$REPLY"
 }
 
 # One sha256sum for many files: hash_files <path>... fills FILE_SHA, for files that nothing changes until they are used.
@@ -943,7 +956,7 @@ done
 
 manifest_matches() {  # manifest_matches <path> [its hash, if already known]
   local path=$1 sha=${2:-} REPLY
-  [[ -f $path && ! -L $path ]] || return 1
+  [[ -f $path && ! -L $path && -r $path ]] || return 1
   [[ -n ${MANIFEST_MAP[$path]:-} ]] || return 1
   if [[ -z $sha ]]; then
     read_sha256 < "$path" || return 1
@@ -1141,7 +1154,7 @@ emit_rc_block() {
   cat <<'EOF'
 # >>> whisptastic >>>
 # Whisptastic shell integration: plain claude, codex, agy, opencode and aider start with dictation.
-# ./install.sh --no-shell-integration removes this block.
+# ~/.local/share/whisptastic/install.sh --no-shell-integration removes this block.
 if [ -r "$HOME/.local/share/whisptastic/shell-init.sh" ]; then . "$HOME/.local/share/whisptastic/shell-init.sh"; fi
 # <<< whisptastic <<<
 EOF
@@ -1151,7 +1164,7 @@ emit_fish_conf() {
   cat <<'EOF'
 # >>> whisptastic >>>
 # Whisptastic shell integration: plain claude, codex, agy, opencode and aider start with dictation.
-# ./install.sh --no-shell-integration removes this file.
+# ~/.local/share/whisptastic/install.sh --no-shell-integration removes this file.
 if test -r ~/.local/share/whisptastic/shell-init.fish
     source ~/.local/share/whisptastic/shell-init.fish
 end
@@ -1182,6 +1195,11 @@ try:
         data = f.read()
 except FileNotFoundError:
     data = None
+except PermissionError:
+    if mode == "state":
+        print("unreadable")
+        sys.exit(0)
+    sys.exit(3)
 lines = data.splitlines(keepends=True) if data is not None else []
 starts = [i for i, line in enumerate(lines) if line.rstrip(b"\r\n") == START]
 ends = [i for i, line in enumerate(lines) if line.rstrip(b"\r\n") == END]
@@ -1242,7 +1260,7 @@ except OSError as e:
 
 is_known_whisptastic_desktop() {
   local path=$1 line
-  [[ -f $path && ! -L $path ]] || return 1
+  [[ -f $path && ! -L $path && -r $path ]] || return 1
   manifest_matches "$path" && return 0
   grep -qxF '[Desktop Entry]' "$path" || return 1
   grep -qxF 'Name=Whisptastic' "$path" || return 1
@@ -1266,7 +1284,7 @@ is_known_pre17_whisptastic_desktop() {
 
 is_known_herdr_desktop() {
   local path=$1 line
-  [[ -f $path && ! -L $path ]] || return 1
+  [[ -f $path && ! -L $path && -r $path ]] || return 1
   manifest_matches "$path" && return 0
   grep -qxF '[Desktop Entry]' "$path" || return 1
   grep -qxF "Exec=$HOME/.local/bin/herdr-voice" "$path" || return 1
@@ -1281,7 +1299,7 @@ is_known_herdr_desktop() {
 
 is_known_extension() {
   local kind=$1 path=$2 lines
-  [[ -f $path && ! -L $path ]] || return 1
+  [[ -f $path && ! -L $path && -r $path ]] || return 1
   manifest_matches "$path" && return 0
   lines=$(wc -l < "$path")
   ((lines <= 12)) || return 1
@@ -1335,6 +1353,16 @@ if [[ ! -e $MANIFEST && -d $TARGET && ! -L $TARGET \
   PRE_MANIFEST_TARGET=1
 fi
 
+# Earlier installers wrote ./install.sh in the comment. Without a manifest only that text shows the file is ours.
+is_known_fish_conf() {
+  local sha
+  [[ -r $1 ]] || return 1
+  manifest_matches "$1" && return 0
+  sha=$(file_sha256 "$1")
+  [[ $sha == "$(emit_fish_conf | sha256sum | cut -d' ' -f1)" \
+     || $sha == "$(emit_fish_conf | sed 's|^# .*/install.sh |# ./install.sh |' | sha256sum | cut -d' ' -f1)" ]]
+}
+
 is_owned_put_target() {
   local role=$1 path=$2 sha=$3
   [[ -f $path && ! -L $path ]] || return 1
@@ -1345,6 +1373,7 @@ is_owned_put_target() {
     launcher)  is_known_launcher_hash "${path##*/}" "$(file_sha256 "$path")" && return 0 ;;
     icon)      is_known_svg_hash "$(file_sha256 "$path")" && return 0 ;;
     desktop)   { is_known_whisptastic_desktop "$path" || is_known_pre17_whisptastic_desktop "$path"; } && return 0 ;;
+    fish_conf) is_known_fish_conf "$path" && return 0 ;;
     pi_ext)    is_known_extension pi "$path" && return 0 ;;
     omp_ext)   is_known_extension omp "$path" && return 0 ;;
     old_ed)    is_known_old_claude_editor "$path" && return 0 ;;
@@ -1365,7 +1394,7 @@ check_put_target() {
     return 1
   fi
   [[ -e $path ]] || return 0
-  if [[ -z $sha ]] && read_sha256 < "$path"; then sha=$REPLY; fi
+  if [[ -z $sha && -r $path ]] && read_sha256 < "$path"; then sha=$REPLY; fi
   if [[ -z $new ]] && read_sha256; then new=$REPLY; fi
   if [[ -n $sha && $new == "$sha" ]]; then return 0; fi
   is_owned_put_target "$role" "$path" "$sha" && return 0
@@ -1385,7 +1414,7 @@ put() {  # put <role> <mode> <path> [hash of the content]  (content on stdin)
   fi
   if [[ -f $path ]]; then
     # Hashed now, not taken from FILE_SHA: the file may have changed since the preflight.
-    if read_sha256 < "$path"; then sha=$REPLY; fi
+    if [[ -r $path ]] && read_sha256 < "$path"; then sha=$REPLY; fi
     if [[ -z $new ]]; then
       tmp=$(mktemp)
       TMP_PATHS+=("$tmp")
@@ -1641,8 +1670,7 @@ probe_shell_state() {
     [[ ${RC_STATE[$rc]} == current || ${RC_STATE[$rc]} == outdated ]] && SHELL_ON=1
   done
   FISH_OURS=0
-  if [[ -f $FISH_CONF && ! -L $FISH_CONF ]] \
-     && { manifest_matches "$FISH_CONF" || [[ $(file_sha256 "$FISH_CONF") == "$(emit_fish_conf | sha256sum | cut -d' ' -f1)" ]]; }; then
+  if [[ -f $FISH_CONF && ! -L $FISH_CONF ]] && is_known_fish_conf "$FISH_CONF"; then
     FISH_OURS=1
     SHELL_ON=1
   fi
@@ -1720,7 +1748,7 @@ shell_integration() {
   fi
   for conf in "${FISH_ELSEWHERE[@]+"${FISH_ELSEWHERE[@]}"}"; do
     [[ $SHELL_INT == off && -f $conf && ! -L $conf ]] || continue
-    if ! manifest_matches "$conf"; then
+    if ! is_known_fish_conf "$conf"; then
       todo "$conf differs from Whisptastic's and was kept: delete it yourself to turn the fish integration off"
       continue
     fi
@@ -2048,7 +2076,7 @@ if [[ -e $WHISPER_DIR || -L $WHISPER_DIR ]]; then
 fi
 hash_files "${PROGRAM_FILES[@]/#/"$HERE/"}" "${PROGRAM_BINS[@]/#/"$HERE/bin/"}" "${LAUNCHERS[@]/#/"$HERE/bin/"}" \
   "${PROGRAM_FILES[@]/#/"$TARGET/"}" "${PROGRAM_BINS[@]/#/"$TARGET/bin/"}" "${LAUNCHERS[@]/#/"$HOME/.local/bin/"}"
-if [[ "$HERE" != "$TARGET" ]]; then
+if ((!IN_TARGET)); then
   for f in "${PROGRAM_FILES[@]}"; do
     [[ -f "$HERE/$f" ]] || fail "Missing source file in $HERE: $f. Get a fresh copy of Whisptastic and run $RERUN again"
     check_put_target target "$TARGET/$f" "${FILE_SHA["$HERE/$f"]:-}" < "$HERE/$f" || true
@@ -2366,7 +2394,7 @@ fi
 if ((! CHECK && ! FRESH_INSTALL)); then arm_restore; fi
 
 step
-if [[ "$HERE" != "$TARGET" ]]; then
+if ((!IN_TARGET)); then
   put_group_begin "$TARGET"
   for f in "${PROGRAM_FILES[@]}"; do
     mode=600; [[ $f == *-editor || $f == right-ctrl-service || $f == install.sh ]] && mode=700
@@ -2702,7 +2730,7 @@ elif ((${#claude_voice_retire[@]} == 1)); then
   retire "${claude_voice_retire[0]}" "old launcher, now whisptastic-agent claude"
 fi
 old="$TARGET/claude-editor"
-if [[ $HERE != "$TARGET" && ( -e $old || -L $old ) ]]; then
+if ((!IN_TARGET)) && [[ -e $old || -L $old ]]; then
   if is_known_old_claude_editor "$old"; then
     PUT_GROUP_ACTIVE=2
     put old_ed 755 "$old" < <(emit_editor_forwarder)

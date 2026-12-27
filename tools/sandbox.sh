@@ -1,5 +1,5 @@
 #!/usr/bin/bash
-# Copyright (C) 2026 LabHali
+# Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 # sandbox.sh COMMAND [ARG...]: run a command from the repository root on a private virtual screen, session bus and
 # sound server, with nothing of the real session in reach. Files it writes to /out stay in the folder named at the end:

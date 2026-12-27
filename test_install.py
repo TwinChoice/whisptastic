@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Automated data-safety and lifecycle tests for install.sh and backend path resolution.
 
-Runs the real install.sh (only its graphics card folder is a stand-in) in isolated temporary HOME directories
+Runs the real install.sh (stand-ins only for what differs between computers: graphics cards, and where a test sets
+them, GPU build packages and the Python version) in isolated temporary HOME directories
 with deterministic stub build/network tools in PATH so every safety check, manifest
 check, legacy cleanup, atomic switch, and exit code runs through the real script.
 """
@@ -125,6 +126,21 @@ class InstallerSandbox:
             text = text.replace(path, str(package))
         script.write_text(text, encoding='utf-8')
         _write_exec(self.fakebin / 'glslc', '#!/usr/bin/bash\n')
+
+    def use_stand_in_python(self, *version):
+        """The installer's version check runs as it would under a system Python of this version."""
+        stand_in = self.root / 'python3-of-that-version'
+        # ${@: -1} is the installer's own -c code, run after only the version has been replaced
+        _write_exec(stand_in, f'''#!/usr/bin/bash
+exec /usr/bin/python3 -I -B -c 'import sys
+sys.version_info = {version}
+exec(sys.argv[1])' "${{@: -1}}"
+''')
+        script = self.src / 'install.sh'
+        text = script.read_text(encoding='utf-8')
+        call = 'python_version=$(/usr/bin/python3 '
+        assert text.count(call) == 1, 'install.sh checks the Python version elsewhere'
+        script.write_text(text.replace(call, f'python_version=$({stand_in} '), encoding='utf-8')
 
     def _populate_src(self, test_passes=True):
         # Copy all files install.sh installs from the real worktree.
@@ -328,7 +344,7 @@ exit 0
                      'gtk-update-icon-cache', 'kbuildsycoca6'):
             _write_exec(self.fakebin / tool, '#!/usr/bin/bash\nexit 0\n')
 
-    def run_install(self, *args, extra_env=None, include_local_bin_in_path=True):
+    def run_install(self, *args, extra_env=None, include_local_bin_in_path=True, script=None):
         path_parts = [str(self.fakebin), '/usr/bin', '/bin']
         if include_local_bin_in_path:
             path_parts.insert(1, str(self.home / '.local/bin'))
@@ -342,12 +358,196 @@ exit 0
         if extra_env:
             env.update(extra_env)
         return subprocess.run(
-            ['/usr/bin/bash', str(self.src / 'install.sh'), *args],
+            ['/usr/bin/bash', str(script or self.src / 'install.sh'), *args],
             env=env,
             capture_output=True,
             text=True,
             timeout=30,
         )
+
+
+class InstallerRequirementTests(unittest.TestCase):
+    """What a person needs before and after installing, whichever way they installed."""
+
+    def setUp(self):
+        self.sb = InstallerSandbox()
+        self.addCleanup(self.sb.cleanup)
+
+    def test_a_python_older_than_recognition_needs_is_refused_before_anything_changes(self):
+        """The fault: on Debian 12 and Ubuntu 22.04 the install succeeded and the first recording failed."""
+        for version, named in (((3, 11, 2), '3.11'), ((3, 10, 12), '3.10')):
+            with self.subTest(python=named):
+                sb = InstallerSandbox()
+                self.addCleanup(sb.cleanup)
+                sb.use_stand_in_python(*version)
+
+                result = sb.run_install()
+
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f'needs Python 3.12 or newer, and /usr/bin/python3 is {named}.', result.stderr)
+                self.assertEqual(list(sb.home.iterdir()), [])
+
+    def test_the_oldest_supported_python_installs(self):
+        """Ubuntu 24.04 ships this one, and the refusal message recommends it."""
+        self.sb.use_stand_in_python(3, 12, 3)
+
+        result = self.sb.run_install()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_the_installed_copy_does_what_the_guides_say_without_a_source_folder(self):
+        """The one-command installer leaves no ./install.sh, so messages and guides name the installed copy."""
+        bashrc = self.sb.home / '.bashrc'
+        bashrc.write_text('# mine\n', encoding='utf-8')
+        first = self.sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        shutil.rmtree(self.sb.src)
+        installed = self.sb.home / '.local/share/whisptastic/install.sh'
+
+        def run(*args):
+            result = self.sb.run_install(*args, script=installed)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return result
+
+        run('--check')
+        self.assertIn('whisper-small', run('--list-models').stdout)
+        run('--model', 'whisper-small')
+        self.assertEqual((installed.parent / 'models/ggml-small.bin').read_bytes(), self.sb.opt_model_bytes)
+        run('--shell-integration')
+        self.assertIn('# ~/.local/share/whisptastic/install.sh --no-shell-integration removes this block.',
+                      bashrc.read_text(encoding='utf-8'))
+        run('--no-shell-integration')
+        self.assertEqual(bashrc.read_text(encoding='utf-8'), '# mine\n')
+        unfinished = self.sb.run_install('--model', script=installed)
+        self.assertIn('see ~/.local/share/whisptastic/install.sh --list-models', unfinished.stderr)
+
+    def test_a_home_folder_behind_a_symlink_still_names_the_installed_copy(self):
+        """Some computers keep /home on another disk behind a symlink; ./install.sh names nothing there either."""
+        real = self.sb.root / 'other-disk'
+        self.sb.home.rename(real)
+        self.sb.home.symlink_to(real)
+        first = self.sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        installed = self.sb.home / '.local/share/whisptastic/install.sh'
+
+        unfinished = self.sb.run_install('--model', script=installed)
+
+        self.assertIn('see ~/.local/share/whisptastic/install.sh --list-models', unfinished.stderr)
+        slash = self.sb.run_install('--model', script=installed, extra_env={'HOME': f'{self.sb.home}/'})
+        self.assertIn('see ~/.local/share/whisptastic/install.sh --list-models', slash.stderr)
+        repair = self.sb.run_install(script=installed)
+        self.assertEqual(repair.returncode, 0, repair.stdout + repair.stderr)
+
+
+    def _earlier_fish_file_without_a_manifest(self, sb, config='.config', extra_env=None):
+        fish = sb.home / config / 'fish/conf.d/whisptastic.fish'
+        fish.parent.mkdir(parents=True)
+        first = sb.run_install('--shell-integration', extra_env=extra_env)
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        earlier = fish.read_text(encoding='utf-8').replace('~/.local/share/whisptastic/install.sh --no-',
+                                                           './install.sh --no-')
+        self.assertIn('# ./install.sh --no-shell-integration removes this file.', earlier)
+        fish.write_text(earlier, encoding='utf-8')
+        # someone deleted the program folder, and the manifest with it, by hand
+        shutil.rmtree(sb.home / '.local/share/whisptastic')
+        return fish
+
+    def test_a_fish_file_from_an_earlier_installer_is_still_removed_without_a_manifest(self):
+        """This release reworded its comment; turning the shell integration off must still recognise the old one."""
+        fish = self._earlier_fish_file_without_a_manifest(self.sb)
+
+        result = self.sb.run_install('--no-shell-integration')
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(fish.exists(), result.stdout + result.stderr)
+
+    def test_a_fish_file_from_an_earlier_installer_does_not_stop_a_new_install(self):
+        """It was taken for a foreign file, and the whole install stopped on the conflict."""
+        for args in ((), ('--shell-integration',)):
+            with self.subTest(args=args):
+                sb = InstallerSandbox()
+                self.addCleanup(sb.cleanup)
+                fish = self._earlier_fish_file_without_a_manifest(sb)
+
+                result = sb.run_install(*args)
+
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('# ~/.local/share/whisptastic/install.sh --no-shell-integration removes this file.',
+                              fish.read_text(encoding='utf-8'))
+
+
+    def test_a_fish_file_in_another_config_folder_is_removed_without_a_manifest(self):
+        """A later shell may lack the XDG_CONFIG_HOME the integration was installed with."""
+        fish = self._earlier_fish_file_without_a_manifest(
+            self.sb, '.other-config', {'XDG_CONFIG_HOME': str(self.sb.home / '.other-config')})
+
+        result = self.sb.run_install('--no-shell-integration')
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(fish.exists(), result.stdout + result.stderr)
+
+    def test_an_install_folder_that_is_a_symlink_to_the_source_is_not_the_installed_copy(self):
+        """The refusal told people to remove the symlink and then to run install.sh through it."""
+        target = self.sb.home / '.local/share/whisptastic'
+        target.parent.mkdir(parents=True)
+        target.symlink_to(self.sb.src)
+
+        unfinished = self.sb.run_install('--model')
+        check = self.sb.run_install('--check')
+
+        self.assertIn('see ./install.sh --list-models', unfinished.stderr)
+        self.assertNotIn('already running from', check.stdout)
+        self.assertNotIn('~/.local/share/whisptastic/install.sh', check.stdout + check.stderr)
+
+    def test_a_home_with_a_trailing_slash_installs_the_same_files(self):
+        """A run with HOME=/home/name/ wrote doubled slashes, and the next run reported the install as broken."""
+        (self.sb.home / '.pi/agent').mkdir(parents=True)
+        first = self.sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        installed = self.sb.home / '.local/share/whisptastic/install.sh'
+        slash = {'HOME': f'{self.sb.home}/'}
+        again = self.sb.run_install(script=installed, extra_env=slash)
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+
+        check = self.sb.run_install('--check', script=installed)
+
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        (installed.parent / '.install-manifest.sha256').unlink()
+        unlisted = self.sb.run_install(script=installed, extra_env=slash)
+        self.assertEqual(unlisted.returncode, 0, unlisted.stdout + unlisted.stderr)
+
+    def test_unreadable_shell_files_are_reported_without_shell_errors(self):
+        """Every run printed the shell's or Python's own error for a startup file it may not read."""
+        fish = self.sb.home / '.config/fish/conf.d/whisptastic.fish'
+        fish.parent.mkdir(parents=True)
+        bashrc = self.sb.home / '.bashrc'
+        bashrc.write_text('# mine\n', encoding='utf-8')
+        first = self.sb.run_install('--shell-integration')
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        for path in (fish, bashrc):
+            path.chmod(0)
+            self.addCleanup(path.chmod, 0o600)
+
+        for args in ((), ('--shell-integration',), ('--no-shell-integration',)):
+            with self.subTest(args=args):
+                result = self.sb.run_install(*args)
+
+                for raw in ('Permission denied', 'Traceback', 'install.sh: line'):
+                    self.assertNotIn(raw, result.stdout + result.stderr)
+                self.assertTrue(fish.exists())
+
+    def test_shell_integration_can_be_turned_off_on_a_python_too_old_to_install(self):
+        """Removal needs no recognition; someone on Debian 12 has to be able to get their shell back."""
+        bashrc = self.sb.home / '.bashrc'
+        bashrc.write_text('# mine\n', encoding='utf-8')
+        first = self.sb.run_install('--shell-integration')
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.sb.use_stand_in_python(3, 11, 2)
+
+        result = self.sb.run_install('--no-shell-integration')
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(bashrc.read_text(encoding='utf-8'), '# mine\n')
 
 
 class InstallerLegacyDataSafetyTests(unittest.TestCase):

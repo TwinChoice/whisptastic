@@ -1,7 +1,7 @@
 # Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Whisptastic shell integration for bash and zsh. ./install.sh --shell-integration sources this file from ~/.bashrc
-# and ~/.zshrc, ./install.sh --no-shell-integration takes that out again. Plain claude, codex, agy, opencode and aider
+# Whisptastic shell integration for bash and zsh. install.sh --shell-integration sources this file from ~/.bashrc
+# and ~/.zshrc, install.sh --no-shell-integration takes that out again. Plain claude, codex, agy, opencode and aider
 # then start behind the dictation relay, as whisptastic-agent claude, codex-voice, agy-voice, opencode-voice and
 # aider-voice do. Pi and OMP are not wrapped: their extensions bring dictation already. herdr starts as
 # whisptastic-agent herdr does, so Right Ctrl reaches the agents in its panes.

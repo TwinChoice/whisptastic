@@ -1366,8 +1366,8 @@ class KeyStateTests(unittest.TestCase):
         audio.started = voice.time.monotonic()
         audio.grew_at = audio.started
         audio.diagnostics = io.BytesIO(b'bwrap: setting up uid map: Permission denied\n')
-        for lang, expected_words in (('en', ('security sandbox', './install.sh')),
-                                     ('de', ('Sicherheits-Sandbox', './install.sh'))):
+        for lang, expected_words in (('en', ('security sandbox', '~/.local/share/whisptastic/install.sh')),
+                                     ('de', ('Sicherheits-Sandbox', '~/.local/share/whisptastic/install.sh'))):
             i18n.set_language(lang)
             with self.assertRaises(backend.VoiceError) as ctx:
                 audio.check_capture()
