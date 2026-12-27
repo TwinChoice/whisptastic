@@ -1025,7 +1025,7 @@ def errors_elsewhere():
     return False
 
 
-def spawn(argv, attrs, size, close):
+def spawn(argv, attrs, size, close, elsewhere):
     """Start argv on a new pseudo terminal. Returns (pid of the session keeper, master fd).
 
     Like a shell, a small keeper process leads the new session and runs the agent in its own foreground
@@ -1043,7 +1043,6 @@ def spawn(argv, attrs, size, close):
     # The keeper closes its end once it passes signals on. Before that a SIGHUP is lost or kills it and leaves the agent,
     # so the relay does not look at the terminal or its own signals until then.
     ready, set_up = os.pipe()
-    elsewhere = errors_elsewhere()  # asked here: the keeper gets another controlling terminal
     pid = os.fork()
     if pid == 0:
         code = 127
@@ -1251,6 +1250,9 @@ class Relay:
         if self.marks_session:
             os.environ['WHISPTASTIC_RELAY'] = self.relay_id
         try:
+            # Asked before the relay opens anything, which would take the number of a closed fd 2, and outside the
+            # session keeper, which gets another controlling terminal.
+            elsewhere = errors_elsewhere()
             remove_stale()
             wake_r, wake_w = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
             self.wake_w = wake_w
@@ -1258,7 +1260,7 @@ class Relay:
             for sig in (signal.SIGCHLD, signal.SIGWINCH, signal.SIGHUP, signal.SIGCONT, signal.SIGTSTP) + ENDING:
                 signal.signal(sig, lambda s, _f: self.signals.append(s))
             signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl+C is a byte for the agent; kill -INT is ignored
-            self.pid, self.master = spawn(self.argv, self.attrs, window_size(0), (wake_r, wake_w))
+            self.pid, self.master = spawn(self.argv, self.attrs, window_size(0), (wake_r, wake_w), elsewhere)
             disable_core_dumps()  # after spawn so the agent keeps its own dumpable/core settings
             os.set_blocking(self.master, False)
             try:

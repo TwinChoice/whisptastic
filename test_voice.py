@@ -6208,6 +6208,11 @@ sys.exit(7)
         command = f'exec {shlex.join(relay)} 2>/dev/tty'
         self.assertEqual(run_on_terminal(['sh', '-c', command], env, screen=screen), 0)
         self.assertIn(b'oops\r\n', screen)
+        # Closed: a descriptor the relay opens for itself takes its number, and must not be mistaken for a redirection.
+        screen.clear()
+        self.assertEqual(run_on_terminal(['sh', '-c', f'exec {shlex.join(relay)} 2>&-'], env, screen=screen), 0)
+        self.assertEqual(seen.read_text(), '[True, True, True]')
+        self.assertIn(b'oops\r\n', screen)
         other, other_end = os.openpty()
         self.addCleanup(os.close, other)
         self.addCleanup(os.close, other_end)
