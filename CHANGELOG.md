@@ -133,6 +133,9 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   is gone is reported at once.
 - A tap of Right Ctrl stays a tap when the keyboard repeats keys early, and Enter pressed before Space is let go
   transcribes.
+- **<kbd>Right Ctrl</kbd> with another key stays a shortcut when the keyboard repeats <kbd>Right Ctrl</kbd> once
+  afterwards.** It no longer starts a hands-free dictation. <kbd>Enter</kbd> pressed in the short moment the text waits
+  after <kbd>Esc</kbd> no longer sends your draft without it.
 - A recording stopped before the microphone delivered sound is called too short instead of incomplete, and speech
   recognition that the system's sandbox rules block now names the fix.
 - The draft is separated from earlier text by exactly one blank line, and when the disk is full, no part
