@@ -210,7 +210,7 @@ class Spare:
 class Dictation:
     """The Whisptastic window of one relay dictation (voice.py --host AGENT --relay).
 
-    The window writes the finished text as one line and stays open; the relay then reports the handover with state
+    The window writes the finished text as one line and stays; the relay then reports the handover with state
     lines on the window's stdin (see voice.RelayInput). Writes never block: the pipe is non-blocking and every line is
     far below PIPE_BUF, so it arrives whole or not at all. A window that does not take a line counts as gone.
     The window runs in its own session, so Ctrl+Z in the terminal (killpg) never stops it.
@@ -227,7 +227,8 @@ class Dictation:
         self.spare = None  # a Spare that may become this window
         self._starting = False
         self.released = False  # agent_ended(): the window is on its own, close() leaves it
-        self.closes = False  # its reply said so: a window without the floating layer shows no handover states
+        self.closes = False  # its reply said so: it ends by itself and takes no handover states
+        self.hides = False  # its reply said so: without the floating layer it is off the screen and only waits
         # start() runs on the relay's dictation thread while the main loop may already send (a Right Ctrl release):
         # lines sent before the window exists wait here and go out right after it started.
         self.lock = threading.Lock()
@@ -318,7 +319,10 @@ class Dictation:
                         # first: a reply that parse() rejects comes from a window that closes all the same
                         reply = json.loads(chunks[:end])
                         self.closes = isinstance(reply, dict) and reply.get('closes') is True
-                        return self.parse(chunks[:end])
+                        text = self.parse(chunks[:end])
+                        if self.closes and reply.get('hides') is True:
+                            self.closes, self.hides = False, True
+                        return text
                     if len(chunks) > MAX_REPLY:
                         raise VoiceError('Dictation too long.')
                     continue
@@ -365,7 +369,8 @@ class Dictation:
             return
         self.closed = True
         self.early.clear()
-        self._drop_input_locked()
+        if not self.hides:  # an end of file would bring a hidden window back before the signal ends it
+            self._drop_input_locked()
         if self.spare is not None and self._starting:
             self.spare.cancel()
         if self.child is not None and self.child.poll() is None:

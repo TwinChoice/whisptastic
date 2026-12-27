@@ -1506,10 +1506,11 @@ class Relay:
 
     def suspend(self):
         """The agent stopped itself (Ctrl+Z): give the terminal back to the shell, resume on fg. The dictation window
-        runs in its own session and would stay on screen: it closes, a text not yet taken is offered again.
+        runs in its own session and would stay on screen: it closes, a text not yet taken is offered again. A hidden
+        one stays: it holds that text in case the agent ends.
 
         `kill %1` also continues the stopped job, with the shell still in front: the session then ends from there."""
-        self.end_windows()
+        self.end_windows(keep_hidden=True)
         # The agent's last output (leave alt screen, key modes) goes out before the shell prompt. The pty already holds it,
         # ahead of anything printed later, so the limit only cuts off a program that keeps printing: that waits until fg.
         enough = self.received + SUSPEND_BYTES
@@ -1843,10 +1844,11 @@ class Relay:
     def report(self, state, reason=None):
         """Show a handover state in the dictation window; a desktop notification if no window can show it."""
         if self.window is not None:
-            if self.window.send(state, reason):
+            if not self.window.send(state, reason):
+                self.close_window()  # gone or not reading
+            elif not self.window.hides:  # a hidden one shows nothing: no error for Esc to close, the notification says it
                 self.alert = state in ALERT_STATES
                 return
-            self.close_window()  # gone or not reading
         key = NOTICES.get((state, reason))
         if key:
             notify(t(key, keys=keytest.dictation_keys(brackets=True)))
@@ -1872,10 +1874,12 @@ class Relay:
             self.closing.append(self.window)
             self.window = None
 
-    def end_windows(self):
+    def end_windows(self, keep_hidden=False):
         """Before this relay stops or ends: close every window and wait until it is gone (about 0.1 s). Afterwards nobody
-        could kill one that hangs with the microphone on."""
-        self.close_window()
+        could kill one that hangs with the microphone on. keep_hidden: a stop leaves a hidden window, which has no
+        microphone and holds the text the agent has not taken yet."""
+        if not (keep_hidden and self.window is not None and self.window.hides):
+            self.close_window()
         windows = list(self.closing)
         if self.dictation is not None:
             self.dictation.close()
