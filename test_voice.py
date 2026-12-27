@@ -6997,6 +6997,96 @@ class DictationTests(unittest.TestCase):
 
     HIDDEN_REPLY = 'print(\'{"version": 1, "text": "Hallo", "closes": true, "hides": true}\', flush=True)\n'
 
+    def hidden_reply_during_classification(self, suspend):
+        self.fake(self.HIDDEN_REPLY +
+                  'for line in sys.stdin.buffer:\n'
+                  '    sys.stdout.buffer.write(line); sys.stdout.buffer.flush()\n'
+                  'time.sleep(30)\n')
+        d = self.start()
+        answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
+        self.addCleanup(answer.close)
+        parsing, proceed, finished = threading.Event(), threading.Event(), threading.Event()
+        parse = d.parse
+
+        def held_parse(raw):
+            parsing.set()
+            if not proceed.wait(3):
+                raise TimeoutError('reply classification did not resume')
+            return parse(raw)
+
+        texts = []
+        reader = threading.Thread(target=lambda: texts.append(d.read_text(self.parent_r)))
+        relay = load_relay().Relay('OpenCode', ['/bin/true'])
+        relay.dictation = d
+        d.KILL_AFTER = 0
+        with patch.object(d, 'parse', side_effect=held_parse):
+            reader.start()
+            self.assertTrue(parsing.wait(3))
+            os.kill(d.child.pid, signal.SIGSTOP)
+            self.assertTrue(os.WIFSTOPPED(os.waitpid(d.child.pid, os.WUNTRACED)[1]))
+            self.addCleanup(lambda: os.kill(d.child.pid, signal.SIGCONT) if d.child.poll() is None else None)
+
+            def stop():
+                if suspend:
+                    relay.end_windows(keep_hidden=True)
+                else:
+                    d.agent_ended()
+                finished.set()
+
+            stopper = threading.Thread(target=stop)
+            stopper.start()
+            try:
+                self.assertFalse(finished.wait(0.1))
+            finally:
+                proceed.set()
+                reader.join(3)
+                stopper.join(3)
+            self.assertFalse(reader.is_alive())
+            self.assertFalse(stopper.is_alive())
+        self.assertEqual(texts, [b'Hallo'])
+        self.assertIsNone(d.child.poll())
+        if suspend:
+            d.agent_ended()
+        d.close()
+        os.kill(d.child.pid, signal.SIGCONT)
+        self.assertTrue(select.select([answer], [], [], 3)[0])
+        self.assertEqual(answer.readline(), b'{"state": "agent_gone"}\n')
+        self.assertIsNone(d.child.poll())
+
+    def test_close_does_not_wait_for_reply_input(self):
+        self.fake('time.sleep(30)\n')
+        d = self.start()
+        selecting, proceed, closed = threading.Event(), threading.Event(), threading.Event()
+        select_ready = self.bridge.select.select
+
+        def held_select(*args):
+            selecting.set()
+            if not proceed.wait(3):
+                raise TimeoutError('reply wait did not resume')
+            return select_ready(*args)
+
+        reader = threading.Thread(target=lambda: d.read_text(self.parent_r))
+        with patch.object(self.bridge.select, 'select', side_effect=held_select):
+            reader.start()
+            self.assertTrue(selecting.wait(3))
+            closer = threading.Thread(target=lambda: (d.close(), closed.set()))
+            closer.start()
+            try:
+                self.assertTrue(closed.wait(1))
+            finally:
+                proceed.set()
+                reader.join(3)
+                closer.join(3)
+            self.assertFalse(reader.is_alive())
+            self.assertFalse(closer.is_alive())
+        self.assertNotEqual(d.child.wait(timeout=3), 0)
+
+    def test_suspend_waits_for_a_read_reply_to_be_classified(self):
+        self.hidden_reply_during_classification(suspend=True)
+
+    def test_agent_end_waits_for_a_read_reply_to_be_classified(self):
+        self.hidden_reply_during_classification(suspend=False)
+
     def stopped_hidden_window(self, state):
         self.fake(self.HIDDEN_REPLY +
                   'for line in sys.stdin.buffer:\n'
@@ -7077,6 +7167,8 @@ class DictationTests(unittest.TestCase):
             relay.release_windows()
             relay.end_windows()
             self.assertFalse(os.path.lexists(path))  # an agent still ending must not take it as well
+        wait_until(self, lambda: self.log.exists() and b'{"state": "agent_gone"}\n' in self.log.read_bytes(),
+                   'the window did not receive agent_gone')
         self.assertIn(b'{"state": "agent_gone"}\n', self.log.read_bytes())
         self.assertIsNone(d.child.poll())  # on its own now, not ended by the relay
 

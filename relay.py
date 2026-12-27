@@ -1892,9 +1892,13 @@ class Relay:
         if not (keep_hidden and self.window is not None and self.window.hides):
             self.close_window()
         windows = list(self.closing)
-        if self.dictation is not None and not (keep_hidden and self.dictation.hides):
-            self.dictation.close()
-            windows.append(self.dictation)
+        if self.dictation is not None:
+            if keep_hidden:
+                if self.dictation.close(keep_hidden=True):
+                    windows.append(self.dictation)
+            else:
+                self.dictation.close()
+                windows.append(self.dictation)
         deadline = time.monotonic() + Dictation.KILL_AFTER + 0.5  # not for ever: a killed one can be stuck in the kernel
         while any([window.poll() for window in windows]) and time.monotonic() < deadline:
             time.sleep(0.005)

@@ -323,21 +323,23 @@ class Dictation:
                     return None
                 if out not in ready:
                     continue
-                block = os.read(out.fileno(), 16384)
-                if block:
-                    chunks.extend(block)
-                    end = chunks.find(b'\n')
-                    if end >= 0:
-                        # first: a reply that parse() rejects comes from a window that closes all the same
-                        reply = json.loads(chunks[:end])
-                        self.closes = isinstance(reply, dict) and reply.get('closes') is True
-                        text = self.parse(chunks[:end])
-                        if self.closes and reply.get('hides') is True:
-                            self.closes, self.hides = False, True
-                        return text
-                    if len(chunks) > MAX_REPLY:
-                        raise VoiceError('Dictation too long.')
-                    continue
+                # Emptying the pipe lets the window hide, so shutdown must see the classified reply.
+                with self.lock:
+                    block = os.read(out.fileno(), 16384)
+                    if block:
+                        chunks.extend(block)
+                        end = chunks.find(b'\n')
+                        if end >= 0:
+                            # A rejected reply still marks a window that closes by itself.
+                            reply = json.loads(chunks[:end])
+                            self.closes = isinstance(reply, dict) and reply.get('closes') is True
+                            text = self.parse(chunks[:end])
+                            if self.closes and reply.get('hides') is True:
+                                self.closes, self.hides = False, True
+                            return text
+                        if len(chunks) > MAX_REPLY:
+                            raise VoiceError('Dictation too long.')
+                        continue
                 # EOF without a line end: a window that writes its reply when it closes (no layer shell)
                 if self.child.wait(timeout=2) != 0 or not chunks:
                     return None
@@ -426,10 +428,12 @@ class Dictation:
                 self.kill_at = None
             return True
 
-    def close(self):
-        """End the window now (EOF and SIGTERM, SIGKILL later through poll()); wait only if start() is mid-handoff."""
+    def close(self, keep_hidden=False):
+        """End the window now, unless a stop must keep its hidden text. Wait for classification or a start handoff."""
         spare = None
         with self.lock:
+            if keep_hidden and self.hides:
+                return False
             if self.spare is not None and not self._starting:
                 spare, self.spare = self.spare, None
             self._close_locked()
@@ -437,6 +441,7 @@ class Dictation:
                 self._start_done.wait()
         if spare is not None:
             spare.end()
+        return True
 
 
 LIMIT = 1024 * 1024  # larger drafts are left untouched
