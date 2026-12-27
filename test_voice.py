@@ -10726,12 +10726,15 @@ class WarmEngineTests(unittest.TestCase):
     def test_beside_an_engine_that_cannot_be_ended_only_the_needed_one_starts_and_on_the_processor(self):
         release, stuck = os.pipe()
         self.addCleanup(os.close, stuck)
+        # The child announces readiness, like bubblewrap's sandbox process, so kill() always sees one child.
+        self.script = f'exec 3<&0; ({self.READY}exec wc -c <&3 >/dev/null) & wait'
         audio = self.record()
         # what a process in an uninterruptible wait looks like: killed, but its pidfd stays silent
         with patch('backend.os.pidfd_open', return_value=release):
             audio.close()
         self.addCleanup(backend.still_ending)
         self.addCleanup(os.write, stuck, b'.')
+        self.assertTrue(backend.still_ending())
         self.started.clear()
         audio = self.record(KeptRecordingTests.SPEECH * 33, ready=False, wait_ending=False)
         for _ in range(3):
