@@ -9,7 +9,7 @@ once private vulnerability reporting is switched on for the repository.
 Helpful: affected version (`VERSION`), steps to reproduce, expected and actual behaviour. Reports usually get an answer
 within a week. Only the latest version is supported.
 
-How Whisptastic is sandboxed and which residual risks are accepted on purpose: [docs/security.md](docs/security.md).
+How Whisptastic is sandboxed and which residual risks are accepted on purpose: [online security documentation](https://github.com/TwinChoice/whisptastic/blob/main/docs/security.md). The installer does not copy the detailed pages.
 
 ### GitHub settings and release integrity
 
@@ -18,6 +18,8 @@ The repository is set up so that:
 - only actions from GitHub and from this repository may run, and every action is referenced by its full commit SHA;
 - the default `GITHUB_TOKEN` has read-only permission, and workflows cannot approve pull requests;
 - pull requests are switched off, so no workflow runs for an outside pull request.
+
+The workflows have read-only defaults. The package job also has write access for attestations; only the publish job has write access to repository contents.
 
 The workflows use only `actions/checkout`, `actions/attest`, `actions/upload-artifact` and `actions/download-artifact`,
 each pinned to a full commit SHA.
@@ -38,7 +40,7 @@ erscheint, sobald die private Sicherheitsmeldung für das Repository eingeschalt
 Hilfreich sind: betroffene Version (`VERSION`), Schritte zum Nachstellen, erwartetes und tatsächliches Verhalten. Meldungen
 werden in der Regel innerhalb einer Woche beantwortet. Unterstützt wird jeweils nur die neueste Version.
 
-Wie Whisptastic abgeschottet ist und welche Restrisiken bewusst akzeptiert sind: [docs/de/sicherheit.md](docs/de/sicherheit.md).
+Wie Whisptastic abgeschottet ist und welche Restrisiken bewusst akzeptiert sind: [Online-Sicherheitsdokumentation](https://github.com/TwinChoice/whisptastic/blob/main/docs/de/sicherheit.md). Der Installer kopiert die ausführlichen Seiten nicht mit.
 
 ### GitHub-Einstellungen und Integrität von Releases
 
@@ -47,6 +49,8 @@ Das Repository ist so eingerichtet, dass:
 - nur Actions von GitHub und aus diesem Repository laufen dürfen und jede Action über ihre vollständige Commit-SHA referenziert wird;
 - das Standardtoken `GITHUB_TOKEN` nur Leserechte hat und Workflows keine Pull Requests genehmigen können;
 - Pull Requests ausgeschaltet sind, sodass für fremde Pull Requests kein Workflow läuft.
+
+Die Workflows haben standardmäßig nur Leserechte. Der Paketbau erhält zusätzlich Schreibrechte für Herkunftsnachweise; nur die Veröffentlichung darf Repository-Inhalte schreiben.
 
 Die Workflows verwenden nur `actions/checkout`, `actions/attest`, `actions/upload-artifact` und `actions/download-artifact`,
 jeweils an eine vollständige Commit-SHA angeheftet.

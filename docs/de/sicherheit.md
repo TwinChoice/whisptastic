@@ -3,8 +3,7 @@
 [README](../../README.de.md) · [Einrichtung](einrichtung.md) · [Bedienung](bedienung.md) · [Modelle](modelle.md) · **Sicherheit** · [Fehlerhilfe](fehlerhilfe.md) · [Entwicklung](entwicklung.md)
 
 Warum überhaupt lokal: Die Stimme ist ein biometrisches Merkmal und verrät mehr über dich als die Worte. Whisptastic
-nimmt lokal auf und sendet den Entwurf nicht ab. Das Zielprogramm kann ihn speichern oder verarbeiten. Mit einem Agenten,
-der ein lokales Modell nutzt, bleibt auch der Text lokal.
+nimmt lokal auf und sendet den Entwurf nicht ab. Das Zielprogramm kann ihn speichern oder verarbeiten. Ein lokales Modell allein garantiert nicht, dass der Agent den Text lokal verarbeitet.
 
 Sicherheitslücke gefunden? Siehe [SECURITY.md](../../SECURITY.md).
 
@@ -21,13 +20,13 @@ Sicherheitslücke gefunden? Siehe [SECURITY.md](../../SECURITY.md).
 - Mit Parakeet auf der Grafikkarte startet eine Engine in derselben Sandbox schon mit der Aufnahme. Bis zum Stopp bekommt
   sie nur Stille zum Aufwärmen, dann erkennt sie ein Stück und endet. Keine Engine dient einem zweiten Diktat.
 - Mit Grafikkarte: nur der Render-Knoten (`/dev/dri/renderD*`, nie `card*`), der Ordner der Systembibliotheken, der
-  Radeon-Treiber und der passende sysfs-Zweig, alles schreibgeschützt. Shader-Cache aus. Kein beschreibbarer Pfad auf der Festplatte.
+  Radeon-Treiber und der passende sysfs-Zweig. Der Render-Knoten ist als Gerät eingebunden, nicht schreibgeschützt; Bibliotheken, Treiberdaten und sysfs (einschließlich `/sys/dev/char`) sind schreibgeschützt. Shader-Cache aus. Kein beschreibbarer Pfad auf der Festplatte.
 
 **Aufnahme (`pw-record`)**
 
 - Kein Netzwerk, keine Geräte (`/dev/snd` fehlt). Einziger Weg nach draußen ist der lokale PipeWire-Socket.
 - Lesbar: `pw-record`, bash, der Datenordner von PipeWire und der Ordner der Systembibliotheken, alles schreibgeschützt.
-- `libstdbuf` aus coreutils ist schreibgeschützt eingebunden, damit `pw-record` ungepuffert schreibt.
+- Falls vorhanden, ist `libstdbuf` aus coreutils schreibgeschützt eingebunden, damit `pw-record` ungepuffert schreibt.
 
 Der Ordner der Systembibliotheken ist der des Systemladers der Distribution: `/usr/lib64` (Fedora),
 `/usr/lib/x86_64-linux-gnu` (Debian, Ubuntu) oder ganz `/usr/lib` (Arch). Alles darin ist öffentliche Systemsoftware und
@@ -35,7 +34,7 @@ nur lesbar.
 
 **Grenzen**
 
-- Dateigrößen-Limit je Helfer (`prlimit`): Aufnahme 15 min Audio plus 4 MB, Erkennung 16 MB.
+- Dateigrößen-Limit je Helfer (`prlimit`): Aufnahme 15 min Audio plus 4 MiB, Erkennung 16 MiB.
 - Watchdog: Aufnahme 15:02, Erkennung 600 s je Stück einer langen Aufnahme.
 - Stirbt Whisptastic, sterben die Helfer mit (`--die-with-parent`).
 - `/dev` und jedes tmpfs in einer Sandbox sind schreibgeschützt oder größenbegrenzt, ein Helfer kann darüber nicht den
@@ -44,42 +43,40 @@ nur lesbar.
 
 ## Was wo bleibt
 
-- **Netzwerk nur bei der Einrichtung.** `install.sh` lädt whisper.cpp von GitHub und Modelle von Hugging Face. Wie bei
-  jedem Download sehen diese Anbieter deine IP-Adresse. Das Diktat selbst nutzt nie das Netzwerk.
-- **Audio, Diagnose, Transkript** gibt es nur als namenlose `0600`-Dateien (`O_TMPFILE`) in `$XDG_RUNTIME_DIR`, also im
-  Arbeitsspeicher (tmpfs). Solange eine lange Aufnahme mit einem Parakeet-Modell läuft, liegen Kopien ihrer fertigen
+- **Netzwerk und Abschottung.** `install.sh` lädt whisper.cpp von GitHub und Modelle von Hugging Face. Wie bei
+  jedem Download sehen diese Anbieter deine IP-Adresse. Aufnahme und Erkennung laufen ohne Netzwerk; Agent, Geräteabfrage und Tonwiedergabe liegen außerhalb dieser Sandboxen.
+- **Audio und Diagnose** nutzen namenlose `0600`-Dateien (`O_TMPFILE`) in `$XDG_RUNTIME_DIR`, also im
+  Arbeitsspeicher (tmpfs). Whisper schreibt außerdem kurz eine benannte Ergebnisdatei in sein privates Sandbox-tmpfs. Solange eine lange Aufnahme mit einem Parakeet-Modell läuft, liegen Kopien ihrer fertigen
   Stücke und deren Texte zusätzlich in namenlosen Dateien im Speicher und im Speicher von Whisptastic. Wie jeder Speicher kann er im Swap landen, wenn dein System auf die Platte auslagert. Spätestens mit dem Prozessende sind sie weg. Keine Logs mit Transkripten. Aider führt im Projektordner einen eigenen
   Eingabe- und Chatverlauf (`.aider.input.history`, `.aider.chat.history.md`), diktierter Text eingeschlossen, wie
   getippter. Aiders `--input-history-file` und `--chat-history-file` legen fest, wo sie landen.
-- Eine Ausnahme bei den Terminal-Agenten (Claude Code, Codex, OpenCode, Aider): Zwischen Diktatende und Editor-Aufruf
+- Bei den sechs Relay-Startern (Claude Code, Codex, OpenCode, Aider, Antigravity und `pi-voice`): Zwischen Diktatende und Editor-Aufruf
   des Agenten wartet der fertige Text als `0600`-Datei in `$XDG_RUNTIME_DIR/whisptastic-pending/` (Ordner 0700, atomar
   geschrieben). Der Editor nimmt ihn nur an, solange das Relay ihn übergibt, höchstens 8 s nach der ersten Editor-Taste
-  des Relays (Strg+G, in OpenCode Strg+Alt+G, in Aider Strg+X Strg+E). Bei Codex wiederholt das Relay die Taste
+  des Relays (Strg+G, in OpenCode Strg+Alt+G, in Aider Strg+X Strg+E), angehaltene Zeit nicht mitgerechnet. Bei Codex wiederholt das Relay die Taste
   gegebenenfalls innerhalb dieser Zeit. Eine wiederholte Taste, die nicht mehr
   gebraucht wird, lässt den Entwurf unverändert, wenn sie höchstens 30 s nach dem vorherigen Editorlauf gelesen wird.
   Das Relay merkt sich jedes Strg+G, das du selbst tippst, damit deine Taste nicht als Wiederholung zählt. Nach dem
-  Übergabefenster öffnet deine eigene Editor-Taste deinen normalen Editor, und nur die nächste Diktiertaste bietet den Text erneut an, bis zu 10 Minuten lang. Gelöscht
+  Übergabefenster öffnet deine eigene Editor-Taste deinen normalen Editor, und nur die nächste Diktiertaste bietet den Text erneut an, bis zu 10 Minuten lang. Das begrenzt das erneute Anbieten, nicht die Speicherung. Gelöscht
   wird er bei der Übergabe und wenn das Relay endet. Den Text eines hart beendeten Relays entfernt die nächste
   Diktiertaste in einem Relay-Terminal oder der nächste Start eines Relays.
 - **Pi und OMP.** Ihre Erweiterung behält einen Text, den sie nicht einfügen konnte, bis zur nächsten Nutzung des
   Diktats im Speicher des Agenten. Wie anderer Prozessspeicher kann er im Swap oder Ruhezustandsabbild landen.
 - **Letztes Diktat erneut.** Neben dieser Datei hält das Relay den zuletzt fertigen Text im eigenen Prozessspeicher, damit
-  das Fenster ihn noch einmal anbieten kann (Taste R). Whisptastic schreibt ihn nie (keine Datei, kein Log, keine
-  Benachrichtigung, auch nicht in einer Zustandszeile ans Fenster), reicht ihn nur wie ein neues Diktat an den Agenten
-  weiter und verwirft ihn, wenn das Relay endet. Wie jeder Prozessspeicher kann er im Swap landen, wenn dein System
+  das Fenster ihn noch einmal anbieten kann (Taste R). Bei erneuter Übergabe schreibt Whisptastic ihn wie ein neues Diktat in die Übergabedatei, aber nicht in ein Log, eine
+  Benachrichtigung oder eine Zustandszeile ans Fenster und verwirft ihn, wenn das Relay endet. Wie jeder Prozessspeicher kann er im Swap landen, wenn dein System
   auslagert. Das Fenster erfährt nur, dass ein Text da ist, nicht was darin steht.
 - **Tastenbrücke um Herdr.** `whisptastic-agent herdr` (einfaches `herdr` mit Shell-Integration) startet Herdr auf
   einem privaten Pseudo-Terminal. Alles, was du in Herdr tippst, geht durch sie. Sie speichert und schreibt nichts davon,
   startet kein Diktat und ändert nur eines: Die rechte <kbd>Strg</kbd> wird auf dem Weg zu Herdr zu F25.
 - **Dienst für die rechte Strg** (optional, installierst nur du mit `sudo … right-ctrl-service install`). Er liest die
   Tastaturen unter `/dev/input` und sieht damit jede Taste, auch Passwörter. Darum ist er ein eigenes Programm, das sonst
-  nichts kann, und darum muss niemand in die Gruppe `input`, was die Tastaturen allen deinen Programmen öffnen würde.
+  nichts kann, und darum muss niemand in die Gruppe `input`, was die Tastaturen allen deinen Programmen öffnen würde. Der Dienst braucht systemd, die Gruppe `input` und eine aktive lokale Sitzung auf seat0.
   - Heraus kommt ein Byte je Ereignis: Die rechte <kbd>Strg</kbd> wurde allein gedrückt, eine andere Taste wurde gedrückt, während
     sie gehalten war (nicht welche, einmal je Druck), die rechte <kbd>Strg</kbd> wurde losgelassen. Über andere Tasten sagt er
     nichts.
-  - Er bewahrt nichts auf. Die Tastaturen sind nur offen, solange das Terminal eines Agenten den Fokus hat und den Dienst
-    benutzt, und 2 Sekunden länger.
-  - systemd startet ihn als eigenen Benutzer ohne Rechte, ohne Netzwerk und ohne den Systembus. Er sieht keinen
+  - Er bewahrt nichts auf. Eine zugelassene Verbindung kann die Tastaturen öffnen, auch eine Statusprüfung. Beim Halten kann ein Relay nach einem Fokuswechsel verbunden bleiben. Zwei Sekunden nach der letzten Trennung schließt der Dienst die Tastaturen.
+  - systemd startet ihn als eigenen Benutzer in der Gruppe `input`, ohne Netzwerk und ohne den Systembus. Er sieht keinen
     Home-Ordner und keinen anderen Prozess, liest keine Geräte außer Eingabegeräten, kann keine Tastendrücke erzeugen und
     nur in den Ordner seines Sockets schreiben (`/run/whisptastic-keys`), der mit ihm verschwindet.
   - Er antwortet nur dem Benutzer, dessen Sitzung auf dem Bildschirm ist, bei jedem Ereignis neu geprüft. Jedes Programm
@@ -111,8 +108,8 @@ nur lesbar.
   Darin stehen Terminalnamen wie `vte+tmux`, nichts Getipptes. `whisptastic --key-test` zeigt vom Angekommenen nur
   druckbare Zeichen, Escape-Sequenzen erreichen deinen Bildschirm nie.
 - `whisptastic-agent claude`, `opencode-voice`, `aider-voice`, `agy-voice` und `pi-voice` setzen `TMPDIR` auf einen privaten Ordner im selben Speicher,
-  weil der Agent dort seine Entwurfsdatei ablegt. Programme, die der Agent startet, erben ihn. `opencode-voice` startet
-  OpenCode mit einem privaten Server (`--standalone`), der mit der Sitzung endet. So behält OpenCodes Hintergrunddienst
+  weil der Agent dort seine Entwurfsdatei ablegt. Programme, die der Agent startet, erben ihn. Für das zusätzliche Editor-Kürzel braucht OpenCode eine ergänzbare `OPENCODE_CLI_CONFIG_CONTENT`. `opencode-voice` startet
+  OpenCode normalerweise mit einem privaten Server (`--standalone`), der mit der Sitzung endet, außer wenn bereits ein Server vorgegeben ist. Im Standalone-Modus behält OpenCodes Hintergrunddienst
   weder diesen Ordner noch die Umgebung des Relays. `$XDG_RUNTIME_DIR` ist klein (meist 10 % des RAM), ein Build mit
   sehr großen temporären Dateien kann ihn füllen. Für so einen Auftrag `TMPDIR=/tmp` vor den Befehl setzen.
 - **Wörterbuch** (`~/.config/whisptastic/dictionary.txt`, `0600`, atomar geschrieben). Gelesen wird nur eine normale
@@ -129,7 +126,7 @@ nur lesbar.
   Aufnahme und Erkennung in ihrer Sandbox schreibt das System keinen Absturzbericht. Bei einem harten Core-Dump-Limit
   von 0 lässt sich das nicht einstellen: Das System-Journal kann dann Befehlszeilen, Umgebung, offene Dateinamen und
   Einhängepunkte erfassen. Darin stehen weder Wörter aus dem Wörterbuch noch gesprochener Text.
-- Live-Pegel und Mikrotest lesen dieselbe Aufnahme. Es gibt keinen zweiten Mikrofonzugriff.
+- Der Live-Pegel nutzt die laufende Aufnahme. Der getrennte Mikrofontest startet eine eigene Aufnahme.
 - **Fensterzustand** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice): Das Relay meldet dem Fenster, wenn ein
   letztes Diktat bereitliegt (`{"state":"again"}`), reicht vor der Übergabe Terminal-Ereignisse für die rechte <kbd>Strg</kbd> und
   <kbd>Esc</kbd> weiter (`rctrl_tap`, `rctrl_release`, `rctrl_pause`) und meldet nach der Textzeile, wie die Übergabe läuft, als JSON-Zeilen auf
@@ -156,16 +153,15 @@ nur lesbar.
   hart beendet wird) oder nach 10 Minuten.
 - **Fehlerton:** `/usr/bin/pw-play` spielt eine von drei mitgelieferten `.oga`-Dateien, außerhalb von bubblewrap. Es
   bekommt einen festen Pfad, gebildet nur aus den drei bekannten Auswahlen (nie aus Text in `settings.json`), keine
-  Shell, `/` als Arbeitsordner, aus der Umgebung nur `XDG_RUNTIME_DIR` und `PIPEWIRE_RUNTIME_DIR`, kein Netz, keine
-  Nutzerdaten.
+  Shell, `/` als Arbeitsordner, aus der Umgebung nur `XDG_RUNTIME_DIR` und `PIPEWIRE_RUNTIME_DIR` und keine
+  Nutzerdaten. Der Prozess ist nicht vom Netzwerk abgeschottet.
 - **Übergabe** an den Agenten über eine private Pipe als JSON `{"version":1,"text":"…"}` (oder
   `{"version":1,"again":true}`, um das letzte Diktat des Relays erneut anzufordern). Pi und OMP fügen sie mit
   `ctx.ui.setEditorText()` ein. Die Terminal-Agenten lesen sie aus ihrer Datei für den externen Editor. Abschicken ist
   immer deine Taste.
-- Solange Whisptastic offen ist und bis der Text übergeben ist, entfernt das Relay <kbd>Enter</kbd> aus dem, was du ins Terminal
-  tippst (außerhalb von Einfügungen). Der Agent kann seinen Entwurf so nicht versehentlich abschicken. Andere Tasten
-  kommen wie gewohnt an. `agent-editor`, `codex-editor` und `draft-editor` verwerfen zusätzlich Tasten, die während der
+- Während des Diktats und der aktiven Übergabe filtert das Relay <kbd>Enter</kbd> außerhalb eingefügter Blöcke. Beim Warten auf Aider oder deinen eigenen Editor reicht es <kbd>Enter</kbd> durch. Andere Tasten kommen wie gewohnt an. `agent-editor`, `codex-editor` und `draft-editor` verwerfen zusätzlich Tasten, die während der
   Übergabe selbst ankommen (`tcflush`).
+- **Lokale Daten:** Einstellungen (bei beschädigten Einstellungen auch eine Sicherung), die Antwort zur Shell-Integration, Startdateipfade und Installationsprotokolle bleiben auf der Platte.
 - Gerätenamen erscheinen ohne Steuer- und Bidi-Zeichen. Ein Gerätename kann also keinen Text umsortieren oder
   verstecken. Ähnlich aussehende Namen sind weiter möglich.
 - Herdrs `agent.prompt` und `pane.send_text` schreiben Text **und <kbd>Enter</kbd>**, ohne den Sitzungszustand zu prüfen.
@@ -182,7 +178,7 @@ nur lesbar.
   einzuschränken würde jedes Programm treffen.
 - Programme desselben Benutzers liegen innerhalb der Vertrauensgrenze. Helferprozesse sind nach `exec` wieder
   „dumpable“. Ihre Audio-Dateideskriptoren wären für solche Programme über `/proc/<pid>/fd` lesbar.
-- **Claude Code, OpenCode und Aider** brauchen eine Entwurfsdatei mit Namen. Sie liegt in einem privaten Ordner (0700)
+- **Claude Code, OpenCode, Aider, Antigravity und `pi-voice`** nutzen eine Entwurfsdatei mit Namen. Sie liegt in einem privaten Ordner (0700)
   im Arbeitsspeicher und wird beim Schließen gelöscht. Solange ein weiterlaufendes Programm des Agenten noch die Sperre
   des Ordners hält (`flock`), bleiben der Ordner und der Text darin liegen. Solche Ordner und die einer abgestürzten
   Sitzung räumen die Starter bei einem späteren Start weg, sobald kein Prozess mehr die Sperre hält. OpenCode benennt die Datei nach der Uhrzeit, das ist
@@ -193,16 +189,15 @@ nur lesbar.
   Text landet nie in einer anderen Datei. Aiders Ja/Nein-Fragen erkennt das Relay an ihrem Text `(Y)es/(N)o`: Eine Frage
   in anderer Form, etwa aus einer späteren Aider-Version, bekäme den Text als Antwort. Abgeschickt wird nichts, <kbd>Enter</kbd>
   bleibt deine Taste.
-- **Codex** bestimmt den Ort seiner Entwurfsdatei selbst: `~/.codex/editor/.tmpXXXXXX.md` (codex-cli 0.165.x) oder
-  `<Projekt>/.codex/editor/.tmpXXXXXX.md` (codex-cli 0.177+), Ordner von `codex-editor` auf 0700 verengt, Datei 0600,
-  **auf der Festplatte**. Sie enthält deinen bisherigen Entwurf und den diktierten Text nur für den Moment der Übergabe,
+- **Codex** bestimmt den Ort seiner Entwurfsdatei selbst: `$CODEX_HOME/editor/.tmpXXXXXX.md` (codex-cli 0.165.x; standardmäßig `~/.codex/editor/`) oder
+  `<Projekt>/.codex/editor/.tmpXXXXXX.md` (codex-cli 0.177.x), Projektordner von `codex-editor` auf 0700 verengt, Datei 0600,
+  **auf der Festplatte**. Der Starter kann den Home-Entwurfsordner anlegen oder seine Rechte auf 0700 setzen. Sie enthält deinen bisherigen Entwurf und den diktierten Text nur für den Moment der Übergabe,
   oder solange dein eigener Editor nach deinem eigenen <kbd>Strg+G</kbd> offen ist. Danach löscht Codex die Datei. Stürzt Codex ab, kann
   sie liegen bleiben. Auf Copy-on-Write- oder Journaling-Dateisystemen können gelöschte Daten auf der Platte
   bleiben, bis sie überschrieben werden. Wenn dir das wichtig ist: Festplattenverschlüsselung. Audio landet nie dort,
   nur der Text.
 - Grafikzugriff vergrößert die Angriffsfläche um den amdgpu-Kerneltreiber. Kernel und Mesa aktuell halten.
-- Ein Fenster, dessen Agent während eines Diktats endete, kopiert wie ohne Agent: nach <kbd>Enter</kbd>, wenn es den Fokus
-  hat, sonst mit **Alles kopieren**. Die Hinweise unter „Ohne Agent“ gelten auch für dieses Fenster.
+- Endet der Agent während des Diktats, kann das aktive Fenster nach der Erkennung automatisch kopieren. Ohne Fokus oder bei bereits wartendem Text nutze **Alles kopieren**. Die Kopie braucht einen laufenden Anbieter und kann beim Prozessende verschwinden. Die Hinweise unter „Ohne Agent“ gelten auch für dieses Fenster.
 - Ohne Agent: Text in der Vorschau markieren setzt die Wayland-Primärauswahl. Der Zwischenablage-Verlauf von Plasma
   speichert sie nur, wenn das in seinen Einstellungen an ist, ab Werk ist es aus. In Plasma 6.8 heißt die Einstellung
   **Im Verlauf speichern: Mit dem Mauszeiger oder der Tastatur ausgewählter Text**, in Versionen wie 6.2 auf Englisch
