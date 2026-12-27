@@ -860,7 +860,13 @@ class HerdrKeys:
             if match.group(0) == FOCUS_OUT:
                 self.pressed_at = None
             event = key_event(match.group(1), match.group(2)) if match.group(2) in KEY_FINALS else None
-            return b'' if event is None or event.event == RELEASE else b'.'
+            if event is None or event.event == RELEASE:
+                return b''
+            # A hold already passed on still has to stay a combination. Only a key that carries Ctrl shows that: a
+            # release seen elsewhere leaves holding set while the user types.
+            if self.holding and (event.mods - 1) & CTRL:
+                self.seen.repeating = True
+            return b'.'
         out = b''
         if CSI.sub(look, PRIVATE_CSI.sub(b'', data)):
             out = self.right_ctrl(KEY)

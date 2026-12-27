@@ -15206,6 +15206,34 @@ raise SystemExit(7)
         self.now += 1
         self.assertEqual(sent + keys.flush(), b'\x1b[99;5u\x1b[99;5:3u')
 
+    def test_one_repeat_after_right_ctrl_c_in_a_hold_sends_herdr_no_tap(self):
+        """Asked for: a combination stays cancelled until Right Ctrl is let go, also once the hold has gone out."""
+        keys = self.bridge()
+        keys.feed(KITTY_PRESS)
+        self.now += 0.3
+        keys.flush()  # the hold goes out
+        keys.feed(b'\x1b[99;5u\x1b[99;5:3u')
+        self.now += 0.05
+        sent = keys.feed(KITTY_REPEAT)
+        self.now += 0.02
+        sent += keys.feed(KITTY_RELEASE)
+        self.now += 1
+        self.assertEqual(sent + keys.flush(), b'')
+
+    def test_typing_after_a_hold_released_in_the_window_keeps_the_next_tap_through_herdr(self):
+        """Kitty reports the press after a release seen by the window as a repeat; it still counts."""
+        keys = self.bridge()
+        keys.feed(KITTY_PRESS)
+        self.now += 0.3
+        keys.flush()  # the hold goes out; its release goes to the window
+        self.now += 2
+        keys.feed(b'\x1b[A')  # arrow up, no Ctrl
+        self.now += 1
+        sent = keys.feed(KITTY_REPEAT)
+        self.now += 0.08
+        sent += keys.feed(KITTY_RELEASE)
+        self.assertEqual(sent, self.relay.HERDR_PRESS + self.relay.HERDR_RELEASE)
+
     def test_a_held_key_that_repeats_keeps_its_one_hold_through_herdr(self):
         """Asked for: in a terminal that repeats modifier keys, a held Right Ctrl stays one hold, released once."""
         keys = self.bridge()
