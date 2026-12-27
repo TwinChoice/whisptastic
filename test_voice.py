@@ -3392,8 +3392,10 @@ class HarnessExtensionTests(unittest.TestCase):
                             ('slow repeat', (0, 600, 800, 1000))):
             with self.subTest(name):
                 self.assertEqual(self.escapes_heard(*((at, 'escape') for at in times)), 1)
-        with self.subTest('marked repeat after a long delay'):
-            self.assertEqual(self.escapes_heard((0, '\x1b[27u'), (1100, '\x1b[27;1:2u'), (1500, '\x1b[27;1:3u')), 1)
+        for name, repeat in (('marked repeat after a long delay', '\x1b[27;1:2u'),
+                             ('marked repeat with its text', '\x1b[27;1:2;27u')):
+            with self.subTest(name):
+                self.assertEqual(self.escapes_heard((0, '\x1b[27u'), (1100, repeat), (1500, '\x1b[27;1:3u')), 1)
 
     def test_two_escape_presses_are_two(self):
         """README.md: press Esc twice within 2.5 s to discard a long recording, a second apart where the terminal
@@ -11507,8 +11509,10 @@ class CloseConfirmTests(unittest.TestCase):
         for name, key in (('Esc', voice.Gdk.KEY_Escape), ('Backspace', voice.Gdk.KEY_BackSpace)):
             with self.subTest(name), patch('voice.Audio') as fresh:
                 self.down(key)
+                self.assertIsNotNone(self.w.asked)
                 self.w.window.is_active.return_value = False
                 self.w.focus_changed()
+                self.assertIsNone(self.w.asked)
                 self.w.window.is_active.return_value = True
                 self.w.focus_changed()
                 self.at(0.6)

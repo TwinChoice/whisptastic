@@ -1600,6 +1600,8 @@ class VoiceWindow:
         # not answer a "discard?" asked before.
         self.close_guard.disarm()
         self.reset_guard.disarm()
+        if self.asked is not None:
+            self.withdraw_question()  # at once: "press again" no longer holds
 
     def fail(self, exc):
         self.right_ctrl.reset_all()

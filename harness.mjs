@@ -209,7 +209,7 @@ export function registerVoice(pi, host, matchesKey, truncateToWidth, command = '
             escAt = -Infinity;
             return;
           }
-          if (!matchesKey(key, 'escape') || /:2[u~]$/.test(key)) return;
+          if (!matchesKey(key, 'escape') || /:2(;[\d:]*)?[u~]$/.test(key)) return;
           const now = performance.now();
           const held = now - escAt < ESC_PAUSE_MS;
           escAt = now;
