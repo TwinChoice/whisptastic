@@ -7176,6 +7176,8 @@ class DictationTests(unittest.TestCase):
                 else:
                     relay.signals.append(ending_signal)
                     relay.handle_signals()
+                    relay.status = 128 + ending_signal
+                    relay.end_delivery()
             relay.handle_results()
             relay.check_delivery()
             self.assertFalse(path.exists())
@@ -7192,7 +7194,49 @@ class DictationTests(unittest.TestCase):
     def test_pending_hidden_reply_is_kept_when_the_agent_ends_behind(self):
         self.hidden_reply_while_agent_ends_behind(queued_result=False)
 
-    def test_hidden_reply_is_kept_when_the_agent_receives_an_ending_signal(self):
+    def ending_behind_with_active_editor_claim(self, confirmed):
+        self.fake(self.HIDDEN_REPLY +
+                  'for line in sys.stdin.buffer:\n'
+                  '    sys.stdout.buffer.write(line); sys.stdout.buffer.flush()\n'
+                  'time.sleep(30)\n')
+        runtime = Path(tempfile.mkdtemp(dir=self.home))
+        runtime.chmod(0o700)
+        with patch.object(self.bridge, 'runtime_dir', return_value=runtime):
+            relay = load_relay().Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
+            self.addCleanup(relay.drop_pending)
+            self.addCleanup(self.bridge._release)
+            d = self.start()
+            answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
+            self.addCleanup(answer.close)
+            text = d.read_text(self.parent_r)
+            relay.window = d
+            path = self.bridge.pending_path(relay.relay_id, create=True)
+            self.bridge.write_pending(path, text)
+            relay.deliver(path)
+            self.assertTrue(select.select([answer], [], [], 3)[0])
+            self.assertEqual(answer.readline(), b'{"state": "delivering"}\n')
+            with patch.dict(os.environ, {'WHISPTASTIC_RELAY': relay.relay_id}):
+                self.assertEqual(self.bridge.take_pending(), b'Hallo')
+                with patch.object(signal, 'signal'), patch.object(relay, 'send'):
+                    relay.end_from_behind()
+                self.assertFalse(select.select([answer], [], [], 0.1)[0])
+                self.assertTrue(self.bridge.taking_path(path).exists())
+                if confirmed:
+                    self.bridge.taken()
+                else:
+                    self.bridge.give_back(text)
+                relay.check_delivery()
+            self.assertTrue(select.select([answer], [], [], 3)[0])
+            expected = b'{"state": "done"}\n' if confirmed else b'{"state": "agent_gone"}\n'
+            self.assertEqual(answer.readline(), expected)
+
+    def test_ending_behind_waits_for_a_confirmed_editor_claim(self):
+        self.ending_behind_with_active_editor_claim(confirmed=True)
+
+    def test_ending_behind_keeps_a_failed_editor_claim(self):
+        self.ending_behind_with_active_editor_claim(confirmed=False)
+
+    def test_hidden_reply_is_kept_when_the_agent_exits_after_an_ending_signal(self):
         for sig in (signal.SIGTERM, signal.SIGHUP):
             for queued in (True, False):
                 with self.subTest(signal=sig, queued_result=queued):
@@ -8188,6 +8232,47 @@ class RelayHandoverTests(unittest.TestCase):
             self.assertTrue(self.r.pressed())
         self.assertIsNone(self.r.delivery)
 
+    def test_returned_copy_waits_when_pending_folder_cannot_be_searched(self):
+        self.window.hides = True
+        self.window.release_text.return_value = True
+        self.window.released = True
+        path = self.pending()
+        self.r.offered_again = True
+        path.parent.chmod(0o500)
+        self.addCleanup(path.parent.chmod, 0o700)
+        with patch.object(self.relay.threading, 'Thread'):
+            self.assertFalse(self.r.pressed())
+            self.window.child.poll.return_value = 0
+            self.window.poll.return_value = False
+            self.r.tend_windows()
+            path.parent.chmod(0o400)
+            self.assertFalse(self.r.pressed())
+            self.assertFalse(self.r.dictating)
+            path.parent.chmod(0o700)
+            self.assertTrue(self.r.pressed())
+            self.assertFalse(path.exists())
+
+    def test_foreground_agent_that_survives_a_signal_keeps_its_input_and_dictation(self):
+        for sig in (signal.SIGHUP, signal.SIGTERM):
+            with self.subTest(signal=sig):
+                self.r = self.relay.Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
+                self.r.to_agent += b'typed input'
+                self.r.signals.append(sig)
+                with patch.object(self.r, 'send'), patch.object(self.relay, 'terminal_gone', return_value=False):
+                    self.r.handle_signals()
+                self.assertEqual(self.r.to_agent, b'typed input')
+                with patch.object(self.relay.threading, 'Thread'):
+                    self.assertTrue(self.r.pressed())
+                self.assertTrue(self.r.dictating)
+
+    def test_foreground_key_bridge_keeps_queued_input_after_a_signal(self):
+        bridge = self.relay.KeyBridge(['/bin/true'])
+        bridge.to_agent += b'typed input'
+        bridge.signals.append(signal.SIGTERM)
+        with patch.object(bridge, 'send'):
+            bridge.handle_signals()
+        self.assertEqual(bridge.to_agent, b'typed input')
+
     def test_a_dictation_key_cannot_start_after_the_agent_ends_behind_the_shell(self):
         self.r.behind = True
         with patch.object(self.relay.threading, 'Thread'):
@@ -8576,6 +8661,31 @@ class RelayHandoverTests(unittest.TestCase):
                 patch.object(self.r, 'drain'):
             self.r.loop(98)
         return timeouts
+
+    def test_ending_signal_is_handled_before_a_ready_editor_key_is_written(self):
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        tty.setraw(slave)
+        os.set_blocking(slave, False)
+        self.r.master, self.r.pid = master, 999999999
+        self.r.to_agent += self.r.editor_key
+        calls = []
+
+        def ready(_r, _w, _x, _timeout=None):
+            calls.append(True)
+            if len(calls) == 1:
+                self.r.signals.append(signal.SIGTERM)
+                return [], [master], []
+            self.r.status = 0
+            return [], [], []
+
+        with patch.object(self.relay.select, 'select', side_effect=ready), \
+                patch.object(self.r, 'send'), patch.object(self.r, 'follow_service'), \
+                patch.object(self.r, 'drain'), patch.object(self.r, 'write_out'):
+            self.r.loop(-1)
+        with self.assertRaises(BlockingIOError):
+            os.read(slave, 100)
 
     def test_handover_polls_during_initial_service_timer_and_keeps_idle_and_esc_waits(self):
         now = [100.5]

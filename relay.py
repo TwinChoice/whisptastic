@@ -1308,7 +1308,10 @@ class Relay:
                         pass
                 except BlockingIOError:
                     pass
-            if 0 in readable:
+            ending_signal = any(sig == signal.SIGHUP or sig in ENDING for sig in self.signals)
+            if ending_signal:
+                self.handle_signals()
+            if 0 in readable and not (self.behind or self.hung_up):
                 try:
                     data = os.read(0, 65536)
                 except BlockingIOError:
@@ -1337,7 +1340,10 @@ class Relay:
                 self.hang_up()
             if self.master in readable and not self.hung_up:  # replaced in this round, its end is not the agent's
                 alive = self.from_agent()
-            if writable and self.to_agent:
+            if any(sig == signal.SIGHUP or sig in ENDING for sig in self.signals):
+                ending_signal = True
+                self.handle_signals()
+            if writable and self.to_agent and not ending_signal:
                 try:
                     n = os.write(self.master, self.to_agent)
                     if self.to_agent[:n].endswith(b'\x1b'):
@@ -1454,10 +1460,8 @@ class Relay:
                 if terminal_gone():
                     self.hang_up()
                 elif not self.hung_up:
-                    self.end_delivery()
                     self.send(sig)
             elif sig in ENDING:
-                self.end_delivery()
                 self.send(signal.SIGTERM)  # end the agent cleanly, the relay restores the terminal afterwards
             elif sig == signal.SIGTSTP:  # kill -TSTP from outside: stop the agent, the keeper reports it
                 try:
@@ -1484,8 +1488,10 @@ class Relay:
             return
         self.ending = True
         self.to_agent.clear()
-        self.release_windows()
-        self.delivery = self.waiting = self.waiting_reason = None
+        active_claim = self.release_windows()
+        if not active_claim:
+            self.delivery = None
+        self.waiting = self.waiting_reason = None
         self.alert = False
         self._sync_enter_block()
 
@@ -1769,8 +1775,12 @@ class Relay:
         remove_stale()
         try:
             path = pending_path(self.relay_id, create=True)
-            untaken = os.path.lexists(path)
-            fresh = untaken and time.time() - os.lstat(path).st_mtime <= KEEP_SECONDS  # negative: clock set back
+            try:
+                info = os.lstat(path)
+            except FileNotFoundError:
+                info = None
+            untaken = info is not None
+            fresh = untaken and time.time() - info.st_mtime <= KEEP_SECONDS  # negative: clock set back
         except (OSError, VoiceError):
             notify(t('relay.failed'))
             return False
@@ -1877,19 +1887,36 @@ class Relay:
         if key:
             notify(t(key, keys=keytest.dictation_keys(brackets=True)))
 
+    @staticmethod
+    def claim_active(path):
+        try:
+            os.lstat(path)
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+        return locked(path, error_is_locked=True)
+
     def release_windows(self):
-        """The agent ended: a window still dictating, or holding a text the agent never took, stays on its own."""
-        untaken = False
+        """Return untaken text, leaving an active editor claim alone until its outcome or the agent's exit."""
+        untaken = active_claim = False
         try:
             path = pending_path(self.relay_id)
-            untaken = os.path.lexists(path) or os.path.lexists(taking_path(path))
-            os.unlink(path)  # before the window hears of it: an editor of an agent that is still ending gets nothing
+            untaken = os.path.lexists(path)
+            try:
+                os.unlink(path)  # no editor can claim the pending file after the return
+            except OSError:
+                pass
+            claim = taking_path(path)
+            active_claim = self.claim_active(claim)
+            untaken = untaken or os.path.lexists(claim)
         except (OSError, VoiceError):
-            pass  # no text, or an editor has it
+            pass
         if self.dictation is not None:
             self.dictation.agent_ended()
-        if untaken and self.window is not None:
+        if untaken and self.window is not None and (not active_claim or self.status is not None):
             self.window.agent_ended()
+        return active_claim
 
     def close_window(self):
         self.alert = False
@@ -2023,6 +2050,18 @@ class Relay:
         self.report(RelayState.DELIVERING)
 
     def check_delivery(self):
+        if self.ending and self.delivery:
+            path = self.delivery[0]
+            claim = taking_path(path)
+            if self.claim_active(claim):
+                return
+            self.delivery = None
+            self._sync_enter_block()
+            if os.path.lexists(path) or os.path.lexists(claim):
+                self.release_windows()
+            else:
+                self.report(RelayState.DONE)
+            return
         reason = self.blocked() if self.waiting else None
         if self.waiting and not reason:
             self.deliver(self.waiting)
