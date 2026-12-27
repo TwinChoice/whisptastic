@@ -439,10 +439,10 @@ class InstallerRequirementTests(unittest.TestCase):
         self.assertEqual(repair.returncode, 0, repair.stdout + repair.stderr)
 
 
-    def _earlier_fish_file_without_a_manifest(self, sb):
-        fish = sb.home / '.config/fish/conf.d/whisptastic.fish'
+    def _earlier_fish_file_without_a_manifest(self, sb, config='.config', extra_env=None):
+        fish = sb.home / config / 'fish/conf.d/whisptastic.fish'
         fish.parent.mkdir(parents=True)
-        first = sb.run_install('--shell-integration')
+        first = sb.run_install('--shell-integration', extra_env=extra_env)
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
         earlier = fish.read_text(encoding='utf-8').replace('~/.local/share/whisptastic/install.sh --no-',
                                                            './install.sh --no-')
@@ -474,6 +474,80 @@ class InstallerRequirementTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn('# ~/.local/share/whisptastic/install.sh --no-shell-integration removes this file.',
                               fish.read_text(encoding='utf-8'))
+
+
+    def test_a_fish_file_in_another_config_folder_is_removed_without_a_manifest(self):
+        """A later shell may lack the XDG_CONFIG_HOME the integration was installed with."""
+        fish = self._earlier_fish_file_without_a_manifest(
+            self.sb, '.other-config', {'XDG_CONFIG_HOME': str(self.sb.home / '.other-config')})
+
+        result = self.sb.run_install('--no-shell-integration')
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(fish.exists(), result.stdout + result.stderr)
+
+    def test_an_install_folder_that_is_a_symlink_to_the_source_is_not_the_installed_copy(self):
+        """The refusal told people to remove the symlink and then to run install.sh through it."""
+        target = self.sb.home / '.local/share/whisptastic'
+        target.parent.mkdir(parents=True)
+        target.symlink_to(self.sb.src)
+
+        unfinished = self.sb.run_install('--model')
+        check = self.sb.run_install('--check')
+
+        self.assertIn('see ./install.sh --list-models', unfinished.stderr)
+        self.assertNotIn('already running from', check.stdout)
+        self.assertNotIn('~/.local/share/whisptastic/install.sh', check.stdout + check.stderr)
+
+    def test_a_home_with_a_trailing_slash_installs_the_same_files(self):
+        """A run with HOME=/home/name/ wrote doubled slashes, and the next run reported the install as broken."""
+        (self.sb.home / '.pi/agent').mkdir(parents=True)
+        first = self.sb.run_install()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        installed = self.sb.home / '.local/share/whisptastic/install.sh'
+        slash = {'HOME': f'{self.sb.home}/'}
+        again = self.sb.run_install(script=installed, extra_env=slash)
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+
+        check = self.sb.run_install('--check', script=installed)
+
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        (installed.parent / '.install-manifest.sha256').unlink()
+        unlisted = self.sb.run_install(script=installed, extra_env=slash)
+        self.assertEqual(unlisted.returncode, 0, unlisted.stdout + unlisted.stderr)
+
+    def test_unreadable_shell_files_are_reported_without_shell_errors(self):
+        """Every run printed the shell's or Python's own error for a startup file it may not read."""
+        fish = self.sb.home / '.config/fish/conf.d/whisptastic.fish'
+        fish.parent.mkdir(parents=True)
+        bashrc = self.sb.home / '.bashrc'
+        bashrc.write_text('# mine\n', encoding='utf-8')
+        first = self.sb.run_install('--shell-integration')
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        for path in (fish, bashrc):
+            path.chmod(0)
+            self.addCleanup(path.chmod, 0o600)
+
+        for args in ((), ('--shell-integration',), ('--no-shell-integration',)):
+            with self.subTest(args=args):
+                result = self.sb.run_install(*args)
+
+                for raw in ('Permission denied', 'Traceback', 'install.sh: line'):
+                    self.assertNotIn(raw, result.stdout + result.stderr)
+                self.assertTrue(fish.exists())
+
+    def test_shell_integration_can_be_turned_off_on_a_python_too_old_to_install(self):
+        """Removal needs no recognition; someone on Debian 12 has to be able to get their shell back."""
+        bashrc = self.sb.home / '.bashrc'
+        bashrc.write_text('# mine\n', encoding='utf-8')
+        first = self.sb.run_install('--shell-integration')
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.sb.use_stand_in_python(3, 11, 2)
+
+        result = self.sb.run_install('--no-shell-integration')
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(bashrc.read_text(encoding='utf-8'), '# mine\n')
 
 
 class InstallerLegacyDataSafetyTests(unittest.TestCase):
