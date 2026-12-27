@@ -1194,7 +1194,22 @@ FISH_CONF="$FISH_DIR/conf.d/whisptastic.fish"
 SHELL_FILES="$HOME/.local/state/whisptastic/shell-files"
 RC_FILES=("$BASH_RC" "$ZSH_RC")
 FISH_ELSEWHERE=()
-if [[ -f $SHELL_FILES && -r $SHELL_FILES && ! -L $SHELL_FILES ]]; then
+shell_retry=$RERUN
+[[ $SHELL_INT != off ]] || shell_retry="$RERUN --no-shell-integration"
+if [[ -d $STATE_DIR && ! -L $STATE_DIR && ( ! -r $STATE_DIR || ! -x $STATE_DIR ) ]]; then
+  printf '%s is not readable and writable. Restore permissions on it, then run %s again.\n' "$(disp "$STATE_DIR")" "$shell_retry" >&2
+  exit 1
+elif [[ -L $SHELL_FILES ]]; then
+  printf '%s is a symlink; refusing to read or overwrite it. Remove the link, then run %s again.\n' "$(disp "$SHELL_FILES")" "$shell_retry" >&2
+  exit 1
+elif [[ -e $SHELL_FILES && ! -f $SHELL_FILES ]]; then
+  printf '%s exists and is not a regular file. Move or remove it yourself, then run %s again.\n' "$(disp "$SHELL_FILES")" "$shell_retry" >&2
+  exit 1
+elif [[ -f $SHELL_FILES && ! -r $SHELL_FILES ]]; then
+  printf '%s cannot be read. Restore permissions on it, then run %s again.\n' "$(disp "$SHELL_FILES")" "$shell_retry" >&2
+  exit 1
+fi
+if [[ -f $SHELL_FILES && ! -L $SHELL_FILES ]]; then
   while IFS= read -r line || [[ -n $line ]]; do
     [[ $line != '~/'* ]] || line=$HOME/${line#'~/'}
     case $line in
@@ -1833,46 +1848,54 @@ shell_integration() {
   fi
 }
 
-# Shared preflight for every directory and special file this installer writes to,
-# used by both the installed-copy check and Stage 2 so nothing fails mid-install.
+# Shared preflight for the known write destinations before installation starts,
+# reused by the installed-copy check and Stage 2 (fish conf.d can still be requested interactively at the end).
 BLOCKED_WRITE_PATHS=()
 BLOCKED_WRITE_REASONS=()
+BLOCKED_WRITE_MOVE=()
 
-add_blocked_write_path() {
-  local path=$1 reason=$2 existing
+add_blocked_write_path() {  # add_blocked_write_path <path> <reason> <move:0|1>
+  local path=$1 reason=$2 move=$3 existing
   for existing in "${BLOCKED_WRITE_PATHS[@]+"${BLOCKED_WRITE_PATHS[@]}"}"; do
     [[ $existing == "$path" ]] && return 0
   done
   BLOCKED_WRITE_PATHS+=("$path")
   BLOCKED_WRITE_REASONS+=("$reason")
+  BLOCKED_WRITE_MOVE+=("$move")
 }
 
 check_writable_dir() {  # check_writable_dir <owned:0|1> <path>
   local owned=$1 path=$2 p
   if [[ -L $path || -e $path ]]; then
     if ((owned)) && [[ -L $path ]]; then
-      add_blocked_write_path "$path" "is a symlink; refusing to install into it. Move or remove it yourself"
-    elif [[ ! -d $path || ! -r $path || ! -w $path || ! -x $path ]]; then
-      add_blocked_write_path "$path" "is not an accessible directory. Move or remove it yourself"
+      add_blocked_write_path "$path" "is a symlink; refusing to install into it. Move or remove it yourself" 1
+    elif [[ ! -d $path ]]; then
+      add_blocked_write_path "$path" "is not a directory. Move or remove it yourself" 1
+    elif [[ ! -r $path || ! -w $path || ! -x $path ]]; then
+      add_blocked_write_path "$path" "is not readable and writable. Restore permissions on it" 0
     fi
     return 0
   fi
   p=${path%/*}
   while [[ $p != / && $p != "$HOME" && ! -e $p && ! -L $p ]]; do p=${p%/*}; done
-  if [[ ! -d $p || ! -r $p || ! -w $p || ! -x $p ]]; then
-    add_blocked_write_path "$p" "is not an accessible directory. Move or remove it yourself"
+  if [[ ! -d $p ]]; then
+    add_blocked_write_path "$p" "is not a directory. Move or remove it yourself" 1
+  elif [[ ! -r $p || ! -w $p || ! -x $p ]]; then
+    add_blocked_write_path "$p" "is not readable and writable. Restore permissions on it" 0
   fi
 }
 
 check_writable_file() {  # check_writable_file <need_read:0|1> <path>
   local need_read=$1 path=$2
   if [[ -L $path ]]; then
-    add_blocked_write_path "$path" "is a symlink; refusing to overwrite or follow it. Remove the link"
-  elif [[ -e $path && ( ! -f $path || ! -w $path || ( need_read && ! -r $path ) ) ]]; then
-    if ((need_read)); then
-      add_blocked_write_path "$path" "is not a readable, writable regular file. Move or remove it yourself"
+    add_blocked_write_path "$path" "is a symlink; refusing to overwrite or follow it. Remove the link" 1
+  elif [[ -e $path && ! -f $path ]]; then
+    add_blocked_write_path "$path" "exists and is not a regular file. Move or remove it yourself" 1
+  elif [[ -f $path ]] && { [[ ! -w $path ]] || [[ $need_read == 1 && ! -r $path ]]; }; then
+    if [[ $need_read == 1 ]]; then
+      add_blocked_write_path "$path" "is not readable and writable. Restore permissions on it" 0
     else
-      add_blocked_write_path "$path" "is not a writable regular file. Move or remove it yourself"
+      add_blocked_write_path "$path" "is not writable. Restore permissions on it" 0
     fi
   fi
 }
@@ -1881,6 +1904,7 @@ collect_blocked_write_paths() {  # collect_blocked_write_paths [all|program|othe
   local scope=${1:-all} dir
   BLOCKED_WRITE_PATHS=()
   BLOCKED_WRITE_REASONS=()
+  BLOCKED_WRITE_MOVE=()
   if [[ $scope == all || $scope == program ]]; then
     for dir in "$TARGET" "$TARGET/bin" "$TARGET/icons" "$TARGET/sounds" "$TARGET/LICENSES"; do
       check_writable_dir 1 "$dir"
@@ -1898,9 +1922,9 @@ collect_blocked_write_paths() {  # collect_blocked_write_paths [all|program|othe
     if [[ ${WANT_FISH:-0} == 1 || ( $SHELL_INT == on && -d $FISH_DIR ) ]]; then
       check_writable_dir 0 "$FISH_DIR/conf.d"
     fi
-    # switch_engine_current uses mv -Tf to swap a symlink atomically, which fails if a non-symlink is in its place.
+    # switch_engine_current uses mv -Tf to swap a symlink, which fails on a directory and would overwrite a foreign file.
     if [[ ! -L $ENGINE_CURRENT && -e $ENGINE_CURRENT ]]; then
-      add_blocked_write_path "$ENGINE_CURRENT" "exists and is not a symlink. Move or remove it yourself"
+      add_blocked_write_path "$ENGINE_CURRENT" "exists and is not a symlink. Move or remove it yourself" 1
     fi
     check_writable_file 0 "$BUILD_LOG"
     check_writable_file 1 "$SHELL_FILES"
@@ -1915,7 +1939,7 @@ if [[ $SHELL_INT == off ]]; then
   step
   probe_shell_state
   if ((!CHECK)); then
-    BLOCKED_WRITE_PATHS=() BLOCKED_WRITE_REASONS=()
+    BLOCKED_WRITE_PATHS=() BLOCKED_WRITE_REASONS=() BLOCKED_WRITE_MOVE=()
     check_writable_dir 1 "$STATE_DIR"
     check_writable_file 1 "$ANSWER_FILE"
     if ((${#BLOCKED_WRITE_PATHS[@]})); then
@@ -2043,10 +2067,13 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
   # What this run executes, reads, compares or copies out of the program folder. A changed one would do harm, crash or
   # blame an intact file, while the user's own edit of any other file only has to be named.
   USED_FILES=" models.json backend.py i18n.py bridge.py relay.py hotkey.py keytest.py opencheck.py right-ctrl-service keyservice.py whisptastic-keys.service whisptastic.svg ${PROGRAM_BINS[*]/#/bin/} "
-  broken=() broken_paths=() used=() used_paths=() blocked_prog=() listed=0 unlisted=0
+  broken=() broken_paths=() used=() used_paths=() blocked_prog=() perm_prog=() listed=0 unlisted=0
   if ((!IS_CHECKOUT)); then
     collect_blocked_write_paths program
-    blocked_prog=("${BLOCKED_WRITE_PATHS[@]+"${BLOCKED_WRITE_PATHS[@]}"}")
+    for i in "${!BLOCKED_WRITE_PATHS[@]}"; do
+      if ((BLOCKED_WRITE_MOVE[i])); then blocked_prog+=("${BLOCKED_WRITE_PATHS[i]}")
+      else perm_prog+=("${BLOCKED_WRITE_PATHS[i]}"); fi
+    done
   fi
   for f in "${PROGRAM_FILES[@]}" "${PROGRAM_BINS[@]/#/bin/}"; do
     path=$TARGET/$f
@@ -2069,9 +2096,9 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
   fi
   # The install command takes unlisted program files over only when there is no manifest at all.
   ((listed)) || broken_paths+=("$MANIFEST")
-  also= model_warning=
-  in_the_way=()
-  if ((listed && !IS_CHECKOUT && ${#broken[@]} + ${#used[@]} + ${#blocked_prog[@]})); then
+  also= perm_note= model_warning=
+  in_the_way=() perm_paths=("${perm_prog[@]}")
+  if ((listed && !IS_CHECKOUT && ${#broken[@]} + ${#used[@]} + ${#blocked_prog[@]} + ${#perm_prog[@]})); then
     # The install command stops on each of these, so one message names them all.
     FILES_COMPARED=1
     in_the_way=("${changed_paths[@]}")
@@ -2085,7 +2112,18 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
       [[ ! -e $path && ! -L $path ]] || is_owned_put_target "${entry%%:*}" "$path" "" || in_the_way+=("$path")
     done
     collect_blocked_write_paths other
-    in_the_way+=("${BLOCKED_WRITE_PATHS[@]+"${BLOCKED_WRITE_PATHS[@]}"}")
+    for i in "${!BLOCKED_WRITE_PATHS[@]}"; do
+      path=${BLOCKED_WRITE_PATHS[i]}
+      if ((BLOCKED_WRITE_MOVE[i])); then
+        in_the_way+=("$path")
+      else
+        dup=0
+        for existing in "${perm_paths[@]+"${perm_paths[@]}"}"; do
+          [[ $existing == "$path" ]] && { dup=1; break; }
+        done
+        ((dup)) || perm_paths+=("$path")
+      fi
+    done
     [[ ! -e $WHISPER_DIR && ! -L $WHISPER_DIR ]] || verify_engine_dir "$WHISPER_DIR" || in_the_way+=("$WHISPER_DIR")
     if [[ -d $MODELS_DIR && ! -L $MODELS_DIR && -r $MODELS_DIR && -w $MODELS_DIR && -x $MODELS_DIR ]]; then
       for id in "${MODEL_IDS[@]}"; do
@@ -2101,12 +2139,14 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
     ((${#in_the_way[@]} == 0)) || also=" Also changed, and in the way of a new install: $(join_comma "${in_the_way[@]}")."
     broken_paths+=("${in_the_way[@]}") used_paths+=("${in_the_way[@]}")
   fi
+  ((${#perm_paths[@]} == 0)) || perm_note=" Restore permissions on: $(join_comma "${perm_paths[@]}")."
   broken_paths+=("${blocked_prog[@]}") used_paths+=("${blocked_prog[@]}")
-  ((${#broken[@]} == 0)) || fail "Missing or unreadable in $TARGET: $(join_comma "${broken[@]}").$also $(fresh_copy "${broken_paths[@]}").$model_warning"
-  ((${#blocked_prog[@]} == 0)) || fail "Not an accessible directory: $(join_comma "${blocked_prog[@]}").$also $(fresh_copy "${blocked_prog[@]}" "${in_the_way[@]}" "${broken_paths[@]}").$model_warning"
+  ((${#broken[@]} == 0)) || fail "Missing or unreadable in $TARGET: $(join_comma "${broken[@]}").$also$perm_note $(fresh_copy "${broken_paths[@]}").$model_warning"
+  ((${#blocked_prog[@]} == 0)) || fail "Not an accessible directory: $(join_comma "${blocked_prog[@]}").$also$perm_note $(fresh_copy "${blocked_prog[@]}" "${in_the_way[@]}" "${broken_paths[@]}").$model_warning"
+  ((${#perm_prog[@]} == 0)) || fail "Permissions prevent using $(join_comma "${perm_prog[@]}").$also Restore permissions on $(join_comma "${perm_paths[@]}"), then run $RERUN again.$model_warning"
   # Going on would also write a manifest without the program files, and the next update would take them for foreign.
   ((listed || IS_CHECKOUT)) || fail "$MANIFEST is missing or lists no program files, so they cannot be checked. $(fresh_copy "$MANIFEST")."
-  ((${#used[@]} == 0)) || fail "Changed since it was installed, and needed for this run: $(join_comma "${used[@]}").$also $(fresh_copy "${used_paths[@]}").$model_warning"
+  ((${#used[@]} == 0)) || fail "Changed since it was installed, and needed for this run: $(join_comma "${used[@]}").$also$perm_note $(fresh_copy "${used_paths[@]}").$model_warning"
   FILES_COMPARED=1
 fi
 
@@ -2340,7 +2380,7 @@ fi
 probe_shell_state
 if ((WANT_FISH)); then
   if [[ $SHELL_INT != on ]]; then
-    BLOCKED_WRITE_PATHS=() BLOCKED_WRITE_REASONS=()
+    BLOCKED_WRITE_PATHS=() BLOCKED_WRITE_REASONS=() BLOCKED_WRITE_MOVE=()
     check_writable_dir 0 "$FISH_DIR/conf.d"
     for i in "${!BLOCKED_WRITE_PATHS[@]}"; do
       conflict "${BLOCKED_WRITE_PATHS[i]} ${BLOCKED_WRITE_REASONS[i]}, then run $RERUN again"

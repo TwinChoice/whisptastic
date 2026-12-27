@@ -1545,13 +1545,21 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                     try:
                         said = self.said('--check')
                         self.assertIn(f'~/.local/share/whisptastic/{folder}', said)
-                        self.assertIn('out of the way', said)
+                        if damage == 'file':
+                            self.assertIn('out of the way', said)
+                        else:
+                            self.assertIn('Restore permissions', said)
+                            self.assertNotIn('out of the way', said)
                         for args in (('--check',), ()):
                             source = self.sb.run_install(*args)
                             out = source.stdout + source.stderr
                             self.assertEqual(source.returncode, 1, out)
                             self.assertIn(f'~/.local/share/whisptastic/{folder}', out)
-                            self.assertIn('Move or remove it yourself', out)
+                            if damage == 'file':
+                                self.assertIn('Move or remove it yourself', out)
+                            else:
+                                self.assertIn('Restore permissions', out)
+                                self.assertNotIn('Move or remove it yourself', out)
                             self.assertNotIn('Permission denied', out)
                             self.assertNotIn('File exists', out)
                     finally:
@@ -1649,10 +1657,15 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                             path.write_text('', encoding='utf-8')
                     path.chmod(0 if damage == 'chmod000' else 0o500)
                 try:
+                    is_perm = damage in ('chmod000', 'chmod500')
                     if run_installed:
                         said = self.said('--check', *extra_args)
                         self.assertIn(f'~/{rel}', said)
-                        if delete_hotkey or rel.startswith('.local/share/whisptastic'):
+                        if is_perm:
+                            self.assertIn('Restore permissions', said)
+                            self.assertNotIn('out of the way', said)
+                            self.assertNotIn('Move or remove it yourself', said)
+                        elif delete_hotkey or rel.startswith('.local/share/whisptastic'):
                             self.assertIn('out of the way', said)
                         else:
                             self.assertIn('Move or remove it yourself', said)
@@ -1664,7 +1677,12 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                         out = source.stdout + source.stderr
                         self.assertEqual(source.returncode, 1, out)
                         self.assertIn(f'~/{rel}', out)
-                        self.assertIn('Move or remove it yourself', out)
+                        if is_perm:
+                            self.assertIn('Restore permissions', out)
+                            self.assertNotIn('Move or remove it yourself', out)
+                            self.assertNotIn('out of the way', out)
+                        else:
+                            self.assertIn('Move or remove it yourself', out)
                         for raw in ('Permission denied', 'File exists', 'cannot overwrite directory',
                                     'Not every file could be put back'):
                             self.assertNotIn(raw, out)
@@ -1694,6 +1712,65 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                     if not hotkey.exists():
                         hotkey.write_bytes(orig_hotkey)
         self.assert_installing_again_repairs()
+
+    def test_unreadable_shell_files_fails_shell_removal_and_write_only_logs_are_allowed(self):
+        """An unreadable shell-files list blocks --no-shell-integration; write-only logs stay valid; read-only HOME advises restoring permissions."""
+        state_dir = self.sb.home / '.local/state/whisptastic'
+        state_dir.mkdir(parents=True, exist_ok=True)
+        shell_files = state_dir / 'shell-files'
+        shell_files.write_text('~/other-zsh/.zshrc\n', encoding='utf-8')
+        shell_files.chmod(0)
+        try:
+            for args in (('--no-shell-integration', '--check'), ('--no-shell-integration',)):
+                said = self.said(*args)
+                self.assertIn('~/.local/state/whisptastic/shell-files', said)
+                self.assertIn('Restore permissions', said)
+                self.assertNotIn('out of the way', said)
+                self.assertNotIn('Move or remove it yourself', said)
+        finally:
+            shell_files.chmod(0o600)
+            shell_files.unlink()
+
+        for log_path in (self.data / 'engine/build.log', state_dir / 'open.log'):
+            with self.subTest(log=log_path.name):
+                log_path.write_text('', encoding='utf-8')
+                log_path.chmod(0o200)
+                try:
+                    self.said('--check', code=0)
+                    source = self.sb.run_install('--check')
+                    self.assertEqual(source.returncode, 0, source.stdout + source.stderr)
+                finally:
+                    log_path.chmod(0o600)
+                    log_path.unlink()
+
+        # State files that must be read as well as written still reject write-only mode.
+        answer_file = state_dir / 'shell-integration-answer'
+        answer_file.write_text('no\n', encoding='utf-8')
+        answer_file.chmod(0o200)
+        try:
+            source = self.sb.run_install('--check')
+            out = source.stdout + source.stderr
+            self.assertEqual(source.returncode, 1, out)
+            self.assertIn('~/.local/state/whisptastic/shell-integration-answer', out)
+            self.assertIn('Restore permissions', out)
+            self.assertNotIn('Move or remove it yourself', out)
+        finally:
+            answer_file.chmod(0o600)
+            answer_file.unlink()
+
+        # A read-only HOME acting as nearest existing ancestor must never be recommended for moving or deleting.
+        fresh = InstallerSandbox()
+        self.addCleanup(fresh.cleanup)
+        fresh.home.chmod(0o500)
+        try:
+            source = fresh.run_install('--check')
+            out = source.stdout + source.stderr
+            self.assertEqual(source.returncode, 1, out)
+            self.assertIn(f'{fresh.home} is not readable and writable. Restore permissions', out)
+            self.assertNotIn('Move or remove it yourself', out)
+            self.assertNotIn('out of the way', out)
+        finally:
+            fresh.home.chmod(0o700)
 
     def test_an_empty_git_folder_does_not_make_it_a_checkout(self):
         """The advice was to restore the files with git, which has none of them."""
