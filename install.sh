@@ -1880,10 +1880,16 @@ else
 fi
 
 step
+# backend.py runs some tools only from here: one found elsewhere on PATH would pass setup and fail at recording.
+SYSTEM_BIN=/usr/bin
+BWRAP=$SYSTEM_BIN/bwrap
 find_missing() {
   local cmd
-  for cmd in python3 bwrap pw-record pw-dump prlimit setpriv flock findmnt sha256sum curl git cmake make c++; do
+  for cmd in python3 flock sha256sum curl git cmake make c++; do
     command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
+  done
+  for cmd in bwrap pw-record pw-dump prlimit setpriv findmnt; do
+    [[ -f $SYSTEM_BIN/$cmd && -x $SYSTEM_BIN/$cmd ]] || missing+=("$cmd")
   done
   /usr/bin/python3 -I -B -c 'import cairo, gi; gi.require_foreign("cairo"); gi.require_version("Gtk", "4.0"); from gi.repository import Gtk' \
     2>/dev/null || missing+=("PyGObject with cairo/GTK 4")
@@ -1928,7 +1934,7 @@ for arg in backend.box()[1:] + ["--ro-bind", "/", "/"] + backend.SEAL + ["/usr/b
 
 BWRAP_ERR=
 bwrap_probe() {
-  BWRAP_ERR=$(bwrap "${BWRAP_PROBE_ARGS[@]}" 2>&1 >/dev/null)
+  BWRAP_ERR=$("$BWRAP" "${BWRAP_PROBE_ARGS[@]}" 2>&1 >/dev/null)
 }
 
 BWRAP_AA_SRC=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict

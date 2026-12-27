@@ -77,6 +77,14 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ### Fixed
 
+- **A recording stopped at the 15-minute limit can be transcribed.** If the last block of audio arrived after the
+  limit, every attempt to recognize the recording was refused.
+- **No missing or cut-off section without an error.** With Parakeet models, a section the engine skipped or broke off
+  while reporting success was left out of the text or shortened. It is now recognized again, on the processor if the
+  graphics card failed, and if that is not possible, the recording is kept and an error is shown.
+- **The installer checks the tools where recording runs them.** A tool such as `bwrap` or `pw-record` found only
+  elsewhere on `PATH` passed setup, and recording could then fail. Setup now requires `bwrap`, `pw-record`, `pw-dump`,
+  `prlimit`, `setpriv` and `findmnt` in `/usr/bin`.
 - **The installer says when Python is too old.** Recognition needs Python 3.12 or newer. On an older system, such as
   Debian 12 or Ubuntu 22.04, the install succeeded and the first recording failed. Now it stops before changing anything.
 - **Help that works after the one-command install.** Messages and guides name the installed copy,

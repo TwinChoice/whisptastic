@@ -186,6 +186,41 @@ class BackendTests(unittest.TestCase):
         finally:
             audio.close()
 
+    def test_final_recorder_block_crossing_the_limit_remains_transcribable(self):
+        """A block written during stop must not make the recording impossible to retry."""
+        speech = LongRecordingTests.VOICE
+        audio = self.stopping_audio(len(speech) / (backend.RATE * 2), 1.4, 1.4, [])
+        self.addCleanup(audio.close)
+        audio.wav.seek(audio.offset)
+        audio.wav.write(speech)
+        audio.seen_size = os.fstat(audio.wav.fileno()).st_size
+        def final_block(timeout=None):
+            audio.wav.write(speech)
+            audio.proc.wait.side_effect = None
+            return 0
+
+        audio.proc.wait.side_effect = final_block
+        given = []
+
+        def recognize(args, stdin=None, stdout=None, stderr=None):
+            with os.fdopen(os.dup(stdin), 'rb') as source:
+                given.append(source.read()[44:])
+            stdout.write(b'The whole take.\n')
+            proc = Mock()
+            proc.poll.return_value = 0
+            proc.stderr.fileno.return_value = os.open('/dev/null', os.O_RDONLY)
+            self.addCleanup(os.close, proc.stderr.fileno.return_value)
+            return proc
+
+        with patch('backend.MAX_AUDIO', len(speech) + len(speech) // 2), \
+             patch('backend.spawn', side_effect=recognize), patch('backend.model_ready', return_value=True), \
+             patch('backend.gpu_device', return_value=None):
+            self.assertTrue(audio.stop())
+            self.assertEqual(audio.size, len(speech) * 2)
+            audio.transcribe('en')
+            self.assertEqual(audio.transcript(), 'The whole take.')
+            self.assertEqual(b''.join(given), speech * 2)
+
     def test_stop_still_rejects_lost_samples(self):
         audio = self.stopping_audio(0.3, started_ago=2.0, first_data_ago=2.0, wait=[0])
         try:
@@ -11375,7 +11410,7 @@ class KeptRecordingTests(MockWindowTestCase):
             proc.poll.return_value = self.engine_codes.pop(0) if self.engine_codes else 0
             stdin = stdin if isinstance(stdin, int) else stdin.fileno()
             self.heard.append(len(os.read(stdin, 50 * len(self.SPEECH))) - 44)
-            stdout.write(b'Hello there.')
+            stdout.write(b'Hello there.\n')
             proc.stderr.fileno.return_value = os.open('/dev/null', os.O_RDONLY)
             self.addCleanup(os.close, proc.stderr.fileno.return_value)
         return proc
@@ -11994,6 +12029,53 @@ class EarlyPiecesTests(unittest.TestCase):
         self.assertTrue(self.TALK.startswith(self.given[0]))
         self.assertEqual(len(self.finish(language='de')[1]), 1)
 
+    # parakeet-cli prints words as it decodes, a newline after them only on success, and exits 0 either way
+    UNFINISHED = (b'', b' Half a sen')
+
+    def test_an_unfinished_early_piece_is_recognized_again(self):
+        """A successful process without a finished line has not recognized its section."""
+        for heard in self.UNFINISHED:
+            with self.subTest(heard):
+                self.given.clear()
+                self.outputs = [heard]
+                audio = self.new_audio()
+                audio.start_early('en', self.OPTIONS)
+                self.record(self.TALK, audio)
+                self.assertFalse(audio.early_on)
+                text, pieces = self.finish(audio)
+                self.assertNotIn('Half', text)
+                self.assertEqual(b''.join(pieces), self.TALK)
+
+    def test_an_unfinished_final_piece_keeps_the_recording(self):
+        """No finished line must not silently omit or shorten a section after the stop either."""
+        for heard in self.UNFINISHED:
+            with self.subTest(heard):
+                self.outputs = [heard]
+                audio = self.new_audio()
+                audio.wav.write(self.TALK)
+                audio.transcribe('en', self.OPTIONS)
+                with self.assertRaises(backend.VoiceError):
+                    for _ in range(10):
+                        if audio.transcript() is not None:
+                            break
+                self.assertFalse(audio.wav.closed)
+                self.assertEqual(audio.size, len(self.TALK))
+                audio.close()
+
+    def test_an_unfinished_gpu_run_is_repeated_on_the_processor(self):
+        """A failed graphics run that reports success gets the same processor retry as one that reports failure."""
+        for heard in self.UNFINISHED:
+            with self.subTest(heard):
+                self.given.clear()
+                self.used_gpu.clear()
+                self.outputs = [heard]
+                audio = self.new_audio()
+                audio.wav.write(self.TALK)
+                text, pieces = self.finish(audio, options={**self.OPTIONS, 'gpu': True})
+                self.assertEqual(self.used_gpu[:2], [True, False])
+                self.assertNotIn('Half', text)
+                self.assertEqual(b''.join(pieces[1:]), self.TALK)
+
     def test_a_failed_early_piece_drops_all_early_texts(self):
         text, pieces = self.after_the_stop(self.TALK)
         self.given.clear()
@@ -12062,7 +12144,7 @@ class EarlyPiecesTests(unittest.TestCase):
             self.assertEqual(self.finish(audio), (text, pieces))
         with self.subTest('invalid early utf8'):
             self.given.clear()
-            self.outputs = [b'ok', b'\xff\xfe']
+            self.outputs = [b'ok\n', b'\xff\xfe\n']
             audio = self.new_audio()
             audio.start_early('en', self.OPTIONS)
             self.record(self.TALK, audio)

@@ -9,6 +9,7 @@ check, legacy cleanup, atomic switch, and exit code runs through the real script
 """
 import fcntl
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -164,6 +165,8 @@ exec(sys.argv[1])' "${{@: -1}}"
             dst = self.src / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO / rel, dst)
+        installer = self.src / 'install.sh'
+        installer.write_text(installer.read_text().replace('SYSTEM_BIN=/usr/bin', f'SYSTEM_BIN={self.fakebin}'))
         self.use_stand_in_cards()
 
         # Tiny valid catalog (passes backend.load_catalog(strict=True)).
@@ -372,6 +375,28 @@ class InstallerRequirementTests(unittest.TestCase):
     def setUp(self):
         self.sb = InstallerSandbox()
         self.addCleanup(self.sb.cleanup)
+
+    def test_a_recording_tool_found_only_elsewhere_on_path_is_not_accepted(self):
+        """Installation must require each tool at the path recording runs it from."""
+        tools = ('bwrap', 'pw-record', 'pw-dump', 'prlimit', 'setpriv', 'findmnt')
+        script = self.sb.src / 'install.sh'
+        installer = script.read_text()
+        for missing, a_folder_instead in itertools.product(tools, (False, True)):
+            with self.subTest(missing, a_folder_instead=a_folder_instead):
+                system_bin = self.sb.root / f'{missing}-{a_folder_instead}' / 'usr/bin'
+                system_bin.mkdir(parents=True)
+                for tool in tools:
+                    if tool != missing:
+                        (system_bin / tool).symlink_to(self.sb.fakebin / tool)
+                if a_folder_instead:
+                    (system_bin / missing).mkdir()
+                script.write_text(installer.replace(f'SYSTEM_BIN={self.sb.fakebin}', f'SYSTEM_BIN={system_bin}'))
+
+                result = self.sb.run_install()
+
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(f'Missing: {missing}\n', result.stderr)
+                self.assertFalse((self.sb.home / '.local/share/whisptastic').exists())
 
     def test_a_python_older_than_recognition_needs_is_refused_before_anything_changes(self):
         """The fault: on Debian 12 and Ubuntu 22.04 the install succeeded and the first recording failed."""
@@ -1879,7 +1904,9 @@ class InstallerStatusAndUxTests(unittest.TestCase):
     def test_missing_system_packages_fails_with_install_hint(self):
         sb = InstallerSandbox(test_passes=True)
         self.addCleanup(sb.cleanup)
-        # Remove cmake from fakebin and use a PATH that hides system cmake if present.
+        # setpriv is looked up in the system folder, which the sandbox fills from fakebin.
+        (sb.fakebin / 'setpriv').unlink()
+        # cmake is looked up on PATH, so this one hides the system's.
         minbin = sb.root / 'minbin'
         minbin.mkdir()
         for tool in ('bash', 'cat', 'chmod', 'cmp', 'cp', 'cut', 'dirname', 'grep', 'install',
@@ -3692,6 +3719,7 @@ exit 0
         self.sb.use_stand_in_cards()
         self._repoint({
             '. /etc/os-release ': f'. {self.os_release} ',
+            'SYSTEM_BIN=/usr/bin': f'SYSTEM_BIN={self.sb.fakebin}',
             'BWRAP_AA_SYSCTL=/proc/sys/kernel/apparmor_restrict_unprivileged_userns': f'BWRAP_AA_SYSCTL={self.aa_sysctl}',
         })
         elsewhere = self.sb.root / 'elsewhere'

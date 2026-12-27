@@ -1465,14 +1465,14 @@ class Audio:
 
     @staticmethod
     def early_text(out):
-        """None if it is too long or not UTF-8."""
+        """None if it lacks its final newline, is too long or not UTF-8."""
         out.seek(0)
         heard = out.read(MAX_TEXT + 1)
         try:
             heard.decode('utf-8', errors='strict')
         except UnicodeError:
             return None
-        return heard if len(heard) <= MAX_TEXT else None
+        return heard if heard.endswith(b'\n') and len(heard) <= MAX_TEXT else None
 
     def end_early(self):
         proc, self.early_proc, self.early_piece = self.early_proc, None, None
@@ -1555,7 +1555,7 @@ class Audio:
     def transcribe(self, language, options=None, words=None):
         """words: dictionary.Dictionary, its hint goes to Whisper and its replacements onto the transcript."""
         assert self.proc is None and self.out is None
-        if self.size > MAX_AUDIO or not self.size or not self.segments:
+        if self.size > RECORDER_FILE_LIMIT - 44 or not self.size or not self.segments:
             raise VoiceError(t('error.invalid_audio'))
         self.early_on = False
         if self.early_proc is not None and self.early_proc.poll() is not None:
@@ -1713,9 +1713,16 @@ class Audio:
             if time.monotonic() - self.started >= TRANSCRIBE_SECONDS:
                 raise VoiceError(t('error.timeout'))
             return None
-        if (code or not os.fstat(self.out.fileno()).st_size) and folder_full(self.wav.fileno()):
+        failed = code != 0
+        if heard is None and not failed:
+            self.out.seek(0)
+            heard = self.out.read(MAX_TEXT + 1)
+            # parakeet-cli exits 0 even if it skipped or broke off the audio: only its closing newline says it finished.
+            model = (self.attempt or (None, {}))[1].get('model')
+            failed = ENGINES.get(model) == 'parakeet' and len(heard) <= MAX_TEXT and not heard.endswith(b'\n')
+        if (failed or not os.fstat(self.out.fileno()).st_size) and folder_full(self.wav.fileno()):
             raise VoiceError(t('error.no_space'))
-        if code:
+        if failed:
             self.progress()  # what it wrote since the last look
             if bwrap_userns_blocked(self.engine_errors):
                 raise VoiceError(t('error.sandbox_userns'))  # the CPU retry would fail the same way
@@ -1726,9 +1733,6 @@ class Audio:
                 self.next_engine()
                 return None
             raise VoiceError(t('error.engine'))
-        if heard is None:
-            self.out.seek(0)
-            heard = self.out.read(MAX_TEXT + 1)
         if len(self.pieces) > 1:
             self.add_text(heard)
             if self.piece + 1 < len(self.pieces):
