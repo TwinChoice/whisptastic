@@ -232,20 +232,35 @@ from pathlib import Path
 try:
     import backend
     load_catalog = backend.load_catalog
-except Exception as exc:
-    print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
+except Exception:
     sys.exit(3)
 try:
     for m in load_catalog(Path(sys.argv[1]) / "models.json", strict=True):
         print(m["id"], m["file"], m["sha256"], m["bytes"], int(m.get("default", False)), m["url"])
-except ValueError as exc:
-    sys.exit(str(exc))
-except Exception as exc:  # load_catalog itself is cut off: it reports a bad models.json as ValueError only
-    print(f"{type(exc).__name__}: {exc}", file=sys.stderr)
+except ValueError:
+    try:
+        import json
+        entries = json.loads((Path(sys.argv[1]) / "models.json").read_text(encoding="utf-8"))["models"]
+        if isinstance(entries, list) and any(
+                isinstance(entry, dict) and any(isinstance(entry.get(k), str) and entry[k] not in backend.STRINGS
+                for k in backend.TEXT_FIELDS) for entry in entries):
+            sys.exit(4)
+    except Exception:
+        pass
+    sys.exit(1)
+except Exception:  # load_catalog itself is cut off: it reports a bad models.json as ValueError only
     sys.exit(3)
 ' "$HERE") || catalog_status=$?
 if ((catalog_status == 3)); then
   printf 'backend.py or i18n.py is damaged, stopping. %s.\n' "$(fresh_copy "$TARGET/backend.py" "$TARGET/i18n.py")" >&2; exit 1
+elif ((catalog_status == 4)); then
+  if ((IN_TARGET)) && [[ -f $MANIFEST && -r $MANIFEST && ! -L $MANIFEST ]] && command -v sha256sum >/dev/null; then
+    i18n_sha=$(sha256sum -- "$HERE/i18n.py"); i18n_sha=${i18n_sha%% *}
+    if grep -Fq -- "  $TARGET/i18n.py" "$MANIFEST" && ! grep -Fxq -- "$i18n_sha  $TARGET/i18n.py" "$MANIFEST"; then
+      printf 'i18n.py may be damaged, stopping. %s.\n' "$(fresh_copy "$TARGET/i18n.py")" >&2; exit 1
+    fi
+  fi
+  printf 'models.json or i18n.py is invalid, stopping. %s.\n' "$(fresh_copy "$TARGET/models.json" "$TARGET/i18n.py")" >&2; exit 1
 elif ((catalog_status)); then
   printf 'models.json is invalid, stopping. %s.\n' "$(fresh_copy "$TARGET/models.json")" >&2; exit 1
 fi
@@ -966,6 +981,14 @@ if ((! CHECK)) && command -v flock >/dev/null 2>&1; then
   fi
 fi
 
+if [[ -L $MANIFEST || ( -e $MANIFEST && ( ! -f $MANIFEST || ! -r $MANIFEST ) ) ]]; then
+  if ((IN_TARGET && !IS_CHECKOUT)); then
+    printf '%s is not a readable regular file. %s.\n' "$(disp "$MANIFEST")" "$(fresh_copy "$MANIFEST")" >&2
+  else
+    printf '%s is not a readable regular file. Move it out of the way, then run %s again.\n' "$(disp "$MANIFEST")" "$RERUN" >&2
+  fi
+  exit 1
+fi
 if [[ -f $MANIFEST && ! -L $MANIFEST ]]; then
   while IFS= read -r line; do
     [[ $line =~ ^([0-9a-f]{64})[[:space:]][[:space:]](.+)$ ]] || continue
@@ -1025,7 +1048,7 @@ note_manifest() {
 save_manifest() {
   ((CHECK)) && return 0
   ((MANIFEST_DIRTY)) || [[ ! -f $MANIFEST ]] || return 0
-  [[ -d $TARGET && ! -L $TARGET ]] || return 0
+  [[ -d $TARGET && ! -L $TARGET && ! -L $MANIFEST && ( ! -e $MANIFEST || -f $MANIFEST ) ]] || return 0
   local tmp k sha
   keep "$MANIFEST"
   tmp=$(mktemp "$TARGET/.install-manifest.tmp.XXXXXX")
@@ -1933,10 +1956,16 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
   # What this run executes, reads, compares or copies out of the program folder. A changed one would do harm, crash or
   # blame an intact file, while the user's own edit of any other file only has to be named.
   USED_FILES=" models.json backend.py i18n.py bridge.py relay.py hotkey.py keytest.py opencheck.py right-ctrl-service keyservice.py whisptastic-keys.service whisptastic.svg ${PROGRAM_BINS[*]/#/bin/} "
-  broken=() broken_paths=() used=() used_paths=() listed=0
+  broken=() broken_paths=() used=() used_paths=() listed=0 unlisted=0
+  for folder in bin icons sounds LICENSES; do
+    path=$TARGET/$folder
+    if [[ -L $path || ( -e $path && ( ! -d $path || ! -r $path || ! -w $path || ! -x $path ) ) ]]; then
+      broken+=("$folder"); broken_paths+=("$path")
+    fi
+  done
   for f in "${PROGRAM_FILES[@]}" "${PROGRAM_BINS[@]/#/bin/}"; do
     path=$TARGET/$f
-    [[ -z ${MANIFEST_MAP[$path]:-} ]] || listed=1
+    if [[ -z ${MANIFEST_MAP[$path]:-} ]]; then unlisted=1; else listed=1; fi
     if [[ ! -f $path || ! -r $path ]]; then
       broken+=("$f"); broken_paths+=("$path")
     elif ((IS_CHECKOUT)); then
@@ -1949,9 +1978,13 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
       changed_files+=("$f"); changed_paths+=("$path")
     fi
   done
+  # A partial list cannot establish ownership of its missing entries.
+  if ((listed && unlisted && !IS_CHECKOUT)) && [[ -f $MANIFEST && ! -L $MANIFEST ]]; then
+    fail "$MANIFEST does not list every program file, so they cannot be checked. $(fresh_copy "$MANIFEST")"
+  fi
   # The install command takes unlisted program files over only when there is no manifest at all.
   ((listed)) || broken_paths+=("$MANIFEST")
-  also=
+  also= model_warning=
   if ((listed && !IS_CHECKOUT && ${#broken[@]} + ${#used[@]})); then
     # The install command stops on each of these, so one message names them all.
     FILES_COMPARED=1
@@ -1964,14 +1997,28 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
       path=${entry#*:}
       [[ ! -e $path && ! -L $path ]] || is_owned_put_target "${entry%%:*}" "$path" "" || in_the_way+=("$path")
     done
+    for path in "$ENGINE_ROOT" "$MODELS_DIR"; do
+      [[ ! -L $path && ( ! -e $path || ( -d $path && -r $path && -w $path && -x $path ) ) ]] || in_the_way+=("$path")
+    done
     [[ ! -e $WHISPER_DIR && ! -L $WHISPER_DIR ]] || verify_engine_dir "$WHISPER_DIR" || in_the_way+=("$WHISPER_DIR")
+    if [[ -d $MODELS_DIR && ! -L $MODELS_DIR && -r $MODELS_DIR && -x $MODELS_DIR ]]; then
+      for id in "${MODEL_IDS[@]}"; do
+        path=$MODELS_DIR/${MODEL_FILE[$id]}
+        if [[ -L $path || ( -e $path && ( ! -f $path || ! -r $path || $(stat -c %s -- "$path" 2>/dev/null || echo 0) != "${MODEL_BYTES[$id]}" ) ) ]]; then
+          in_the_way+=("$path")
+        elif [[ -f $path && ! -L $path ]]; then
+          # Full model files can exceed 1 GB, so same-size corruption is left for the install command's SHA256 check.
+          model_warning=" Model checksums are checked during the install command; a damaged model file is reported there."
+        fi
+      done
+    fi
     ((${#in_the_way[@]} == 0)) || also=" Also changed, and in the way of a new install: $(join_comma "${in_the_way[@]}")."
     broken_paths+=("${in_the_way[@]}") used_paths+=("${in_the_way[@]}")
   fi
-  ((${#broken[@]} == 0)) || fail "Missing or unreadable in $TARGET: $(join_comma "${broken[@]}").$also $(fresh_copy "${broken_paths[@]}")"
+  ((${#broken[@]} == 0)) || fail "Missing or unreadable in $TARGET: $(join_comma "${broken[@]}").$also $(fresh_copy "${broken_paths[@]}").$model_warning"
   # Going on would also write a manifest without the program files, and the next update would take them for foreign.
   ((listed || IS_CHECKOUT)) || fail "$MANIFEST is missing or lists no program files, so they cannot be checked. $(fresh_copy "$MANIFEST")"
-  ((${#used[@]} == 0)) || fail "Changed since it was installed, and needed for this run: $(join_comma "${used[@]}").$also $(fresh_copy "${used_paths[@]}")"
+  ((${#used[@]} == 0)) || fail "Changed since it was installed, and needed for this run: $(join_comma "${used[@]}").$also $(fresh_copy "${used_paths[@]}").$model_warning"
   FILES_COMPARED=1
 fi
 
@@ -2158,11 +2205,11 @@ step
 if [[ -L $TARGET || ( -e $TARGET && ! -d $TARGET ) ]]; then
   conflict "$TARGET is a symlink or not a directory; refusing to install into it. Move or remove it yourself, then run $RERUN again"
 fi
-if [[ -L $ENGINE_ROOT || ( -e $ENGINE_ROOT && ! -d $ENGINE_ROOT ) ]]; then
-  conflict "$ENGINE_ROOT is a symlink or not a directory; refusing to build into it. Move or remove it yourself, then run $RERUN again"
+if [[ -L $ENGINE_ROOT || ( -e $ENGINE_ROOT && ( ! -d $ENGINE_ROOT || ! -r $ENGINE_ROOT || ! -w $ENGINE_ROOT || ! -x $ENGINE_ROOT ) ) ]]; then
+  conflict "$ENGINE_ROOT is a symlink or not an accessible directory; refusing to build into it. Move or remove it yourself, then run $RERUN again"
 fi
-if [[ -L $MODELS_DIR || ( -e $MODELS_DIR && ! -d $MODELS_DIR ) ]]; then
-  conflict "$MODELS_DIR is a symlink or not a directory; refusing to store models there. Move or remove it yourself, then run $RERUN again"
+if [[ -L $MODELS_DIR || ( -e $MODELS_DIR && ( ! -d $MODELS_DIR || ! -r $MODELS_DIR || ! -w $MODELS_DIR || ! -x $MODELS_DIR ) ) ]]; then
+  conflict "$MODELS_DIR is a symlink or not an accessible directory; refusing to store models there. Move or remove it yourself, then run $RERUN again"
 fi
 # On a full disk the engine check below cannot write and would call the engine modified.
 if ((! CHECK)); then
@@ -2177,6 +2224,12 @@ if [[ -e $WHISPER_DIR || -L $WHISPER_DIR ]]; then
   fi
 fi
 if ((!IN_TARGET)); then
+  for folder in bin icons sounds LICENSES; do
+    path=$TARGET/$folder
+    if [[ -L $path || ( -e $path && ( ! -d $path || ! -r $path || ! -w $path || ! -x $path ) ) ]]; then
+      conflict "$path is not an accessible directory. Move it out of the way, then run $RERUN again"
+    fi
+  done
   for f in "${PROGRAM_FILES[@]}"; do
     [[ -f "$HERE/$f" ]] || fail "Missing source file in $HERE: $f. $(fresh_copy)"
     check_put_target target "$TARGET/$f" "${FILE_SHA["$HERE/$f"]:-}" < "$HERE/$f" || true
@@ -2427,6 +2480,8 @@ for id in "${MODEL_IDS[@]}"; do
     fi
   elif [[ -L "$path" ]]; then
     fail "$path is a symlink; refusing to overwrite or use it. Remove the link, then run $RERUN again"
+  elif [[ -e "$path" ]]; then
+    fail "$path exists and is not a regular file; refusing to overwrite or use it. Move or remove it yourself, then run $RERUN again"
   elif [[ -f "$legacy_path" && ! -L "$legacy_path" ]] && model_intact "$id" "$legacy_path"; then
     if ((CHECK)); then
       if ((wanted)); then

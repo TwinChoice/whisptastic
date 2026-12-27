@@ -1466,6 +1466,132 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                 self.assertIn('in that folder instead. If it stops on another file, move that one too and run it again', said)
                 path.write_bytes(kept)
 
+    def test_broken_manifest_is_named_without_changing_the_install(self):
+        """Unreadable, directory, symlink and partial file lists must not blame intact program files."""
+        manifest = self.data / '.install-manifest.sha256'
+        original = manifest.read_bytes()
+        for damage in ('unreadable', 'directory', 'symlink', 'partial'):
+            with self.subTest(damage=damage):
+                if damage == 'unreadable':
+                    manifest.chmod(0)
+                elif damage == 'directory':
+                    manifest.unlink()
+                    manifest.mkdir()
+                elif damage == 'symlink':
+                    manifest.unlink()
+                    manifest.symlink_to('/etc/hosts')
+                else:
+                    manifest.write_bytes(b'\n'.join(line for line in original.splitlines()
+                                                    if line.endswith(b'/CHANGELOG.md')) + b'\n')
+                before_mode = os.lstat(manifest).st_mode
+                before_voice = (self.data / 'voice.py').read_bytes()
+                try:
+                    for args in (('--check',), ()) + (() if damage == 'partial' else (('--no-shell-integration',),)):
+                        said = self.said(*args)
+                        self.assertIn('.install-manifest.sha256', said)
+                        self.assertIn('out of the way', said)
+                        self.assertNotIn('needed for this run: i18n.py', said)
+                    if damage != 'partial':
+                        for args in (('--check',), ()):
+                            source = self.sb.run_install(*args)
+                            out = source.stdout + source.stderr
+                            self.assertEqual(source.returncode, 1, out)
+                            self.assertIn('~/.local/share/whisptastic/.install-manifest.sha256', out)
+                            self.assertIn('out of the way', out)
+                            self.assertNotIn('Permission denied', out)
+                            self.assertNotIn('Is a directory', out)
+                    self.assertEqual(os.lstat(manifest).st_mode, before_mode)
+                    self.assertEqual((self.data / 'voice.py').read_bytes(), before_voice)
+                finally:
+                    if damage == 'unreadable':
+                        manifest.chmod(0o600)
+                    elif damage == 'directory':
+                        manifest.rmdir()
+                    elif damage == 'symlink':
+                        manifest.unlink()
+                    manifest.write_bytes(original)
+
+    def test_truncated_catalog_helpers_do_not_leak_or_blame_the_catalog(self):
+        """Cut catalog helper modules and missing translations must not leak tracebacks or blame models.json."""
+        for name, damage in (('backend.py', 'syntax'), ('i18n.py', 'syntax'), ('i18n.py', 'strings')):
+            with self.subTest(name=name, damage=damage):
+                path = self.data / name
+                original = path.read_bytes()
+                if damage == 'syntax':
+                    path.write_text('def broken(\n', encoding='utf-8')
+                else:
+                    path.write_text('STRINGS = {}\ndef t(k, *a, **kw): return k\n', encoding='utf-8')
+                said = self.said('--check')
+                self.assertIn(name, said)
+                self.assertNotIn('models.json is invalid', said)
+                self.assertNotIn('SyntaxError', said)
+                path.write_bytes(original)
+
+    def test_blocked_program_directories_are_named_for_repair(self):
+        """A file or inaccessible directory in place of a program folder must be named and moved aside."""
+        for folder in ('bin', 'icons', 'sounds', 'LICENSES'):
+            for damage in ('file', 'unreadable'):
+                with self.subTest(folder=folder, damage=damage):
+                    path = self.data / folder
+                    saved = self.sb.root / ('saved-' + folder)
+                    path.rename(saved)
+                    if damage == 'file':
+                        path.write_text('my file', encoding='utf-8')
+                    else:
+                        saved.rename(path)
+                        path.chmod(0)
+                    try:
+                        said = self.said('--check')
+                        self.assertIn(f'~/.local/share/whisptastic/{folder}', said)
+                        self.assertIn('out of the way', said)
+                        for args in (('--check',), ()):
+                            source = self.sb.run_install(*args)
+                            out = source.stdout + source.stderr
+                            self.assertEqual(source.returncode, 1, out)
+                            self.assertIn(f'~/.local/share/whisptastic/{folder}', out)
+                            self.assertIn('out of the way', out)
+                            self.assertNotIn('Permission denied', out)
+                            self.assertNotIn('File exists', out)
+                    finally:
+                        if damage == 'file':
+                            path.unlink()
+                            saved.rename(path)
+                        else:
+                            path.chmod(0o700)
+                    self.assert_installing_again_repairs()
+
+    def test_blocking_roots_and_wrong_size_model_are_named(self):
+        """A blocking engine/models root or wrong-size model must be named, and same-size models must keep a checksum note."""
+        hotkey = self.data / 'hotkey.py'
+        for root in ('engine', 'models'):
+            with self.subTest(root=root):
+                path = self.data / root
+                saved = self.sb.root / ('saved-' + root)
+                path.rename(saved)
+                path.write_text('my file', encoding='utf-8')
+                hotkey.unlink()
+                try:
+                    said = self.said('--check')
+                    self.assertIn(f'~/.local/share/whisptastic/{root}', said)
+                    self.assertIn('out of the way', said)
+                finally:
+                    path.unlink()
+                    saved.rename(path)
+                self.assert_installing_again_repairs()
+        model = self.data / 'models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+        model.chmod(0o600)
+        model.write_bytes(b'x' * model.stat().st_size)
+        hotkey.unlink()
+        said = self.said('--check')
+        self.assertIn('Model checksums are checked during the install command', said)
+        model.write_bytes(b'cut short')
+        said = self.said('--check')
+        self.assertIn(str(model).replace(str(self.sb.home), '~'), said)
+        self.assertIn('out of the way', said)
+        self.assertNotIn('Model checksums are checked during the install command', said)
+        model.unlink()
+        self.assert_installing_again_repairs()
+
     def test_an_empty_git_folder_does_not_make_it_a_checkout(self):
         """The advice was to restore the files with git, which has none of them."""
         (self.data / '.git').mkdir()
