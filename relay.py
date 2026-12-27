@@ -1192,7 +1192,7 @@ class Relay:
         self.dictation = None  # the window the dictation thread works with until its result arrives
         self.last_text = None  # the last dictation, kept for "again" in memory only: never written, logged or sent
         self.live = None  # fd of this relay's live lock (bridge.live_lock), taken before it stores a text
-        self.closing = []  # closed windows, reaped without waiting
+        self.closing = []  # closed windows and those that close by themselves, reaped without waiting
         self.spare = None  # the next dictation's window (bridge.Spare), started after a dictation
         self.spare_due = False  # a dictation ran since the last spare
         self.waiting = None  # pending path held back while the user's own editor is open or the agent is busy
@@ -1888,7 +1888,7 @@ class Relay:
             self.spare, self.spare_due = None, True  # fg starts another
 
     def tend_windows(self):
-        """Reap ended windows without waiting, kill closed ones that outlive their grace time."""
+        """Reap ended windows without waiting, kill closing ones that outlive their grace time."""
         if self.window is not None and not self.window.poll():
             self.window, self.alert = None, False  # ended by itself (error timeout, Ctrl+Z): no error shown any more
         self.closing = [window for window in self.closing if window.poll()]

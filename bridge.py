@@ -215,7 +215,7 @@ class Dictation:
     far below PIPE_BUF, so it arrives whole or not at all. A window that does not take a line counts as gone.
     The window runs in its own session, so Ctrl+Z in the terminal (killpg) never stops it.
     """
-    KILL_AFTER = 1.2  # s after close() before a window that ignores SIGTERM is killed (by poll)
+    KILL_AFTER = 1.2  # s after close() or expect_exit() before a window that still runs is killed (by poll)
     stderr = subprocess.DEVNULL  # the installer's opening check keeps the window's errors
     AGAIN = object()  # the window's reply when the user asked for the last dictation again (no text in it)
 
@@ -396,8 +396,8 @@ class Dictation:
             self._drop_input_locked()
 
     def poll(self):
-        """True while the window runs and is the relay's to end. Reaps it without waiting; kills it once close() gave it
-        KILL_AFTER."""
+        """True while the window runs and is the relay's to end. Reaps it without waiting; kills it once KILL_AFTER has
+        passed since close() or expect_exit()."""
         with self.lock:
             if self.child is None or self.released:
                 return False

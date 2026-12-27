@@ -1671,10 +1671,8 @@ class VoiceWindow:
         RESET_CONFIRM_WINDOW closes."""
         self.right_ctrl.starting = None
         self.show_waiting()
-        preview = self.state == WindowState.PREVIEW
-        # in the preview, and while a finished text goes out, the recorder is gone and the length was noted before
-        noted = preview or self.audio is None and self.payload is not None
-        length = self.recorded if noted else self.total_seconds()
+        preview = self.state == WindowState.PREVIEW  # the recorder is gone there, show_preview() noted the length
+        length = self.recorded if preview else self.take_seconds()
         unsaved = not self.copied_all if preview else self.state in CLOSE_CONFIRM_STATES
         if not self.close_guard.step(time.monotonic(), unsaved and length >= RESET_CONFIRM_SECONDS):
             self.reset_guard.disarm()  # its question gives way to this one
@@ -1762,6 +1760,13 @@ class VoiceWindow:
         self.present_state(t('status.nothing_inserted'), failure_reason(exc, 'error.generic'), 'failed',
                            seconds=self.total_seconds())
 
+    def take_seconds(self):
+        """The take's length, which decides whether discarding asks. A finished text on its way out without the floating
+        layer has no recorder any more: its length was noted before."""
+        if self.state == WindowState.TRANSCRIBE and self.audio is None and self.payload is not None:
+            return self.recorded
+        return self.total_seconds()
+
     def keep_text(self):
         """The finished text could not reach the agent: offer it to copy, as after an agent that ended."""
         if self.args.host:
@@ -1804,10 +1809,10 @@ class VoiceWindow:
         """Backspace: discard at once for short takes, ask for a second press once there is real work."""
         if self.handed:  # without layer shell the state is still TRANSCRIBE here, and nothing writes a second reply
             return
-        required = self.audio is not None and self.total_seconds() >= RESET_CONFIRM_SECONDS
-        if not self.reset_guard.step(time.monotonic(), required):
+        length = self.take_seconds()
+        if not self.reset_guard.step(time.monotonic(), length >= RESET_CONFIRM_SECONDS):
             self.close_guard.disarm()  # its question gives way to this one
-            self.warn(t('warn.reset', length=clock(self.total_seconds())), 'reset')
+            self.warn(t('warn.reset', length=clock(length)), 'reset')
             return
         self.reset()
 

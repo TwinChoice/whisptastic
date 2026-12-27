@@ -9501,6 +9501,26 @@ class RelayWindowTests(unittest.TestCase):
         self.assertFalse(self.w.tick())
         self.assertEqual((self.w.state, self.w.exit_code), ('closed', 0))
 
+    def test_without_layer_shell_backspace_still_asks_about_a_long_text_that_came_back(self):
+        """Fault: with a key held, the agent ended and one Backspace discarded the unread text without asking."""
+        self.w.layered, self.w.runtime = False, self.lock_path.parent
+        self.w.audio.size = 31 * backend.RATE * 2
+        self.w.tick()  # the reply is in the pipe, unread
+        self.w.shown_at = 0.0  # on screen long enough to take keys
+        with patch.object(self.w.window, 'is_active', return_value=True), \
+                patch('voice.Audio', return_value=SimpleNamespace(segments=0, size=0, close=Mock())):
+            self.w.press(None, voice.Gdk.KEY_Shift_L, 50, 0)  # held: the preview waits for its release
+            self.send({'state': 'agent_gone'})
+            self.w.tick()
+            self.w.press(None, voice.Gdk.KEY_BackSpace, 22, 0)
+            self.assertEqual(self.w.kicker.get_text(), '00:31 VERWERFEN?')
+            self.w.release(None, voice.Gdk.KEY_BackSpace, 22, 0)
+            self.w.release(None, voice.Gdk.KEY_Shift_L, 50, 0)
+            self.w.tick()
+        self.assertEqual(self.w.state, 'preview')
+        buffer = self.w.preview_text.get_buffer()
+        self.assertEqual(buffer.get_text(*buffer.get_bounds(), False), 'Hallo Welt')
+
     def relay_end(self):
         """(dictation, agent, ended): the relay's real reader on this window's pipes, and a stand-in for the agent's
         pidfd, which turns readable once something is written to `ended`."""
