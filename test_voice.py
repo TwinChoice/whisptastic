@@ -5,11 +5,13 @@ import array
 import contextlib
 import errno
 import fcntl
+import hashlib
 import io
 import math
 import json
 import itertools
 import os
+import random
 import re
 from pathlib import Path
 import select
@@ -960,6 +962,65 @@ class EngineIntegrationTests(unittest.TestCase):
             texts.append(wait_for_text(self, audio))
         self.assertIn('Lampe', texts[0])
         self.assertEqual(texts[1], texts[0])
+
+    MODEL = 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+    LONG = ('The first part is spoken at a normal distance. We start with the install script. '
+            'It should check the version before it copies a file. After that, it writes the manifest. '
+            'The user sees one line for each step. Please keep the messages short and clear. '
+            'Then open the settings window and pick the microphone. That is all for the first part of this task.')
+    SHORT = 'Send the report tomorrow morning.'
+
+    def audio(self, text, db, voice='en-us', speed=175):
+        wave = subprocess.check_output(['/usr/bin/espeak-ng', '-v', voice, '-s', str(speed), '--stdout', text])
+        data = subprocess.check_output(['/usr/bin/ffmpeg', '-v', 'error', '-i', '-', '-f', 's16le',
+                                        '-ar', str(backend.RATE), '-ac', '1', '-'], input=wave)
+        samples = backend.pcm(data)
+        peak = max(backend.window_rms(samples[i:i + backend.RATE // 10].tobytes())
+                   for i in range(0, len(samples), backend.RATE // 10))
+        factor = 32768 * 10 ** (db / 20) / peak
+        return array.array('h', (round(value * factor) for value in samples))
+
+    def hiss(self, samples, db):
+        noise = random.Random(5)
+        amplitude = 32768 * 10 ** (db / 20)
+        return array.array('h', (round(value + noise.gauss(0, amplitude)) for value in samples))
+
+    def recognize(self, samples):
+        model = backend.MODELS / self.MODEL
+        if not model.is_file():
+            self.skipTest('Parakeet q4_k not installed')
+        with open('models.json', encoding='utf-8') as catalog:
+            expected = next(row['sha256'] for row in json.load(catalog)['models'] if row['file'] == self.MODEL)
+        with model.open('rb') as f:
+            digest = hashlib.file_digest(f, 'sha256').hexdigest()
+        self.assertEqual(digest, expected, 'model checksum differs from the catalog; do not run it')
+        audio = backend.Audio(backend.runtime_dir())
+        self.addCleanup(audio.close)
+        audio.wav.write(samples.tobytes())
+        audio.segments = 1
+        audio.transcribe('en', {'model': self.MODEL, 'threads': 4, 'gpu': False})
+        deadline = time.monotonic() + 180
+        while (text := audio.transcript()) is None:
+            self.assertLess(time.monotonic(), deadline, 'Parakeet did not finish')
+            time.sleep(0.05)
+        return text
+
+    def test_sixty_five_words_before_sixty_seconds_of_hiss(self):
+        # The voice is one the model reads exactly without hiss; otherwise a lost word proves nothing about the trim.
+        # At speed 155 the pause before the last sentence falls just after 20 s, where next_cut() can split there and
+        # leave that sentence alone with the hiss.
+        speech = self.audio(self.LONG, -60, 'en-gb', 155)
+        tail = self.hiss(array.array('h', [0]) * (60 * backend.RATE), -60)
+        self.assertEqual(len(self.LONG.split()), 65)
+        with patch.object(backend, 'trim_trailing_noise', lambda fd, start, end: end):
+            self.assertEqual(self.recognize(speech), self.LONG, 'the voice is not transcribed exactly alone')
+            self.assertLess(len(self.recognize(speech + tail).split()), 65, 'the hiss loses no words without the trim')
+        self.assertEqual(self.recognize(speech + tail), self.LONG)
+
+    def test_quiet_sentence_before_twenty_seven_seconds_of_hiss(self):
+        speech = self.audio(self.SHORT, -55)
+        tail = array.array('h', [0]) * (27 * backend.RATE)
+        self.assertEqual(self.recognize(self.hiss(speech + tail, -70)), self.SHORT)
 
 
 class KeyStateTests(unittest.TestCase):
@@ -10025,7 +10086,7 @@ class LongRecordingTests(unittest.TestCase):
         self.assertLess(len(heard), len(samples) - 30 * backend.RATE * 2)
 
     def test_the_default_model_is_given_every_piece(self):
-        """Parakeet writes nothing for noise, so no level decides over a word for it."""
+        """Parakeet writes nothing for noise, so a stretch of quiet noise does not make it skip any of this."""
         samples = self.VOICE * 25 + self.at_levels([-65] * 700) + self.VOICE * 25
         self.transcribe(samples)
         self.assertEqual(b''.join(data[44:] for data in self.given), samples)
@@ -10085,6 +10146,124 @@ class LongRecordingTests(unittest.TestCase):
             raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
 
         self.assertEqual(self.assert_no_room_keeps_the_recording_whole(full).errno, errno.ENOSPC)
+
+
+class QuietTailTests(unittest.TestCase):
+    """The quiet-tail fix preserves speech before long steady Parakeet noise."""
+
+    at_levels = LongRecordingTests.at_levels
+
+    def setUp(self):
+        levels = LongRecordingTests.QUIET_SPEECH
+        self.speech = self.at_levels(levels)
+        self.hiss = self.at_levels([-65] * 80)
+        self.audio = backend.Audio(backend.runtime_dir())
+        self.addCleanup(self.audio.close)
+        self.audio.wav.write(self.speech + self.hiss)
+        self.start, self.end = 0, len(self.speech + self.hiss)
+        self.expected = len(self.speech) + 9 * backend.WINDOW_BYTES
+
+    def test_long_steady_tail_keeps_one_second_after_quiet_speech(self):
+        self.assertEqual(backend.trim_trailing_noise(self.audio.wav.fileno(), self.start, self.end), self.expected)
+
+    def test_all_noise_and_short_tail_are_unchanged(self):
+        fd = self.audio.wav.fileno()
+        self.assertEqual(backend.trim_trailing_noise(fd, len(self.speech), self.end), self.end)
+        short_end = len(self.speech) + 40 * backend.WINDOW_BYTES
+        self.assertEqual(backend.trim_trailing_noise(fd, 0, short_end), short_end)
+
+    def test_unsteady_or_loud_tail_is_unchanged(self):
+        for level in (-45, -55):
+            with self.subTest(level=level), tempfile.TemporaryFile() as f:
+                tail = self.at_levels([-65] * 39 + [level])
+                f.write(backend.wave_header(len(self.speech + tail)) + self.speech + tail)
+                end = len(self.speech + tail)
+                self.assertEqual(backend.trim_trailing_noise(f.fileno(), 0, end), end)
+
+    def test_steady_loud_tail_is_not_trimmed(self):
+        loud = self.at_levels([-45] * 80)
+        with tempfile.TemporaryFile() as f:
+            data = self.speech + loud
+            f.write(backend.wave_header(len(data)) + data)
+            self.assertEqual(backend.trim_trailing_noise(f.fileno(), 0, len(data)), len(data))
+
+    def trimmed_windows(self, levels):
+        """How many 100 ms windows of sound with these levels are left after the trim."""
+        data = self.at_levels(levels)
+        with tempfile.TemporaryFile() as f:
+            f.write(backend.wave_header(len(data)) + data)
+            f.flush()
+            return backend.trim_trailing_noise(f.fileno(), 0, len(data)) / backend.WINDOW_BYTES
+
+    def test_a_dip_below_the_noise_floor_ends_the_tail(self):
+        """The approved trim keeps one second after the last window that is not steady noise, quieter ones included."""
+        self.assertEqual(self.trimmed_windows([-54] * 5 + [-65] * 20 + [-75] + [-65] * 60), 5 + 20 + 1 + 10)
+
+    def test_trim_needs_four_seconds_to_remove(self):
+        """The approved trim removes 4 s or more, never less."""
+        speech = [-54] * 5
+        self.assertEqual(self.trimmed_windows(speech + [-65] * 50), 15)
+        self.assertEqual(self.trimmed_windows(speech + [-65] * 49), 54)
+
+    def test_speech_hardly_above_the_noise_under_it_is_not_cut(self):
+        """Quiet words must survive: 5 dB above the hiss is left whole, 7 dB above it is trimmed."""
+        self.assertEqual(self.trimmed_windows([-65] * 5 + [-60] * 10 + [-65] * 80), 95)
+        self.assertEqual(self.trimmed_windows([-65] * 5 + [-58] * 10 + [-65] * 80), 25)
+
+    def test_noise_that_starts_after_the_speech_is_trimmed_at_the_level_of_the_speech(self):
+        """Quiet speech followed by hiss as loud as itself still loses the hiss; one dropout does not show that."""
+        self.assertEqual(self.trimmed_windows([-90, -90, -60, -60, -60, -60, -60, -60, -60, -90] + [-60] * 80), 20)
+        self.assertEqual(self.trimmed_windows([-60] * 15 + [-90] + [-60] * 80), 96)
+
+    def test_only_parakeet_open_piece_receives_the_trimmed_audio(self):
+        self.audio.pieces, self.audio.piece = [(0, self.end)], 0
+        for model, expected in (('ggml-parakeet-tdt-0.6b-v3-q4_k.bin', self.expected),
+                                ('ggml-small.bin', self.end)):
+            with self.subTest(model=model):
+                self.audio.attempt = ('en', {'model': model})
+                with os.fdopen(self.audio.open_piece(), 'rb') as piece:
+                    data = piece.read()
+                self.assertEqual(len(data), 44 + expected)
+                self.assertEqual(data[44:44 + len(self.speech)], self.speech)
+                self.assertEqual(self.audio.pieces, [(0, self.end)])
+
+    def test_warm_dispatch_receives_trimmed_audio(self):
+        options = {'model': 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin', 'threads': 4, 'gpu': True}
+        self.audio.early = self.audio.attempt = ('en', options)
+        self.audio.pieces, self.audio.piece = [(0, self.end)], 0
+        with tempfile.TemporaryFile() as destination, tempfile.TemporaryFile() as output:
+            proc = Mock()
+            proc.stdin = os.fdopen(os.dup(destination.fileno()), 'wb', buffering=0)
+            self.audio.warm_proc, self.audio.warm_out = proc, output
+            with patch.object(self.audio, 'warm_ready', return_value=True):
+                self.assertTrue(self.audio.use_warm())
+            destination.seek(0)
+            data = destination.read()
+            self.assertEqual(len(data), 44 + self.expected)
+            self.assertEqual(data[44:44 + len(self.speech)], self.speech)
+            self.assertEqual(self.audio.pieces, [(0, self.end)])
+            self.audio.proc = self.audio.out = None
+
+    def test_early_dispatch_keeps_original_piece_key(self):
+        options = {'model': 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin', 'threads': 4, 'gpu': False}
+        self.audio.early, self.audio.early_piece = ('en', options), (0, self.end)
+        received = []
+        proc = Mock()
+        proc.poll.return_value = 0
+
+        def spawn(_command, stdin, stdout):
+            received.append(os.read(stdin, self.end + 44))
+            stdout.write(b'Quiet speech.\n')
+            return proc
+
+        with patch('backend.still_ending', return_value=False), patch('backend.spawn', side_effect=spawn), \
+             patch('backend.transcriber_command', return_value=[]), patch('backend.kill'):
+            self.audio.run_early()
+            self.audio.collect_early()
+        self.assertEqual(len(received[0]), 44 + self.expected)
+        self.assertEqual(received[0][44:44 + len(self.speech)], self.speech)
+        self.assertEqual(self.audio.early_texts, {(0, self.end): b'Quiet speech.\n'})
+        self.assertEqual(self.audio.early_at, self.end)
 
 
 class EarlyPiecesTests(unittest.TestCase):

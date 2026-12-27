@@ -24,7 +24,7 @@ tools/run_tests.py                      # whole suite, in several sandboxes at o
 tools/run_tests.py test_voice           # one file, class or test, named as for unittest
 tools/run_tests.py --repeat 10 NAME     # a new or changed test ten times
 tools/sandbox.sh env VOICE_INTEGRATION=1 python3 -B -m unittest -v test_voice.EngineIntegrationTests \
-  test_voice.BackendTests.test_offline_whisper      # the four recognition tests
+  test_voice.BackendTests.test_offline_whisper      # the recognition tests
 tools/sandbox.sh python3 -B -c 'import backend; backend.load_catalog(strict=True)'   # after changing models.json
 tools/sandbox.sh bash -c 'for f in install.sh right-ctrl-service bin/* shell-init.sh tools/*.sh tools/release/*.sh; do
   bash -n "$f" || exit; done; node --check harness.mjs'                         # parse checks
