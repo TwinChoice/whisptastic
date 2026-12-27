@@ -1186,6 +1186,7 @@ class Relay:
         self.results = queue.Queue()
         self.dictating = False
         self.offered_again = False
+        self.returned_pending = False  # the file of a returned copy must be removed before another offer
         self.delivery = None  # (pending path, deadline, start) while the agent's editor should take a text
         self.reported = None  # the last delay reported for this delivery: None, 'late' or 'not_taken'
         self.window = None  # the dictation window (bridge.Dictation) that shows the handover, owned by the main loop
@@ -1204,6 +1205,7 @@ class Relay:
         self.master = None  # the agent's pseudo terminal, once started
         self.hung_up = False  # the agent's terminal is gone (hang_up)
         self.behind = False  # ended while stopped: the shell has the user's terminal (suspend)
+        self.ending = False  # an ending signal has stopped further handovers
         self.received_behind = 0  # what self.received was then
         self.hang_up_at = None  # when an agent that is still there then loses its terminal
         self.signals = []  # received, not yet handled (handle_signals)
@@ -1452,8 +1454,10 @@ class Relay:
                 if terminal_gone():
                     self.hang_up()
                 elif not self.hung_up:
+                    self.end_delivery()
                     self.send(sig)
             elif sig in ENDING:
+                self.end_delivery()
                 self.send(signal.SIGTERM)  # end the agent cleanly, the relay restores the terminal afterwards
             elif sig == signal.SIGTSTP:  # kill -TSTP from outside: stop the agent, the keeper reports it
                 try:
@@ -1473,8 +1477,14 @@ class Relay:
         null = os.open(os.devnull, os.O_RDWR)
         os.dup2(null, self.master)  # closes the pseudo terminal, the number stays valid
         os.close(null)
+        self.end_delivery()  # after the close: the agent can no longer be handed what the window keeps
+
+    def end_delivery(self):
+        if self.ending:
+            return
+        self.ending = True
         self.to_agent.clear()
-        self.release_windows()  # after the close: the agent can no longer be handed what the window keeps
+        self.release_windows()
         self.delivery = self.waiting = self.waiting_reason = None
         self.alert = False
         self._sync_enter_block()
@@ -1568,7 +1578,7 @@ class Relay:
         self.behind = True
         self.received_behind = self.received
         self.attrs = None
-        self.delivery = self.waiting = self.waiting_reason = None
+        self.end_delivery()
         self.hang_up_at = time.monotonic() + BEHIND_SECONDS
         self.send(signal.SIGCONT)
 
@@ -1752,8 +1762,8 @@ class Relay:
     def pressed(self, right_ctrl=None):
         """A dictation key: a new dictation (True), or the last text offered again. right_ctrl: 'tap' or 'hold' when
         Right Ctrl alone opened it."""
-        if self.hung_up:
-            return False  # a Right Ctrl still pending when the terminal closed: no window may open any more
+        if self.ending or self.hung_up or self.behind or self.status is not None:
+            return False  # no new dictation when the agent is ending
         if self.phase in BUSY_PHASES:
             return False  # one dictation at a time; Whisptastic itself allows only one window as well
         remove_stale()
@@ -1764,15 +1774,17 @@ class Relay:
         except (OSError, VoiceError):
             notify(t('relay.failed'))
             return False
-        if fresh and not self.offered_again:
+        if fresh and not self.offered_again and not self.returned_pending:
             self.offered_again = True
             self.deliver(path)  # the last text was not taken: offer it again instead of a new dictation
             return False
         released_hidden = untaken and self.window is not None and self.window.hides
-        if released_hidden and not self.window.release_text():
-            notify(t('relay.failed'))
-            return False
-        if untaken and (released_hidden or not fresh):
+        if released_hidden:
+            if not self.window.release_text():
+                notify(t('relay.failed'))
+                return False
+            self.returned_pending = True
+        if untaken and (self.returned_pending or not fresh):
             try:
                 os.unlink(path)  # a returned copy must not be reoffered after this dictation
             except FileNotFoundError:
@@ -1780,6 +1792,7 @@ class Relay:
             except OSError:
                 notify(t('relay.failed'))
                 return False
+        self.returned_pending = False
         if released_hidden:
             self.window = None
         self.offered_again = False
@@ -1837,7 +1850,7 @@ class Relay:
                 if text is None:
                     self.report(RelayState.FAILED)  # offered by a window that ran before: nothing is left to hand over
                     continue
-            if not text or self.status is not None or self.hung_up:
+            if not text or self.ending or self.status is not None or self.hung_up or self.behind:
                 if text and self.window is not None:
                     self.window.agent_ended()
                 self.close_window()
@@ -1974,6 +1987,8 @@ class Relay:
             self.tell_window(RelayState.RCTRL_PAUSE)
 
     def deliver(self, path):
+        if self.ending or self.hung_up or self.behind or self.status is not None:
+            return
         reason = self.blocked()
         if reason:
             if self.waiting is None:

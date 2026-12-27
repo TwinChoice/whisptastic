@@ -7145,6 +7145,59 @@ class DictationTests(unittest.TestCase):
             self.assertEqual(answer.readline(), b'{"state": "agent_gone"}\n')
             self.assertIsNone(d.child.poll())
 
+    def hidden_reply_while_agent_ends_behind(self, queued_result, ending_signal=None):
+        self.fake(self.HIDDEN_REPLY +
+                  'for line in sys.stdin.buffer:\n'
+                  '    sys.stdout.buffer.write(line); sys.stdout.buffer.flush()\n'
+                  'time.sleep(30)\n')
+        runtime = Path(tempfile.mkdtemp(dir=self.home))
+        runtime.chmod(0o700)
+        with patch.object(self.bridge, 'runtime_dir', return_value=runtime):
+            relay_module = load_relay()
+            relay = relay_module.Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
+            self.addCleanup(relay.drop_pending)
+            d = self.start()
+            answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
+            self.addCleanup(answer.close)
+            text = d.read_text(self.parent_r)
+            path = self.bridge.pending_path(relay.relay_id, create=True)
+            if queued_result:
+                relay.dictation, relay.dictating = d, True
+                relay.results.put((text, None, d))
+            else:
+                relay.window = d
+                self.bridge.write_pending(path, text)
+                relay.delivery = (path, time.monotonic() + 10, time.monotonic())
+                relay.to_agent += relay.editor_key
+            with patch.object(signal, 'signal'), patch.object(relay, 'send'), \
+                    patch.object(relay_module, 'terminal_gone', return_value=False):
+                if ending_signal is None:
+                    relay.end_from_behind()
+                else:
+                    relay.signals.append(ending_signal)
+                    relay.handle_signals()
+            relay.handle_results()
+            relay.check_delivery()
+            self.assertFalse(path.exists())
+            self.assertFalse(relay.to_agent)
+            self.assertIsNone(relay.delivery)
+            self.assertIsNone(relay.waiting)
+            self.assertTrue(select.select([answer], [], [], 3)[0])
+            self.assertEqual(answer.readline(), b'{"state": "agent_gone"}\n')
+            self.assertIsNone(d.child.poll())
+
+    def test_queued_hidden_reply_is_kept_when_the_agent_ends_behind(self):
+        self.hidden_reply_while_agent_ends_behind(queued_result=True)
+
+    def test_pending_hidden_reply_is_kept_when_the_agent_ends_behind(self):
+        self.hidden_reply_while_agent_ends_behind(queued_result=False)
+
+    def test_hidden_reply_is_kept_when_the_agent_receives_an_ending_signal(self):
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            for queued in (True, False):
+                with self.subTest(signal=sig, queued_result=queued):
+                    self.hidden_reply_while_agent_ends_behind(queued, ending_signal=sig)
+
     def test_a_hidden_window_is_told_when_the_agent_ends_before_it_took_the_text(self):
         """Asked for: the text stays to copy when the agent ends after the relay read it and before the editor took it."""
         self.fake(self.HIDDEN_REPLY +
@@ -8112,6 +8165,48 @@ class RelayHandoverTests(unittest.TestCase):
             self.assertTrue(self.r.pressed())
             self.assertFalse(path.exists())
         self.assertIsNone(self.r.delivery)
+
+    def test_returned_copy_is_not_reoffered_if_its_preview_closes_before_cleanup(self):
+        self.window.hides = True
+        self.window.release_text.return_value = True
+        self.window.released = True
+        path = self.pending()
+        self.r.offered_again = True
+        path.parent.chmod(0o500)
+        self.addCleanup(path.parent.chmod, 0o700)
+        with patch.object(self.relay.threading, 'Thread'):
+            self.assertFalse(self.r.pressed())
+            self.window.child.poll.return_value = 0
+            self.window.poll.return_value = False
+            self.r.tend_windows()
+            self.assertIsNone(self.r.window)
+            path.parent.chmod(0o700)
+            self.assertTrue(self.r.pressed())
+            self.assertFalse(path.exists())
+            self.r.results.put((None, False, self.r.dictation))
+            self.r.handle_results()
+            self.assertTrue(self.r.pressed())
+        self.assertIsNone(self.r.delivery)
+
+    def test_a_dictation_key_cannot_start_after_the_agent_ends_behind_the_shell(self):
+        self.r.behind = True
+        with patch.object(self.relay.threading, 'Thread'):
+            self.assertFalse(self.r.pressed())
+        self.assertFalse(self.r.dictating)
+        self.assertIsNone(self.r.delivery)
+
+    def test_a_delivery_cannot_start_after_the_agent_is_ending(self):
+        path = self.pending()
+        for state, value in (('behind', True), ('hung_up', True), ('status', 0), ('ending', True)):
+            with self.subTest(state=state):
+                self.r.behind, self.r.hung_up, self.r.status, self.r.ending = False, False, None, False
+                self.r.to_agent.clear()
+                self.r.delivery = None
+                setattr(self.r, state, value)
+                self.r.deliver(path)
+                self.assertFalse(self.r.to_agent)
+                self.assertIsNone(self.r.delivery)
+                self.assertTrue(path.exists())
 
     def test_new_dictation_waits_if_the_hidden_copy_cannot_be_released(self):
         self.window.hides = True
