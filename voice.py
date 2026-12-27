@@ -2074,6 +2074,17 @@ class VoiceWindow:
             self.record(inventory, *start)
         else:
             self.show_microphone()
+            if inventory.microphones:
+                self.withdraw_no_microphone()
+
+    def withdraw_no_microphone(self):
+        """There is a microphone again: "none was found" goes, on screen or behind a "discard?" question."""
+        none = t('error.no_microphone')
+        text = t('detail.agent_gone', agent=self.ended_agent) if self.ended_agent else ''
+        if self.asked is not None and self.asked[1] == none:
+            self.asked = (self.asked[0], text)
+        elif self.asked is None and self.detail.get_text() == none:
+            self.detail.set_text(text)
 
     def show_waiting(self):
         """The state line says that a start waits for the microphone, and after that what it said before."""

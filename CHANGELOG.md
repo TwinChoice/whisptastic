@@ -129,6 +129,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - **The microphone menu and the settings no longer freeze the window for 3 seconds or more when PipeWire does not
   answer.** They show the microphones it named last and no longer claim that there are none. A recording and the
   level test ask PipeWire every time; the level test gives up after 3 seconds, so the microphone never comes on late.
+- **“No microphone found” goes away once the window finds a microphone again.** It stayed on screen until the next
+  recording.
 - **Nothing records while the dictation window is hidden.** With Settings open in its place, a tap of Right Ctrl in the
   terminal started the microphone unseen.
 - **A typing mistake in `settings.json` no longer costs all settings.** The next change in the app replaced a file it

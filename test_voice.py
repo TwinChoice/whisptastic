@@ -4624,6 +4624,36 @@ class SlowDeviceTests(unittest.TestCase):
                     self.opened[-1].close()
                 self.assertEqual(self.w.detail.get_text(), says)
 
+    def test_the_missing_microphone_message_goes_once_one_is_back(self):
+        """Bug: it stayed on screen while the menu listed the microphones again."""
+        none, gone = i18n.t('error.no_microphone'), i18n.t('detail.agent_gone', agent='Pi')
+
+        def menu(inventory):
+            with patch('voice.audio_inventory', return_value=inventory), patch('voice.MIC_WAIT', 5):
+                self.w.fill_mic_menu()
+
+        for name, agent, before, after in (('idle', None, '', ''), ('agent ended', 'Pi', gone, gone)):
+            for question in (False, True):
+                with self.subTest(name, question=question):
+                    self.w.ended_agent = agent
+                    self.w.present_state(i18n.t('state.ready'), '')
+                    self.assertEqual(self.w.detail.get_text(), before)
+                    menu(backend.AudioInventory())
+                    menu(backend.AudioInventory(answered=False))
+                    self.assertEqual(self.w.detail.get_text(), none)  # no answer is no microphone either
+                    if question:
+                        self.w.warn(i18n.t('warn.reset', length='0:31'), 'reset')
+                        way = self.w.detail.get_text()
+                        menu(self.usb)
+                        self.assertEqual(self.w.detail.get_text(), way)
+                        self.w.withdraw_question()
+                    else:
+                        menu(self.usb)
+                    self.assertEqual(self.w.detail.get_text(), after)
+        self.w.detail.set_text(i18n.t('status.recording_kept'))
+        menu(self.usb)
+        self.assertEqual(self.w.detail.get_text(), i18n.t('status.recording_kept'))
+
     def test_an_answer_too_late_for_a_start_still_names_the_microphones(self):
         """Asked for: the menu shows the last answer of PipeWire, also one that comes too late to record from. The start
         is given up without an error, because there is a microphone."""
