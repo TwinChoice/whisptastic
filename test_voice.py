@@ -1899,16 +1899,16 @@ class UiTests(unittest.TestCase):
 
     def test_a_microphone_message_leaves_a_discard_question_readable(self):
         """Fault: picking a microphone painted over the question while one more press still discarded."""
-        self.w.mic_inventory, self.w.mic_choices = Mock(find=Mock(return_value=None)), ['']
+        self.w.inventory = self.w.mic_inventory = backend.AudioInventory()  # an answer that names no microphone
+        self.w.mic_choices = ['auto']
         for state, said in ((voice.WindowState.RECORD, voice.t('detail.mic_locked')),
-                            (voice.WindowState.PAUSE, 'kein Mikrofon')):
+                            (voice.WindowState.PAUSE, voice.t('error.no_microphone'))):
             with self.subTest(state=state):
                 self.w.audio = SimpleNamespace(segments=1, size=31 * voice.RATE * 2)
                 self.w.present_state('x', '')
                 self.w.state = state
                 self.w.request_close()
-                with patch('voice.save_settings'), \
-                        patch.object(self.w, 'microphone', side_effect=voice.VoiceError('kein Mikrofon')):
+                with patch('voice.save_settings'), patch('voice.load_settings', return_value={}):
                     self.w.mic_picked(None, Mock(get_index=Mock(return_value=0)))
                 self.assertEqual(self.w.detail.get_text(), 'Nochmal Esc oder × drücken')
                 self.w.withdraw_question()
