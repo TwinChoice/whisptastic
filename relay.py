@@ -1205,7 +1205,7 @@ class Relay:
         self.master = None  # the agent's pseudo terminal, once started
         self.hung_up = False  # the agent's terminal is gone (hang_up)
         self.behind = False  # ended while stopped: the shell has the user's terminal (suspend)
-        self.ending = False  # an ending signal has stopped further handovers
+        self.ending = False  # hang-up or an agent ending behind the shell has stopped further handovers
         self.received_behind = 0  # what self.received was then
         self.hang_up_at = None  # when an agent that is still there then loses its terminal
         self.signals = []  # received, not yet handled (handle_signals)
@@ -1298,7 +1298,7 @@ class Relay:
             want_write = [self.master] if self.to_agent else []
             service = [self.service.sock] if self.service.sock else []
             try:
-                typed = [] if self.behind else user  # reading from behind the shell would stop the relay
+                typed = [] if self.behind or self.hung_up else user  # no reads behind the shell or after hang-up
                 readable, writable, _ = select.select(typed + agent_side + [wake_r] + service, want_write, [], timeout)
             except InterruptedError:
                 readable, writable = [], []
@@ -1330,7 +1330,7 @@ class Relay:
             due = self.flags.deadline()
             if due and time.monotonic() >= due:
                 self.write_out(self.flags.flush())
-            if service and service[0] in readable:
+            if service and self.service.sock is service[0] and service[0] in readable:
                 self.from_service()
             self.gestures()
             self.check_hold()
@@ -1902,14 +1902,35 @@ class Relay:
         untaken = active_claim = False
         try:
             path = pending_path(self.relay_id)
-            untaken = os.path.lexists(path)
-            try:
-                os.unlink(path)  # no editor can claim the pending file after the return
-            except OSError:
-                pass
             claim = taking_path(path)
             active_claim = self.claim_active(claim)
-            untaken = untaken or os.path.lexists(claim)
+            untaken = os.path.lexists(path) or os.path.lexists(claim)
+            if not active_claim:
+                try:
+                    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+                except FileNotFoundError:
+                    active_claim = self.claim_active(claim)
+                    untaken = active_claim or os.path.lexists(claim) or os.path.lexists(path)
+                except OSError:
+                    active_claim = True
+                else:
+                    try:
+                        # The editor locks this inode before renaming it to a claim.
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except OSError:
+                        active_claim = True
+                    else:
+                        active_claim = self.claim_active(claim)
+                        if not active_claim:
+                            try:
+                                os.unlink(path)
+                            except FileNotFoundError:
+                                active_claim = self.claim_active(claim)
+                                untaken = active_claim or os.path.lexists(claim) or os.path.lexists(path)
+                            except OSError:
+                                pass
+                    finally:
+                        os.close(fd)
         except (OSError, VoiceError):
             pass
         if self.dictation is not None:
@@ -2055,12 +2076,15 @@ class Relay:
             claim = taking_path(path)
             if self.claim_active(claim):
                 return
-            self.delivery = None
-            self._sync_enter_block()
             if os.path.lexists(path) or os.path.lexists(claim):
-                self.release_windows()
+                if self.release_windows():
+                    return
+            elif self.claim_active(claim) or os.path.lexists(claim) or os.path.lexists(path):
+                return  # the editor may have renamed or returned the file between the two looks
             else:
                 self.report(RelayState.DONE)
+            self.delivery = None
+            self._sync_enter_block()
             return
         reason = self.blocked() if self.waiting else None
         if self.waiting and not reason:
