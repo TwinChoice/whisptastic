@@ -28,7 +28,7 @@ from hotkey import RIGHT_CTRL_HOLD_MS, right_ctrl_dictation
 import i18n
 import keytest
 import sound
-from backend import (AlreadyOpen, Audio, HOLD_SECONDS, NO_SIGNAL_SECONDS, RATE, SilentRecording,
+from backend import (AlreadyOpen, Audio, AudioInventory, HOLD_SECONDS, NO_SIGNAL_SECONDS, RATE, SilentRecording,
                      VoiceError, audio_inventory, engine_options, harden_process, lock_runtime, microphone_choices,
                      resolve_microphone, runtime_dir)
 
@@ -826,6 +826,7 @@ class VoiceWindow:
     asked_at = None  # time.monotonic() of the key that a spare window heard of; else the process starts with its key
     start_until = float('inf')  # time.monotonic() from which a start that still waits is given up
     recording_since = float('-inf')  # time.monotonic() of the last start, also of one that waits
+    inventory = AudioInventory(answered=False)  # last answer of PipeWire, for names and lists; a recording asks again
     mic_query = None  # thread that asked for the devices last, None before the first time
     before_waiting = None  # the state line's text while it says that a start waits for the microphone
     open_check = False  # --open-check: the installer's window, which closes after its first frame
@@ -1047,6 +1048,9 @@ class VoiceWindow:
         menu.append(self.mic_menu_more)
         self.mic_popover = Gtk.Popover(child=menu, has_arrow=False, css_classes=['voice-mic-popover'])
         self.mic_popover.connect('show', self._on_mic_menu_show)
+        self.mic_pointer = Gtk.EventControllerMotion()
+        self.mic_pointer.connect('notify::contains-pointer', self.renew_mic_menu)
+        self.mic_popover.add_controller(self.mic_pointer)
         self.mic_chip = Gtk.MenuButton(child=chip, popover=self.mic_popover, focusable=False,
                                        valign=Gtk.Align.CENTER, css_classes=['voice-chip'])
         header.append(self.mic_chip)
@@ -1564,10 +1568,6 @@ class VoiceWindow:
                 self.present_state(t('state.paused'), '', seconds=self.total_seconds())
             else:
                 self.present_state(t('state.ready'), '')
-        try:
-            self.microphone()
-        except VoiceError:
-            pass
 
     def warn(self, text, kind):
         """Unusual situations need words: show them, and leave the pill once per kind and recording
@@ -2022,17 +2022,26 @@ class VoiceWindow:
         except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
             self.recover(exc)
 
-    def microphone(self, inventory=None):
+    def microphone(self, inventory):
         """Node to record from, resolved fresh each time so connecting or removing a device just works."""
-        self.mic_query = threading.current_thread()  # an answer still on its way is outdated
-        if inventory is None:
-            self.right_ctrl.starting = None  # and nothing waits for it any more
-            inventory = audio_inventory()
         mic, note = resolve_microphone(load_settings().get('microphone', 'auto'), inventory)
         self.mic_label.set_text(mic.title)
         self.mic_chip.set_tooltip_text('\n'.join([t('tip.microphone', title=mic.title), *([note] if note else [])]))
         self.microphone_note = f'{note}: {mic.title}' if note else None
         return mic.name
+
+    def show_microphone(self, picked=False):
+        """Name the microphone from the last answer of PipeWire. No start waits any more."""
+        self.right_ctrl.starting = None
+        try:
+            self.microphone(self.inventory)
+        except VoiceError as exc:
+            if not self.inventory.answered:
+                return
+            if picked:
+                self.warn(str(exc), 'microphone')
+            elif self.asked is None:  # else the keys that answer the "discard?" question stand there
+                self.detail.set_text(str(exc))
 
     def ask_microphone(self):
         """Ask for the devices, to record from them if a start waits, else only to show which microphone "auto" picks.
@@ -2054,6 +2063,7 @@ class VoiceWindow:
                     if answered_at > self.start_until and inventory.microphones:
                         self.right_ctrl.starting = None  # too late to record, but there is a microphone: no error
                     self.devices_known(inventory)
+                    self.renew_mic_menu()
                 except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
                     self.recover(exc)
             return False
@@ -2062,20 +2072,30 @@ class VoiceWindow:
         query.start()
         query.join(MIC_WAIT)
         if answer:
+            self.mic_query = threading.current_thread()  # taken
             self.devices_known(answer[0][0])
 
     def devices_known(self, inventory):
         start, self.right_ctrl.starting = self.right_ctrl.starting, None
+        if inventory.answered and self.state != WindowState.CLOSED:
+            self.inventory = inventory
         if self.state != WindowState.PAUSE:
             return
         if start is not None:
             self.record(inventory, *start)
-            return
-        try:
-            self.microphone(inventory)
-        except VoiceError as exc:
-            if self.asked is None:  # else the keys that answer the "discard?" question stand there
-                self.detail.set_text(str(exc))
+        else:
+            self.show_microphone()
+            if inventory.microphones:
+                self.withdraw_no_microphone()
+
+    def withdraw_no_microphone(self):
+        """There is a microphone again: "none was found" goes, on screen or behind a "discard?" question."""
+        none = t('error.no_microphone')
+        text = t('detail.agent_gone', agent=self.ended_agent) if self.ended_agent else ''
+        if self.asked is not None and self.asked[1] == none:
+            self.asked = (self.asked[0], text)
+        elif self.asked is None and self.detail.get_text() == none:
+            self.detail.set_text(text)
 
     def show_waiting(self):
         """The state line says that a start waits for the microphone, and after that what it said before."""
@@ -2093,11 +2113,29 @@ class VoiceWindow:
         self.fill_mic_menu()
 
     def fill_mic_menu(self):
-        """Fresh device list each time the menu opens; the saved choice carries a check mark."""
+        """Fresh device list each time the menu opens, or the last one while PipeWire is slow."""
+        self.ask_microphone()
+        self.show_mic_menu(opening=True)
+
+    def renew_mic_menu(self, *_):
+        """A late answer changes the open menu only while the pointer is elsewhere: no row moves under a click."""
+        if (self.menu_open() and not self.mic_pointer.contains_pointer()
+                and self.mic_inventory is not self.inventory):
+            self.show_mic_menu()
+
+    def show_mic_menu(self, opening=False):
+        """The saved choice carries a check mark. The keyboard starts there, then its focus stays on its device."""
+        focus = self.window.get_focus()
+        in_list = focus is not None and focus.get_parent() is self.mic_list
+        # without a height it is the popover's own first focus, from before the saved choice got it
+        focused = self.mic_choices[focus.get_index()] if in_list and focus.get_height() and not opening else None
         settings = load_settings()
-        self.mic_inventory = audio_inventory()  # one PipeWire query per menu, reused when a row is picked
+        self.mic_inventory = self.inventory  # reused when a row is picked
         choices, titles = microphone_choices(settings, self.mic_inventory)
         current = settings.get('microphone', 'auto')
+        target = None  # the focus is on the button below the list
+        if opening or in_list:
+            target = focused if focused in choices else current
         self.mic_list.remove_all()
         self.mic_choices = choices
         for choice, title in zip(choices, titles):
@@ -2111,7 +2149,9 @@ class VoiceWindow:
             line.append(text)
             row = Gtk.ListBoxRow(child=line)
             self.mic_list.append(row)
-            if choice == current:
+            if choice == target:
+                if not opening:
+                    row.grab_focus()  # at once, so a key pressed before the next frame still reaches this device
                 row.add_tick_callback(self._focus_when_laid_out)
         # AUTOMATIC leaves the bar's width out of the natural width, so a long list would cut its longest name
         long_list = self.mic_list.measure(Gtk.Orientation.VERTICAL, -1)[1] > self.mic_scroll.get_max_content_height()
@@ -2144,10 +2184,7 @@ class VoiceWindow:
         choice = self.mic_choices[row.get_index()]
         mic = self.mic_inventory.find(choice)
         save_settings(microphone=choice, **({'microphone_title': mic.title} if mic else {}))
-        try:
-            self.microphone()
-        except VoiceError as exc:
-            self.warn(str(exc), 'microphone')
+        self.show_microphone(picked=True)
 
     def mic_settings_clicked(self, *_):
         self.mic_popover.popdown()

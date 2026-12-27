@@ -139,6 +139,7 @@ a new one. Rows show a second line only when there is something to say, and **i*
 
 The settings window also has a **mic test**: a level meter in traffic light colours. Green is good, amber too quiet,
 red means no signal or clipping (from −0.5 dBFS). It stops after 30 s or when you close the window. Nothing is saved.
+It waits at most 3 s for PipeWire to name the microphones, then ends with “No microphone found”.
 The **i** next to the model list explains each model. **Error sound** has a play button. It plays only when something
 goes wrong: a failed recording or dictation, or a text the agent did not take within a few seconds (source and licence
 in [THIRD_PARTY.md](../THIRD_PARTY.md)). The dictionary explains itself with the **i** in its own window.
@@ -150,7 +151,8 @@ scrolls, so the window stays compact.
 ## Microphones and Bluetooth
 
 - The device list comes fresh from PipeWire on every start, in the settings every 2 s. Only metadata is read
-  (`pw-dump`), no sound.
+  (`pw-dump`), no sound. While PipeWire does not answer, the menu and the settings show the microphones it named last;
+  a recording never relies on them.
 - Names are shown like in the system sound settings, with the connection type, for example
   `USB Microphone Analog Stereo · USB`.
 - **Automatic** follows the system default (`default.audio.source`). Without one, the device with the highest priority wins.
