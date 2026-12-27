@@ -47,9 +47,9 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   input methods such as Fcitx 5 when <kbd>Ctrl+Space</kbd> does not arrive.
 - **Lower CPU use while recording.** The window redraws 20 times a second, when new sound levels reach the meter, not
   with every screen frame. The level bars also move evenly in the small view.
-- **Less waiting on a heavily loaded computer, for example beside a large build.** When speech is recognized on the
-  processor and the computer is already overloaded as the speech engine starts, its threads no longer waste processor
-  time while they wait for each other. Otherwise the engine starts as before.
+- **CPU dictation can finish sooner when the speech engine detects heavy load at startup.** During a large build,
+  for example, the engine can let its threads sleep while they wait for each other. If it detects no heavy load,
+  the threads wait as before.
 - **Lower CPU use while the finished text is shown.** The window no longer redraws for a hidden progress bar.
 - **Cleaner windows with far less text.** One line says what is going on, the footer shows only the keys that work at
   that moment, and Space modes are chosen in Settings or with <kbd>M</kbd>. Settings shows a second line only when there is
