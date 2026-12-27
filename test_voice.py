@@ -11924,25 +11924,32 @@ class QuietTailTests(unittest.TestCase):
             self.audio.proc = self.audio.out = None
 
     def test_early_dispatch_keeps_original_piece_key(self):
-        options = {'model': 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin', 'threads': 4, 'gpu': False}
-        self.audio.early, self.audio.early_piece = ('en', options), (0, self.end)
-        received = []
-        proc = Mock()
-        proc.poll.return_value = 0
+        for model, gpu, expected in (('ggml-parakeet-tdt-0.6b-v3-q4_k.bin', False, self.expected),
+                                     ('ggml-small.bin', True, self.end)):
+            with self.subTest(model=model):
+                options = {'model': model, 'threads': 4, 'gpu': gpu}
+                self.audio.drop_early()
+                self.audio.start_early('en', options)
+                self.audio.early_piece = (0, self.end)
+                received = []
+                proc = Mock()
+                proc.poll.return_value = 0
 
-        def spawn(_command, stdin, stdout):
-            received.append(os.read(stdin, self.end + 44))
-            stdout.write(b'Quiet speech.\n')
-            return proc
+                def spawn(_command, stdin, stdout):
+                    received.append(os.read(stdin, self.end + 44))
+                    stdout.write(b'Quiet speech.\n')
+                    return proc
 
-        with patch('backend.still_ending', return_value=False), patch('backend.spawn', side_effect=spawn), \
-             patch('backend.transcriber_command', return_value=[]), patch('backend.kill'):
-            self.audio.run_early()
-            self.audio.collect_early()
-        self.assertEqual(len(received[0]), 44 + self.expected)
-        self.assertEqual(received[0][44:44 + len(self.speech)], self.speech)
-        self.assertEqual(self.audio.early_texts, {(0, self.end): b'Quiet speech.\n'})
-        self.assertEqual(self.audio.early_at, self.end)
+                with patch('backend.still_ending', return_value=False), patch('backend.spawn', side_effect=spawn), \
+                     patch('backend.transcriber_command', return_value=[]), patch('backend.kill'), \
+                     patch('backend.MEMINFO', Path('/no/such/file')), \
+                     patch('backend.gpu_device', return_value=('/dev/dri/renderD128', '/sys/devices')):
+                    self.audio.run_early()
+                    self.audio.collect_early()
+                self.assertEqual(len(received[0]), 44 + expected)
+                self.assertEqual(received[0][44:44 + len(self.speech)], self.speech)
+                self.assertEqual(self.audio.early_texts, {(0, self.end): b'Quiet speech.\n'})
+                self.assertEqual(self.audio.early_at, self.end)
 
 
 class EarlyPiecesTests(unittest.TestCase):
@@ -12086,7 +12093,7 @@ class EarlyPiecesTests(unittest.TestCase):
                 self.outputs = [heard]
                 audio = self.new_audio()
                 audio.wav.write(self.TALK)
-                audio.transcribe('en', EarlyPiecesTests.OPTIONS)
+                audio.transcribe('en', self.OPTIONS)
                 with self.assertRaises(backend.VoiceError):
                     for _ in range(10):
                         if audio.transcript() is not None:
@@ -12104,7 +12111,7 @@ class EarlyPiecesTests(unittest.TestCase):
                 self.outputs = [heard]
                 audio = self.new_audio()
                 audio.wav.write(self.TALK)
-                text, pieces = self.finish(audio, options={**EarlyPiecesTests.OPTIONS, 'gpu': True})
+                text, pieces = self.finish(audio, options={**self.OPTIONS, 'gpu': True})
                 self.assertEqual(self.used_gpu[:2], [True, False])
                 self.assertNotIn('Half', text)
                 self.assertEqual(b''.join(pieces[1:]), self.TALK)
@@ -12205,8 +12212,24 @@ class EarlyWhisperPiecesTests(EarlyPiecesTests):
 
     test_a_failed_early_piece_drops_all_early_texts = None
     test_a_hanging_recognizer_is_ended_and_drops_all_early_texts = None
+    test_an_unfinished_early_piece_is_recognized_again = None
+    test_an_unfinished_final_piece_keeps_the_recording = None
+    test_an_unfinished_gpu_run_is_repeated_on_the_processor = None
 
     test_after_a_failed_piece_the_next_take_starts_over = None
+
+    def test_an_empty_whisper_piece_keeps_early_work(self):
+        """Whisper writes an empty text file when a piece holds no speech; early work keeps going."""
+        self.outputs = [b'']
+        text, pieces = self.after_the_stop(self.TALK)
+        self.given.clear()
+        self.outputs = [b'']
+        self.audio.start_early('en', self.OPTIONS)
+        self.record(self.TALK)
+        self.assertTrue(self.audio.early_on)
+        self.assertFalse(self.audio.early_failed)
+        self.assertEqual(self.given, pieces[:4])
+        self.assertEqual(self.finish(), (text, pieces[4:]))
 
     def test_after_a_failed_or_hanging_piece_no_other_starts_before_the_stop(self):
         """Whatever ends the early work then, also over a pause and with another setting. Parakeet has its own rules."""

@@ -1414,6 +1414,7 @@ class Audio:
         self.early = None
         self.early_at = 0
         self.early_texts = {}
+        self.early_whisper = False
         self.early_seconds = 0
         self.end_early()
         self.end_warm()
@@ -1463,7 +1464,7 @@ class Audio:
             return
         start, end = self.early_piece
         language, options = self.early
-        trimmed_end = trim_trailing_noise(self.wav.fileno(), start, end)
+        trimmed_end = end if self.early_whisper else trim_trailing_noise(self.wav.fileno(), start, end)
         data = os.pread(self.wav.fileno(), trimmed_end - start, 44 + start)
         if data.count(0) == len(data) or self.early_whisper and only_noise(self.wav.fileno(), start, end):
             self.early_at, self.early_piece = end, None
@@ -1503,16 +1504,17 @@ class Audio:
         self.early_at = self.early_piece[1]
         self.end_early()
 
-    @staticmethod
-    def early_text(out):
-        """None if it lacks its final newline, is too long or not UTF-8."""
+    def early_text(self, out):
+        """None if it is too long, not UTF-8, or for Parakeet lacks its final newline."""
         out.seek(0)
         heard = out.read(MAX_TEXT + 1)
         try:
             heard.decode('utf-8', errors='strict')
         except UnicodeError:
             return None
-        return heard if heard.endswith(b'\n') and len(heard) <= MAX_TEXT else None
+        if len(heard) > MAX_TEXT:
+            return None
+        return heard if self.early_whisper or heard.endswith(b'\n') else None
 
     def end_early(self):
         proc, self.early_proc, self.early_piece = self.early_proc, None, None
