@@ -43,7 +43,7 @@ Leisten.
 | <kbd>P</kbd> | Standard ↔ Mini (auch der Bild-im-Bild-Knopf, in Mini der Pfeile-Knopf) |
 | <kbd>S</kbd> | Einstellungen (nur bei ausgeschaltetem Mikro) |
 | <kbd>R</kbd> | letztes Diktat erneut einfügen (nur Terminal-Agenten, siehe unten) |
-| <kbd>Esc</kbd> | schließen und verwerfen. Ab 30 s Audio, auch während der Erkennung und solange ein fertiger Text in der Vorschau nicht vollständig kopiert ist: zweimal innerhalb von 2,5 s drücken. Der ×-Knopf fragt genauso |
+| <kbd>Esc</kbd> | schließen und verwerfen. Ab 30 s Audio, auch während der Erkennung und solange ein fertiger Text in der Vorschau nicht vollständig kopiert ist: zweimal innerhalb von 2,5 s drücken (bei <kbd>Esc</kbd> in einem Pi- oder OMP-Terminal, das kein Loslassen meldet, mindestens 1 s Abstand lassen). Der ×-Knopf fragt genauso |
 
 Der Mikrofon-Chip oben öffnet ein Menü mit allen Mikrofonen. Umschalten geht zwischen zwei Aufnahmen.
 

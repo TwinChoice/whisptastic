@@ -42,7 +42,7 @@ view by itself. Light and dark follow the system, also while the window is open 
 | <kbd>P</kbd> | standard ↔ mini (also the picture-in-picture button, in mini the arrows button) |
 | <kbd>S</kbd> | settings (only while the mic is off) |
 | <kbd>R</kbd> | insert the last dictation again (terminal agents only, see below) |
-| <kbd>Esc</kbd> | close and discard. From 30 s of audio, during transcription too and while a finished text in the preview is not copied as a whole: press twice within 2.5 s. The × button asks the same way |
+| <kbd>Esc</kbd> | close and discard. From 30 s of audio, during transcription too and while a finished text in the preview is not copied as a whole: press twice within 2.5 s (for <kbd>Esc</kbd> typed in a Pi or OMP terminal that reports no key release, leave at least 1 s between the presses). The × button asks the same way |
 
 The mic chip at the top opens a menu with all microphones. Switching works between recordings.
 

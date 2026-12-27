@@ -3259,7 +3259,9 @@ class HarnessExtensionTests(unittest.TestCase):
                 for (const [at, pressed] of JSON.parse(key)) setTimeout(() => view.handleInput(pressed), at);
               }, 10);
             }) } };
-        registerVoice(pi, host, (pressed, wanted) => pressed === wanted, (s) => s, name);
+        const matches = (pressed, wanted) =>
+          pressed === wanted || (wanted === 'escape' && pressed.startsWith('\\x1b[27'));
+        registerVoice(pi, host, matches, (s) => s, name);
         if (command === 'shortcut') await shortcuts['ctrl+space'](ctx);
         else if (command !== 'describe') await handler(command, ctx);
         console.log(JSON.stringify({ editor, notices, windows, description }));
@@ -3367,9 +3369,9 @@ class HarnessExtensionTests(unittest.TestCase):
                 with self.assertRaises(ProcessLookupError):
                     os.kill(self.child()['pid'], 0)
 
-    def escapes_heard(self, times):
-        """Press Esc at these milliseconds, as a terminal without key event types reports it, then end with Ctrl+C.
-        The number of `esc` lines that reached the window."""
+    def escapes_heard(self, *events):
+        """Feed Esc events, each (milliseconds, what the terminal sends; 'escape' for one without key event types),
+        then end with Ctrl+C. The number of `esc` lines that reached the window."""
         self.whisptastic(code=None)
         launcher = self.home / '.local/bin/whisptastic'
         launcher.write_text(launcher.read_text().replace(
@@ -3377,18 +3379,24 @@ class HarnessExtensionTests(unittest.TestCase):
             "for line in sys.stdin:\n    (home / 'heard').open('a').write(line)\nsignal.pause()"))
         (self.home / 'started').unlink(missing_ok=True)
         (self.home / 'heard').write_text('')
-        keys = [[at, 'escape'] for at in times] + [[times[-1] + 500, 'ctrl+c']]
+        keys = [*events, (events[-1][0] + 500, 'ctrl+c')]
         self.run_extension(key=json.dumps(keys))
         return (self.home / 'heard').read_text().splitlines().count('esc')
 
     def test_a_held_escape_is_at_most_one_press(self):
         """Asked for: holding Esc never discards a long recording, which the window does on the second `esc` line.
-        KDE's defaults: the repeat starts after 600 ms and then comes every 40 ms."""
-        self.assertEqual(self.escapes_heard([0, *range(600, 1600, 40)]), 1)
+        KDE's defaults start the repeat after 600 ms, then every 40 ms; a slower rate repeats every 200 ms."""
+        for name, times in (('let go after the first repeat', (0, 600)),
+                            ('held on', (0, *range(600, 1600, 40))),
+                            ('slow repeat', (0, 600, 800, 1000))):
+            with self.subTest(name):
+                self.assertEqual(self.escapes_heard(*((at, 'escape') for at in times)), 1)
 
     def test_two_escape_presses_are_two(self):
-        """README.md: press Esc twice within 2.5 s to discard a long recording."""
-        self.assertEqual(self.escapes_heard([0, 400]), 2)
+        """README.md: press Esc twice within 2.5 s to discard a long recording, a second apart where the terminal
+        reports no release, at once where it does."""
+        self.assertEqual(self.escapes_heard((0, 'escape'), (1300, 'escape')), 2)
+        self.assertEqual(self.escapes_heard((0, '\x1b[27u'), (100, '\x1b[27;1:3u'), (400, '\x1b[27u')), 2)
 
     def test_a_taken_shortcut_says_to_use_the_command(self):
         self.whisptastic(self.ANSWER)
