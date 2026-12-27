@@ -1245,7 +1245,8 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
         result = self.sb.run_install(*args, script=self.data / 'install.sh')
         said = result.stdout + result.stderr
         self.assertEqual(result.returncode, code, said)
-        for raw in ('No such file or directory', 'Permission denied', 'Traceback', 'SyntaxError', ': line '):
+        for raw in ('No such file or directory', 'Permission denied', 'Traceback', 'SyntaxError', ': line ',
+                    'command not found'):
             self.assertNotIn(raw, said)
         return said
 
@@ -1317,7 +1318,12 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
         def broken_syntax(path):
             path.write_text('def broken(\n', encoding='utf-8')
 
-        for name, damage in (('bin/codex-voice', broken_syntax), ('bin/whisptastic', linked),
+        def other_checksum(path):  # still a valid catalog, but the intact model file no longer matches it
+            path.write_text(re.sub(r'"sha256": "[0-9a-f]{64}"', f'"sha256": "{"0" * 64}"',
+                                   path.read_text(encoding='utf-8')), encoding='utf-8')
+
+        for name, damage in (('models.json', other_checksum), ('relay.py', broken_syntax), ('bridge.py', broken_syntax),
+                             ('bin/codex-voice', broken_syntax), ('bin/whisptastic', linked),
                              ('whisptastic.svg', emptied), ('opencheck.py', emptied), ('opencheck.py', broken_syntax),
                              ('backend.py', cut_after_the_catalog), ('hotkey.py', broken_syntax),
                              ('right-ctrl-service', broken_syntax), ('keyservice.py', emptied)):
@@ -1392,6 +1398,35 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                 manifest.unlink()
                 self.assert_installing_again_repairs()
 
+    def test_turning_the_shell_integration_off_without_a_manifest_leaves_none_behind(self):
+        """It wrote an empty one, and the next release then stopped on every program file that differs."""
+        manifest = self.data / '.install-manifest.sha256'
+        manifest.unlink()
+        self.said('--no-shell-integration', code=0)
+        self.assertFalse(manifest.exists())
+
+        for folder in (self.sb.src, self.data):
+            (folder / 'VERSION').write_text('1.18.0\n', encoding='utf-8')
+        (self.data / 'voice.py').write_text('# an earlier release\n', encoding='utf-8')
+        self.assert_installing_again_repairs()
+
+    def test_a_missing_sha256sum_is_named_instead_of_the_program_files(self):
+        """The file check ran before the check of the needed commands and took every file for a changed one."""
+        path = self.sb.root / 'without-sha256sum'
+        path.mkdir()
+        for folder in (self.sb.fakebin, Path('/usr/bin')):
+            for tool in folder.iterdir():
+                if tool.name != 'sha256sum' and not os.path.lexists(path / tool.name):
+                    (path / tool.name).symlink_to(tool)
+        for script in (self.data / 'install.sh', self.sb.src / 'install.sh'):
+            with self.subTest(script=script.parent.name):
+                result = self.sb.run_install('--check', script=script, extra_env={'PATH': str(path)})
+                said = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 1, said)
+                self.assertIn('Missing: sha256sum\n', said)
+                self.assertNotIn('command not found', said)
+                self.assertNotIn('Changed since it was installed', said)
+
     def test_an_unreadable_commit_file_does_not_stop_the_run(self):
         """It only adds the commit to the version line."""
         commit = self.data / 'COMMIT'
@@ -1403,12 +1438,15 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
 
     def test_a_changed_file_is_named_and_does_not_stop_the_run(self):
         """It may be the user's own edit, so only --check counts it as open."""
-        # a module's outdated bytecode is a second open item, which the installed copy does repair
-        for name, last in (('voice.css', None), ('sound.py', 'install.sh to update or repair the rest.')):
-            with self.subTest(name=name):
+        # the window check needs a launcher, so the second open item is one that the installed copy does repair
+        launcher = self.sb.home / '.local/bin/codex-voice'
+        for name, other_item in (('voice.css', False), ('voice.py', False), ('voice.py', True)):
+            with self.subTest(name=name, other_item=other_item):
                 path = self.data / name
-                path.write_bytes(path.read_bytes()[:40])
+                path.write_bytes(path.read_bytes() + b'\n')
                 changed = path.read_bytes()
+                if other_item:
+                    launcher.unlink()
 
                 check = self.said('--check')
                 repair = self.said(code=0)
@@ -1417,10 +1455,13 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                     self.assertIn(f'changed since it was installed: {name}.', said)
                     self.assertIn(f'~/.local/share/whisptastic/{name}', said)
                     self.assertIn('out of the way, then r' + self.INSTALL_AGAIN, said)
-                if last:
-                    self.assertIn(last, check)
+                if other_item:
+                    self.assertIn('install.sh to update or repair the rest.', check)
+                    self.assertTrue(launcher.is_file())
                 else:
+                    self.assertIn('1 open items in 1 stage.', check)
                     self.assertNotIn('to update or repair', check)
+                    self.assertNotIn('not checked: the installation is missing or not up to date', check)
                 self.assertEqual(path.read_bytes(), changed)
                 path.unlink()
                 self.assert_installing_again_repairs()

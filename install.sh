@@ -1554,6 +1554,9 @@ for name in names:
   PUT_GROUP_ACTIVE=2
   while IFS= read -r path; do
     wanted[$path]=1
+    stem=${path##*/}
+    # The changed module is an open item itself, and nothing but moving it away closes that one.
+    if ((CHECK)) && [[ " ${changed_files[*]} " == *" ${stem%%.*}.py "* ]]; then continue; fi
     if pyc_blocked "$path"; then
       info "kept $path (not a readable file); Python may compile this module at every start"
       continue
@@ -1806,7 +1809,8 @@ if [[ $SHELL_INT == off ]]; then
   step
   probe_shell_state
   shell_integration
-  save_manifest
+  # An empty manifest would keep the next update from taking over the files of an install that has none.
+  [[ ! -e $MANIFEST ]] || save_manifest
   if ((!CHECK)); then  # turning it off answers the question a later install would ask
     mkdir -p -- "$STATE_DIR"
     printf 'no\n' > "$ANSWER_FILE"
@@ -1913,13 +1917,19 @@ else
 fi
 
 # Hashed before the first stage: the stages run and copy these files. Only the model list above had to load backend.py.
-hash_files "${PROGRAM_FILES[@]/#/"$HERE/"}" "${PROGRAM_BINS[@]/#/"$HERE/bin/"}" "${LAUNCHERS[@]/#/"$HERE/bin/"}" \
-  "${PROGRAM_FILES[@]/#/"$TARGET/"}" "${PROGRAM_BINS[@]/#/"$TARGET/bin/"}" "${LAUNCHERS[@]/#/"$HOME/.local/bin/"}"
-if ((IN_TARGET)); then
-  # What this run executes, compares or copies out of the program folder. A changed one would do harm or crash, while
-  # the user's own edit of any other file only has to be named. models.json has had its own validation above.
-  USED_FILES=" backend.py i18n.py hotkey.py keytest.py opencheck.py right-ctrl-service keyservice.py whisptastic-keys.service whisptastic.svg ${PROGRAM_BINS[*]/#/bin/} "
-  broken=() broken_paths=() used=() used_paths=() changed_files=() changed_paths=() listed=0
+# Without sha256sum nothing can be compared, and the first stage stops with the packages to install.
+changed_files=() changed_paths=()
+HAVE_SHA256SUM=0
+if command -v sha256sum >/dev/null 2>&1; then
+  HAVE_SHA256SUM=1
+  hash_files "${PROGRAM_FILES[@]/#/"$HERE/"}" "${PROGRAM_BINS[@]/#/"$HERE/bin/"}" "${LAUNCHERS[@]/#/"$HERE/bin/"}" \
+    "${PROGRAM_FILES[@]/#/"$TARGET/"}" "${PROGRAM_BINS[@]/#/"$TARGET/bin/"}" "${LAUNCHERS[@]/#/"$HOME/.local/bin/"}"
+fi
+if ((IN_TARGET && HAVE_SHA256SUM)); then
+  # What this run executes, reads, compares or copies out of the program folder. A changed one would do harm, crash or
+  # blame an intact file, while the user's own edit of any other file only has to be named.
+  USED_FILES=" models.json backend.py i18n.py bridge.py relay.py hotkey.py keytest.py opencheck.py right-ctrl-service keyservice.py whisptastic-keys.service whisptastic.svg ${PROGRAM_BINS[*]/#/bin/} "
+  broken=() broken_paths=() used=() used_paths=() listed=0
   for f in "${PROGRAM_FILES[@]}" "${PROGRAM_BINS[@]/#/bin/}"; do
     path=$TARGET/$f
     [[ -z ${MANIFEST_MAP[$path]:-} ]] || listed=1

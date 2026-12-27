@@ -95,7 +95,7 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   `~/.local/share/whisptastic/install.sh`, instead of a `./install.sh` that is not in your folder.
 - **A missing or damaged program file gets advice that works.** The installed `install.sh` stopped with shell errors,
   reported success, or said to run itself again, although it has no second copy to restore the file from. Now it names
-  the file and the install command. It also stops when a file it runs or copies has changed since it was installed,
+  the file and the install command. It also stops when a file it uses itself has changed since it was installed,
   instead of putting a damaged launcher over the good one, or when it has no list of its files left to check them
   against. Any other changed program file is an open item in `--check`.
 - **Offline Codex startup.** The relay retries the editor key while Codex is loading, so a pending dictation can be taken once the prompt is ready.
