@@ -95,9 +95,11 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ### Fixed
 
-- **Holding <kbd>Esc</kbd> no longer discards a long recording in a Pi or OMP terminal that reports no key repeats.**
-  A held key counts as one press at most. In such a terminal the two presses that discard must be at least one second
-  apart.
+- **Holding <kbd>Esc</kbd> no longer discards a long recording in a Pi or OMP terminal that reports no key release.**
+  A held key counts as one press at most. For <kbd>Esc</kbd> typed in such a terminal, the two presses that discard must
+  be at least 1 s apart.
+- An <kbd>Esc</kbd> or <kbd>Backspace</kbd> held while the dictation window loses and regains the keyboard, as when the
+  settings close, no longer answers the "Discard?" question. The question goes and the next press asks again.
 - Closing the settings while no microphone is found no longer replaces the instruction of a waiting "Discard?" question.
   The microphone message follows once the question is gone.
 - **A failed handover no longer costs the dictation.** If the relay cannot store or find the text before the

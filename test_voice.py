@@ -3259,8 +3259,9 @@ class HarnessExtensionTests(unittest.TestCase):
                 for (const [at, pressed] of JSON.parse(key)) setTimeout(() => view.handleInput(pressed), at);
               }, 10);
             }) } };
-        const matches = (pressed, wanted) =>
-          pressed === wanted || (wanted === 'escape' && pressed.startsWith('\\x1b[27'));
+        // OMP 19's matchesKey is false for a release, pi-tui's is true for it.
+        const matches = (pressed, wanted) => !(host === 'omp' && pressed.includes(':3')) &&
+          (pressed === wanted || (wanted === 'escape' && pressed.startsWith('\\x1b[27')));
         registerVoice(pi, host, matches, (s) => s, name);
         if (command === 'shortcut') await shortcuts['ctrl+space'](ctx);
         else if (command !== 'describe') await handler(command, ctx);
@@ -3369,7 +3370,7 @@ class HarnessExtensionTests(unittest.TestCase):
                 with self.assertRaises(ProcessLookupError):
                     os.kill(self.child()['pid'], 0)
 
-    def escapes_heard(self, *events):
+    def escapes_heard(self, *events, host='pi'):
         """Feed Esc events, each (milliseconds, what the terminal sends; 'escape' for one without key event types),
         then end with Ctrl+C. The number of `esc` lines that reached the window."""
         self.whisptastic(code=None)
@@ -3380,7 +3381,7 @@ class HarnessExtensionTests(unittest.TestCase):
         (self.home / 'started').unlink(missing_ok=True)
         (self.home / 'heard').write_text('')
         keys = [*events, (events[-1][0] + 500, 'ctrl+c')]
-        self.run_extension(key=json.dumps(keys))
+        self.run_extension(key=json.dumps(keys), host=host)
         return (self.home / 'heard').read_text().splitlines().count('esc')
 
     def test_a_held_escape_is_at_most_one_press(self):
@@ -3391,12 +3392,16 @@ class HarnessExtensionTests(unittest.TestCase):
                             ('slow repeat', (0, 600, 800, 1000))):
             with self.subTest(name):
                 self.assertEqual(self.escapes_heard(*((at, 'escape') for at in times)), 1)
+        with self.subTest('marked repeat after a long delay'):
+            self.assertEqual(self.escapes_heard((0, '\x1b[27u'), (1100, '\x1b[27;1:2u'), (1500, '\x1b[27;1:3u')), 1)
 
     def test_two_escape_presses_are_two(self):
         """README.md: press Esc twice within 2.5 s to discard a long recording, a second apart where the terminal
         reports no release, at once where it does."""
         self.assertEqual(self.escapes_heard((0, 'escape'), (1300, 'escape')), 2)
-        self.assertEqual(self.escapes_heard((0, '\x1b[27u'), (100, '\x1b[27;1:3u'), (400, '\x1b[27u')), 2)
+        for host in ('pi', 'omp'):
+            with self.subTest(host=host):
+                self.assertEqual(self.escapes_heard((0, '\x1b[27u'), (100, '\x1b[27;1:3u'), (400, '\x1b[27u'), host=host), 2)
 
     def test_a_taken_shortcut_says_to_use_the_command(self):
         self.whisptastic(self.ANSWER)
@@ -11494,6 +11499,23 @@ class CloseConfirmTests(unittest.TestCase):
         self.at(0.5)
         self.down(voice.Gdk.KEY_Escape)
         self.assertEqual(self.w.state, 'pause')
+
+    def test_a_key_held_across_a_focus_change_does_not_answer_the_question(self):
+        """Asked for: holding Esc never discards a long recording. Closing Settings, or another window for a moment,
+        gives the window the key's repeat as a new press. Backspace is held the same way."""
+        self.long_take()
+        for name, key in (('Esc', voice.Gdk.KEY_Escape), ('Backspace', voice.Gdk.KEY_BackSpace)):
+            with self.subTest(name), patch('voice.Audio') as fresh:
+                self.down(key)
+                self.w.window.is_active.return_value = False
+                self.w.focus_changed()
+                self.w.window.is_active.return_value = True
+                self.w.focus_changed()
+                self.at(0.6)
+                self.down(key)
+                self.up(key)
+                self.assertEqual(self.w.state, 'pause')
+                fresh.assert_not_called()
 
     def test_a_recording_in_progress_and_a_running_transcription_are_protected_too(self):
         self.long_take()

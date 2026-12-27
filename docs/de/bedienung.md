@@ -121,7 +121,9 @@ In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeiche
 - In Pi und OMP schließt das Fenster nach <kbd>Enter</kbd> sofort; die Erweiterung wartet dann das Prozessende ab, prüft, ob
   Sitzung und Eingabefeld unverändert sind (andernfalls behält sie den Text, und die
   nächste Diktat-Nutzung fügt ihn ein), fügt den Entwurf ohne Abschicken ein und bestätigt das Einfügen im Chat. <kbd>Esc</kbd> im Terminal tut, was <kbd>Esc</kbd> im Fenster tut, eine lange Aufnahme
-  verlangt also einen zweiten Druck. <kbd>Strg+Z</kbd> im Agenten schließt das Fenster; eine noch laufende Aufnahme wird verworfen,
+  verlangt also einen zweiten Druck. Eine Ausnahme: Ein <kbd>Esc</kbd> in einem Pi- oder OMP-Terminal, das kein Loslassen
+  meldet, zählt erst nach einer Sekunde ohne weiteres <kbd>Esc</kbd>, zwischen den beiden Drücken also mindestens 1 s
+  Abstand lassen. <kbd>Strg+Z</kbd> im Agenten schließt das Fenster; eine noch laufende Aufnahme wird verworfen,
   ein fertiger Text kommt mit der nächsten Diktiertaste erneut.
 - **Letztes Diktat erneut.** Das Relay der Terminal-Agenten hält den zuletzt diktierten Text in seinem Arbeitsspeicher
   (siehe [sicherheit.md](sicherheit.md)). Ging ein Diktat im Agenten schief (Entwurf verworfen, falsche Eingabe), das

@@ -114,7 +114,8 @@ beside the Space setting lists all keys of the window.
 - In Pi and OMP the window closes at once after <kbd>Enter</kbd>; the extension then waits for the process to exit, checks that the
   session and input field have not changed (if they did, it keeps the text and the next use of dictation inserts it), inserts the draft without sending it, and confirms
   insertion in the chat. <kbd>Esc</kbd> in the terminal does what <kbd>Esc</kbd> in the window does, so a long recording
-  asks for a second press. <kbd>Ctrl+Z</kbd> in the agent closes the window; a recording still running is discarded, a finished text
+  asks for a second press. One exception: an <kbd>Esc</kbd> typed in a Pi or OMP terminal that reports no key release
+  counts only after one second without another, so leave at least 1 s between the two presses. <kbd>Ctrl+Z</kbd> in the agent closes the window; a recording still running is discarded, a finished text
   is offered again by the next dictation key.
 - **Last dictation again.** The relay of the terminal agents keeps the last dictated text in its memory (see
   [security.md](security.md)). When a dictation went wrong in the agent (draft discarded, wrong prompt), open the

@@ -204,11 +204,12 @@ export function registerVoice(pi, host, matchesKey, truncateToWidth, command = '
         handleInput: (key) => {
           if (matchesKey(key, 'ctrl+c')) return cancelActive?.();
           // The window decides, so a long recording takes a second press. A held key is one press.
-          if (!matchesKey(key, 'escape') || /:2[u~]$/.test(key)) return;
-          if (/:3[u~]$/.test(key)) {
+          // The release of Esc (codepoint 27, event 3) is read from its bytes: OMP's matchesKey is false for it.
+          if (/^\x1b\[27(:\d*)*;\d*:3(;[\d:]*)?u$/.test(key)) {
             escAt = -Infinity;
             return;
           }
+          if (!matchesKey(key, 'escape') || /:2[u~]$/.test(key)) return;
           const now = performance.now();
           const held = now - escAt < ESC_PAUSE_MS;
           escAt = now;
