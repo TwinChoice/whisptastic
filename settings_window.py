@@ -1058,7 +1058,7 @@ class SettingsWindow:
                 GLib.source_remove(getattr(self, attr))
                 setattr(self, attr, 0)
         self.window.destroy()
-        self.main.show_microphone()
+        self.main.show_microphone(picked=True)  # warn() keeps a standing "discard?" readable and queues the error
         if show_main and not self.main.window.get_visible() and self.main.state != 'closed':
             self.main.window.set_visible(True)
         return True

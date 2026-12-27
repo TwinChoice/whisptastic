@@ -9,6 +9,8 @@ import { join } from 'node:path';
 const MAX_REPLY = 2 * 96 * 1024 + 1024;
 const MAX_SETTINGS = 64 * 1024; // same limit as i18n.MAX_SETTINGS
 const SHORTCUT = 'ctrl+alt+v';
+// A held key repeats every 30 to 40 ms by default; two deliberate presses lie further apart than this.
+const ESC_REPEAT_MS = 150;
 // settings.json "dictation_key": one more key, Ctrl+Space when missing, none when "". Same rules as hotkey.py.
 const DEFAULT_KEY = 'ctrl+space';
 const MODIFIERS = ['ctrl', 'shift', 'alt', 'super'];
@@ -152,6 +154,8 @@ export function registerVoice(pi, host, matchesKey, truncateToWidth, command = '
       let finished = false;
       let rejected;
       let escaped = false;
+      let escAt = -Infinity;
+      let escTimer;
       let killTimer;
       let bytes = 0;
       const chunks = [];
@@ -159,6 +163,7 @@ export function registerVoice(pi, host, matchesKey, truncateToWidth, command = '
         if (finished) return;
         finished = true;
         clearTimeout(killTimer);
+        clearTimeout(escTimer);
         cancelActive = undefined;
         child.stdin.destroy();
         chunks.length = 0;
@@ -199,9 +204,17 @@ export function registerVoice(pi, host, matchesKey, truncateToWidth, command = '
         handleInput: (key) => {
           if (matchesKey(key, 'ctrl+c')) return cancelActive?.();
           // The window decides, so a long recording takes a second press. A held key (kitty repeat or release) is one press.
+          // Without event types its repeats look like new presses: one that soon follows another is dropped, and so is
+          // the earlier one while it still waits.
           if (matchesKey(key, 'escape') && !/:[23][u~]$/.test(key)) {
-            escaped = true;
-            child.stdin.write('esc\n');
+            const now = performance.now();
+            const held = now - escAt < ESC_REPEAT_MS;
+            escAt = now;
+            clearTimeout(escTimer);
+            if (!held) escTimer = setTimeout(() => {
+              escaped = true;
+              child.stdin.write('esc\n');
+            }, ESC_REPEAT_MS);
           }
         },
         invalidate() {},

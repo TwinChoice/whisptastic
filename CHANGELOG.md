@@ -95,6 +95,10 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ### Fixed
 
+- **Holding <kbd>Esc</kbd> no longer discards a long recording in a Pi or OMP terminal that reports no key repeats.**
+  A held key counts as one press at most.
+- Closing the settings while no microphone is found no longer replaces the instruction of a waiting "Discard?" question.
+  The microphone message follows once the question is gone.
 - **A failed handover no longer costs the dictation.** If the relay cannot store or find the text before the
   editor confirms the draft write, the window shows the text to copy.
 - **A recording stopped at the 15-minute limit can be transcribed.** If the last block of audio arrived after the

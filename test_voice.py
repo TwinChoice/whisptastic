@@ -2491,6 +2491,18 @@ class SettingsWindowTests(unittest.TestCase):
             yield from self.widgets(child)
             child = child.get_next_sibling()
 
+    def test_closing_the_settings_leaves_a_discard_question_readable(self):
+        """Fault: closing Settings without a microphone painted the error over the question's instruction."""
+        self.w.audio = SimpleNamespace(segments=1, size=31 * voice.RATE * 2)
+        self.w.present_state('x', '')
+        self.w.state = voice.WindowState.PAUSE
+        self.w.request_close()
+        with patch.object(self.w, 'microphone', side_effect=voice.VoiceError('kein Mikrofon')):
+            self.s.close(show_main=False)
+        self.assertEqual(self.w.detail.get_text(), 'Nochmal Esc oder × drücken')
+        self.w.withdraw_question()
+        self.assertEqual(self.w.detail.get_text(), 'kein Mikrofon')
+
     def test_key_rows_fit_their_native_lines_on_first_paint(self):
         loop = GLib.MainLoop()
         allocations = []
@@ -3243,7 +3255,8 @@ class HarnessExtensionTests(unittest.TestCase):
               const running = setInterval(() => {
                 if (!existsSync(process.env.HOME + '/started')) return;
                 clearInterval(running);
-                view.handleInput(key);
+                if (!key.startsWith('[')) return view.handleInput(key);
+                for (const [at, pressed] of JSON.parse(key)) setTimeout(() => view.handleInput(pressed), at);
               }, 10);
             }) } };
         registerVoice(pi, host, (pressed, wanted) => pressed === wanted, (s) => s, name);
@@ -3353,6 +3366,29 @@ class HarnessExtensionTests(unittest.TestCase):
                 self.assert_refused(self.run_extension(key=key), 'Dictation cancelled.')
                 with self.assertRaises(ProcessLookupError):
                     os.kill(self.child()['pid'], 0)
+
+    def escapes_heard(self, times):
+        """Press Esc at these milliseconds, as a terminal without key event types reports it, then end with Ctrl+C.
+        The number of `esc` lines that reached the window."""
+        self.whisptastic(code=None)
+        launcher = self.home / '.local/bin/whisptastic'
+        launcher.write_text(launcher.read_text().replace(
+            'if sys.stdin.readline() == "esc\\n":\n    sys.exit(1)\nsignal.pause()',
+            "for line in sys.stdin:\n    (home / 'heard').open('a').write(line)\nsignal.pause()"))
+        (self.home / 'started').unlink(missing_ok=True)
+        (self.home / 'heard').write_text('')
+        keys = [[at, 'escape'] for at in times] + [[times[-1] + 500, 'ctrl+c']]
+        self.run_extension(key=json.dumps(keys))
+        return (self.home / 'heard').read_text().splitlines().count('esc')
+
+    def test_a_held_escape_is_at_most_one_press(self):
+        """Asked for: holding Esc never discards a long recording, which the window does on the second `esc` line.
+        KDE's defaults: the repeat starts after 600 ms and then comes every 40 ms."""
+        self.assertEqual(self.escapes_heard([0, *range(600, 1600, 40)]), 1)
+
+    def test_two_escape_presses_are_two(self):
+        """README.md: press Esc twice within 2.5 s to discard a long recording."""
+        self.assertEqual(self.escapes_heard([0, 400]), 2)
 
     def test_a_taken_shortcut_says_to_use_the_command(self):
         self.whisptastic(self.ANSWER)
