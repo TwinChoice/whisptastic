@@ -7277,6 +7277,48 @@ class DictationTests(unittest.TestCase):
             self.assertTrue(select.select([answer], [], [], 3)[0])
             self.assertEqual(answer.readline(), b'{"state": "agent_gone"}\n')
 
+    def test_final_exit_keeps_a_give_back_between_the_two_file_looks(self):
+        self.fake(self.HIDDEN_REPLY +
+                  'for line in sys.stdin.buffer:\n'
+                  '    sys.stdout.buffer.write(line); sys.stdout.buffer.flush()\n'
+                  'time.sleep(30)\n')
+        runtime = Path(tempfile.mkdtemp(dir=self.home))
+        runtime.chmod(0o700)
+        with patch.object(self.bridge, 'runtime_dir', return_value=runtime):
+            relay_module = load_relay()
+            relay = relay_module.Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
+            self.addCleanup(relay.drop_pending)
+            self.addCleanup(self.bridge._release)
+            d = self.start()
+            answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
+            self.addCleanup(answer.close)
+            text = d.read_text(self.parent_r)
+            relay.window = d
+            path = self.bridge.pending_path(relay.relay_id, create=True)
+            self.bridge.write_pending(path, text)
+            relay.deliver(path)
+            self.assertTrue(select.select([answer], [], [], 3)[0])
+            self.assertEqual(answer.readline(), b'{"state": "delivering"}\n')
+            exists = os.path.lexists
+            returned = []
+
+            def give_back_after_missing(name):
+                present = exists(name)
+                if name == path and not present and not returned:
+                    returned.append(True)
+                    self.bridge.give_back(text)
+                return present
+
+            with patch.dict(os.environ, {'WHISPTASTIC_RELAY': relay.relay_id}):
+                self.assertEqual(self.bridge.take_pending(), b'Hallo')
+                relay.status = 143
+                with patch.object(relay_module.os.path, 'lexists', side_effect=give_back_after_missing):
+                    relay.release_windows()
+            self.assertTrue(returned)
+            self.assertTrue(select.select([answer], [], [], 3)[0])
+            self.assertEqual(answer.readline(), b'{"state": "agent_gone"}\n')
+            self.assertIsNone(d.child.poll())
+
     def test_shutdown_waits_for_an_editor_lock_before_the_claim_rename(self):
         self.fake(self.HIDDEN_REPLY +
                   'for line in sys.stdin.buffer:\n'
@@ -8540,6 +8582,56 @@ class RelayHandoverTests(unittest.TestCase):
             self.r.check_delivery()
         self.assertEqual(self.sent(), [('waiting', 'editor'), 'failed'])
         self.assertFalse(self.r.keys.block_enter)  # the user can send again
+
+    def test_a_give_back_between_the_file_looks_is_not_reported_done(self):
+        path = self.pending()
+        self.r.deliver(path)
+        self.addCleanup(self.bridge._release)
+        exists = os.path.lexists
+        returned = []
+
+        def give_back_after_missing(name):
+            present = exists(name)
+            if name == path and not present and not returned:
+                returned.append(True)
+                self.bridge.give_back(b'Hallo')
+            return present
+
+        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id}):
+            self.assertEqual(self.bridge.take_pending(), b'Hallo')
+            with patch.object(self.relay.os.path, 'lexists', side_effect=give_back_after_missing):
+                self.r.check_delivery()
+        self.assertTrue(returned)
+        self.assertTrue(path.exists())
+        self.assertIsNotNone(self.r.delivery)
+        self.assertNotIn('done', self.sent())
+
+    def test_a_give_back_before_deadline_rename_is_not_reported_done(self):
+        path = self.pending()
+        self.r.deliver(path)
+        claim = self.bridge.taking_path(path)
+        self.addCleanup(self.bridge._release)
+        rename = os.rename
+        returned = []
+
+        def give_back_before_rename(source, target):
+            if source == claim:
+                returned.append(True)
+                self.bridge.give_back(b'Hallo')
+                raise FileNotFoundError(source)
+            return rename(source, target)
+
+        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id}):
+            self.assertEqual(self.bridge.take_pending(), b'Hallo')
+            self.bridge._release()
+            late = self.r.delivery[2] + self.relay.TAKE_SECONDS + 1
+            with patch.object(self.relay.time, 'monotonic', return_value=late), \
+                    patch.object(self.relay.os, 'rename', side_effect=give_back_before_rename):
+                self.r.check_delivery()
+        self.assertTrue(returned)
+        self.assertTrue(path.exists())
+        self.assertNotIn('done', self.sent())
+        self.assertIn('not_taken', self.sent())
 
     def test_a_text_taken_right_at_the_deadline_is_done(self):
         """Asked for: the window tells the truth. The editor confirms between the relay's two looks at the file."""

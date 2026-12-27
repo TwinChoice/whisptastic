@@ -928,6 +928,11 @@ def _notify(text):
         pass
 
 
+def pending_or_claim(path):
+    # A give-back creates the pending file before removing its claim.
+    return os.path.lexists(path) or os.path.lexists(taking_path(path)) or os.path.lexists(path)
+
+
 def locked(path, *, error_is_locked=False):
     """A missing editor lock is free; a failed live-lock check must not make its relay appear dead."""
     try:
@@ -1904,7 +1909,7 @@ class Relay:
             path = pending_path(self.relay_id)
             claim = taking_path(path)
             active_claim = self.claim_active(claim)
-            untaken = os.path.lexists(path) or os.path.lexists(claim)
+            untaken = pending_or_claim(path)
             if not active_claim:
                 try:
                     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
@@ -2132,7 +2137,7 @@ class Relay:
                 else:
                     self.to_agent += self.editor_key
                     self.retries_sent = 2 if now - start >= 4.5 else 1
-        if not os.path.lexists(path) and not os.path.lexists(claim):
+        if not pending_or_claim(path):
             self.delivery = None
             self._sync_enter_block()
             self.report(RelayState.DONE)
@@ -2145,8 +2150,9 @@ class Relay:
                 if not os.path.lexists(path):
                     os.rename(claim, path)
             except FileNotFoundError:
-                self.report(RelayState.DONE)  # the editor confirmed it between the check above and here
-                return
+                if not os.path.lexists(path):
+                    self.report(RelayState.DONE)  # the editor confirmed it between the check above and here
+                    return
             except OSError:
                 pass
             try:  # close the window: from now on only the next Ctrl+Alt+V offers it, never the user's own editor key
