@@ -1673,6 +1673,7 @@ class VoiceWindow:
         length = self.recorded if preview else self.total_seconds()
         unsaved = not self.copied_all if preview else self.state in CLOSE_CONFIRM_STATES
         if not self.close_guard.step(time.monotonic(), unsaved and length >= RESET_CONFIRM_SECONDS):
+            self.reset_guard.disarm()  # its question gives way to this one
             self.warn(t('warn.close', length=clock(length)), 'close')
             return
         self.finish()
@@ -1799,6 +1800,7 @@ class VoiceWindow:
         """Backspace: discard at once for short takes, ask for a second press once there is real work."""
         required = self.audio is not None and self.total_seconds() >= RESET_CONFIRM_SECONDS
         if not self.reset_guard.step(time.monotonic(), required):
+            self.close_guard.disarm()  # its question gives way to this one
             self.warn(t('warn.reset', length=clock(self.total_seconds())), 'reset')
             return
         self.reset()
@@ -2126,7 +2128,7 @@ class VoiceWindow:
         the device it started with."""
         self.mic_popover.popdown()
         if self.state != 'pause':
-            self.detail.set_text(t('detail.mic_locked'))
+            self.warn(t('detail.mic_locked'), 'microphone')
             return
         choice = self.mic_choices[row.get_index()]
         mic = self.mic_inventory.find(choice)
@@ -2134,7 +2136,7 @@ class VoiceWindow:
         try:
             self.microphone()
         except VoiceError as exc:
-            self.detail.set_text(str(exc))
+            self.warn(str(exc), 'microphone')
 
     def mic_settings_clicked(self, *_):
         self.mic_popover.popdown()
@@ -2270,20 +2272,22 @@ class VoiceWindow:
             return True
         if getattr(self.args, 'relay', False):
             return self.read_relay()
-        if not select.select([self.in_fd], [], [], 0)[0]:
-            return True
         # "esc" is an Esc the harness saw in its terminal: it asks like Esc here. EOF or anything else revokes the
         # private pipe, including on harness SIGKILL.
-        try:
-            data = os.read(self.in_fd, RelayInput.BUFFER)
-        except OSError:
-            return False
-        if not data or data.replace(b'esc\n', b''):
-            return False
-        if self.state == WindowState.CLOSED:
-            return True  # how the window ends is settled: a late Esc must not stop run() from printing the text
-        self.request_close()
-        return self.state != WindowState.CLOSED
+        was_closed = self.state == WindowState.CLOSED  # then a late Esc must not stop run() from printing the text
+        for _ in range(4):  # an end of file may wait behind an Esc; a flooding harness never blocks the window
+            if not select.select([self.in_fd], [], [], 0)[0]:
+                break
+            try:
+                data = os.read(self.in_fd, RelayInput.BUFFER)
+            except OSError:
+                return False
+            if not data or data.replace(b'esc\n', b''):
+                return False
+            for _ in range(data.count(b'esc\n')):
+                if self.state != WindowState.CLOSED:
+                    self.request_close()
+        return was_closed or self.state != WindowState.CLOSED
 
     def read_relay(self):
         """--relay: EOF means the relay is gone (also on SIGKILL), see relay_lost(). Before handover, AGAIN and terminal
@@ -2742,12 +2746,8 @@ class VoiceWindow:
             if self.state != WindowState.CLOSED:
                 self.loop.run()
         finally:
-            try:
-                self.close_audio()
-            finally:
-                self.window.destroy()
-                if self.lock is not None:
-                    os.close(self.lock)
+            self.release_recorder()  # a failing close must not cost the text printed below
+            self.window.destroy()
         self.keep_copy()
         if self.result_due() and self.parent_alive():
             print(json.dumps({'version': 1, 'text': self.payload}, ensure_ascii=False), flush=True)

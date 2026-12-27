@@ -1887,6 +1887,38 @@ class UiTests(unittest.TestCase):
                 self.assertEqual(self.w.state, 'pause')
                 self.w.audio.close.assert_not_called()
 
+    def test_a_first_press_does_not_count_once_the_other_discard_question_stands(self):
+        """Fault: Esc, Backspace, Esc closed while the line asked for Backspace, and the reverse wiped."""
+        self.w.runtime = self.w.runtime or backend.runtime_dir()
+        for first, other in ((self.w.request_close, self.w.request_reset),
+                             (self.w.request_reset, self.w.request_close)):
+            with self.subTest(first=first.__name__):
+                self.w.audio = SimpleNamespace(segments=1, size=31 * voice.RATE * 2, close=Mock())
+                self.w.present_state('x', '')
+                self.w.state = voice.WindowState.PAUSE
+                first()
+                other()
+                first()
+                self.assertEqual(self.w.state, 'pause')
+                self.w.audio.close.assert_not_called()
+
+    def test_a_microphone_message_leaves_a_discard_question_readable(self):
+        """Fault: picking a microphone painted over the question while one more press still discarded."""
+        self.w.mic_inventory, self.w.mic_choices = Mock(find=Mock(return_value=None)), ['']
+        for state, said in ((voice.WindowState.RECORD, voice.t('detail.mic_locked')),
+                            (voice.WindowState.PAUSE, 'kein Mikrofon')):
+            with self.subTest(state=state):
+                self.w.audio = SimpleNamespace(segments=1, size=31 * voice.RATE * 2)
+                self.w.present_state('x', '')
+                self.w.state = state
+                self.w.request_close()
+                with patch('voice.save_settings'), \
+                        patch.object(self.w, 'microphone', side_effect=voice.VoiceError('kein Mikrofon')):
+                    self.w.mic_picked(None, Mock(get_index=Mock(return_value=0)))
+                self.assertEqual(self.w.detail.get_text(), 'Nochmal Esc oder × drücken')
+                self.w.withdraw_question()
+                self.assertEqual(self.w.detail.get_text(), said)
+
     def test_a_recording_device_that_fails_to_close_does_not_stop_the_window(self):
         """Fault: any error but VoiceError from closing the audio left tick() and ended the window's timer."""
         broken = Mock(side_effect=OSError('bad file descriptor'))
@@ -8518,14 +8550,14 @@ class RelayWindowTests(unittest.TestCase):
         self.assertTrue(self.w.parent_alive())
         self.assertEqual((self.w.state, self.w.args.host), ('record', None))
 
-    def test_a_late_terminal_esc_does_not_cost_the_finished_text(self):
-        """Fault: an Esc the harness saw as the window closed made it print nothing and still exit with 0."""
+    def run_for_a_harness(self, after_the_text=lambda: None):
+        """run() of a window Pi or OMP started, which finishes its text at once; returns what it prints."""
         self.w.args = SimpleNamespace(host='Pi', language='de', relay=False)
         self.w.open_check, self.w.start_gesture = False, None
 
         def loop():
             self.assertFalse(self.w.tick())
-            os.write(self.in_w, b'esc\n')
+            after_the_text()
 
         stdout = io.StringIO()
         with patch('sys.stdout', stdout), patch.object(self.w.loop, 'run', loop), \
@@ -8535,7 +8567,34 @@ class RelayWindowTests(unittest.TestCase):
                 patch('voice.Audio', return_value=self.w.audio), patch('voice.add_unix_signal'), \
                 patch('voice.GLib.timeout_add'):
             self.assertEqual(self.w.run(), 0)
-        self.assertEqual(stdout.getvalue(), '{"version": 1, "text": "Hallo Welt"}\n')
+        return stdout.getvalue()
+
+    def test_a_late_terminal_esc_does_not_cost_the_finished_text(self):
+        """Fault: an Esc the harness saw as the window closed made it print nothing and still exit with 0."""
+        printed = self.run_for_a_harness(lambda: os.write(self.in_w, b'esc\n'))
+        self.assertEqual(printed, '{"version": 1, "text": "Hallo Welt"}\n')
+
+    def test_a_recording_device_that_fails_to_close_does_not_cost_the_text_for_the_harness(self):
+        """Fault: closing the audio on the way out raised before the text was printed."""
+        self.w.audio.close.side_effect = OSError('bad file descriptor')
+        self.assertEqual(self.run_for_a_harness(), '{"version": 1, "text": "Hallo Welt"}\n')
+
+    def test_a_harness_that_is_gone_behind_a_late_esc_gets_no_text(self):
+        """Fault: only the Esc was read, the end of the pipe behind it was not, and the text was printed."""
+        def cancel():
+            os.write(self.in_w, b'esc\n')
+            self.relay_dies()
+
+        self.assertEqual(self.run_for_a_harness(cancel), '')
+
+    def test_two_presses_of_esc_in_the_pi_terminal_read_at_once_both_count(self):
+        """Fault: a quick double Esc arrived in one read and only asked."""
+        self.w.args = SimpleNamespace(host='Pi', language='de', relay=False)
+        self.w.state, self.w.payload = voice.WindowState.PAUSE, None
+        self.w.audio = SimpleNamespace(segments=1, size=31 * voice.RATE * 2, close=Mock())
+        os.write(self.in_w, b'esc\nesc\n')
+        self.assertFalse(self.w.tick())
+        self.assertEqual(self.w.state, 'closed')
 
     def test_a_preview_shown_again_still_says_that_the_agent_ended(self):
         """Asked for in review: covering and showing the text kept nothing of why it was not inserted."""
