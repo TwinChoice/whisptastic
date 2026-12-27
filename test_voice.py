@@ -479,8 +479,7 @@ class BackendTests(unittest.TestCase):
 
     def test_whisper_copies_its_result_without_an_external_cat(self):
         """Ubuntu 26.04: a cat whose libraries are unavailable must not break Whisper's result handoff."""
-        if not Path('/usr/bin/bwrap').exists():
-            self.skipTest('bubblewrap not installed')
+        require_bubblewrap(self)
         args = backend.whisper_command('de', 4, Path('/unused-model'))
         filtered = []
         i = 0
@@ -498,10 +497,6 @@ class BackendTests(unittest.TestCase):
 
         text = 'Die blaue Lampe steht neben dem Fenster.\nGrüße aus Köln.\n\n'.encode()
         result = run("printf 'Die blaue Lampe steht neben dem Fenster.\\nGrüße aus Köln.\\n\\n' > /result/text.txt")
-        if result.returncode == 1 and result.stderr.strip() in (
-                b"bwrap: Can't mount devpts on /dev/pts: Permission denied",
-                b"bwrap: Can't mount devpts on /dev/pts: Operation not permitted"):
-            self.skipTest('bubblewrap cannot mount devpts in this container')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, text)
         nul = run("printf 'Hallo\\0Welt' > /result/text.txt")
@@ -561,14 +556,7 @@ class KillTests(unittest.TestCase):
     def test_a_sandbox_killed_right_after_its_start_leaves_nothing_running(self):
         """Defect: a recognizer ended within about 10 ms of its start recognized the discarded audio to the end. In
         that time bubblewrap has not set up --die-with-parent yet, so the sandbox here goes without it."""
-        # Containers often lack bubblewrap or forbid its namespaces. The flags are typed, not taken from backend.box(), so
-        # a fault there still fails.
-        probe = ['/usr/bin/bwrap', '--unshare-all', '--unshare-user', '--disable-userns', '--ro-bind', '/', '/',
-                 '--dev', '/dev', '/usr/bin/true']
-        if not os.path.exists(probe[0]):
-            self.skipTest('bubblewrap not installed')
-        if subprocess.run(probe, capture_output=True, timeout=10).returncode:
-            self.skipTest('bubblewrap cannot build a sandbox here')
+        require_bubblewrap(self)
         box = [arg for arg in backend.box() if arg != '--die-with-parent']
         proc = backend.spawn([*box, *backend.readonly('/usr', '/usr'), '--symlink', 'usr/lib', '/lib',
                               '--symlink', 'usr/lib64', '/lib64', '/usr/bin/sh', '-c', 'echo started; exec sleep 20'],
@@ -2423,6 +2411,17 @@ def frames_seen(window, wanted):
     else:
         window.remove_tick_callback(tick)
     return len(frames)
+
+
+def require_bubblewrap(test):
+    # Containers often lack bubblewrap, or forbid its namespaces or mounts. The flags are typed, not taken from
+    # backend.box(), so a fault there still fails.
+    probe = ['/usr/bin/bwrap', '--unshare-all', '--unshare-user', '--disable-userns', '--ro-bind', '/', '/',
+             '--dev', '/dev', '/usr/bin/true']
+    if not os.path.exists(probe[0]):
+        test.skipTest('bubblewrap not installed')
+    if subprocess.run(probe, capture_output=True, timeout=10).returncode:
+        test.skipTest('bubblewrap cannot build a sandbox here')
 
 
 def require_keyboard(test):
