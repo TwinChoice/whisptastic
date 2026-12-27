@@ -1023,7 +1023,10 @@ def spawn(argv, attrs, size, close):
                 os.close(fd)
             os.setsid()
             fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
-            for fd in (0, 1, 2):
+            std = [0, 1, 2]
+            if not os.isatty(2) and os.path.exists('/proc/self/fd/2'):
+                std.remove(2)  # the user sent error output elsewhere (2>file), it stays there
+            for fd in std:
                 os.dup2(slave, fd)
             if slave > 2:
                 os.close(slave)

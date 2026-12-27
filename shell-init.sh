@@ -20,7 +20,7 @@ esac
 __whisptastic_relay_wanted() {
   [ -t 0 ] && [ -t 1 ] || return 1
   [ -z "${WHISPTASTIC_NO_RELAY-}" ] && [ -z "${WHISPTASTIC_RELAY-}" ] || return 1
-  # The launchers refuse to start without the user's own runtime folder (su keeps the first user's).
+  # The relay needs the user's own runtime folder (su keeps the first user's).
   [ -d "${XDG_RUNTIME_DIR-}" ] && [ -O "${XDG_RUNTIME_DIR-}" ] || return 1
   [ -x "$HOME/.local/share/whisptastic/bin/agent-voice" ] || return 1
   if [ "$1" = herdr ]; then

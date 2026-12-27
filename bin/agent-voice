@@ -8,30 +8,12 @@
 # appends it.
 set -eu
 case ${1:-} in
-  opencode) program=opencode host=OpenCode ;;
-  aider) program=aider host=Aider ;;
-  agy) program=agy host=Antigravity ;;
-  pi) program=pi host=Pi ;;
+  opencode | aider | agy | pi) program=$1 ;;
   *) printf 'Usage: agent-voice opencode|aider|agy|pi [ARGS...]\n' >&2; exit 2 ;;
 esac
 name=$1
 shift
 share="$HOME/.local/share/whisptastic"
-# OpenCode splits $VISUAL at spaces, Aider runs it through the shell: the path must not need quoting.
-[[ $share =~ ^[A-Za-z0-9._/+-]+$ ]] || {
-  printf 'Your home folder path contains characters %s cannot hand to an editor safely: %s\n' "$host" "$HOME" >&2
-  exit 1
-}
-runtime=${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}
-# The draft path below it reaches the shell in Aider as well. Resolved, as draft-editor compares it resolved.
-if [[ ! $runtime =~ ^[A-Za-z0-9._/+-]+$ || -L "$runtime" ]] || ! runtime=$(realpath -e -- "$runtime"); then
-  printf 'No private tmpfs runtime directory (XDG_RUNTIME_DIR) available.\n' >&2
-  exit 1
-fi
-if [[ ! -d "$runtime" || ! -O "$runtime" || $(stat -c %a -- "$runtime") != 700 || $(findmnt -n -o FSTYPE --target "$runtime") != tmpfs ]]; then
-  printf 'No private tmpfs runtime directory (XDG_RUNTIME_DIR) available.\n' >&2
-  exit 1
-fi
 # A shell inside the harness, or a copy of a launcher in PATH under its name, which would call itself forever.
 [[ " ${WHISPTASTIC_AGENT_VOICE:-} " != *" $name "* ]] || { printf '%s-voice is already running here. Use a new terminal, or remove a copy of it that PATH finds as %s.\n' "$name" "$program" >&2; exit 1; }
 # The harness from PATH, never a Whisptastic launcher or forwarder in the program folder (bin, shims).
@@ -47,16 +29,39 @@ for dir in "${dirs[@]}" "$HOME/.local/bin"; do
   break
 done
 [[ -n $binary ]] || { printf '%s not found in PATH.\n' "$program" >&2; exit 127; }
+# REASON [ARGS...]: without what the relay needs the harness still starts by its own name, only without dictation.
+without_relay() {
+  printf 'whisptastic: %s, so %s starts without dictation. `command %s` or WHISPTASTIC_NO_RELAY=1 skips Whisptastic.\n' "$1" "$program" "$program" >&2
+  shift
+  # The mark ends a wrapper loop. NO_RELAY lets a shell inside the harness start it again instead of meeting the mark.
+  export WHISPTASTIC_AGENT_VOICE="${WHISPTASTIC_AGENT_VOICE:-} $name" WHISPTASTIC_NO_RELAY=1
+  exec "$binary" "$@"
+}
+# OpenCode splits $VISUAL at spaces, Aider runs it through the shell: the path must not need quoting.
+[[ $share =~ ^[A-Za-z0-9._/+@:,-]+$ ]] || without_relay 'your home folder path would need quoting in an editor command' "$@"
+# The draft path below the runtime folder reaches the shell in Aider as well. Resolved, as draft-editor compares it
+# resolved, and checked after that: a link may lead to a path that needs quoting.
+runtime=${XDG_RUNTIME_DIR-}
+if [[ -L "$runtime" ]] || ! runtime=$(realpath -e -- "$runtime" 2>/dev/null) || [[ ! $runtime =~ ^[A-Za-z0-9._/+-]+$ ||
+    ! -d "$runtime" || ! -O "$runtime" || $(stat -c %a -- "$runtime") != 700 || $(findmnt -n -o FSTYPE --target "$runtime") != tmpfs ]]; then
+  without_relay 'no private tmpfs runtime folder (XDG_RUNTIME_DIR)' "$@"
+fi
 pending="$runtime/whisptastic-pending"
 # Remove draft folders left behind by a crashed session (same lock scheme as whisptastic-agent claude): each folder holds a lock
 # the harness and all its child processes inherit (fd 9). Folders without a lock file are never touched.
+# DIR: removes it unless a process still holds the lock in it. chmod first: a tool may leave a folder without write
+# permission behind (a Go module cache), which rm cannot empty.
+remove_unused() {
+  flock -n "$1/.lock" sh -c 'chmod -R u+rwX -- "$1" 2>/dev/null; rm -rf -- "$1"' sh "$1" 2>/dev/null || true
+}
 for old in "$runtime/whisptastic-$name".*; do
   [[ -d "$old" && ! -L "$old" && -O "$old" && -f "$old/.lock" && ! -L "$old/.lock" ]] || continue
-  flock -n "$old/.lock" sh -c 'chmod -R u+rwX -- "$1" 2>/dev/null; rm -rf -- "$1"' sh "$old" || true
+  remove_unused "$old"
 done
 work=$(mktemp -d -- "$runtime/whisptastic-$name.XXXXXXXX")  # 0700
-# chmod first: a tool may leave a folder without write permission behind (a Go module cache), which rm cannot empty.
-trap 'chmod -R u+rwX -- "$work" 2>/dev/null || true; rm -rf -- "$work"' EXIT
+# Closing fd 9 gives up only the launcher's hold on the lock. A program the harness left running still has its own and
+# TMPDIR in the folder, which then stays for the next start to remove.
+trap 'exec 9>&-; chmod u+rwx -- "$work" 2>/dev/null || true; remove_unused "$work"' EXIT
 exec 9>"$work/.lock.new"
 flock -n 9
 mv -- "$work/.lock.new" "$work/.lock"
@@ -92,7 +97,7 @@ print(json.dumps(config))
     printf 'OPENCODE_CLI_CONFIG_CONTENT could not be extended, dictation may not reach the draft.\n' >&2
   fi
   # OpenCode's background service, started by the first OpenCode that needs it, outlives this session: it would
-  # keep this environment (the private folder deleted at the end, the relay). A private server ends with the
+  # keep this environment (the private folder, the relay). A private server ends with the
   # session. A user who connects to a server with --server keeps it.
   standalone=--standalone
   for arg in "$@"; do

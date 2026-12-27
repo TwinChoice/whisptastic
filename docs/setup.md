@@ -169,6 +169,11 @@ A command goes straight to the program, without dictation, when
 agent, so `codex -p <profile>` and `aider -v` start without dictation: use `codex-voice -p <profile>` and
 `aider-voice -v` for those. A shell function of your own with one of the five names stays and is not wrapped.
 
+Where a launcher cannot run the relay, it prints one line that says why and starts the program without dictation:
+`$XDG_RUNTIME_DIR` is not a private (0700) tmpfs folder of yours, or, for `opencode`, `aider` and `agy`, your home
+folder path holds characters an editor command would have to quote, such as a space. Letters without accents, digits
+and `. _ / + - @ : ,` are fine.
+
 Plain `herdr` becomes a function too: a call that shows Herdr in this terminal (no arguments, `--session`, `--remote`,
 `session attach`) starts as `whisptastic-agent herdr`, so [<kbd>Right Ctrl</kbd>](#right-ctrl-in-the-terminal) reaches its panes.
 Its other commands go straight to Herdr, and so does every call with `WHISPTASTIC_NO_RELAY=1`.
@@ -245,7 +250,8 @@ pressed by you keeps opening your normal editor.
 
 OpenCode, Aider, Antigravity CLI and Pi (via `pi-voice`) write their draft into `$TMPDIR`. `opencode-voice`,
 `aider-voice`, `agy-voice` and `pi-voice` point it at a private folder in memory (`$XDG_RUNTIME_DIR`, 0700) that is
-removed when the session ends. Programs the agent runs use it as well.
+removed when the session ends. Programs the agent runs use it as well. While one of them keeps running and holds the
+folder's lock, the folder stays, and a later start of the same agent removes it.
 
 ### Local models
 

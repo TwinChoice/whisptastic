@@ -6060,6 +6060,26 @@ sys.exit(7)
         self.assertEqual(log.read_bytes(), b'ab\x07[Hallo Relay]\x07[NONE]cd')
         self.assertEqual(code, 7)  # the agent's exit code passes through
 
+    def test_error_output_sent_to_a_file_stays_there(self):
+        """`claude 2>file` behind the relay. With error output on the terminal the agent gets one there."""
+        import shlex
+        import tempfile
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base)
+        here = Path(__file__).resolve().parent
+        agent = base / 'agent.py'
+        agent.write_text('import os, sys\n'
+                         'open(sys.argv[1], "w").write(repr([os.isatty(fd) for fd in (0, 1, 2)]))\n'
+                         'os.write(2, b"oops\\n")\n')
+        seen, errors = base / 'seen', base / 'errors'
+        relay = ['/usr/bin/python3', '-EsB', str(here / 'relay.py'), 'Test', '--', '/usr/bin/python3', str(agent), str(seen)]
+        env = private_env(self, base)
+        command = f'exec {shlex.join(relay)} 2>{shlex.quote(str(errors))}'
+        self.assertEqual(run_on_terminal(['sh', '-c', command], env), 0)
+        self.assertEqual((seen.read_text(), errors.read_text()), ('[True, True, False]', 'oops\n'))
+        self.assertEqual(run_on_terminal(relay, env), 0)
+        self.assertEqual(seen.read_text(), '[True, True, True]')
+
     def test_meta_space_from_konsole_and_a_key_change_while_running(self):
         import shutil
         import tempfile
@@ -7813,11 +7833,93 @@ class AgentVoiceLauncherTests(unittest.TestCase):
         self.assertEqual((result.returncode, seen), (1, None))
         result, seen = self.launch('aider', PATH='/usr/bin')
         self.assertEqual((result.returncode, seen), (127, None))
-        odd = self.base / 'my home'
-        (odd / '.local/share').mkdir(parents=True)
-        (odd / '.local/share/whisptastic').symlink_to(self.base / '.local/share/whisptastic')
-        result, seen = self.launch('aider', HOME=str(odd))
-        self.assertEqual((result.returncode, seen), (1, None))
+
+    def bare_stand_in(self, name):
+        """A harness that needs no private TMPDIR: behind no launcher it gets none."""
+        (self.bin / name).write_text(
+            '#!/usr/bin/python3\nimport json, os, sys\n'
+            f'json.dump({{"argv": sys.argv[1:], "env": dict(os.environ)}}, open({str(self.out)!r}, "w"))\n')
+
+    def other_home(self, name):
+        home = self.base / name
+        (home / '.local/share').mkdir(parents=True)
+        (home / '.local/share/whisptastic').symlink_to(self.base / '.local/share/whisptastic')
+        return home
+
+    def assert_started_without_dictation(self, result, seen, name):
+        """One line that names both ways around, then the real program without the relay."""
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+        self.assertIn('starts without dictation', result.stderr)
+        self.assertIn(f'`command {name}`', result.stderr)
+        self.assertIn('WHISPTASTIC_NO_RELAY=1', result.stderr)
+        self.assertNotIn('WHISPTASTIC_AGENT_TMP', seen['env'])
+        self.assertNotIn('VISUAL', seen['env'])
+        self.assertEqual(seen['env']['WHISPTASTIC_NO_RELAY'], '1')  # a shell inside it starts the name again
+
+    def test_a_home_path_that_needs_quoting_starts_the_harness_without_dictation(self):
+        for name in ('my home', 'a$b', "o'neil", 'x;y'):
+            with self.subTest(home=name):
+                self.bare_stand_in('opencode')
+                result, seen = self.launch('opencode', '-c', 'my dir', HOME=str(self.other_home(name)))
+                self.assert_started_without_dictation(result, seen, 'opencode')
+                self.assertEqual(seen['argv'], ['-c', 'my dir'])
+
+    def test_a_home_path_with_an_at_sign_keeps_dictation(self):
+        """/home/user@example.com is safe unquoted, both split at spaces and through a shell."""
+        home = self.other_home('user@example.com,a:b')
+        result, seen = self.launch('aider', HOME=str(home))
+        self.assertEqual((result.returncode, result.stderr), (0, ''))
+        words = [f'{home}/.local/share/whisptastic/draft-editor', '--agent=aider']
+        self.assertEqual(seen['env']['VISUAL'].split(), words)
+        shell = subprocess.run(['sh', '-c', f'printf "%s\\n" {seen["env"]["VISUAL"]}'], capture_output=True, text=True,
+                               check=True)
+        self.assertEqual(shell.stdout.splitlines(), words)
+
+    def test_without_a_private_runtime_folder_the_harness_starts_without_dictation(self):
+        self.bare_stand_in('aider')
+        runtime = Path(self.env['XDG_RUNTIME_DIR'])
+        link = self.base / 'runtime-link'
+        link.symlink_to(runtime)
+        for what, value, mode in (('open to others', str(runtime), 0o755), ('itself a link', str(link), 0o700),
+                                  ('gone', str(self.base / 'gone'), 0o700), ('unset', None, 0o700)):
+            with self.subTest(what):
+                runtime.chmod(mode)
+                if value is None:
+                    self.env.pop('XDG_RUNTIME_DIR')
+                    result, seen = self.launch('aider', '--yes')
+                    self.env['XDG_RUNTIME_DIR'] = str(runtime)
+                else:
+                    result, seen = self.launch('aider', '--yes', XDG_RUNTIME_DIR=value)
+                self.assert_started_without_dictation(result, seen, 'aider')
+                self.assertEqual(seen['argv'], ['--yes'])
+        runtime.chmod(0o700)
+
+    def test_a_wrapper_that_starts_the_launcher_still_ends_without_dictation(self):
+        share = self.base / '.local/share/whisptastic'
+        starts = self.base / 'starts'
+        (self.bin / 'aider').write_text(f'#!/usr/bin/bash\necho >> {starts}\n[[ $(wc -l < {starts}) -lt 9 ]] || exit 99\n'
+                                        f'exec {share}/bin/agent-voice aider\n')
+        Path(self.env['XDG_RUNTIME_DIR']).chmod(0o755)
+        result, _ = self.launch('aider')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('aider-voice is already running here.', result.stderr)
+
+    def test_the_folder_stays_while_a_program_left_running_holds_it(self):
+        """The program still has TMPDIR there. The next start removes the folder once nobody holds it."""
+        pid = self.base / 'pid'
+        (self.bin / 'aider').write_text('#!/usr/bin/bash\necho said >"$TMPDIR/kept"\n'
+                                        f'sleep 120 </dev/null >/dev/null 2>&1 &\necho $! >{pid}\nexit 3\n')
+        runtime = Path(self.env['XDG_RUNTIME_DIR'])
+        result, _ = self.launch('aider')
+        self.assertEqual((result.returncode, result.stderr), (3, ''))
+        left = end_on_cleanup(self, int(pid.read_text()))
+        [folder] = runtime.glob('whisptastic-aider.*')
+        self.assertEqual((folder / 'kept').read_text(), 'said\n')
+        left()
+        (self.bin / 'aider').write_text('#!/usr/bin/bash\n')
+        self.launch('aider')
+        self.assertEqual(list(runtime.glob('whisptastic-aider.*')), [])
 
     def test_crashed_sessions_folder_is_cleaned_up_a_live_one_kept(self):
         import fcntl
@@ -7853,6 +7955,19 @@ class AgentVoiceLauncherTests(unittest.TestCase):
 def time_now():
     import time
     return time.time()
+
+
+def end_on_cleanup(test, pid):
+    """A function that kills a process which is not our child and returns once it has ended, also run at cleanup."""
+    fd = os.pidfd_open(pid)
+    test.addCleanup(os.close, fd)
+
+    def end():
+        if not select.select([fd], [], [], 0)[0]:
+            signal.pidfd_send_signal(fd, signal.SIGKILL)
+            select.select([fd], [], [], 10)
+    test.addCleanup(end)
+    return end
 
 
 class ClaudeVoiceLauncherTests(unittest.TestCase):
@@ -7905,6 +8020,92 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(list(Path(env['XDG_RUNTIME_DIR']).glob('whisptastic-claude.*')), [])
 
+
+    def test_without_a_private_runtime_folder_claude_starts_without_dictation(self):
+        """One line naming `command claude` and WHISPTASTIC_NO_RELAY=1, then Claude as it would run alone."""
+        base, share, fakes, env = self.home()
+        out = base / 'seen.json'
+        claude = fakes / 'claude'
+        claude.write_text('#!/usr/bin/python3\nimport json, os, sys\n'
+                          f'json.dump({{"argv": sys.argv[1:], "umask": oct(os.umask(0)), "visual": os.environ.get("VISUAL")}}, '
+                          f'open({str(out)!r}, "w"))\nsys.exit(7)\n')
+        claude.chmod(0o755)
+        env.pop('VISUAL', None)
+        runtime = Path(env['XDG_RUNTIME_DIR'])
+        for what, mode, value in (('open to others', 0o755, str(runtime)), ('unset', 0o700, None)):
+            with self.subTest(what):
+                runtime.chmod(mode)
+                given = {k: v for k, v in env.items() if k != 'XDG_RUNTIME_DIR' or value}
+                result = subprocess.run([str(share / 'bin/whisptastic-agent'), 'claude', '--resume', 'a b'], env=given,
+                                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+                                        preexec_fn=lambda: os.umask(0o022))
+                self.assertEqual(result.returncode, 7, result.stderr)
+                [line] = result.stderr.splitlines()
+                self.assertIn('claude starts without dictation', line)
+                self.assertIn('`command claude`', line)
+                self.assertIn('WHISPTASTIC_NO_RELAY=1', line)
+                self.assertEqual(json.loads(out.read_text()), {'argv': ['--resume', 'a b'], 'umask': '0o22', 'visual': None})
+                self.assertEqual(list(runtime.glob('whisptastic-*')), [])
+        runtime.chmod(0o700)
+
+    def test_claude_session_folder_stays_while_a_program_left_running_holds_it(self):
+        base, share, fakes, env = self.home()
+        pid = base / 'pid'
+        claude = fakes / 'claude'
+        claude.write_text('#!/usr/bin/bash\n[[ ${1-} != again ]] || exit 0\n'
+                          f'sleep 120 </dev/null >/dev/null 2>&1 &\necho $! >{pid}\n')
+        claude.chmod(0o755)
+        runtime = Path(env['XDG_RUNTIME_DIR'])
+
+        def run(*args):
+            result = subprocess.run([str(share / 'bin/whisptastic-agent'), 'claude', *args], env=env,
+                                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+            self.assertEqual((result.returncode, result.stderr), (0, ''))
+        run()
+        left = end_on_cleanup(self, int(pid.read_text()))
+        self.assertEqual(len(list(runtime.glob('whisptastic-claude.*'))), 1)
+        run('again')  # another session neither takes the folder away nor keeps its own
+        self.assertEqual(len(list(runtime.glob('whisptastic-claude.*'))), 1)
+        left()
+        run('again')
+        self.assertEqual(list(runtime.glob('whisptastic-claude.*')), [])
+
+    def test_the_text_reaches_claude_when_the_runtime_path_goes_through_a_link(self):
+        """Launcher, relay and agent-editor on a pseudo terminal, XDG_RUNTIME_DIR below a symlinked folder."""
+        base, share, fakes, env = self.home()
+        here = Path(__file__).resolve().parent
+        (share / 'agent-editor').symlink_to(here / 'agent-editor')
+        (base / '.local/bin').mkdir()
+        fake = base / '.local/bin/whisptastic'
+        fake.write_text('#!/bin/sh\ncat >/dev/null &\nprintf \'{"version":1,"text":"Hallo Link"}\'\n')
+        fake.chmod(0o755)
+        runtime = Path(env['XDG_RUNTIME_DIR'])
+        (base / 'via').symlink_to(runtime.parent)
+        env['XDG_RUNTIME_DIR'] = str(base / 'via' / runtime.name)
+        out = base / 'draft'
+        claude = fakes / 'claude'
+        claude.write_text(f'''#!/usr/bin/python3
+import os, subprocess, tty
+from pathlib import Path
+folder = Path(os.environ['TMPDIR']) / f'claude-{{os.getuid()}}'
+folder.mkdir(mode=0o700)
+draft = folder / 'claude-prompt-01234567-0123-0123-0123-0123456789ab.md'
+draft.write_text('before ')
+tty.setraw(0)
+os.write(1, b'{{ready}}')
+while os.read(0, 1) not in (b'\\x07', b''):
+    pass
+subprocess.run([os.environ['VISUAL'], str(draft)], check=True)
+Path({str(out)!r}).write_text(draft.read_text())
+''')
+        claude.chmod(0o755)
+        term = PtyTerminal(self, [str(share / 'bin/whisptastic-agent'), 'claude'], env)
+        self.assertTrue(term.read(b'{ready}', seconds=10))
+        os.write(term.fd, b'\x1b\x16')
+        term.read(seconds=20)
+        self.assertEqual(term.proc.wait(timeout=10), 0)
+        self.assertEqual(out.read_text(), 'before\n\nHallo Link')
+        self.assertEqual(list(runtime.glob('whisptastic-claude.*')), [])
 
     def test_a_wrapper_that_starts_the_launcher_stops_with_a_message(self):
         """~/bin/claude may be `exec whisptastic-agent claude "$@"`: the launcher ends that loop and names the script."""
@@ -8107,6 +8308,18 @@ class ShellIntegrationTests(unittest.TestCase):
                 for s in seen:
                     self.assertEqual(s['env']['WHISPTASTIC_RELAY'], env.get('WHISPTASTIC_RELAY'), what)
                     self.assertIsNone(s['env']['VISUAL'], what)
+        self.each_shell(check)
+
+    def test_plain_names_still_start_when_the_runtime_folder_does_not_do_for_the_relay(self):
+        """The functions let the call through (own folder), the launcher must not stop it (mode 755)."""
+        Path(self.env['XDG_RUNTIME_DIR']).chmod(0o755)
+        names = ['claude', 'agy', 'opencode', 'aider']
+
+        def check(argv):
+            code, seen = self.run_shell(argv, [f'{name} q' for name in names])
+            self.assertEqual(code, 0)
+            self.assertEqual([(s['name'], s['argv'], s['tty'], s['env']['WHISPTASTIC_RELAY'], s['env']['VISUAL'])
+                              for s in seen], [(name, ['q'], [True, True], None, None) for name in names])
         self.each_shell(check)
 
     def test_scripts_never_get_the_functions(self):

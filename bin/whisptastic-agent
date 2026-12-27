@@ -40,23 +40,32 @@ if [[ $name == herdr ]]; then
 fi
 user_umask=$(umask)
 umask 077  # only for the launcher's own folders, Claude gets the user's umask back below
-runtime=${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is not set}
-if [[ ! -d "$runtime" || -L "$runtime" || ! -O "$runtime" || $(stat -c %a -- "$runtime") != 700 || $(findmnt -n -o FSTYPE --target "$runtime") != tmpfs ]]; then
-  printf 'No private tmpfs runtime directory (XDG_RUNTIME_DIR) available.\n' >&2
-  exit 1
+runtime=${XDG_RUNTIME_DIR-}
+# Resolved: agent-editor compares the draft folder with the resolved runtime folder.
+if [[ ! -d "$runtime" || -L "$runtime" || ! -O "$runtime" ]] || ! runtime=$(realpath -e -- "$runtime") ||
+    [[ $(stat -c %a -- "$runtime") != 700 || $(findmnt -n -o FSTYPE --target "$runtime") != tmpfs ]]; then
+  # Without what the relay needs the program still starts by its own name, only without dictation.
+  printf 'whisptastic: no private tmpfs runtime folder (XDG_RUNTIME_DIR), so %s starts without dictation. `command %s` or WHISPTASTIC_NO_RELAY=1 skips Whisptastic.\n' "$name" "$name" >&2
+  umask "$user_umask"
+  exec "$program" "$@"
 fi
 pending="$runtime/whisptastic-pending"  # before 1.10.0 undelivered texts of the Herdr key were named after the draft folder
 # Remove draft folders left behind by a crashed session. Each folder holds a lock that Claude and all
 # its child processes inherit (fd 9). While any of them lives the lock is held and the folder stays.
 # Folders without a lock file (older versions, or a launcher that has not taken its lock yet) are never touched.
+# DIR [PATH...]: removes them unless a process still holds the lock in DIR. chmod first: a tool may leave a folder
+# without write permission behind (a Go module cache), which rm cannot empty.
+remove_unused() {
+  flock -n "$1/.lock" sh -c 'chmod -R u+rwX -- "$1" 2>/dev/null; rm -rf -- "$@"' sh "$@" 2>/dev/null || true
+}
 for old in "$runtime"/whisptastic-claude.* "$runtime"/herdr-voice-claude.*; do  # herdr-voice: name before 1.7.0
   [[ -d "$old" && ! -L "$old" && -O "$old" && -f "$old/.lock" && ! -L "$old/.lock" ]] || continue
-  # only succeeds when no process holds the lock
-  flock -n "$old/.lock" sh -c 'chmod -R u+rwX -- "$1" 2>/dev/null; rm -rf -- "$@"' sh "$old" "$pending/${old##*/}" || true
+  remove_unused "$old" "$pending/${old##*/}"
 done
 work=$(mktemp -d -- "$runtime/whisptastic-claude.XXXXXXXX")
-# chmod first: a tool may leave a folder without write permission behind (a Go module cache), which rm cannot empty.
-trap 'chmod -R u+rwX -- "$work" 2>/dev/null || true; rm -rf -- "$work" "$pending/${work##*/}"' EXIT
+# Closing fd 9 gives up only the launcher's hold on the lock. A program Claude left running still has its own and
+# TMPDIR in the folder, which then stays for the next start to remove.
+trap 'exec 9>&-; chmod u+rwx -- "$work" 2>/dev/null || true; remove_unused "$work" "$pending/${work##*/}"' EXIT
 # Take the lock under a temporary name first: the clean-up above in a parallel launcher only looks at ".lock",
 # so it can never see this folder with a free lock.
 exec 9>"$work/.lock.new"
