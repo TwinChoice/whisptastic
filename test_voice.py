@@ -9466,11 +9466,14 @@ class RelayWindowTests(unittest.TestCase):
     def test_without_layer_shell_backspace_cannot_reset_a_window_whose_text_is_out(self):
         """Fault: a reset window counted as handed over, so the next dictation in it was never written."""
         self.w.layered, self.w.runtime = False, self.lock_path.parent
+        self.w.audio.size = 31 * backend.RATE * 2  # long enough that a discard is asked about
         self.w.tick()  # the reply is in the pipe, the relay has not read it yet
+        before = self.w.detail.get_text()
         self.w.shown_at = 0.0  # on screen long enough to take keys
         with patch.object(self.w.window, 'is_active', return_value=True), \
                 patch('voice.Audio', return_value=SimpleNamespace(segments=0, size=0, close=Mock())) as audio:
             self.w.press(None, voice.Gdk.KEY_BackSpace, 22, 0)
+        self.assertEqual(self.w.detail.get_text(), before)  # no discard question that could not be kept
         audio.assert_not_called()  # no fresh recorder to dictate into
         self.assertEqual(os.read(self.out_r, 4096), b'{"version": 1, "text": "Hallo Welt", "closes": true}\n')
         self.assertFalse(self.w.tick())
@@ -9551,6 +9554,17 @@ class RelayWindowTests(unittest.TestCase):
             self.w.tick()
         self.w.tick()
         self.assertEqual(got, [b'Hallo Welt'])
+        self.assertEqual((self.w.state, self.w.exit_code), ('closed', 0))
+
+    def test_without_layer_shell_closing_still_asks_until_the_relay_has_a_long_text(self):
+        """Closing asks about a long text until it is out, and out means read by the relay."""
+        self.w.layered = False
+        self.w.audio.size = 31 * backend.RATE * 2
+        self.w.tick()  # written, not read
+        self.w.request_close()
+        self.assertEqual(self.w.state, 'transcribe')
+        os.read(self.out_r, 4096)
+        self.w.tick()
         self.assertEqual((self.w.state, self.w.exit_code), ('closed', 0))
 
     def test_without_layer_shell_a_notice_is_not_sent_into_the_closing_window(self):

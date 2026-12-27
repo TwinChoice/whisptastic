@@ -1800,6 +1800,8 @@ class VoiceWindow:
 
     def request_reset(self):
         """Backspace: discard at once for short takes, ask for a second press once there is real work."""
+        if self.handed:  # without layer shell the state is still TRANSCRIBE here, and nothing writes a second reply
+            return
         required = self.audio is not None and self.total_seconds() >= RESET_CONFIRM_SECONDS
         if not self.reset_guard.step(time.monotonic(), required):
             self.close_guard.disarm()  # its question gives way to this one
@@ -1809,8 +1811,7 @@ class VoiceWindow:
 
     def reset(self):
         """Discard all audio (and a running transcription) and return to a fresh, idle window."""
-        # handed: without layer shell the reply is out while the state is still TRANSCRIBE, and nothing writes a second one
-        if self.state in RESET_BLOCKED_STATES or self.handed or self.runtime is None:
+        if self.state in RESET_BLOCKED_STATES or self.runtime is None:
             return
         self.pending_action = None
         self.record_key = None
