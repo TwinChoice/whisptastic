@@ -145,6 +145,7 @@ INTERRUPTED=0
 SWITCHED_ANY=0
 INSTALL_DONE=0  # installed and opened: only questions are left
 PREFETCH_TARGET=  # the model file that start_prefetch may put in place
+PREFETCH_FILE=
 ACTIVE_DOWNLOAD_ID=
 ACTIVE_DOWNLOAD_FILE=
 BUILD_LOG="$ENGINE_ROOT/build.log"
@@ -178,8 +179,11 @@ cleanup_tmp() {
   trap '' HUP TERM  # a second signal must not cut the cleanup short
   stop_progress_printer
   stop_prefetch
+  if [[ -n ${PREFETCH_FILE:-} ]]; then
+    finish_download "$REQUIRED_MODEL" "$PREFETCH_FILE"
+  fi
   if [[ -n ${ACTIVE_DOWNLOAD_ID:-} && -n ${ACTIVE_DOWNLOAD_FILE:-} ]]; then
-    save_partial "$ACTIVE_DOWNLOAD_ID" "$ACTIVE_DOWNLOAD_FILE"
+    finish_download "$ACTIVE_DOWNLOAD_ID" "$ACTIVE_DOWNLOAD_FILE"
     ACTIVE_DOWNLOAD_ID=
     ACTIVE_DOWNLOAD_FILE=
   fi
@@ -1135,7 +1139,7 @@ existing_dir() {  # the folder itself or the nearest one above it that exists
 find_partial() {  # find_partial ID: the largest saved file on the disk of the models, in REPLY
   local dir file disk size best=0 found=
   existing_dir "$MODELS_DIR"
-  disk=$(stat -c %d -- "$REPLY")
+  disk=$(stat -Lc %d -- "$REPLY") || return 1
   for dir in "${PARTIAL_DIRS[@]}"; do
     file=$dir/$1.part
     [[ -d $dir && ! -L $dir && -f $file && ! -L $file && $(stat -c %d -- "$file") == "$disk" ]] || continue
@@ -2128,7 +2132,11 @@ collect_blocked_write_paths() {  # collect_blocked_write_paths [all|program|othe
     done
   fi
   if [[ $scope == all || $scope == other ]]; then
-    for dir in "$ENGINE_ROOT" "$MODELS_DIR" "$STATE_DIR"; do
+    for dir in "$ENGINE_ROOT" "$MODELS_DIR" "$STATE_DIR" "${PARTIAL_DIRS[@]}"; do
+      check_writable_dir 1 "$dir"
+    done
+    for dir in "$MODELS_DIR"/.download.*; do
+      [[ -d $dir && ! -L $dir ]] || continue
       check_writable_dir 1 "$dir"
     done
     for dir in "$HOME/.local/bin" "$HOME/.local/share/icons/hicolor/scalable/apps" "$HOME/.local/share/applications"; do
@@ -2580,7 +2588,7 @@ if ((! CHECK)); then
       fail "less than 2 MB free in your home folder; free some space and run $RERUN again. Nothing was modified."
     fi
   fi
-  if ((_bytes > 0)); then
+  if ((_bytes > 0 && !CONFLICTS)); then
     existing_dir "$MODELS_DIR"  # may be on another disk than the home folder
     models_disk=$REPLY
     free_kb=$(df -Pk -- "$models_disk" 2>/dev/null | { read -r _; read -r _ _ _ free _; printf '%s' "${free:-}"; }) || free_kb=
@@ -2713,13 +2721,15 @@ fetch_model() {  # fetch_model ID FILE: resumes drops/stalls, retries transient 
     fi
     if [[ -f $file.http ]]; then
       read -r http_code < "$file.http" || true
-      rm -f -- "$file.http"
+      rm -f -- "$file.http" 2>/dev/null || return 23
     fi
     ((INTERRUPTED)) && return "$rc"
     size=$(stat -c %s -- "$file" 2>/dev/null || echo 0)
     if ((rc != 0 && size == expect)) && model_intact "$id" "$file"; then
       return 0
     fi
+    # The last failure must leave the file for the next run, including a drop during a byte-zero retry.
+    ((try < 5)) || break
     if ((have > 0 && !range_fallback)) && [[ $rc == @(33|63) ]]; then
       rm -f -- "$file"
       have=0
@@ -2739,7 +2749,7 @@ fetch_model() {  # fetch_model ID FILE: resumes drops/stalls, retries transient 
     fi
     # Not 28 here: a line that stood still for 30 s without a byte would hold up setup for minutes.
     if { [[ $rc == @(6|7|18|35|52|56|92) ]] || [[ $rc == 22 && $http_code == @(408|429|500|502|503|504) ]]; } \
-       && ((transient < 2 && try < 5)); then
+       && ((transient < 2)); then
       transient=$((transient + 1))
       fetch_sleep "$transient" || return "$rc"
       continue
@@ -2758,85 +2768,127 @@ put_model() {  # put_model FILE PATH: on disk first, or a power cut can leave an
   chmod 444 -- "$1" && sync -- "$1" && mv -f -- "$1" "$2"
 }
 
-# Saved bytes are only ever renamed: a copy to another disk could be cut off there, or fill a small home disk so that no
-# later run starts. ln fails between disks where mv would copy.
+# os.replace never copies across filesystems and cannot leave two names for the inode curl will append to.
+move_partial() {
+  /usr/bin/python3 -I -B -c '
+import os, sys
+try:
+    os.replace(sys.argv[1], sys.argv[2])
+except OSError:
+    sys.exit(1)
+' "$1" "$2"
+}
+
 save_partial() {
   local id=$1 src=$2 dir p size
   [[ -f $src && ! -L $src ]] || return 0
-  size=$(stat -c %s -- "$src" 2>/dev/null || echo 0)
-  ((size > 0 && size <= MODEL_BYTES[$id])) || return 0
-  chmod 600 -- "$src" 2>/dev/null || true
+  size=$(stat -c %s -- "$src" 2>/dev/null) || return 1
+  if ((size == 0 || size > MODEL_BYTES[$id])); then
+    rm -f -- "$src" 2>/dev/null
+    return
+  fi
   for dir in "${PARTIAL_DIRS[@]}"; do
     [[ ! -L ${dir%/*} && ! -L $dir ]] || continue
     mkdir -p -- "$dir" 2>/dev/null || continue
+    [[ -w $dir && -x $dir ]] || continue
     p=$dir/$id.part
     [[ ! -L $p && ( ! -e $p || -f $p ) ]] || continue
-    if ln -f -- "$src" "$p" 2>/dev/null; then rm -f -- "$src"; return 0; fi
-    # a file system without hard links; a rename inside the models folder is no copy
-    if [[ $dir == "$MODELS_DIR"/* ]] && mv -f -- "$src" "$p" 2>/dev/null; then return 0; fi
-    rmdir -- "$dir" 2>/dev/null || true
+    move_partial "$src" "$p" && return 0
   done
+  return 1
+}
+
+# If permissions changed mid-transfer, the download folder itself is the recovery copy. Never put it in TMP_PATHS.
+finish_download() {
+  local id=$1 file=$2
+  if ! save_partial "$id" "$file"; then
+    printf '  Kept %s in %s. Check permissions and free space, then run %s again.\n' "$id" "$(disp "${file%/*}")" "$RERUN" >&2
+  fi
+  rm -f -- "$file.http" 2>/dev/null || true
+  rmdir -- "${file%/*}" 2>/dev/null || true
 }
 
 load_partial() {
   local dest=$2 p
   find_partial "$1" || return 1
   p=$REPLY
-  if ! ln -- "$p" "$dest" 2>/dev/null; then
-    [[ $p == "$MODELS_DIR"/* ]] && mv -f -- "$p" "$dest" 2>/dev/null
-    return
+  if [[ $(stat -c %h -- "$p") != 1 ]] || ! move_partial "$p" "$dest" || ! chmod 600 -- "$dest"; then
+    fail "Cannot resume $p. Check its permissions and hard links, then run $RERUN again"
   fi
-  rm -f -- "$p"
   rmdir -- "${p%/*}" 2>/dev/null || true
 }
 
 drop_partial() {
   local dir
   for dir in "${PARTIAL_DIRS[@]}"; do
-    [[ -d $dir && ! -L $dir ]] || continue
+    [[ -d $dir && ! -L $dir && -w $dir && ! -L $dir/$1.part ]] || continue
     rm -f -- "$dir/$1.part" 2>/dev/null || true
     rmdir -- "$dir" 2>/dev/null || true
   done
 }
 
-# A curl that outlived its killed installer would go on writing into the file that the next run resumes. This run holds
-# the lock, so no other installer is alive, and nothing but its curl has such a path as an argument.
+# A surviving writer could change bytes after verification. Require our exact destination, catalog URL and open
+# status file, not just a path in a curl argument. A pidfd keeps the signal from reaching a reused process ID.
 stop_orphaned_downloads() {
-  local comm name pid try
-  local -a args
   [[ -n $LOCK_FD ]] || return 0
-  for comm in /proc/[0-9]*/comm; do
-    name=
-    { read -r name < "$comm"; } 2>/dev/null || true
-    [[ $name == curl ]] || continue
-    pid=${comm//[!0-9]/}
-    args=()
-    { mapfile -d '' -t args < "/proc/$pid/cmdline"; } 2>/dev/null || true
-    [[ ${args[*]} == *"$MODELS_DIR/.download."* ]] || continue
-    kill -KILL "$pid" 2>/dev/null || true
-    for try in {1..50}; do
-      [[ -e /proc/$pid/exe ]] || break
-      sleep 0.1
-    done
-  done
+  local id
+  local -a models=()
+  for id in "${MODEL_IDS[@]}"; do models+=("${MODEL_FILE[$id]}" "${MODEL_URL[$id]}"); done
+  /usr/bin/python3 -I -B -c '
+import os, select, signal, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+urls = dict(zip(sys.argv[2::2], sys.argv[3::2]))
+for proc in Path("/proc").glob("[0-9]*"):
+    try:
+        if (proc / "comm").read_bytes() != b"curl\n":
+            continue
+        fd = os.pidfd_open(int(proc.name))
+    except OSError:
+        continue
+    try:
+        args = os.fsdecode((proc / "cmdline").read_bytes()).rstrip("\0").split("\0")
+        if len(args) < 4 or args[-3] != "-o":
+            continue
+        path = Path(args[-2])
+        status = Path(str(path) + ".http")
+        if (path.parent.parent != root or not path.parent.name.startswith(".download.")
+                or path.parent.is_symlink() or urls.get(path.name) != args[-1]
+                or status.is_symlink() or not (proc / "fd/1").samefile(status)):
+            continue
+        signal.pidfd_send_signal(fd, signal.SIGKILL)
+        if not select.select([fd], [], [], 5)[0]:
+            sys.exit(1)
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
+        continue
+    finally:
+        os.close(fd)
+' "$MODELS_DIR" "${models[@]}" || fail "Could not stop the previous model download. Wait for it to finish, then run $RERUN again"
 }
 
-# No trap runs on SIGKILL or a power cut, so what that run had loaded is still in models/.download.*/.
+# A killed download may be the largest surviving copy. Ignore unrelated files even inside a staging folder.
 clear_downloads() {
-  local id f have
+  local id f dir have
   local -a left=("$MODELS_DIR"/.download.*)
-  [[ -e ${left[0]} ]] || return 0
+  [[ -e ${left[0]} || -L ${left[0]} ]] || return 0
   stop_orphaned_downloads
-  for id in "${MODEL_IDS[@]}"; do
-    [[ ! -e $MODELS_DIR/${MODEL_FILE[$id]} ]] || continue
-    for f in "$MODELS_DIR"/.download.*/"${MODEL_FILE[$id]}"; do
-      [[ -f $f && ! -L $f && ! -L ${f%/*} ]] || continue
-      have=0
-      find_partial "$id" && have=$(stat -c %s -- "$REPLY")
-      (($(stat -c %s -- "$f") <= have)) || save_partial "$id" "$f"
+  for dir in "${left[@]}"; do
+    [[ -d $dir && ! -L $dir ]] || continue
+    for id in "${MODEL_IDS[@]}"; do
+      f=$dir/${MODEL_FILE[$id]}
+      if [[ -f $f && ! -L $f ]]; then
+        have=0
+        find_partial "$id" && have=$(stat -c %s -- "$REPLY")
+        if [[ ! -e $MODELS_DIR/${MODEL_FILE[$id]} ]] && (($(stat -c %s -- "$f") > have)); then
+          save_partial "$id" "$f" || fail "Cannot save $f. Check permissions and free space, then run $RERUN again"
+        else
+          rm -f -- "$f" 2>/dev/null || fail "Cannot remove $f. Restore permissions and run $RERUN again"
+        fi
+      fi
+      [[ ! -f $f.http || -L $f.http ]] || rm -f -- "$f.http" 2>/dev/null || true
     done
+    rmdir -- "$dir" 2>/dev/null || true
   done
-  rm -rf -- "$MODELS_DIR"/.download.* || true
 }
 
 # Downloads the default model while the engine builds. The job checks and moves the file itself, so a finished model
@@ -2850,20 +2902,14 @@ start_prefetch() {
   if [[ -f $legacy && ! -L $legacy ]] && model_intact "$id" "$legacy"; then return 0; fi
   mkdir -p -- "$MODELS_DIR" 2>/dev/null || return 0
   clear_downloads
-  TMP_PATHS+=("$dir")  # before the folder exists, so that a signal in between leaves nothing
   mkdir -- "$dir" 2>/dev/null || return 0
   PREFETCH_FILE="$dir/$model"
   PREFETCH_TARGET=$path
   (
     [[ -z ${LOCK_FD:-} ]] || exec {LOCK_FD}<&-  # drop lock fd so an orphaned prefetch cannot block reruns after SIGKILL
-    # Never drops the saved bytes: after a SIGKILL of the installer they may already be those of the next run.
-    give_up() {
-      save_partial "$id" "$PREFETCH_FILE"
-      rm -rf -- "$dir"  # now, not at the end of the build, which may need the space
-      exit 1
-    }
+    # Only the lock holder saves a partial (in stage 4 or cleanup_tmp). An orphan must not race the next run's rename.
     # Ctrl+C reaches no background command, so on_int ends this job with SIGTERM. A closed terminal sends SIGHUP as well.
-    trap 'trap "" TERM HUP; [[ -z ${!:-} ]] || { kill $! 2>/dev/null || true; await_end $!; }; give_up' TERM HUP
+    trap 'trap "" TERM HUP; [[ -z ${!:-} ]] || { kill $! 2>/dev/null || true; await_end $!; }; exit 1' TERM HUP
     resumed=0
     load_partial "$id" "$PREFETCH_FILE" && resumed=1
     rc=0
@@ -2872,13 +2918,13 @@ start_prefetch() {
       rm -f -- "$PREFETCH_FILE"
       fetch_model "$id" "$PREFETCH_FILE" || rc=$?
     fi
-    ((rc == 0)) || give_up
+    ((rc == 0)) || exit 1
     if model_intact "$id" "$PREFETCH_FILE"; then
       put_model "$PREFETCH_FILE" "$path" && rmdir -- "$dir" && exit 0
-      give_up
+      exit 1
     fi
     rm -f -- "$PREFETCH_FILE"
-    give_up
+    exit 1
   ) >/dev/null 2>&1 &
   PREFETCH_PID=$!
 }
@@ -3013,6 +3059,7 @@ fi
 opt_legacy=()
 opt_missing=()
 ((CHECK)) || clear_downloads
+PREFETCH_FILE=
 for id in "${MODEL_IDS[@]}"; do
   model=${MODEL_FILE[$id]}
   path="$MODELS_DIR/$model"
@@ -3070,7 +3117,6 @@ for id in "${MODEL_IDS[@]}"; do
     # SHA256 verified before the file appears under its real name.
     mkdir -p -- "$MODELS_DIR"
     dir=$(mktemp -d "$MODELS_DIR/.download.XXXXXX")
-    TMP_PATHS+=("$dir")
     resumed=0
     ACTIVE_DOWNLOAD_ID=$id  # before the saved bytes move, so that any exit from here on saves them again
     ACTIVE_DOWNLOAD_FILE="$dir/$model"
@@ -3081,9 +3127,8 @@ for id in "${MODEL_IDS[@]}"; do
     dl_rc=0
     fetch_model "$id" "$dir/$model" || dl_rc=$?
     if ((dl_rc != 0)); then
-      save_partial "$id" "$dir/$model"
       run_logged false || true  # shows the end of the log
-      rm -rf -- "$dir"; fail "$id: download failed (see $BUILD_LOG). Check your internet connection, then run $RERUN again."
+      fail "$id: download failed (see $BUILD_LOG). Check your internet connection, then run $RERUN again."
     fi
     if ! model_intact "$id" "$dir/$model"; then
       if ((resumed)); then
@@ -3092,9 +3137,8 @@ for id in "${MODEL_IDS[@]}"; do
         dl_rc=0
         fetch_model "$id" "$dir/$model" || dl_rc=$?
         if ((dl_rc != 0)); then
-          save_partial "$id" "$dir/$model"
           run_logged false || true
-          rm -rf -- "$dir"; fail "$id: download failed (see $BUILD_LOG). Check your internet connection, then run $RERUN again."
+          fail "$id: download failed (see $BUILD_LOG). Check your internet connection, then run $RERUN again."
         fi
       fi
       if ! model_intact "$id" "$dir/$model"; then

@@ -3017,10 +3017,13 @@ class InstallerStatusAndUxTests(unittest.TestCase):
     def test_interrupted_install_leftovers_cleaned_on_rerun(self):
         sb = InstallerSandbox(test_passes=True)
         self.addCleanup(sb.cleanup)
-        # Simulate crashed earlier run with leftover staging and partial download directories.
+        # Only a catalog download belongs to setup. A neighboring file with an unrelated name must survive.
         stale_dl = sb.home / '.local/share/whisptastic/models/.download.crashed'
         stale_dl.mkdir(parents=True)
-        (stale_dl / 'partial.bin').write_bytes(b'partial')
+        (stale_dl / 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin').write_bytes(sb.default_model_bytes[:20])
+        note = stale_dl.parent / '.download.other' / 'notes.txt'
+        note.parent.mkdir()
+        note.write_text('keep this')
         stale_stage = sb.home / '.local/share/whisptastic/engine/.staging-v1.9.5.crashed'
         stale_stage.mkdir(parents=True)
 
@@ -3028,6 +3031,7 @@ class InstallerStatusAndUxTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertFalse(stale_dl.exists(), 'stale .download.* dir must be cleaned up on rerun')
         self.assertFalse(stale_stage.exists(), 'stale .staging-* dir must be cleaned up on rerun')
+        self.assertEqual(note.read_text(), 'keep this')
 
     def test_non_dir_target_aborts_cleanly(self):
         sb = InstallerSandbox(test_passes=True)
@@ -5801,6 +5805,33 @@ else:
                 ])
                 self.assertEqual(model.read_bytes(), sb.default_model_bytes)
 
+    def test_last_try_keeps_bytes_when_resume_is_refused_or_fallback_drops(self):
+        """Bug: the fifth curl error deleted the file even though no retry remained."""
+        self.assertEqual(self.sb.run_install().returncode, 0)
+        model = self.sb.home / '.local/share/whisptastic/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+        for refusal, last_error, saved in ((5, 33, 20), (5, 63, 20), (4, 18, 12)):
+            with self.subTest(refusal=refusal, last_error=last_error):
+                model.unlink()
+                log = self.sb.root / f'last-{last_error}'
+                self._use_smart_curl(self.sb, f'''
+if nth < {refusal}:
+    data = good[have:have+5]
+    code = 18
+elif nth == {refusal}:
+    code = 33 if nth == 4 else {last_error}
+elif nth == 5:
+    data = good[:12]
+    code = {last_error}
+else:
+    data = good[have:]
+''', log)
+                self.assertNotEqual(self.sb.run_install().returncode, 0)
+                self.assertFalse(model.exists())
+                self.assertEqual(len(self._read_records(log)), 5)
+                self.assertEqual(self.sb.run_install().returncode, 0)
+                self.assertEqual(self._read_records(log)[5]['have'], saved)
+                self.assertEqual(model.read_bytes(), self.sb.default_model_bytes)
+
     def test_model_download_retries_a_connection_lost_before_the_first_byte(self):
         first = self.sb.run_install()
         self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
@@ -6245,6 +6276,90 @@ with open(sys.argv[sys.argv.index('-o') + 1], 'wb') as f:
         os.kill(p.pid, signal.SIGKILL)
         p.wait(timeout=10)
         return p.pid
+
+    def test_cleanup_leaves_foreign_curl_transfers_running(self):
+        """Bug: mentioning a download folder in an argument was enough to kill an unrelated curl."""
+        (self.sb.fakebin / 'flock').unlink()
+        self.assertEqual(self.sb.run_install().returncode, 0)
+        folder = self.sb.home / '.local/share/whisptastic/models/.download.other'
+        folder.mkdir()
+        with socket.socket() as server:
+            server.bind(('127.0.0.1', 0))
+            server.listen()
+            server.settimeout(10)
+            url = f'http://127.0.0.1:{server.getsockname()[1]}/'
+            for output in (self.sb.root / 'elsewhere', folder / 'other.bin'):
+                p = subprocess.Popen(['/usr/bin/curl', '-q', '-s', '-A', f'reference:{folder}', '-o', str(output), url])
+                self.addCleanup(p.wait, timeout=10)
+                self.addCleanup(p.terminate)
+                connection, _ = server.accept()
+                self.addCleanup(connection.close)
+                self.assertEqual(self.sb.run_install().returncode, 0)
+                self.assertIsNone(p.poll(), f'installer stopped curl writing to {output}')
+                p.terminate()
+                p.wait(timeout=10)
+
+    def test_blocked_partial_and_leftover_folders_preserve_bytes_until_repaired(self):
+        """Bug: setup linked a read-only partial to the final file or aborted at rm on the next run."""
+        self.assertEqual(self.sb.run_install().returncode, 0)
+        models = self.sb.home / '.local/share/whisptastic/models'
+        model = models / 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+        for folder in (self.sb.home / '.local/state/whisptastic/partial', models / '.partial', models / '.download.old'):
+            with self.subTest(folder=folder.name):
+                model.unlink()
+                folder.mkdir(parents=True, exist_ok=True)
+                part = folder / (model.name if folder.name == '.download.old' else 'parakeet-compact.part')
+                part.write_bytes(self.sb.default_model_bytes[:28])
+                log = self.sb.root / f'calls-{folder.name}'
+                self._use_smart_curl(self.sb, 'data = good[have:]', log)
+                folder.chmod(0o500)
+                try:
+                    blocked = self.sb.run_install()
+                    self.assertNotEqual(blocked.returncode, 0)
+                    self.assertIn(folder.name, blocked.stdout + blocked.stderr)
+                    self.assertIn('Restore permissions', blocked.stdout + blocked.stderr)
+                    self.assertFalse(log.exists())
+                    self.assertFalse(model.exists())
+                    self.assertEqual(part.read_bytes(), self.sb.default_model_bytes[:28])
+                    self.assertEqual(part.stat().st_nlink, 1)
+                finally:
+                    folder.chmod(0o700)
+                self.assertEqual(self.sb.run_install().returncode, 0)
+                self.assertEqual(self._read_records(log)[0]['have'], 28)
+                self.assertEqual(model.stat().st_nlink, 1)
+                self.assertFalse(part.exists())
+
+    def test_download_remains_recoverable_if_both_save_folders_become_read_only(self):
+        """A permissions change during transfer must not let cleanup delete the only saved copy."""
+        self.assertEqual(self.sb.run_install().returncode, 0)
+        models = self.sb.home / '.local/share/whisptastic/models'
+        model = models / 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+        model.unlink()
+        dirs = (self.sb.home / '.local/state/whisptastic/partial', models / '.partial')
+        for folder in dirs:
+            folder.mkdir(parents=True, exist_ok=True)
+        log = self.sb.root / 'permissions'
+        self._use_smart_curl(self.sb, f'''
+if nth == 1:
+    for folder in {[str(d) for d in dirs]!r}:
+        pathlib.Path(folder).chmod(0o500)
+    data = good[:23]
+    code = 22
+    http_status = '403'
+else:
+    data = good[have:]
+''', log)
+        try:
+            self.assertNotEqual(self.sb.run_install().returncode, 0)
+            self.assertFalse(model.exists())
+            self.assertTrue(all(d.exists() for d in dirs))
+        finally:
+            for folder in dirs:
+                if folder.exists():
+                    folder.chmod(0o700)
+        self.assertEqual(self.sb.run_install().returncode, 0)
+        self.assertEqual(self._read_records(log)[1]['have'], 23)
+        self.assertEqual(model.read_bytes(), self.sb.default_model_bytes)
 
     def test_orphaned_download_leaves_the_next_runs_bytes_alone(self):
         """Bug from the second break test: the background job of a killed installer removed the bytes that the next

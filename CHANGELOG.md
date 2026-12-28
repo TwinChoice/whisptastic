@@ -74,9 +74,9 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - The installer builds the GPU engine only on a computer with an AMD graphics card, the only kind Whisptastic uses.
 - **A first install waits less and survives bad Wi-Fi.** The model downloads while the speech engine builds instead of
   after it. If a connection drops or stalls, the build fails, you press <kbd>Ctrl+C</kbd> or the installer is killed,
-  valid partial bytes are kept (in `~/.local/state/whisptastic/partial/`, or in `models/.partial/` when the
-  models are on another disk) so the next run resumes where it stopped (automatically retrying fresh from byte 0 if a
-  saved partial fails SHA-256). Model downloads, `git clone` and `get-whisptastic.sh` guard against stalled connections
+  the next run resumes from the saved bytes, even if they are still in the download folder. If the resumed file
+  fails its SHA-256 check, setup retries once from byte zero. Setup names any download folder that needs write access
+  and leaves unrelated transfers alone. Model downloads, `git clone` and `get-whisptastic.sh` guard against stalled connections
   and retry transient network or HTTP 429/5xx errors (a model download does not retry a connect timeout or a stall before
   the first byte), `install.sh` ignores `~/.curlrc`, falls back to byte 0 if a server refuses byte ranges, checks free
   space for requested models before building (counting saved partials), deduplicates `--model` flags, refuses a

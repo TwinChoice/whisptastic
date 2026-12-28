@@ -107,11 +107,12 @@ Was es macht:
    SHA256-geprüfte Kopie unter `~/.local/src/whisper.cpp/models/` wird unverändert übernommen). Eine falsche Prüfsumme
    verwirft den Download und bricht ab. Muss die Engine gebaut werden, beginnt dieser Download schon in Schritt 3,
    sobald der Commit geprüft ist, und Schritt 4 wartet auf den Rest. Bricht die Verbindung ab, scheitert der Build,
-   drückst du <kbd>Strg+C</kbd> oder wird der Installer hart beendet, setzt der nächste Lauf dort fort. Die bereits
-   geladenen Bytes liegen dafür außerhalb von `models/` unter `~/.local/state/whisptastic/partial/` oder, wenn die
-   Modelle auf einem anderen Laufwerk als dieser Ordner liegen, in `models/.partial/` (unter dem Namen eines Modells
-   steht in `models/` nie eine ungeprüfte Datei; stimmt die Prüfsumme nach dem Fortsetzen nicht, wird der Teilstand
-   verworfen und einmal sauber von vorn geladen).
+   drückst du <kbd>Strg+C</kbd> oder wird der Installer hart beendet, startet der nächste Lauf dort, wo der Download
+   aufgehört hat. Die Daten liegen unter `~/.local/state/whisptastic/partial/` oder bei einem separaten Laufwerk für
+   die Modelle in `models/.partial/`. Nach einem erzwungenen Abbruch oder geänderten Zugriffsrechten können sie noch
+   in `models/.download.*` liegen. Meldet der Installer fehlende Schreibrechte, stell sie für den genannten Ordner
+   wieder her und starte den Installer erneut. Stimmt die Prüfsumme nach dem Fortsetzen nicht, lädt der Installer
+   das Modell einmal von vorn.
 5. Kopiert das Programm nach `~/.local/share/whisptastic/` (abweichende Dateien einer älteren Installation ohne Manifest
    werden vorher nach `~/.local/share/whisptastic/.bak.<Zeitstempel>/` gesichert) und übersetzt die Python-Module dort
    nach `__pycache__/`, damit das nicht jeder Start tun muss. Python gleicht jede übersetzte Datei mit ihrer Quelle ab.
