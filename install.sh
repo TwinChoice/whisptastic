@@ -2924,6 +2924,7 @@ start_prefetch() {
       exit 1
     fi
     rm -f -- "$PREFETCH_FILE"
+    rmdir -- "$dir" 2>/dev/null || true
     exit 1
   ) >/dev/null 2>&1 &
   PREFETCH_PID=$!
