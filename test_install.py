@@ -685,6 +685,57 @@ class InstallerRequirementTests(unittest.TestCase):
         checked = other.run_install('--check', script=other.home / '.local/share/whisptastic/install.sh')
         self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
 
+    def test_retry_advice_preserves_preview_and_shell_modes(self):
+        """Preview and shell options stay on retry commands."""
+        bashrc = self._installed_with_shell_integration(self.sb)
+        folder = self.sb.home / '.local/share/whisptastic'
+        manifest = folder / '.install-manifest.sha256'
+        listing = self.sb.home / '.local/state/whisptastic/shell-files'
+        before = bashrc.read_bytes()
+        for name, script, rerun in (('source', self.sb.src / 'install.sh', './install.sh'),
+                                    ('installed', folder / 'install.sh', '~/.local/share/whisptastic/install.sh')):
+            for flags in (('--check',), ('--shell-integration',), ('--check', '--shell-integration'),
+                          ('--no-shell-integration',), ('--check', '--no-shell-integration')):
+                with self.subTest(script=name, flags=flags):
+                    manifest.chmod(0)
+                    result = self.sb.run_install(*flags, script=script)
+                    manifest.chmod(0o600)
+                    said = result.stdout + result.stderr
+                    self.assertIn(f'{rerun} {" ".join(flags)}', said)
+                    self.assert_no_raw_error(result)
+                    self.assertEqual(bashrc.read_bytes(), before)
+                    listing.chmod(0)
+                    result = self.sb.run_install(*flags, script=script)
+                    listing.chmod(0o600)
+                    self.assertIn(f'{rerun} {" ".join(flags)}', result.stdout + result.stderr)
+                    self.assert_no_raw_error(result)
+                    self.assertEqual(bashrc.read_bytes(), before)
+                    if '--check' in flags and '--no-shell-integration' in flags:
+                        preview = self.sb.run_install(*flags, script=script)
+                        self.assertEqual(preview.returncode, 1, preview.stdout + preview.stderr)
+                        self.assertEqual(bashrc.read_bytes(), before)
+
+    def test_unreadable_pre_manifest_probes_do_not_print_grep_errors(self):
+        """Grep diagnostics appear when an old installation has unreadable files."""
+        self._installed_with_shell_integration(self.sb)
+        folder = self.sb.home / '.local/share/whisptastic'
+        manifest = folder / '.install-manifest.sha256'
+        saved = self.sb.root / 'saved-manifest'
+        manifest.rename(saved)
+        for name in ('VERSION', 'install.sh'):
+            path = folder / name
+            for flags in ((), ('--check',), ('--no-shell-integration',), ('--check', '--no-shell-integration')):
+                with self.subTest(name=name, flags=flags):
+                    mode = path.stat().st_mode & 0o777
+                    path.chmod(0)
+                    try:
+                        result = self.sb.run_install(*flags)
+                        self.assertNotIn('grep:', result.stdout + result.stderr)
+                        self.assert_no_raw_error(result)
+                    finally:
+                        path.chmod(mode)
+        saved.rename(manifest)
+
     def test_turning_the_integration_off_needs_no_readable_file_beside_the_installer(self):
         """It ended with a traceback and 'models.json is invalid', so the block stayed in .bashrc."""
         bashrc = self._installed_with_shell_integration(self.sb)

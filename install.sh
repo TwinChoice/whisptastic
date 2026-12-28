@@ -25,8 +25,12 @@ set -euo pipefail
 umask 077
 # The command that runs this installer again. get-whisptastic.sh sets it: the folder it runs from is removed.
 RERUN=${WHISPTASTIC_RERUN:-./install.sh}
+early_retry=$RERUN
+for arg in "$@"; do
+  case $arg in --check|--shell-integration|--no-shell-integration) early_retry+=" $arg" ;; esac
+done
 [[ ${HOME:-} == /* ]] || {
-  printf 'HOME is not set to an absolute path. Set it to your home folder and run %s again.\n' "$RERUN" >&2
+  printf 'HOME is not set to an absolute path. Set it to your home folder and run %s again.\n' "$early_retry" >&2
   exit 1
 }
 # Every path below is built from HOME: a trailing slash would end up doubled in the menu entry and compiled files.
@@ -55,7 +59,8 @@ IS_CHECKOUT=0
 # fresh_copy [PATH...]: how to get these program files back. The installed copy has no second copy of them, so it never
 # names itself, and the install command stops on a file it does not recognise, so what is still there has to go first.
 fresh_copy() {
-  local path present= run="Run the install command again: curl -fsSL https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh | bash. If you installed from source, run ./install.sh in that folder instead"
+  local path present= run="Run the install command again: curl -fsSL https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh | bash${MODE_PIPE_ARGS}. If you installed from source, run ./install.sh${MODE_ARGS} in that folder instead"
+  ((!CHECK)) || run+='. To repair instead of previewing, omit --check; this changes files'
   local -A seen=()
   if ((!IN_TARGET)); then printf 'Get a fresh copy of Whisptastic and run %s again' "$RERUN"; return; fi
   # A checkout in the install folder is its own source, and git has the second copy.
@@ -116,6 +121,23 @@ for arg in "$@"; do
   esac
 done
 ((expect_model)) && { printf -- '--model needs an id, see %s --list-models\n' "$RERUN" >&2; exit 2; }
+
+BASE_RERUN=$RERUN
+ACTION_ARGS=
+[[ $SHELL_INT != on ]] || ACTION_ARGS+=' --shell-integration'
+[[ $SHELL_INT != off ]] || ACTION_ARGS+=' --no-shell-integration'
+for id in "${WANTED[@]}"; do
+  printf -v quoted_id '%q' "$id"
+  ACTION_ARGS+=" --model $quoted_id"
+done
+MODE_ARGS=
+((!CHECK)) || MODE_ARGS+=' --check'
+MODE_ARGS+=$ACTION_ARGS
+MODE_PIPE_ARGS=
+[[ -z $MODE_ARGS ]] || MODE_PIPE_ARGS=" -s --$MODE_ARGS"
+APPLY_RERUN=$BASE_RERUN$ACTION_ARGS
+CHECK_RERUN="$BASE_RERUN --check$ACTION_ARGS"
+RERUN+=$MODE_ARGS
 
 TMP_PATHS=()
 PROGRESS_PID=
@@ -353,7 +375,7 @@ done <<< "$catalog"
 [[ -n $REQUIRED_MODEL ]] || { printf 'models.json: no default model. %s.\n' "$(fresh_copy "$TARGET/models.json")" >&2; exit 1; }
 fi
 for id in "${WANTED[@]}"; do
-  [[ -n $id && -n ${MODEL_FILE[$id]:-} ]] || { printf 'Unknown model: %s (see %s --list-models)\n' "$id" "$RERUN" >&2; exit 2; }
+  [[ -n $id && -n ${MODEL_FILE[$id]:-} ]] || { printf 'Unknown model: %s (see %s --list-models)\n' "$id" "$BASE_RERUN" >&2; exit 2; }
 done
 if ((LIST_MODELS)); then
   for id in "${MODEL_IDS[@]}"; do
@@ -364,7 +386,7 @@ if ((LIST_MODELS)); then
     [[ $id == "$REQUIRED_MODEL" ]] && state="$state, default"
     printf '  %-18s %5d MB  %s\n' "$id" $((MODEL_BYTES[$id] / 1000000)) "$state"
   done
-  printf '\nInstall: %s --model <id>\n' "$RERUN"
+  printf '\nInstall: %s --model <id>\n' "$BASE_RERUN"
   exit 0
 fi
 
@@ -1058,8 +1080,6 @@ if [[ -f $MANIFEST && ! -L $MANIFEST && ! -r $MANIFEST ]]; then
   else
     again=$RERUN
     if [[ $SHELL_INT == off ]]; then
-      ((!CHECK)) || again+=' --check'
-      again+=' --no-shell-integration'
       repair="Move $(disp "$MANIFEST") out of the way, then run $again again"
     elif ((IN_TARGET)); then
       repair=$(fresh_copy "$MANIFEST")
@@ -1287,16 +1307,16 @@ FISH_ELSEWHERE=()
 SHELL_FILES_UNREADABLE=0
 if [[ $SHELL_INT == off ]]; then
   if [[ -d $STATE_DIR && ! -L $STATE_DIR && ( ! -r $STATE_DIR || ! -x $STATE_DIR ) ]]; then
-    printf '%s is not readable and writable. Restore permissions on it, then run %s --no-shell-integration again.\n' "$(disp "$STATE_DIR")" "$RERUN" >&2
+    printf '%s is not readable and writable. Restore permissions on it, then run %s again.\n' "$(disp "$STATE_DIR")" "$RERUN" >&2
     exit 1
   elif [[ -L $SHELL_FILES ]]; then
-    printf '%s is a symlink; refusing to read or overwrite it. Remove the link, then run %s --no-shell-integration again.\n' "$(disp "$SHELL_FILES")" "$RERUN" >&2
+    printf '%s is a symlink; refusing to read or overwrite it. Remove the link, then run %s again.\n' "$(disp "$SHELL_FILES")" "$RERUN" >&2
     exit 1
   elif [[ -e $SHELL_FILES && ! -f $SHELL_FILES ]]; then
-    printf '%s exists and is not a regular file. Move or remove it yourself, then run %s --no-shell-integration again.\n' "$(disp "$SHELL_FILES")" "$RERUN" >&2
+    printf '%s exists and is not a regular file. Move or remove it yourself, then run %s again.\n' "$(disp "$SHELL_FILES")" "$RERUN" >&2
     exit 1
   elif [[ -f $SHELL_FILES && ! -r $SHELL_FILES ]]; then
-    printf '%s cannot be read. Restore permissions on it, then run %s --no-shell-integration again.\n' "$(disp "$SHELL_FILES")" "$RERUN" >&2
+    printf '%s cannot be read. Restore permissions on it, then run %s again.\n' "$(disp "$SHELL_FILES")" "$RERUN" >&2
     exit 1
   fi
 fi
@@ -1515,9 +1535,9 @@ is_known_old_claude_editor() {
 # Genuine pre-manifest Whisptastic install in $TARGET (1.0.0..1.14.2 before .install-manifest.sha256 existed).
 PRE_MANIFEST_TARGET=0
 BACKUP_DIR=
-if [[ ! -e $MANIFEST && -d $TARGET && ! -L $TARGET \
-      && -f "$TARGET/install.sh" && ! -L "$TARGET/install.sh" \
-      && -f "$TARGET/VERSION" && ! -L "$TARGET/VERSION" ]] \
+if [[ $SHELL_INT != off && ! -e $MANIFEST && -d $TARGET && ! -L $TARGET \
+      && -f "$TARGET/install.sh" && -r "$TARGET/install.sh" && ! -L "$TARGET/install.sh" \
+      && -f "$TARGET/VERSION" && -r "$TARGET/VERSION" && ! -L "$TARGET/VERSION" ]] \
    && grep -qF '# Whisptastic installer' "$TARGET/install.sh" \
    && grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' "$TARGET/VERSION"; then
   PRE_MANIFEST_TARGET=1
@@ -1869,8 +1889,6 @@ shell_integration() {
   SHELL_ACTIVE=0  # a startup file or the fish file loads the integration now
   SHELL_FOUND=0   # a shell to add it to
   local rc state wanted backup conf again=$RERUN
-  [[ $SHELL_INT != on ]] || again+=" --shell-integration"
-  [[ $SHELL_INT != off ]] || again+=" --no-shell-integration"
   if ((SHELL_FILES_UNREADABLE)); then
     todo "$SHELL_FILES cannot be read, so shell integration was not changed. Restore permissions on it, then run $again"
     return
@@ -1954,7 +1972,7 @@ shell_integration() {
   elif ((SHELL_ACTIVE)) && [[ $SHELL_INT == on ]] && ((!CHECK)); then
     detail "plain claude, codex, agy, opencode and aider start with dictation in shells opened from now on (new terminals, new Herdr panes)"
   elif ((!SHELL_ACTIVE)) && [[ -z $SHELL_INT ]]; then
-    detail "optional: $RERUN --shell-integration lets plain claude, codex, agy, opencode and aider start with dictation"
+    detail "optional: $BASE_RERUN --shell-integration lets plain claude, codex, agy, opencode and aider start with dictation"
   fi
 }
 
@@ -2053,7 +2071,7 @@ if [[ $SHELL_INT == off ]]; then
     check_writable_dir 1 "$STATE_DIR"
     check_writable_file 1 "$ANSWER_FILE"
     if ((${#BLOCKED_WRITE_PATHS[@]})); then
-      fail "${BLOCKED_WRITE_PATHS[0]} ${BLOCKED_WRITE_REASONS[0]}, then run $RERUN --no-shell-integration again"
+      fail "${BLOCKED_WRITE_PATHS[0]} ${BLOCKED_WRITE_REASONS[0]}, then run $RERUN again"
     fi
   fi
   shell_integration
@@ -2450,7 +2468,7 @@ else info "$HOME/.local/bin is not on PATH; add it or start directly with: $HOME
 
 step
 if ((MANIFEST_UNREADABLE)); then
-  todo "$MANIFEST cannot be read, so installed file ownership could not be checked. Restore permissions, then run $RERUN --check again"
+  todo "$MANIFEST cannot be read, so installed file ownership could not be checked. Restore permissions, then run $RERUN again"
 fi
 collect_blocked_write_paths all
 for i in "${!BLOCKED_WRITE_PATHS[@]}"; do
@@ -2531,16 +2549,16 @@ fi
 # In --check mode on a completely fresh account, summarize cleanly instead of listing dozens of uninstalled files.
 if ((CHECK && FRESH_INSTALL)); then
   info "Whisptastic is not installed yet (fresh first install)."
-  info "Running $RERUN will install $PROGRAM_TOTAL program files ($TARGET), build whisper.cpp $WHISPER_TAG ($ENGINE_ROOT), download $REQUIRED_MODEL (~$DEFAULT_MODEL_MB MB), and add ${#LAUNCHERS[@]} launchers in $HOME/.local/bin."
-  if [[ -d "$HOME/.pi/agent" ]]; then info "Pi detected: $RERUN will install its extension"; else
+  info "Running $APPLY_RERUN will install $PROGRAM_TOTAL program files ($TARGET), build whisper.cpp $WHISPER_TAG ($ENGINE_ROOT), download $REQUIRED_MODEL (~$DEFAULT_MODEL_MB MB), and add ${#LAUNCHERS[@]} launchers in $HOME/.local/bin."
+  if [[ -d "$HOME/.pi/agent" ]]; then info "Pi detected: $APPLY_RERUN will install its extension"; else
     info "Pi not found (~/.pi/agent missing); after starting Pi for the first time, run $RERUN again, then /reload in Pi"; fi
-  if [[ -d "$HOME/.omp/agent" ]]; then info "OMP detected: $RERUN will install its extension"; else
+  if [[ -d "$HOME/.omp/agent" ]]; then info "OMP detected: $APPLY_RERUN will install its extension"; else
     info "OMP not found (~/.omp/agent missing); after starting OMP for the first time, run $RERUN again, then restart OMP"; fi
   printf '\n'
   if ((CONFLICTS)); then
     printf 'Fresh install blocked by %d conflict(s) (see CONFLICT above). Resolve them, then run %s.\n' "$CONFLICTS" "$RERUN"
   else
-    printf 'Not installed yet (fresh first install). System packages are ready; run %s to install.\n' "$RERUN"
+    printf 'Not installed yet (fresh first install). System packages are ready; run %s to install.\n' "$APPLY_RERUN"
   fi
   exit 1
 fi
@@ -3438,6 +3456,7 @@ opencheck() { /usr/bin/python3 -EsB "$TARGET/opencheck.py" "$@"; }
 
 window_failed() {  # window_failed REASON
   local repair="Run $RERUN to repair" again="run $RERUN again"
+  if ((CHECK)); then repair="Run $RERUN again after fixing the problem"; fi
   if ((IN_TARGET)); then repair=$(fresh_copy "${changed_paths[@]}"); again=${repair,}; fi
   WINDOW=failed
   fail_item "the window did not open"
@@ -3477,7 +3496,7 @@ elif ! has_desktop; then
     WINDOW=no-desktop
     info "not opened: this shell has no desktop (SSH or a text console)"
   fi
-  info "open Whisptastic from the app menu on the desktop, or run $RERUN --check in a terminal there"
+  info "open Whisptastic from the app menu on the desktop, or run $CHECK_RERUN in a terminal there"
 elif ((CHECK)); then
   # nothing in the home folder may change: a log and a cache of the check's own
   OPEN_LOG=$(mktemp)
@@ -3571,7 +3590,7 @@ ask_shell_integration() {
   mkdir -p -- "$STATE_DIR"
   if [[ -n $answer && $answer != [Yy] && $answer != [Yy][Ee][Ss] ]]; then
     printf 'no\n' > "$ANSWER_FILE"
-    info "left as it is; $RERUN --shell-integration turns it on later"
+    info "left as it is; $BASE_RERUN --shell-integration turns it on later"
     return 0
   fi
   printf 'yes\n' > "$ANSWER_FILE"
@@ -3580,8 +3599,8 @@ ask_shell_integration() {
     # not check_put_target: a fish file of the user's must not count as a conflict of the verified install
     if [[ ! -e $FISH_CONF && ! -L $FISH_CONF ]] || ((FISH_OURS)); then WANT_FISH=1
     elif [[ -f $FISH_CONF && ! -r $FISH_CONF ]]; then
-      todo "$FISH_CONF cannot be read and was kept. Give yourself read access to it or move it away, then run $RERUN --shell-integration for fish"
-    else todo "$FISH_CONF is not Whisptastic's and was kept: move it away and run $RERUN --shell-integration for fish"; fi
+      todo "$FISH_CONF cannot be read and was kept. Give yourself read access to it or move it away, then run $BASE_RERUN --shell-integration for fish"
+    else todo "$FISH_CONF is not Whisptastic's and was kept: move it away and run $BASE_RERUN --shell-integration for fish"; fi
   fi
   shell_integration
   save_manifest
@@ -3657,7 +3676,7 @@ if ((CHECK && TODOS)); then
   printf '%sIncomplete or outdated installation: %d open items in %d %s.%s\n' \
     "$C_TODO" "$TODOS" "$open_stages" "$_stage_word" "$C_RST"
   _rest=; ((!CHANGED_TODOS)) || _rest=" the rest"
-  if ((TODOS > CHANGED_TODOS)); then printf 'Run %s to update or repair%s.\n' "$RERUN" "$_rest"; fi
+  if ((TODOS > CHANGED_TODOS)); then printf 'Run %s to update or repair%s.\n' "$APPLY_RERUN" "$_rest"; fi
   exit 1
 fi
 if ((TODOS)); then
