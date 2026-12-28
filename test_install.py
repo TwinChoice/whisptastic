@@ -658,6 +658,8 @@ class InstallerRequirementTests(unittest.TestCase):
                     self.assertIn('.install-manifest.sha256 cannot be read', off.stderr)
                     self.assertIn('Restore permissions', off.stderr)
                     self.assertEqual(off.stderr.count(f'run {rerun} {" ".join(flags)} again'), 2)
+                    self.assertNotIn('To replace it', off.stderr)
+                    self.assertIn('put the manifest back', off.stderr)
                     self.assert_no_raw_error(off)
                     self.assertIn('# >>> whisptastic >>>', bashrc.read_text(encoding='utf-8'))
                     self.assertTrue((self.sb.home / '.config/fish/conf.d/whisptastic.fish').exists())
@@ -679,6 +681,9 @@ class InstallerRequirementTests(unittest.TestCase):
         self.assertEqual(removed.returncode, 0, removed.stdout + removed.stderr)
         self.assertEqual(other_bashrc.read_text(encoding='utf-8'), '# mine\n')
         self.assertTrue(saved.exists())
+        saved.rename(other_manifest)
+        checked = other.run_install('--check', script=other.home / '.local/share/whisptastic/install.sh')
+        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
 
     def test_turning_the_integration_off_needs_no_readable_file_beside_the_installer(self):
         """It ended with a traceback and 'models.json is invalid', so the block stayed in .bashrc."""

@@ -1066,7 +1066,11 @@ if [[ -f $MANIFEST && ! -L $MANIFEST && ! -r $MANIFEST ]]; then
     else
       repair="Move $(disp "$MANIFEST") out of the way, then run $again again"
     fi
-    printf '%s cannot be read. Restore permissions on it, then run %s again. To replace it, %s.\n' "$(disp "$MANIFEST")" "$again" "${repair,}" >&2
+    if [[ $SHELL_INT == off ]]; then
+      printf '%s cannot be read. Restore permissions on it, then run %s again. Or %s. Afterward, put the manifest back and restore its permissions before updating.\n' "$(disp "$MANIFEST")" "$again" "${repair,}" >&2
+    else
+      printf '%s cannot be read. Restore permissions on it, then run %s again. To replace it, %s.\n' "$(disp "$MANIFEST")" "$again" "${repair,}" >&2
+    fi
     exit 1
   fi
 fi
