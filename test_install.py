@@ -1811,46 +1811,99 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                 finally:
                     path.write_bytes(original)
 
-        # Without a manifest entry to confirm the other file is intact, uncertain failures must not advise moving any file.
+        # Without a complete list the helpers are not run at all, so neither their faults nor the catalog's are guessed at.
         manifest = self.data / '.install-manifest.sha256'
-        orig_manifest = manifest.read_bytes()
-        i18n = self.data / 'i18n.py'
-        orig_i18n = i18n.read_bytes()
-        models = self.data / 'models.json'
-        orig_models = models.read_bytes()
-        try:
-            manifest.unlink()
-            for label, code, expected_msg in (
-                ('unexpected-exception', 'import re\ndel re.fullmatch\nSTRINGS = {}\ndef t(k, *a, **kw): return k\n',
-                 'Could not determine whether backend.py or i18n.py is damaged'),
-                ('missing-strings-no-manifest', 'STRINGS = {}\ndef t(k, *a, **kw): return k\n',
-                 'Could not determine whether models.json or i18n.py is invalid'),
-            ):
-                with self.subTest(uncertain=label):
-                    i18n.write_text(code, encoding='utf-8')
-                    said = self.said('--check')
-                    self.assertIn(expected_msg, said)
-                    self.assertIn(self.INSTALL_AGAIN, said)
-                    self.assertIn('If it stops on another file, move that one too and run it again', said)
-                    self.assertNotIn('out of the way', said)
-                    self.assertNotIn(self.ITSELF, said)
-
-            with self.subTest(uncertain='missing-strings-unknown-catalog'):
-                manifest.write_bytes(b''.join(
-                    line for line in orig_manifest.splitlines(keepends=True) if b'/models.json' not in line
-                ))
-                i18n.write_bytes(orig_i18n + b'\n# local edit\n')
-                models.write_bytes(orig_models.replace(b'model.variant.compact', b'model.variant.missing', 1))
+        listed = manifest.read_bytes()
+        i18n, models = self.data / 'i18n.py', self.data / 'models.json'
+        intact = i18n.read_bytes(), models.read_bytes()
+        i18n.write_text('STRINGS = {}\ndef t(k, *a, **kw): return k\n', encoding='utf-8')
+        models.write_bytes(intact[1].replace(b'model.variant.compact', b'model.variant.missing', 1))
+        without_models = b''.join(line for line in listed.splitlines(True) if b'/models.json' not in line)
+        for lines, expected in ((None, 'is missing or lists no program files, so they cannot be checked. R'),
+                                (without_models, 'does not list every program file, so they cannot be checked. Move '
+                                 '~/.local/share/whisptastic/.install-manifest.sha256 out of the way, then r')):
+            with self.subTest(manifest='partial' if lines else 'missing'):
+                manifest.unlink()
+                if lines:
+                    manifest.write_bytes(lines)
                 said = self.said('--check')
-                self.assertIn('Could not determine whether models.json or i18n.py is invalid', said)
-                self.assertIn(self.INSTALL_AGAIN, said)
+                self.assertIn(expected + self.INSTALL_AGAIN, said)
                 self.assertIn('If it stops on another file, move that one too and run it again', said)
-                self.assertNotIn('out of the way', said)
+                self.assertNotIn('Move ~/.local/share/whisptastic/models.json', said)
+                self.assertNotIn('Move ~/.local/share/whisptastic/i18n.py', said)
                 self.assertNotIn(self.ITSELF, said)
-        finally:
-            models.write_bytes(orig_models)
-            i18n.write_bytes(orig_i18n)
-            manifest.write_bytes(orig_manifest)
+                if not lines:
+                    manifest.write_bytes(listed)
+
+    def test_its_own_modules_run_only_after_they_match_the_file_list(self):
+        """Code added to the installed backend.py ran in --check, a repair and --list-models before any file check."""
+        manifest = self.data / '.install-manifest.sha256'
+        listed = manifest.read_bytes()
+        ran = self.sb.home / 'added-code-ran'
+        modes = (('--check',), (), ('--list-models',))
+
+        def without(name):
+            return b''.join(line for line in listed.splitlines(True) if not line.endswith(f'/{name}\n'.encode()))
+
+        for name in ('backend.py', 'i18n.py'):
+            path = self.data / name
+            intact = path.read_bytes()
+            path.write_bytes(intact + f'\nopen({str(ran)!r}, "w").close()\n'.encode())
+            for state, lines in (('listed', listed), ('missing', None), ('empty', b''), ('partial', without(name)),
+                                 ('unreadable', listed)):
+                manifest.unlink()
+                if lines is not None:
+                    manifest.write_bytes(lines)
+                if state == 'unreadable':
+                    manifest.chmod(0)
+                for args in modes:
+                    with self.subTest(name=name, manifest=state, args=args):
+                        # Listing the models needs neither module, so without a list to compare with it still works.
+                        listing = args == ('--list-models',) and state != 'listed'
+                        said = self.said(*args, code=0 if listing else 1)
+                        self.assertFalse(ran.exists(), said)
+                        if listing:
+                            self.assertIn('parakeet-compact', said)
+                        elif state == 'listed':
+                            self.assertIn(f'needed for this run: {name}. Move ~/.local/share/whisptastic/{name} out of '
+                                          f'the way, then r{self.INSTALL_AGAIN}', said)
+                        else:
+                            self.assertIn('.install-manifest.sha256', said)
+                if not manifest.exists():
+                    manifest.write_bytes(listed)
+                manifest.chmod(0o600)
+            manifest.write_bytes(listed)
+            path.write_bytes(intact)
+        self.said('--list-models', code=0)
+        self.said('--check', code=0)
+
+    def test_a_changed_module_is_named_together_with_other_changed_files(self):
+        """One message has to name every file to move, also when backend.py is one of them."""
+        for name in ('backend.py', 'voice.py'):
+            path = self.data / name
+            path.write_text(path.read_text(encoding='utf-8') + '# mine\n', encoding='utf-8')
+        for args in (('--check',), ()):
+            said = self.said(*args)
+            self.assertIn('needed for this run: backend.py. Also changed, and in the way of a new install: '
+                          '~/.local/share/whisptastic/voice.py.', said)
+        (self.data / 'models.json').write_text('{', encoding='utf-8')
+        said = self.said('--check')
+        self.assertIn('needed for this run: backend.py. Move', said)
+        self.assertNotIn('models.json', said)
+
+    def test_after_the_home_folder_was_renamed_the_models_are_still_listed(self):
+        """The file list then names the old home folder, and the unchanged modules must not count as changed."""
+        manifest = self.data / '.install-manifest.sha256'
+        manifest.write_text(manifest.read_text(encoding='utf-8').replace(str(self.sb.home), '/home/old name'),
+                            encoding='utf-8')
+        with (self.data / 'models.json').open('a', encoding='utf-8') as catalog:
+            catalog.write('broken')
+        self.assertIn('models.json is invalid', self.said('--list-models'))
+        ran = self.sb.home / 'added-code-ran'
+        with (self.data / 'backend.py').open('a', encoding='utf-8') as module:
+            module.write(f'open({str(ran)!r}, "w").close()\n')
+        self.assertIn('needed for this run: backend.py.', self.said('--list-models'))
+        self.assertFalse(ran.exists())
 
     def test_a_foreign_file_hiding_a_python_module_is_named_instead_of_an_intact_file(self):
         """Source: a break attempt on the installer. A json.py of the user made it tell people to move the intact i18n.py."""
