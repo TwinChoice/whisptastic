@@ -64,6 +64,10 @@ bash get-whisptastic.sh
 Prerequisites for the first install: `git`, system Python 3.12 or newer (`/usr/bin/python3`; Debian 12 and Ubuntu 22.04
 are too old), C++ build tools, internet access for the first fetch, the `whisper.cpp` **v1.9.5** compile step, and about **416 MB** for the default model (`parakeet-compact`).
 
+The filesystem containing `~/.local/share/whisptastic/models` must support Linux read leases. They keep other programs
+from writing to a model while the installer verifies and installs it. If leases are unavailable, use a local filesystem
+with leases enabled and run the installer again.
+
 ```sh
 git clone https://github.com/TwinChoice/whisptastic.git &&
 cd whisptastic &&

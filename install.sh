@@ -1140,9 +1140,12 @@ existing_dir() {  # the folder itself or the nearest one above it that exists
 # must acquire its own Linux read lease and keep it until the name changes. Never copy across filesystems.
 download_file() {
   /usr/bin/python3 -I -B -c '
-import fcntl, os, stat, subprocess, sys
+import fcntl, os, signal, stat, subprocess, sys
 
 action, src, *args = sys.argv[1:]
+# A waiting writer may already have passed the permission check before chmod. Even a parent
+# ignoring SIGIO must not let us publish after the kernel asks us to release the lease.
+signal.signal(signal.SIGIO, lambda *_: os._exit(3))
 
 def lease(path, optional=False):
     try:
@@ -1152,7 +1155,7 @@ def lease(path, optional=False):
     except FileNotFoundError:
         if optional:
             return None
-        raise
+        sys.exit(3)
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         sys.exit(3)
     try:
@@ -1161,30 +1164,63 @@ def lease(path, optional=False):
         sys.exit(3)
     return fd
 
+def require_same(fd, path):
+    if fcntl.fcntl(fd, fcntl.F_GETLEASE) != fcntl.F_RDLCK:
+        sys.exit(3)
+    if not os.path.samestat(os.fstat(fd), os.lstat(path)):
+        sys.exit(4 if action == "publish" else 3)
+
+def rename_new(fd, src, dest):
+    # No lease on a missing name: even a last-moment symlink must win over the installer.
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    at_fdcwd, rename_noreplace = -100, 1
+    require_same(fd, src)
+    if libc.renameat2(at_fdcwd, os.fsencode(src), at_fdcwd, os.fsencode(dest), rename_noreplace):
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))
+
 try:
     fd = lease(src, action in ("check", "remove"))
     if fd is None or action == "check":
         sys.exit(0)
     if src.endswith(".bin"):
         lease(src + ".http", optional=True)
-    if action != "remove":
-        dest = args[0]
-        lease(dest, optional=True)
-        if os.fstat(fd).st_nlink != 1:
-            sys.exit(1)
-        if action == "publish":
-            os.fchmod(fd, 0o444)
-            if (os.fstat(fd).st_size != int(args[1]) or
-                    subprocess.check_output(["sha256sum", "--", src]).split()[0].decode() != args[2]):
-                sys.exit(2)
-            # A power cut must not leave the installed name pointing at an empty file.
-            subprocess.run(["sync", "--", src], check=True)
-    if not os.path.samestat(os.fstat(fd), os.lstat(src)):
-        sys.exit(1)
+    elif src.endswith(".bin.http"):
+        lease(src[:-5], optional=True)
     if action == "remove":
+        require_same(fd, src)
         os.unlink(src)
+        sys.exit(0)
+    dest = args[0]
+    links = os.fstat(fd).st_nlink
+    if not links:
+        sys.exit(3)
+    if links != 1:
+        sys.exit(1)
+    if action == "publish":
+        os.fchmod(fd, 0o444)
+        require_same(fd, src)
+        # A lease prevents writes, not unlink. Check and flush the original inode, never a replacement.
+        pinned = f"/proc/self/fd/{fd}"
+        if (os.fstat(fd).st_size != int(args[1]) or
+                subprocess.check_output(["sha256sum", "--", pinned], pass_fds=(fd,)).split()[0].decode() != args[2]):
+            require_same(fd, src)
+            os.unlink(src)
+            sys.exit(2)
+        subprocess.run(["sync", "--", pinned], pass_fds=(fd,), check=True)
+    # Only an existing saved partial may be replaced, and only while it is still the file we leased.
+    previous = lease(dest, optional=True) if action == "move" and dest.endswith(".part") else None
+    if previous is None:
+        rename_new(fd, src, dest)
     else:
+        require_same(fd, src)
+        require_same(previous, dest)
         os.replace(src, dest)
+except FileExistsError:
+    sys.exit(4)
+except FileNotFoundError:
+    sys.exit(0 if action == "remove" else 3)
 except (OSError, subprocess.CalledProcessError):
     sys.exit(1)
 ' "$@"
@@ -1199,8 +1235,8 @@ find_partial() {  # find_partial ID: the largest saved file on the disk of the m
   disk=$(stat -Lc %d -- "$REPLY") || return 1
   for dir in "${PARTIAL_DIRS[@]}"; do
     file=$dir/$1.part
-    [[ -d $dir && ! -L $dir && -f $file && ! -L $file && $(stat -c %d -- "$file") == "$disk" ]] || continue
-    size=$(stat -c %s -- "$file")
+    [[ -d $dir && ! -L $dir && -f $file && ! -L $file && $(stat -c %d -- "$file" 2>/dev/null) == "$disk" ]] || continue
+    size=$(stat -c %s -- "$file" 2>/dev/null) || continue
     if ((size > best && size <= MODEL_BYTES[$1])) && download_idle "$file"; then best=$size found=$file; fi
   done
   REPLY=$found
@@ -2256,6 +2292,73 @@ if [[ $SHELL_INT == off ]]; then
   exit 0
 fi
 
+# A surviving writer could change bytes after verification. Require our exact destination, catalog URL and open
+# status file, not just a path in a curl argument. A pidfd keeps the signal from reaching a reused process ID.
+stop_orphaned_downloads() {
+  [[ -n $LOCK_FD && $locked == 0 ]] || return 0
+  local id
+  local -a models=()
+  for id in "${MODEL_IDS[@]}"; do models+=("${MODEL_FILE[$id]}" "${MODEL_URL[$id]}"); done
+  /usr/bin/python3 -I -B -c '
+import os, select, signal, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+urls = dict(zip(sys.argv[2::2], sys.argv[3::2]))
+for proc in Path("/proc").glob("[0-9]*"):
+    try:
+        if (proc / "comm").read_bytes() != b"curl\n":
+            continue
+        fd = os.pidfd_open(int(proc.name))
+    except OSError:
+        continue
+    try:
+        args = os.fsdecode((proc / "cmdline").read_bytes()).rstrip("\0").split("\0")
+        if len(args) < 4 or args[-3] != "-o":
+            continue
+        path = Path(args[-2])
+        status = Path(str(path) + ".http")
+        if (path.parent.parent != root or not path.parent.name.startswith(".download.")
+                or path.parent.is_symlink() or urls.get(path.name) != args[-1]
+                or status.is_symlink() or not (proc / "fd/1").samefile(status)):
+            continue
+        signal.pidfd_send_signal(fd, signal.SIGKILL)
+        if not select.select([fd], [], [], 5)[0]:
+            sys.exit(1)
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
+        continue
+    finally:
+        os.close(fd)
+' "$MODELS_DIR" "${models[@]}" || fail "Could not stop the previous model download. Wait for it to finish, then run $RERUN again"
+}
+
+estimate_download_bytes() {
+  local _id _wanted _w _have _mpath _saved _part _psize
+  _bytes=0 _busy_download=0
+  for _id in "${MODEL_IDS[@]}"; do
+    _wanted=0
+    [[ $_id == "$REQUIRED_MODEL" ]] && _wanted=1
+    for _w in "${WANTED[@]+"${WANTED[@]}"}"; do [[ $_w == "$_id" ]] && _wanted=1; done
+    ((_wanted)) || continue
+    _have=0
+    for _mpath in "$MODELS_DIR/${MODEL_FILE[$_id]}" "$LEGACY_WHISPER/models/${MODEL_FILE[$_id]}"; do
+      [[ -f $_mpath && ! -L $_mpath ]] \
+        && [[ $(stat -c %s -- "$_mpath" 2>/dev/null || echo 0) == "${MODEL_BYTES[$_id]}" ]] && _have=1
+    done
+    if ((!_have)); then
+      _saved=0
+      find_partial "$_id" && _saved=$(stat -c %s -- "$REPLY" 2>/dev/null || echo 0)
+      for _part in "$MODELS_DIR"/.download.*/"${MODEL_FILE[$_id]}"; do
+        [[ -f $_part && ! -L $_part && ! -L ${_part%/*} ]] || continue
+        _psize=$(stat -c %s -- "$_part" 2>/dev/null || echo 0)
+        ((_psize > _saved && _psize <= MODEL_BYTES[$_id])) || continue
+        if download_idle "$_part" && download_idle "$_part.http"; then _saved=$_psize
+        else _busy_download=1; fi
+      done
+      _bytes=$((_bytes + MODEL_BYTES[$_id] - _saved))
+    fi
+  done
+}
+
 DEFAULT_MODEL_MB=$(((MODEL_BYTES[$REQUIRED_MODEL] + 500000) / 1000000))
 PROGRAM_TOTAL=$((${#PROGRAM_FILES[@]} + ${#PROGRAM_BINS[@]}))
 [[ -z $THIS_COMMIT ]] || PROGRAM_TOTAL=$((PROGRAM_TOTAL + 1))
@@ -2306,34 +2409,14 @@ if ((CHECK)); then
   printf '       C++ build tools and internet on first run.\n'
 else
   # What takes time: an engine build and model downloads.
-  _build= _bytes=0
+  _build=
   if command -v git >/dev/null 2>&1 && command -v sha256sum >/dev/null 2>&1 \
      && verify_engine_dir "$WHISPER_DIR" 2>/dev/null; then
     ((!VULKAN_DEPS)) || engine_has_verified_vulkan "$WHISPER_DIR" 2>/dev/null || _build="the GPU speech engine"
   elif [[ ! -e $WHISPER_DIR && ! -L $WHISPER_DIR ]]; then
     _build="the speech engine"
   fi
-  for _id in "${MODEL_IDS[@]}"; do
-    _wanted=0
-    [[ $_id == "$REQUIRED_MODEL" ]] && _wanted=1
-    for _w in "${WANTED[@]+"${WANTED[@]}"}"; do [[ $_w == "$_id" ]] && _wanted=1; done
-    ((_wanted)) || continue
-    _have=0
-    for _mpath in "$MODELS_DIR/${MODEL_FILE[$_id]}" "$LEGACY_WHISPER/models/${MODEL_FILE[$_id]}"; do
-      [[ -f $_mpath && ! -L $_mpath ]] \
-        && [[ $(stat -c %s -- "$_mpath" 2>/dev/null || echo 0) == "${MODEL_BYTES[$_id]}" ]] && _have=1
-    done
-    if ((!_have)); then
-      _saved=0
-      find_partial "$_id" && _saved=$(stat -c %s -- "$REPLY")
-      for _part in "$MODELS_DIR"/.download.*/"${MODEL_FILE[$_id]}"; do
-        [[ -f $_part && ! -L $_part && ! -L ${_part%/*} ]] || continue
-        _psize=$(stat -c %s -- "$_part" 2>/dev/null || echo 0)
-        ((_psize > _saved && _psize <= MODEL_BYTES[$_id])) && download_idle "$_part" && download_idle "$_part.http" && _saved=$_psize
-      done
-      _bytes=$((_bytes + MODEL_BYTES[$_id] - _saved))
-    fi
-  done
+  estimate_download_bytes
   _mb=$(((_bytes + 500000) / 1000000))
   if [[ -n $_build ]] && ((_bytes)); then
     printf 'Builds %s and downloads %d MB. Takes several minutes.\n' "$_build" "$_mb"
@@ -2646,6 +2729,11 @@ if ((! CHECK)); then
     fi
   fi
   if ((_bytes > 0 && !CONFLICTS)); then
+    # The estimate excludes open files. Only a confirmed orphan can release bytes for this run.
+    if ((_busy_download)); then
+      stop_orphaned_downloads
+      estimate_download_bytes
+    fi
     existing_dir "$MODELS_DIR"  # may be on another disk than the home folder
     models_disk=$REPLY
     free_kb=$(df -Pk -- "$models_disk" 2>/dev/null | { read -r _; read -r _ _ _ free _; printf '%s' "${free:-}"; }) || free_kb=
@@ -2754,8 +2842,8 @@ fetch_model() {  # fetch_model ID FILE: resumes drops/stalls, retries transient 
   local -a cmd
   if [[ -f $file && ! -L $file ]]; then
     have=$(stat -c %s -- "$file" 2>/dev/null || echo 0)
-    if ((have == expect)) && model_intact "$id" "$file"; then return 0; fi
-    if ((have >= expect)); then remove_download "$file" || return 23; have=0; fi
+    ((have == expect)) && return 0  # put_model checks the completed partial under its lease
+    if ((have > expect)); then remove_download "$file" || return 23; have=0; fi
   fi
   while ((try < 5)); do
     try=$((try + 1))
@@ -2782,9 +2870,7 @@ fetch_model() {  # fetch_model ID FILE: resumes drops/stalls, retries transient 
     fi
     ((INTERRUPTED)) && return "$rc"
     size=$(stat -c %s -- "$file" 2>/dev/null || echo 0)
-    if ((rc != 0 && size == expect)) && model_intact "$id" "$file"; then
-      return 0
-    fi
+    ((size == expect)) && return 0
     # The last failure must leave the file for the next run, including a drop during a byte-zero retry.
     ((try < 5)) || break
     if ((have > 0 && !range_fallback)) && [[ $rc == @(33|63) ]]; then
@@ -2821,14 +2907,14 @@ model_intact() {  # model_intact ID FILE: size and SHA256 as in models.json
     && [[ $(sha256sum -- "$2" | cut -d' ' -f1) == "${MODEL_SHA[$1]}" ]]
 }
 
-put_model() {  # Only a size or checksum mismatch (2) permits discarding the downloaded bytes.
+put_model() {  # 2: corrupt bytes discarded under lease. 3: busy. 4: a name changed, leave it alone.
   download_file publish "$2" "$3" "${MODEL_BYTES[$1]}" "${MODEL_SHA[$1]}"
 }
 
 save_partial() {
-  local id=$1 src=$2 dir p size
+  local id=$1 src=$2 dir p size rc busy=0
   [[ -f $src && ! -L $src ]] || return 0
-  size=$(stat -c %s -- "$src" 2>/dev/null) || return 1
+  size=$(stat -c %s -- "$src" 2>/dev/null) || return 3
   if ((size == 0 || size > MODEL_BYTES[$id])); then
     remove_download "$src"
     return
@@ -2840,7 +2926,10 @@ save_partial() {
     p=$dir/$id.part
     [[ ! -L $p && ( ! -e $p || -f $p ) ]] || continue
     download_file move "$src" "$p" && return 0
+    rc=$?
+    ((rc == 3 || rc == 4)) && busy=1
   done
+  ((busy)) && return 3
   return 1
 }
 
@@ -2848,9 +2937,10 @@ save_partial() {
 finish_download() {
   local id=$1 file=$2
   download_idle "$file" && download_idle "$file.http" || return 0
-  if ! save_partial "$id" "$file"; then
+  save_partial "$id" "$file" || {
+    [[ $? == 3 ]] && return 0
     printf '  Kept %s in %s. Check permissions and free space, then run %s again.\n' "$id" "$(disp "${file%/*}")" "$RERUN" >&2
-  fi
+  }
   remove_download "$file.http" || true
   rmdir -- "${file%/*}" 2>/dev/null || true
 }
@@ -2861,8 +2951,13 @@ load_partial() {
   p=$REPLY
   local rc=0
   download_file move "$p" "$dest" || rc=$?
-  ((rc != 3)) || return 1  # a writer arrived after find_partial; start a separate download
-  if ((rc)) || [[ $(stat -c %h -- "$dest") != 1 ]] || ! chmod 600 -- "$dest"; then
+  ((rc != 3)) || return 1  # the partial disappeared or acquired a writer after find_partial
+  if ((rc == 4)); then
+    ((BASHPID == $$)) || exit 4
+    ACTIVE_DOWNLOAD_FILE=
+    fail "Cannot resume $p because $dest appeared during setup. Inspect it, then run $RERUN again."
+  fi
+  if ((rc)) || [[ $(stat -c %h -- "$dest" 2>/dev/null) != 1 ]] || ! chmod 600 -- "$dest"; then
     fail "Cannot resume $p. Check its permissions and hard links, then run $RERUN again"
   fi
   rmdir -- "${p%/*}" 2>/dev/null || true
@@ -2877,48 +2972,9 @@ drop_partial() {
   done
 }
 
-# A surviving writer could change bytes after verification. Require our exact destination, catalog URL and open
-# status file, not just a path in a curl argument. A pidfd keeps the signal from reaching a reused process ID.
-stop_orphaned_downloads() {
-  [[ -n $LOCK_FD ]] || return 0
-  local id
-  local -a models=()
-  for id in "${MODEL_IDS[@]}"; do models+=("${MODEL_FILE[$id]}" "${MODEL_URL[$id]}"); done
-  /usr/bin/python3 -I -B -c '
-import os, select, signal, sys
-from pathlib import Path
-root = Path(sys.argv[1])
-urls = dict(zip(sys.argv[2::2], sys.argv[3::2]))
-for proc in Path("/proc").glob("[0-9]*"):
-    try:
-        if (proc / "comm").read_bytes() != b"curl\n":
-            continue
-        fd = os.pidfd_open(int(proc.name))
-    except OSError:
-        continue
-    try:
-        args = os.fsdecode((proc / "cmdline").read_bytes()).rstrip("\0").split("\0")
-        if len(args) < 4 or args[-3] != "-o":
-            continue
-        path = Path(args[-2])
-        status = Path(str(path) + ".http")
-        if (path.parent.parent != root or not path.parent.name.startswith(".download.")
-                or path.parent.is_symlink() or urls.get(path.name) != args[-1]
-                or status.is_symlink() or not (proc / "fd/1").samefile(status)):
-            continue
-        signal.pidfd_send_signal(fd, signal.SIGKILL)
-        if not select.select([fd], [], [], 5)[0]:
-            sys.exit(1)
-    except (FileNotFoundError, ProcessLookupError, PermissionError):
-        continue
-    finally:
-        os.close(fd)
-' "$MODELS_DIR" "${models[@]}" || fail "Could not stop the previous model download. Wait for it to finish, then run $RERUN again"
-}
-
 # A killed download may be the largest surviving copy. Ignore unrelated files even inside a staging folder.
 clear_downloads() {
-  local id f dir have
+  local id f dir have size
   local -a left=("$MODELS_DIR"/.download.*)
   [[ -e ${left[0]} || -L ${left[0]} ]] || return 0
   stop_orphaned_downloads
@@ -2929,9 +2985,13 @@ clear_downloads() {
       download_idle "$f" && download_idle "$f.http" || continue
       if [[ -f $f && ! -L $f ]]; then
         have=0
-        find_partial "$id" && have=$(stat -c %s -- "$REPLY")
-        if [[ ! -e $MODELS_DIR/${MODEL_FILE[$id]} ]] && (($(stat -c %s -- "$f") > have)); then
-          save_partial "$id" "$f" || fail "Cannot save $f. Check for other writers, permissions and free space, then run $RERUN again"
+        find_partial "$id" && have=$(stat -c %s -- "$REPLY" 2>/dev/null || echo 0)
+        size=$(stat -c %s -- "$f" 2>/dev/null || echo 0)
+        if [[ ! -e $MODELS_DIR/${MODEL_FILE[$id]} ]] && ((size > have)); then
+          save_partial "$id" "$f" || {
+            [[ $? == 3 ]] && continue
+            fail "Cannot save $f. Check for other writers, permissions and free space, then run $RERUN again"
+          }
         else
           remove_download "$f" || {
             [[ $? == 3 ]] && continue
@@ -2945,6 +3005,18 @@ clear_downloads() {
   done
 }
 
+prepare_model_storage() {
+  local probe rc=0
+  mkdir -p -- "$MODELS_DIR"
+  # Only a private, closed file distinguishes unavailable leases from a busy download.
+  probe=$(mktemp "$MODELS_DIR/.lease.XXXXXX") || fail "Cannot write to $MODELS_DIR. Check permissions and free space, then run $RERUN again"
+  TMP_PATHS+=("$probe")
+  download_file check "$probe" || rc=$?
+  rm -f -- "$probe"
+  unset 'TMP_PATHS[-1]'
+  ((rc == 0)) || fail "$MODELS_DIR needs Linux read leases to install models safely. Use a local filesystem with leases enabled, then run $RERUN again."
+}
+
 # Downloads the default model while the engine builds. The job checks and moves the file itself, so a finished model
 # outlives a failed build. save_partial keeps the bytes of a dropped connection for stage 4.
 PREFETCH_PID=
@@ -2954,7 +3026,7 @@ start_prefetch() {
   local path="$MODELS_DIR/$model" legacy="$LEGACY_WHISPER/models/$model"
   [[ ! -e $path && ! -L $path ]] || return 0
   if [[ -f $legacy && ! -L $legacy ]] && model_intact "$id" "$legacy"; then return 0; fi
-  mkdir -p -- "$MODELS_DIR" 2>/dev/null || return 0
+  prepare_model_storage
   clear_downloads
   mkdir -- "$dir" 2>/dev/null || return 0
   PREFETCH_FILE="$dir/$model"
@@ -2972,9 +3044,8 @@ start_prefetch() {
         rmdir -- "$dir" && exit 0
         exit 1
       else
-        [[ $? == 2 ]] || exit 1
+        case $? in 2) ;; 4) exit 4 ;; *) exit 1 ;; esac
       fi
-      remove_download "$PREFETCH_FILE" || exit 1
       ((resumed)) || break
       resumed=0
     done
@@ -3103,13 +3174,17 @@ if [[ -n $PREFETCH_PID ]]; then
     long_step_begin "Downloading $REQUIRED_MODEL" file "$PREFETCH_FILE" "${MODEL_BYTES[$REQUIRED_MODEL]}" \
       "$REQUIRED_MODEL: still downloading"
   fi
-  prefetched=0
-  wait "$PREFETCH_PID" && prefetched=1
+  prefetch_rc=0
+  wait "$PREFETCH_PID" || prefetch_rc=$?
   PREFETCH_PID=
   stop_progress_printer
   CURRENT_SUBSTEP=
   ((LIVE_PROGRESS)) && printf '\r\033[K'
-  if ((prefetched)); then SWITCHED_ANY=1; else info "$REQUIRED_MODEL: background download failed, trying again"; fi
+  if ((prefetch_rc == 4)); then
+    PREFETCH_FILE=
+    fail "$REQUIRED_MODEL: a model path changed during setup. Inspect $MODELS_DIR, then run $RERUN again."
+  elif ((prefetch_rc == 0)); then SWITCHED_ANY=1
+  else info "$REQUIRED_MODEL: background download failed, trying again"; fi
 fi
 opt_legacy=()
 opt_missing=()
@@ -3143,7 +3218,7 @@ for id in "${MODEL_IDS[@]}"; do
         opt_legacy+=("$id")
       fi
     else
-      mkdir -p -- "$MODELS_DIR"
+      prepare_model_storage
       dir=$(mktemp -d "$MODELS_DIR/.download.XXXXXX")
       ACTIVE_DOWNLOAD_ID=$id
       ACTIVE_DOWNLOAD_FILE="$dir/$model"
@@ -3152,10 +3227,10 @@ for id in "${MODEL_IDS[@]}"; do
         "$id: copying ${model_mb} MB from $LEGACY_WHISPER"
       run_logged cp -- "$legacy_path" "$dir/$model" \
         || { remove_download "$dir/$model" || true; fail "$id: copy from $legacy_path failed (see $BUILD_LOG). Check the free disk space, then run $RERUN again"; }
-      if ! put_model "$id" "$dir/$model" "$path"; then
-        remove_download "$dir/$model" || true
-        fail "$id: verification failed while copying from $legacy_path. Check for a full disk, then run $RERUN again"
-      fi
+      put_model "$id" "$dir/$model" "$path" || {
+        [[ $? != 4 ]] || ACTIVE_DOWNLOAD_FILE=
+        fail "$id: cannot install the copy from $legacy_path. Check for other writers, permissions and free space, then run $RERUN again"
+      }
       ACTIVE_DOWNLOAD_ID=
       ACTIVE_DOWNLOAD_FILE=
       drop_partial "$id"
@@ -3172,7 +3247,7 @@ for id in "${MODEL_IDS[@]}"; do
   else
     # Untrusted download: own empty directory on the same file system (so the final mv is atomic), size and
     # SHA256 verified before the file appears under its real name.
-    mkdir -p -- "$MODELS_DIR"
+    prepare_model_storage
     dir=$(mktemp -d "$MODELS_DIR/.download.XXXXXX")
     resumed=0
     ACTIVE_DOWNLOAD_ID=$id  # before the saved bytes move, so that any exit from here on saves them again
@@ -3187,8 +3262,9 @@ for id in "${MODEL_IDS[@]}"; do
         fail "$id: download failed (see $BUILD_LOG). Check your internet connection, then run $RERUN again."
       fi
       put_model "$id" "$dir/$model" "$path" && break
-      [[ $? == 2 ]] || fail "$id: cannot install the model. Check for other writers, permissions and free space, then run $RERUN again."
-      remove_download "$dir/$model" || fail "$id: cannot discard the failed download. Check for other writers and run $RERUN again."
+      rc=$?
+      ((rc != 4)) || ACTIVE_DOWNLOAD_FILE=
+      ((rc == 2)) || fail "$id: cannot install the model. Check for other writers, permissions and free space, then run $RERUN again."
       if ((!resumed)); then
         drop_partial "$id"
         fail "$id: size or checksum wrong, download discarded. Run $RERUN again; if it happens again, report it on GitHub."

@@ -67,6 +67,10 @@ Voraussetzungen für die Erstinstallation: `git`, System-Python ab 3.12 (`/usr/b
 sind zu alt), C++-Build-Werkzeuge, Internetzugang für den Erstbezug, der Kompilier-Schritt für `whisper.cpp` **v1.9.5** und ca. **416 MB** für das
 Standardmodell (`parakeet-compact`).
 
+Das Dateisystem für `~/.local/share/whisptastic/models` muss Linux Read Leases unterstützen. Damit verhindert das
+Installationsprogramm, dass andere Programme das Modell während der Prüfung und Installation verändern. Falls das
+nicht möglich ist, verwende ein lokales Dateisystem mit aktivierten Leases und starte die Installation erneut.
+
 ```sh
 git clone https://github.com/TwinChoice/whisptastic.git &&
 cd whisptastic &&

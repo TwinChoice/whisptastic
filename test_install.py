@@ -2800,6 +2800,7 @@ exec /usr/bin/sync "$@"
         log = self.sb.root / 'synced'
         _write_exec(self.sb.fakebin / 'sync', f'''#!/usr/bin/bash
 file=${{@: -1}}
+[[ $file != /proc/self/fd/* ]] || file=$(readlink "$file")
 [[ $file == *.bin && ! -e {models}/${{file##*/}} ]] && printf '%s\\n' "${{file##*/}}" >> {log}
 exec /usr/bin/sync "$@"
 ''')
@@ -6319,12 +6320,47 @@ with open(sys.argv[sys.argv.index('-o') + 1], 'wb') as f:
                     self.assertEqual(output.read_bytes(), prefix + tail)
                     output.unlink()
 
+    def test_model_verification_leaves_replaced_paths_alone(self):
+        """The final hash used to let setup discard a replaced source or overwrite a new destination."""
+        for changed in ('source', 'destination', 'symlink'):
+            with self.subTest(changed=changed):
+                sb = InstallerSandbox()
+                self.addCleanup(sb.cleanup)
+                self.assertEqual(sb.run_install().returncode, 0)
+                models = sb.home / '.local/share/whisptastic/models'
+                model = models / 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+                model.unlink()
+                marker = sb.root / 'replaced'
+                _write_exec(sb.fakebin / 'sha256sum', f'''#!/usr/bin/python3
+import os, pathlib, sys
+src = pathlib.Path(sys.argv[-1]).resolve()
+if '/.download.' in str(src) and src.suffix == '.bin':
+    replacement = src if {changed!r} == 'source' else src.parent.parent / src.name
+    replacement.unlink(missing_ok=True)
+    if {changed!r} == 'symlink':
+        replacement.symlink_to('other.bin')
+    else:
+        replacement.write_bytes(b'other download')
+    pathlib.Path({str(marker)!r}).write_text(str(replacement))
+os.execv('/usr/bin/sha256sum', sys.argv)
+''')
+                result = sb.run_install()
+                self.assertTrue(marker.exists(), result.stdout + result.stderr)
+                replaced = Path(marker.read_text())
+                if changed == 'symlink':
+                    self.assertTrue(replaced.is_symlink())
+                    self.assertEqual(os.readlink(replaced), 'other.bin')
+                else:
+                    self.assertTrue(replaced.is_file(), result.stdout + result.stderr)
+                    self.assertEqual(replaced.read_bytes(), b'other download')
+                self.assertNotEqual(result.returncode, 0)
+
     def test_model_cannot_gain_a_writer_during_final_verification(self):
         """A writer that opens during verification could keep changing the model after its read-only rename."""
         attempts = self.sb.root / 'writer-attempts'
         _write_exec(self.sb.fakebin / 'sha256sum', f'''#!/usr/bin/python3
 import os, sys
-path = sys.argv[-1]
+path = os.path.realpath(sys.argv[-1])
 if '/.download.' in path and path.endswith('.bin'):
     try:
         fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
@@ -6414,7 +6450,9 @@ else:
         run had saved. Here it still checks its own finished file, with wrong content, while the next run works."""
         ready, go_on, second_run = (self.sb.root / n for n in ('hashing', 'go-on', 'second-run'))
         _write_exec(self.sb.fakebin / 'sha256sum', f'''#!/usr/bin/bash
-if [[ ${{!#}} == */.download.build.* && ! -e {ready} ]]; then
+file=${{!#}}
+[[ $file != /proc/self/fd/* ]] || file=$(readlink "$file")
+if [[ $file == */.download.build.* && ! -e {ready} ]]; then
   : > {ready}
   exec 3< "${{!#}}"
   while [[ ! -e {go_on} ]]; do sleep 0.05; done
@@ -6571,7 +6609,9 @@ printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/x 49842
         (self.sb.home / '.local/share/whisptastic/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin').unlink()
         ready = self.sb.root / 'hashing'
         _write_exec(self.sb.fakebin / 'sha256sum', f'''#!/usr/bin/bash
-if [[ ${{!#}} == */.download.* && ! -e {ready} ]]; then : > {ready}; exec sleep 60; fi
+file=${{!#}}
+[[ $file != /proc/self/fd/* ]] || file=$(readlink "$file")
+if [[ $file == */.download.* && ! -e {ready} ]]; then : > {ready}; exec sleep 60; fi
 exec /usr/bin/sha256sum "$@"
 ''')
         env = dict(self._base_env(), HOME=str(self.sb.home), XDG_RUNTIME_DIR=str(self.sb.runtime),
@@ -6664,6 +6704,84 @@ exec {self.sb.fakebin}/git-real "$@"
             f.truncate(300_000_000)
         res = self.sb.run_install(extra_env={'FAKE_CURL_MODE': 'fail'})
         self.assertIn('parakeet-compact: download failed', res.stderr)
+
+    def test_tight_disk_counts_only_a_recovered_installer_download(self):
+        """After SIGKILL, disk preflight rejected the rerun before it could stop its surviving curl."""
+        (self.sb.fakebin / 'flock').unlink()
+        catalog = self.sb.src / 'models.json'
+        data = json.loads(catalog.read_text())
+        model = data['models'][0]
+        model['bytes'] = 415_611_879
+        catalog.write_text(json.dumps(data))
+        _write_exec(self.sb.fakebin / 'df', '''#!/usr/bin/bash
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/sda1 498426880 498222080 204800 100%% /home\\n'
+''')
+        part = self.sb.home / '.local/share/whisptastic/models/.download.killed' / model['file']
+        part.parent.mkdir(parents=True)
+        curl = self.sb.root / 'curl'
+        _write_exec(curl, '''#!/usr/bin/python3
+import sys
+with open(sys.argv[-2], 'wb') as f:
+    f.truncate(300_000_000)
+    print('ready', file=sys.stderr, flush=True)
+    sys.stdin.read()
+''')
+        log = self.sb.root / 'resume'
+        self._use_smart_curl(self.sb, 'code = 22; http_status = "403"', log)
+        for owned in (False, True):
+            with self.subTest(owned=owned):
+                with Path(str(part) + '.http').open('wb') as status:
+                    p = subprocess.Popen([curl, '-o', part, model['url']], stdin=subprocess.PIPE,
+                                         stdout=status if owned else subprocess.DEVNULL, stderr=subprocess.PIPE)
+                try:
+                    self.assertTrue(select.select([p.stderr], [], [], 5)[0])
+                    self.assertEqual(p.stderr.readline(), b'ready\n')
+                    self.sb.run_install('--check')
+                    self.assertIsNone(p.poll())
+                    self.assertEqual(part.stat().st_size, 300_000_000)
+                    res = self.sb.run_install()
+                    if owned:
+                        self.assertNotIn('not enough free space', res.stderr)
+                        self.assertEqual(p.wait(timeout=5), -signal.SIGKILL)
+                        self.assertEqual(self._read_records(log)[0]['have'], 300_000_000)
+                    else:
+                        self.assertIn('not enough free space', res.stderr)
+                        self.assertIsNone(p.poll())
+                        self.assertFalse(log.exists())
+                finally:
+                    p.communicate(timeout=5)
+
+    def test_missing_read_leases_stop_before_a_download_or_legacy_copy(self):
+        """Unsupported leases caused repeated downloads and misleading network and disk errors."""
+        for phase in ('build', 'model stage', 'legacy copy'):
+            with self.subTest(phase=phase):
+                sb = InstallerSandbox()
+                self.addCleanup(sb.cleanup)
+                models = sb.home / '.local/share/whisptastic/models'
+                name = 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+                if phase == 'model stage':
+                    self.assertEqual(sb.run_install().returncode, 0)
+                    (models / name).unlink()
+                if phase == 'legacy copy':
+                    legacy = sb.home / '.local/src/whisper.cpp/models' / name
+                    legacy.parent.mkdir(parents=True)
+                    legacy.write_bytes(sb.default_model_bytes)
+                # An unsupported fcntl command gives EINVAL without changing the host's lease settings.
+                script = sb.src / 'install.sh'
+                script.write_text(script.read_text().replace('fcntl.F_SETLEASE', '-1'))
+                log = sb.root / 'requests'
+                self._use_smart_curl(sb, 'data = good[have:]', log)
+                res = sb.run_install()
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn('Linux read leases', res.stderr)
+                self.assertNotIn('Check your internet', res.stderr)
+                self.assertFalse(log.exists())
+                self.assertFalse((models / name).exists())
+                self.assertEqual(list(models.glob('.download.*')), [])
+                self.assertEqual(list(models.glob('.lease.*')), [])
+                if phase == 'legacy copy':
+                    self.assertEqual(legacy.read_bytes(), sb.default_model_bytes)
+                    self.assertNotIn('copying', res.stdout)
 
     def test_duplicate_model_flag_deduplicates_and_build_log_dir_fails_cleanly(self):
         chk = self.sb.run_install('--check', '--model', 'whisper-small', '--model', 'whisper-small')
