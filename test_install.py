@@ -1852,6 +1852,60 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
             i18n.write_bytes(orig_i18n)
             manifest.write_bytes(orig_manifest)
 
+    def test_a_foreign_file_hiding_a_python_module_is_named_instead_of_an_intact_file(self):
+        """Source: a break attempt on the installer. A json.py of the user made it tell people to move the intact i18n.py."""
+        for name, code in (('json.py', 'raise RuntimeError("mine")\n'), ('json.py', 'def loads(*a, **kw): return {}\n'),
+                           ('json/__init__.py', 'mine = 1\n'), ('re.py', 'mine = 1\n')):
+            with self.subTest(name=name, code=code):
+                foreign = self.data / name
+                foreign.parent.mkdir(exist_ok=True)
+                foreign.write_text(code, encoding='utf-8')
+                harmless = self.data / 'code.py'
+                harmless.write_text('mine = 1\n', encoding='utf-8')
+                shown = name.removesuffix('/__init__.py')
+                before = _home_state(self.sb.home)
+
+                for args in (('--check',), (), ('--list-models',)):
+                    said = self.said(*args)
+                    self.assertIn(f'stopping: ~/.local/share/whisptastic/{shown}. Move', said)
+                    for intact in ('i18n.py', 'backend.py', 'models.json', 'code.py'):
+                        self.assertNotIn(intact, said)
+
+                self.assertEqual(_home_state(self.sb.home), before)
+                (self.data / shown).rename(self.sb.root / f'moved-{len(list(self.sb.root.iterdir()))}')
+                self.said('--check', code=0)
+
+    def test_an_edited_backend_that_rejects_the_catalog_is_named_instead_of_the_intact_catalog(self):
+        """Source: a break attempt on the installer. A ValueError from an edited backend.py made it tell people to move the
+        intact models.json."""
+        backend = self.data / 'backend.py'
+        original = backend.read_text(encoding='utf-8')
+        rejects = original.replace('    if strict and len(defaults) != 1:\n', '    if strict:\n')
+        no_default = original.replace('    return catalog\n', '    return []\n', 1)
+        for code in (rejects, no_default, 'raise SystemExit(1)\n'):
+            self.assertNotEqual(code, original)
+            with self.subTest(code=code[-40:]):
+                backend.write_text(code, encoding='utf-8')
+                for args in (('--check',), (), ('--list-models',)):
+                    said = self.said(*args)
+                    self.assertIn('Move ~/.local/share/whisptastic/backend.py out of the way, then r' + self.INSTALL_AGAIN,
+                                  said)
+                    self.assertNotIn('models.json', said)
+
+        with self.subTest('nothing tells which of the two is intact'):
+            backend.write_text(rejects, encoding='utf-8')
+            manifest = self.data / '.install-manifest.sha256'
+            saved = manifest.read_bytes()
+            manifest.unlink()
+            said = self.said('--check')
+            self.assertIn('Could not determine whether models.json or backend.py is at fault', said)
+            self.assertIn(self.INSTALL_AGAIN, said)
+            self.assertNotIn('out of the way', said)
+            manifest.write_bytes(saved)
+
+        backend.rename(self.sb.root / 'moved-backend.py')
+        self.assert_installing_again_repairs()
+
     def test_blocked_program_directories_are_named_for_repair(self):
         """A file in place of a program folder must be moved aside, while an unreadable directory advises restoring permissions."""
         for folder in ('bin', 'icons', 'sounds', 'LICENSES'):

@@ -285,13 +285,18 @@ done
 # The same validation as the app (backend.load_catalog, strict): one bad entry stops the installer instead
 # of installing from half a catalog. Captured first, because a failing process substitution would not stop set -e.
 catalog_status=0
-catalog=$(/usr/bin/python3 -I -B -c '
-import os, sys, traceback
-here = sys.argv[1]
-sys.path.insert(0, here)
+read_catalog() {  # with "bypass", files in $HERE cannot replace Python's own modules
+  local flags=(-I -B)
+  [[ $1 != bypass ]] || flags+=(-S)
+  /usr/bin/python3 "${flags[@]}" -c '
+import os, sys
+here, bypass = sys.argv[1], sys.argv[2] == "bypass"
+started_with = set(sys.modules)
+sys.path.insert(len(sys.path) if bypass else 0, here)
 from pathlib import Path
 
 def deepest_here(exc):
+    import traceback
     found = None
     for frame in traceback.extract_tb(exc.__traceback__):
         if os.path.dirname(os.path.abspath(frame.filename)) == os.path.abspath(here):
@@ -316,22 +321,44 @@ try:
 except Exception as exc:
     sys.exit(5 if deepest_here(exc) == "i18n.py" else 3)
 try:
-    for m in load_catalog(Path(here) / "models.json", strict=True):
-        print(m["id"], m["file"], m["sha256"], m["bytes"], int(m.get("default", False)), m["url"])
+    catalog = load_catalog(Path(here) / "models.json", strict=True)
+    lines = [(m["id"], m["file"], m["sha256"], m["bytes"], int(m.get("default", False)), m["url"]) for m in catalog]
 except ValueError:
+    import json
     try:
-        import json
         entries = json.loads((Path(here) / "models.json").read_text(encoding="utf-8"))["models"]
-        if isinstance(entries, list) and any(
-                isinstance(entry, dict) and any(isinstance(entry.get(k), str) and entry[k] not in backend.STRINGS
-                for k in backend.TEXT_FIELDS) for entry in entries):
+        if not isinstance(entries, list):
+            sys.exit(8)
+    except Exception:
+        sys.exit(8)
+    try:
+        if any(isinstance(entry, dict) and any(isinstance(entry.get(k), str) and entry[k] not in backend.STRINGS
+               for k in backend.TEXT_FIELDS) for entry in entries):
             sys.exit(4)
     except Exception:
         pass
-    sys.exit(1)
+    sys.exit(7)
 except Exception as exc:  # load_catalog itself is cut off or a helper failed unexpectedly
     sys.exit(5 if deepest_here(exc) == "i18n.py" else 3)
-' "$HERE") || catalog_status=$?
+if not any(line[4] for line in lines):
+    sys.exit(7)
+if bypass:
+    from importlib.machinery import PathFinder
+    hiding = set()
+    for name in set(sys.modules) - started_with:
+        spec = None if "." in name else PathFinder.find_spec(name, [here])
+        if spec and spec.origin and not (getattr(sys.modules[name], "__file__", None) or "").startswith(here + os.sep):
+            hiding.add(os.path.relpath(spec.origin, here).split(os.sep)[0])
+    if hiding:
+        print("\n".join(sorted(hiding)))
+        sys.exit(9)
+for line in lines:
+    print(*line)
+' "$HERE" "$1"
+}
+# The second pass decides whose fault a failure is: without files that hide a Python module, such as a json.py of the
+# user, an intact file can no longer fail because of them.
+catalog=$(read_catalog plain 2>/dev/null) || { catalog_status=0; catalog=$(read_catalog bypass) || catalog_status=$?; }
 manifest_helper_state() {  # prints match, changed, or unknown for one file under $HERE
   local name=$1 sha
   if ((IN_TARGET)) && [[ -f $MANIFEST && -r $MANIFEST && ! -L $MANIFEST ]] && command -v sha256sum >/dev/null; then
@@ -343,36 +370,48 @@ manifest_helper_state() {  # prints match, changed, or unknown for one file unde
   fi
   printf unknown
 }
-if ((catalog_status == 5)); then
-  printf 'i18n.py is damaged, stopping. %s.\n' "$(fresh_copy "$TARGET/i18n.py")" >&2; exit 1
-elif ((catalog_status == 6)); then
-  printf 'backend.py is damaged, stopping. %s.\n' "$(fresh_copy "$TARGET/backend.py")" >&2; exit 1
+# stop_on FILE PROBLEM: only for a file that is at fault, never for one the file list proves intact.
+stop_on() {
+  if [[ $(manifest_helper_state "$1") == match ]]; then
+    printf '%s does not work, although it is unchanged since the installation, stopping. %s.\n' "$1" "$(fresh_copy)" >&2; exit 1
+  fi
+  printf '%s %s, stopping. %s.\n' "$1" "$2" "$(fresh_copy "$TARGET/$1")" >&2; exit 1
+}
+if ((catalog_status == 9)); then
+  mapfile -t hiding <<< "$catalog"
+  hiding=("${hiding[@]/#/${HERE/#"$HOME/"/"~/"}/}")
+  printf -v hiding_list '%s, ' "${hiding[@]}"
+  printf 'Not part of Whisptastic, but in the way of a Python module it needs, stopping: %s. Move what is named here out of the way, then run %s again.\n' \
+    "${hiding_list%, }" "$RERUN" >&2; exit 1
+elif ((catalog_status == 5)); then stop_on i18n.py 'is damaged'
+elif ((catalog_status == 6)); then stop_on backend.py 'is damaged'
+elif ((catalog_status == 8)); then stop_on models.json 'is invalid'
 elif ((catalog_status == 3)); then
   b_state=$(manifest_helper_state backend.py)
   i_state=$(manifest_helper_state i18n.py)
-  if [[ $b_state == match && $i_state == changed ]]; then
-    printf 'i18n.py is damaged, stopping. %s.\n' "$(fresh_copy "$TARGET/i18n.py")" >&2; exit 1
-  elif [[ $i_state == match && $b_state == changed ]]; then
-    printf 'backend.py is damaged, stopping. %s.\n' "$(fresh_copy "$TARGET/backend.py")" >&2; exit 1
+  if [[ $b_state == match && $i_state == changed ]]; then stop_on i18n.py 'is damaged'
+  elif [[ $i_state == match && $b_state == changed ]]; then stop_on backend.py 'is damaged'
   fi
   printf 'Could not determine whether backend.py or i18n.py is damaged, stopping. %s.\n' "$(fresh_copy)" >&2; exit 1
 elif ((catalog_status == 4)); then
   m_state=$(manifest_helper_state models.json)
   i_state=$(manifest_helper_state i18n.py)
-  if [[ $i_state == changed && $m_state == match ]]; then
-    printf 'i18n.py may be damaged, stopping. %s.\n' "$(fresh_copy "$TARGET/i18n.py")" >&2; exit 1
-  elif [[ $m_state == changed && $i_state == match ]]; then
-    printf 'models.json is invalid, stopping. %s.\n' "$(fresh_copy "$TARGET/models.json")" >&2; exit 1
+  if [[ $i_state == changed && $m_state == match ]]; then stop_on i18n.py 'may be damaged'
+  elif [[ $m_state == changed && $i_state == match ]]; then stop_on models.json 'is invalid'
   fi
   printf 'Could not determine whether models.json or i18n.py is invalid, stopping. %s.\n' "$(fresh_copy)" >&2; exit 1
 elif ((catalog_status)); then
-  printf 'models.json is invalid, stopping. %s.\n' "$(fresh_copy "$TARGET/models.json")" >&2; exit 1
+  m_state=$(manifest_helper_state models.json)
+  b_state=$(manifest_helper_state backend.py)
+  if [[ $b_state == changed && $m_state == match ]]; then stop_on backend.py 'is damaged'
+  elif ((!IN_TARGET)) || [[ $m_state == changed && $b_state == match ]]; then stop_on models.json 'is invalid'
+  fi
+  printf 'Could not determine whether models.json or backend.py is at fault, stopping. %s.\n' "$(fresh_copy)" >&2; exit 1
 fi
 while read -r id file sha bytes default url; do
   MODEL_IDS+=("$id"); MODEL_FILE[$id]=$file; MODEL_URL[$id]=$url; MODEL_SHA[$id]=$sha; MODEL_BYTES[$id]=$bytes
   [[ $default == 1 ]] && REQUIRED_MODEL=$id
 done <<< "$catalog"
-[[ -n $REQUIRED_MODEL ]] || { printf 'models.json: no default model. %s.\n' "$(fresh_copy "$TARGET/models.json")" >&2; exit 1; }
 fi
 for id in "${WANTED[@]}"; do
   [[ -n $id && -n ${MODEL_FILE[$id]:-} ]] || { printf 'Unknown model: %s (see %s --list-models)\n' "$id" "$BASE_RERUN" >&2; exit 2; }

@@ -99,7 +99,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   reported success, or said to run itself again, although it has no second copy to restore the file from. Now it names
   the file and the install command. It also stops when a file it uses itself has changed since it was installed,
   instead of putting a damaged launcher over the good one, or when it has no list of its files left to check them
-  against. Any other changed program file is an open item in `--check`.
+  against. Any other changed program file is an open item in `--check`. A file of your own that hides a Python
+  module, such as a `json.py`, or an edited `backend.py` is named itself, not an intact file beside it.
 - **Unreadable files are named as unreadable.** The installer explains how to restore access instead of calling them changed or printing a shell error.
 - **A linked install manifest is left alone.** If `~/.local/share/whisptastic/.install-manifest.sha256` was a symlink,
   `./install.sh` replaced it with a regular file without a word. Now it stops before changing anything and names the link.
