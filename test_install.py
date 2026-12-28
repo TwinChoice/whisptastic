@@ -2880,7 +2880,6 @@ class InstallerStatusAndUxTests(unittest.TestCase):
         self.assertIn('  info  Pi, OMP: start once, then run ./install.sh again\n', out)
 
     def test_preview_names_the_install_command_for_missing_extensions(self):
-        """Extension advice from a preview must actually install the extensions."""
         sb = InstallerSandbox(test_passes=True)
         self.addCleanup(sb.cleanup)
         fresh = sb.run_install('--check', '--shell-integration')
