@@ -644,6 +644,7 @@ class InstallerRequirementTests(unittest.TestCase):
             self.assertIn('ownership could not be checked', said)
             self.assertIn('Summary', said)
             self.assertIn('installed helpers could not be verified', said)
+            self.assertNotIn('no target conflicts', said)
             self.assertNotIn('does not match any known', said)
             self.assertNotIn('Changed since it was installed', said)
             self.assertFalse(marker.exists())

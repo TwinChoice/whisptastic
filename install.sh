@@ -2510,6 +2510,8 @@ if ((CONFLICTS)); then
   if ! ((CHECK)); then
     fail "$CONFLICTS conflict(s) found (see CONFLICT above). Nothing was modified. Resolve them and run $RERUN again."
   fi
+elif ((MANIFEST_UNREADABLE)); then
+  info "target ownership could not be fully checked"
 else
   ok "no target conflicts"
 fi
