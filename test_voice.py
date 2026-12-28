@@ -8314,6 +8314,92 @@ class RelayHandoverTests(unittest.TestCase):
         self.bridge.write_pending(path, b'Hallo')
         return path
 
+    def finished_reply(self):
+        self.addCleanup(self.r.drop_pending)
+        self.window.hides = True
+        self.r.results.put((b'Hallo', False, self.window))
+        self.r.handle_results()
+
+    def assert_returned(self):
+        self.window.release_text.assert_called_once_with()
+        self.window.close.assert_not_called()
+        self.assertNotIn('done', self.sent())
+        self.assertFalse(self.r.keys.block_enter)
+        self.assertIsNone(self.r.window)
+
+    def test_failed_pending_rename_returns_the_copy_without_an_editor_key(self):
+        path = self.bridge.pending_path(self.r.relay_id, create=True)
+        path.mkdir()
+        self.finished_reply()
+        self.assert_returned()
+        self.assertFalse(self.r.to_agent)
+        self.assertFalse(list(path.parent.glob('.*')))
+
+    def test_unsafe_storage_returns_the_floating_copy(self):
+        self.bridge.pending_dir(create=True).chmod(0o755)
+        self.r.results.put((b'Hallo', False, self.window))
+        self.r.handle_results()
+        self.assert_returned()
+        self.notify.assert_not_called()
+
+    def test_lost_waiting_reply_returns_the_copy(self):
+        with patch.object(self.r, 'blocked', return_value='editor'):
+            self.finished_reply()
+            self.r.waiting.unlink()
+            self.r.check_delivery()
+        self.assert_returned()
+        self.assertFalse(self.r.to_agent)
+
+    def test_failed_offer_does_not_retry_a_returned_copy(self):
+        with patch.object(os, 'utime', side_effect=PermissionError):
+            self.finished_reply()
+        self.assert_returned()
+        self.assertFalse(self.bridge.pending_path(self.r.relay_id).exists())
+        with patch.object(self.relay.threading, 'Thread'):
+            self.assertTrue(self.r.pressed())
+        self.assertFalse(self.r.to_agent)
+
+    def test_missing_after_editor_key_is_not_confirmation(self):
+        self.finished_reply()
+        self.r.delivery[0].unlink()
+        self.r.check_delivery()
+        self.assert_returned()
+
+    def test_missing_at_exit_still_returns_the_copy(self):
+        self.finished_reply()
+        self.r.delivery[0].unlink()
+        self.r.status = 0
+        self.r.end_delivery()
+        self.assert_returned()
+
+    def test_unsearchable_pending_folder_on_reoffer_returns_the_copy(self):
+        self.finished_reply()
+        path, deadline, _ = self.r.delivery
+        with patch.object(self.relay.time, 'monotonic', return_value=deadline + 1):
+            self.r.check_delivery()
+        path.parent.chmod(0o400)
+        self.addCleanup(path.parent.chmod, 0o700)
+        self.assertFalse(self.r.pressed())
+        self.assert_returned()
+
+    def test_failed_claim_restore_returns_the_copy(self):
+        self.finished_reply()
+        path, deadline, _ = self.r.delivery
+        path.rename(self.bridge.taking_path(path))
+        with patch.object(self.relay.time, 'monotonic', return_value=deadline + 1), \
+                patch.object(os, 'rename', side_effect=PermissionError):
+            self.r.check_delivery()
+        self.assert_returned()
+
+    def test_confirmed_reply_closes_without_a_copy(self):
+        self.finished_reply()
+        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id}):
+            self.assertEqual(self.bridge.take_pending(), b'Hallo')
+            self.bridge.taken()
+        self.r.check_delivery()
+        self.assertEqual(self.sent(), ['delivering', 'done'])
+        self.window.release_text.assert_not_called()
+
     def test_a_hidden_window_gets_no_error_for_esc_to_close_and_the_desktop_is_told(self):
         """A window that shows nothing: the notification still comes, and Esc to the agent must not end the window
         that holds the text."""
@@ -10681,6 +10767,15 @@ class RelayWindowTests(unittest.TestCase):
         self.assertTrue(self.w.window.get_visible())
         self.assertEqual((self.w.state, self.preview_text()), ('preview', 'Hallo Welt'))
         self.assertEqual(self.w.detail.get_text(), 'OpenCode ist beendet · nicht eingefügt')
+
+    def test_keep_text_restores_the_floating_preview_keyboard(self):
+        self.w.tick()
+        self.send({'state': 'keep_text'})
+        self.assertTrue(self.w.tick())
+        self.assertEqual((self.w.state, self.preview_text()), ('preview', 'Hallo Welt'))
+        self.shell.set_keyboard_mode.assert_called_with(self.w.window, self.shell.KeyboardMode.ON_DEMAND)
+        self.assertFalse(self.w.args.relay)
+        self.assertNotIn('beendet', self.w.detail.get_text())
 
     def test_without_layer_shell_a_new_dictation_preserves_the_previous_text(self):
         self.hidden_after_the_read()
