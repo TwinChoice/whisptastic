@@ -2358,8 +2358,11 @@ class VoiceWindow:
                 elif state == RelayState.AGENT_GONE:
                     self.agent_ended()
                     return True  # the pipe's end follows and no longer counts
-                elif state == RelayState.KEEP_TEXT and self.handed and not self.layered:
+                elif state == RelayState.KEEP_TEXT and self.handed and self.payload is not None:
                     self.args.host, self.args.relay, self.handed = None, False, False
+                    if self.layered:
+                        LayerShell.set_keyboard_mode(self.window, LayerShell.KeyboardMode.ON_DEMAND)
+                        self.close_button.set_tooltip_text(t('tip.close'))
                     self.show_preview(self.payload)
                     self.window.present()
                     return True

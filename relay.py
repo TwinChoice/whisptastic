@@ -44,8 +44,8 @@ import hotkey
 import keyservice
 import keytest
 from bridge import (AGENTS, ALERT_STATES, FAIL_SECONDS, KEEP_SECONDS, LATE_SECONDS, RELAY_ID, RETRY_MARK, TAKE_SECONDS,
-                    TAKING, Dictation, RelayState, Spare, TextEnum, WaitReason, editor_lock, forget_retries, live_lock, mark_retry,
-                    note_user_key, pending_dir, pending_path, retry_mark, taking_path, write_pending)
+                    TAKEN_MTIME_NS, TAKING, Dictation, RelayState, Spare, TextEnum, WaitReason, editor_lock, forget_retries, live_lock,
+                    mark_retry, note_user_key, pending_dir, pending_path, retry_mark, taking_path, write_pending)
 from i18n import t
 
 CTRL_G = AGENTS['claude'].key  # editor key of launchers that still pass a host name instead of --agent
@@ -1220,6 +1220,8 @@ class Relay:
         self.results = queue.Queue()
         self.dictating = False
         self.offered_again = False
+        self.copy_window = None  # AGAIN asks for a previous reply and has no transcript of its own
+        self.receipt = None
         self.returned_pending = False  # the file of a returned copy must be removed before another offer
         self.delivery = None  # (pending path, deadline, start) while the agent's editor should take a text
         self.reported = None  # the last delay reported for this delivery: None, 'late' or 'not_taken'
@@ -1807,6 +1809,22 @@ class Relay:
             self.dictation.send(state)
 
     # dictation
+    @staticmethod
+    def clear_claim(path):
+        """The claim name is shared across offers. Never reuse it while an editor still owns it."""
+        claim = taking_path(path)
+        try:
+            fd = os.open(claim, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+        except FileNotFoundError:
+            return
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not os.path.samestat(os.fstat(fd), os.lstat(claim)):
+                raise VoiceError('Editor claim changed.')
+            os.unlink(claim)
+        finally:
+            os.close(fd)
+
     def pressed(self, right_ctrl=None):
         """A dictation key: a new dictation (True), or the last text offered again. right_ctrl: 'tap' or 'hold' when
         Right Ctrl alone opened it."""
@@ -1817,6 +1835,7 @@ class Relay:
         remove_stale()
         try:
             path = pending_path(self.relay_id, create=True)
+            self.clear_claim(path)
             try:
                 info = os.lstat(path)
             except FileNotFoundError:
@@ -1824,8 +1843,13 @@ class Relay:
             untaken = info is not None
             fresh = untaken and time.time() - info.st_mtime <= KEEP_SECONDS  # negative: clock set back
         except (OSError, VoiceError):
-            notify(t('relay.failed'))
+            if self.copy_window is not None:
+                self.return_copy()
+            else:
+                notify(t('relay.failed'))
             return False
+        if not untaken and self.copy_window is not None:
+            self.finish_offer()
         if fresh and not self.offered_again and not self.returned_pending:
             self.offered_again = True
             self.deliver(path)  # the last text was not taken: offer it again instead of a new dictation
@@ -1848,6 +1872,7 @@ class Relay:
         if released_hidden:
             self.window = None
         self.offered_again = False
+        self.forget_offer()
         self.close_window()  # the error of the last dictation, the new one gets its own window
         self.dictating = True
         self._sync_enter_block()
@@ -1897,7 +1922,8 @@ class Relay:
             if error:
                 self.report(RelayState.FAILED)
                 continue
-            if text is Dictation.AGAIN:
+            again = text is Dictation.AGAIN
+            if again:
                 text = self.last_text
                 if text is None:
                     self.report(RelayState.FAILED)  # offered by a window that ran before: nothing is left to hand over
@@ -1908,14 +1934,60 @@ class Relay:
                 self.close_window()
                 continue
             self.last_text = text
+            self.copy_window = None if again else self.window
             try:
                 path = pending_path(self.relay_id, create=True)
                 self.hold_live_lock()
+                self.clear_claim(path)
                 write_pending(path, text)
             except (OSError, VoiceError):
-                self.report(RelayState.FAILED)
+                self.return_copy()
                 continue
             self.deliver(path)
+
+    def close_receipt(self):
+        if self.receipt is not None:
+            os.close(self.receipt)
+            self.receipt = None
+
+    def forget_offer(self):
+        self.close_receipt()
+        self.copy_window = None
+
+    def return_copy(self, unsent=None):
+        if self.window is not None and self.window is self.copy_window and self.window.release_text():
+            self.window = None
+            self.alert = False
+            self.returned_pending = True
+            if unsent is not None:
+                try:
+                    os.unlink(unsent)
+                except OSError:
+                    pass  # pressed() retries cleanup before allowing another offer
+        else:
+            self.report(RelayState.FAILED)
+        self.forget_offer()
+
+    def confirmed(self):
+        try:
+            return self.receipt is not None and os.fstat(self.receipt).st_mtime_ns == TAKEN_MTIME_NS
+        except OSError:
+            return False
+
+    def finish_confirmed(self):
+        try:
+            self.clear_claim(pending_path(self.relay_id))
+        except (OSError, VoiceError):
+            pass  # the next press must retry cleanup before it can start a dictation
+        self.forget_offer()
+        self.report(RelayState.DONE)
+
+    def finish_offer(self):
+        if self.copy_window is not None and not self.confirmed():
+            self.return_copy()
+        else:
+            self.forget_offer()
+            self.report(RelayState.DONE)
 
     def report(self, state, reason=None):
         """Show a handover state in the dictation window; a desktop notification if no window can show it."""
@@ -1977,6 +2049,14 @@ class Relay:
             pass
         if self.dictation is not None:
             self.dictation.agent_ended()
+        if self.copy_window is not None and (not active_claim or self.status is not None):
+            if self.confirmed():
+                untaken = False
+                self.finish_confirmed()
+            elif not untaken:
+                self.return_copy()
+            else:
+                self.forget_offer()
         if untaken and self.window is not None and (not active_claim or self.status is not None):
             self.window.agent_ended()
         return active_claim
@@ -2099,9 +2179,12 @@ class Relay:
         self.waiting = None
         self.waiting_reason = None
         try:
+            if self.live is not None:
+                self.close_receipt()
+                self.receipt = os.open(path, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC)
             os.utime(path, follow_symlinks=False)  # opens the short window in which the editor accepts it
         except OSError:
-            self.report(RelayState.FAILED)  # the text is gone (removed meanwhile): say so instead of waiting forever
+            self.return_copy(unsent=path)
             self._sync_enter_block()  # a text that waited for the key gap still holds Enter back
             return
         if self.reported != RelayState.NOT_TAKEN:  # else the keys of the failed delivery can still be queued
@@ -2126,7 +2209,7 @@ class Relay:
             elif self.claim_active(claim) or os.path.lexists(claim) or os.path.lexists(path):
                 return  # the editor may have renamed or returned the file between the two looks
             else:
-                self.report(RelayState.DONE)
+                self.finish_offer()
             self.delivery = None
             self._sync_enter_block()
             return
@@ -2146,13 +2229,11 @@ class Relay:
             try:  # young while it waits (no other relay's cleanup takes it), and outside the take window
                 old = time.time() - TAKE_SECONDS - 1
                 os.utime(path_waiting, (old, old), follow_symlinks=False)
-            except FileNotFoundError:
+            except OSError:
                 self.waiting = self.waiting_reason = None
                 self._sync_enter_block()
-                self.report(RelayState.FAILED)  # nothing left to hand over: say so now, not after KEEP_SECONDS
+                self.return_copy(unsent=path_waiting)
                 return
-            except OSError:
-                pass
             if expired:
                 self.report(RelayState.NOT_TAKEN)  # the next dictation key offers it again
         if not self.delivery:
@@ -2180,26 +2261,39 @@ class Relay:
         if not pending_or_claim(path):
             self.delivery = None
             self._sync_enter_block()
-            self.report(RelayState.DONE)
+            self.finish_offer()
         elif now > deadline and not os.path.lexists(path) and locked(claim):
             pass  # an editor still writes it (slow machine): done or given back once it lets go, never twice
         elif now > deadline:
             self.delivery = None
             self._sync_enter_block()
+            if self.confirmed():  # the draft was written but removing the claim failed
+                self.finish_confirmed()
+                return
             try:  # an editor that took it but never confirmed (it died): the text comes back, it is never lost
                 if not os.path.lexists(path):
+                    info = os.lstat(claim)
+                    if self.receipt is not None and not os.path.samestat(info, os.fstat(self.receipt)):
+                        self.return_copy()
+                        return
+                    if info.st_mtime_ns == TAKEN_MTIME_NS:
+                        self.finish_confirmed()
+                        return
                     os.rename(claim, path)
             except FileNotFoundError:
                 if not os.path.lexists(path):
-                    self.report(RelayState.DONE)  # the editor confirmed it between the check above and here
+                    self.finish_offer()
                     return
             except OSError:
-                pass
+                self.return_copy()
+                return
             try:  # close the window: from now on only the next Ctrl+Alt+V offers it, never the user's own editor key
                 old = time.time() - TAKE_SECONDS - 1
                 os.utime(path, (old, old), follow_symlinks=False)
             except OSError:
-                pass
+                self.return_copy()
+                return
+            self.close_receipt()
             if self.reported != RelayState.NOT_TAKEN:
                 self.report(RelayState.NOT_TAKEN)
         elif now - start >= FAIL_SECONDS and self.reported != RelayState.NOT_TAKEN:
@@ -2217,6 +2311,7 @@ class Relay:
             self.live = fd
 
     def drop_pending(self):
+        self.forget_offer()
         self.last_text = None  # the relay ends or the session is over: the last dictation goes with it
         for path in (lambda: pending_path(self.relay_id), lambda: taking_path(pending_path(self.relay_id)),
                      lambda: editor_lock(self.relay_id), lambda: live_lock(self.relay_id),

@@ -81,6 +81,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ### Fixed
 
+- **A failed handover no longer costs the dictation.** If the relay cannot store or find the text before the
+  editor confirms the draft write, the window shows the text to copy.
 - **A recording stopped at the 15-minute limit can be transcribed.** If the last block of audio arrived after the
   limit, every attempt to recognize the recording was refused.
 - **No missing or cut-off section without an error.** With Parakeet models, a section the engine skipped or broke off

@@ -288,7 +288,7 @@ class Dictation:
         self._release(RelayState.AGENT_GONE)
 
     def release_text(self):
-        """Let a hidden window offer its untaken text before another dictation replaces it."""
+        """Detach a finished dictation so its preview can outlive the relay."""
         return self._release(RelayState.KEEP_TEXT)
 
     def _release(self, state):
@@ -297,7 +297,7 @@ class Dictation:
                 return True
             if self.child is None or self.child.poll() is not None or not self._write_locked(state):
                 return False
-            if not self.hides:
+            if state == RelayState.AGENT_GONE and not self.hides:
                 deadline = time.monotonic() + self.KILL_AFTER
                 # A window still recording must read the release before the relay leaves it running.
                 while any(fcntl.ioctl(self.fd, termios.FIONREAD, bytes(4))):
@@ -644,8 +644,18 @@ def _release():
         os.close(_claims.pop())
 
 
+# The relay keeps a descriptor to the offered inode. Mark it before unlinking so a lost
+# directory entry cannot impersonate a successful draft write, even on a full disk.
+TAKEN_MTIME_NS = 0
+
+
 def taken():
     """The editor wrote the taken text into the draft: the hand-over is done."""
+    if _claims:
+        try:
+            os.utime(_claims[-1], ns=(TAKEN_MTIME_NS, TAKEN_MTIME_NS))
+        except OSError:
+            pass  # still remove the claim: a written draft must not be offered twice
     try:
         _unlink(taking_path(pending_path(os.environ.get('WHISPTASTIC_RELAY', ''))))
     except (OSError, VoiceError):
