@@ -621,8 +621,8 @@ class InstallerRequirementTests(unittest.TestCase):
         for raw in ('Permission denied', 'Traceback', 'install.sh: line'):
             self.assertNotIn(raw, result.stdout + result.stderr)
 
-    def test_an_unreadable_manifest_is_named_and_the_integration_can_still_be_turned_off(self):
-        """Every run ended with the shell's own error, so the block stayed in .bashrc."""
+    def test_an_unreadable_manifest_is_named_and_blocks_removal(self):
+        """The accepted safety rule blocks removal while the manifest is unreadable."""
         bashrc = self._installed_with_shell_integration(self.sb)
         manifest = self.sb.home / '.local/share/whisptastic/.install-manifest.sha256'
         listed = manifest.read_bytes()
@@ -636,10 +636,12 @@ class InstallerRequirementTests(unittest.TestCase):
                 self.assert_no_raw_error(refused)
         off = self.sb.run_install('--no-shell-integration')
 
-        self.assertEqual(off.returncode, 0, off.stdout + off.stderr)
+        self.assertEqual(off.returncode, 1, off.stdout + off.stderr)
+        self.assertIn('.install-manifest.sha256 cannot be read', off.stderr)
+        self.assertIn('Restore permissions', off.stderr)
         self.assert_no_raw_error(off)
-        self.assertEqual(bashrc.read_text(encoding='utf-8'), '# mine\n')
-        self.assertFalse((self.sb.home / '.config/fish/conf.d/whisptastic.fish').exists())
+        self.assertIn('# >>> whisptastic >>>', bashrc.read_text(encoding='utf-8'))
+        self.assertTrue((self.sb.home / '.config/fish/conf.d/whisptastic.fish').exists())
         manifest.chmod(0o600)
         self.assertEqual(manifest.read_bytes(), listed)  # not replaced by a list of what this run knew
 
@@ -657,7 +659,7 @@ class InstallerRequirementTests(unittest.TestCase):
         self.assert_no_raw_error(off)
         self.assertEqual(bashrc.read_text(encoding='utf-8'), '# mine\n')
 
-    def test_an_unreadable_list_of_shell_files_is_named_and_stops_no_run(self):
+    def test_an_unreadable_list_of_shell_files_warns_on_update_and_blocks_removal(self):
         """Every run ended with the shell's own error, so the block stayed in .bashrc."""
         bashrc = self._installed_with_shell_integration(self.sb)
         block = bashrc.read_text(encoding='utf-8')
@@ -670,10 +672,11 @@ class InstallerRequirementTests(unittest.TestCase):
         self.assert_no_raw_error(update)
         self.assertEqual(bashrc.read_text(encoding='utf-8'), block)
         off = self.sb.run_install('--no-shell-integration')
-        self.assertEqual(off.returncode, 0, off.stdout + off.stderr)
-        self.assertIn('shell-files cannot be read', off.stdout)
+        self.assertEqual(off.returncode, 1, off.stdout + off.stderr)
+        self.assertIn('shell-files cannot be read', off.stderr)
+        self.assertIn('Restore permissions', off.stderr)
         self.assert_no_raw_error(off)
-        self.assertEqual(bashrc.read_text(encoding='utf-8'), '# mine\n')
+        self.assertEqual(bashrc.read_text(encoding='utf-8'), block)
 
     def test_an_unreadable_file_is_called_unreadable_rather_than_changed(self):
         """The installer said such a file did not match any it knew, without ever having read it."""

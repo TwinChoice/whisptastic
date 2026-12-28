@@ -1051,7 +1051,6 @@ if ((! CHECK)) && command -v flock >/dev/null 2>&1; then
   fi
 fi
 
-MANIFEST_UNREADABLE=0
 if [[ -f $MANIFEST && ! -L $MANIFEST && ! -r $MANIFEST ]]; then
   printf '%s cannot be read. Restore permissions on it, then run %s again.\n' "$(disp "$MANIFEST")" "$RERUN" >&2
   exit 1
@@ -1122,7 +1121,6 @@ note_manifest() {
 
 save_manifest() {
   ((CHECK)) && return 0
-  ((!MANIFEST_UNREADABLE)) || return 0  # its entries are unknown here, writing it would lose them
   ((MANIFEST_DIRTY)) || [[ ! -f $MANIFEST ]] || return 0
   [[ -d $TARGET && ! -L $TARGET && ! -L $MANIFEST && ( ! -e $MANIFEST || -f $MANIFEST ) ]] || return 0
   local tmp k sha
@@ -1854,7 +1852,8 @@ shell_integration() {
   [[ $SHELL_INT != on ]] || again+=" --shell-integration"
   [[ $SHELL_INT != off ]] || again+=" --no-shell-integration"
   if ((SHELL_FILES_UNREADABLE)); then
-    todo "$SHELL_FILES cannot be read, so startup files listed only there were not checked. Give yourself read access to it, then run $again"
+    todo "$SHELL_FILES cannot be read, so shell integration was not changed. Give yourself read access to it, then run $again"
+    return
   fi
   for rc in "${RC_FILES[@]}"; do
     state=${RC_STATE[$rc]}
@@ -2018,7 +2017,7 @@ collect_blocked_write_paths() {  # collect_blocked_write_paths [all|program|othe
       add_blocked_write_path "$ENGINE_CURRENT" "exists and is not a symlink. Move or remove it yourself" 1
     fi
     check_writable_file 0 "$BUILD_LOG"
-    check_writable_file 1 "$SHELL_FILES"
+    ((SHELL_FILES_UNREADABLE)) || check_writable_file 1 "$SHELL_FILES"
     check_writable_file 1 "$ANSWER_FILE"
     check_writable_file 0 "$STATE_DIR/open.log"
   fi
