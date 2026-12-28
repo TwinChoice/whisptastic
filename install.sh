@@ -1136,6 +1136,22 @@ existing_dir() {  # the folder itself or the nearest one above it that exists
   while [[ ! -d $REPLY ]]; do REPLY=${REPLY%/*}; REPLY=${REPLY:-/}; done
 }
 
+# A writer keeps its descriptor through a rename and chmod, so it could change a model after verification.
+# Linux grants a read lease only without writers. If we cannot establish that, leave the file alone.
+download_idle() {
+  [[ -e $1 ]] || return 0
+  [[ -f $1 && ! -L $1 ]] || return 1
+  /usr/bin/python3 -I -B -c '
+import fcntl, os, sys
+try:
+    fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_RDLCK)
+    os.close(fd)
+except OSError:
+    sys.exit(1)
+' "$1"
+}
+
 find_partial() {  # find_partial ID: the largest saved file on the disk of the models, in REPLY
   local dir file disk size best=0 found=
   existing_dir "$MODELS_DIR"
@@ -1144,7 +1160,7 @@ find_partial() {  # find_partial ID: the largest saved file on the disk of the m
     file=$dir/$1.part
     [[ -d $dir && ! -L $dir && -f $file && ! -L $file && $(stat -c %d -- "$file") == "$disk" ]] || continue
     size=$(stat -c %s -- "$file")
-    if ((size > best && size <= MODEL_BYTES[$1])); then best=$size found=$file; fi
+    if ((size > best && size <= MODEL_BYTES[$1])) && download_idle "$file"; then best=$size found=$file; fi
   done
   REPLY=$found
   [[ -n $found ]]
@@ -2272,7 +2288,7 @@ else
       for _part in "$MODELS_DIR"/.download.*/"${MODEL_FILE[$_id]}"; do
         [[ -f $_part && ! -L $_part && ! -L ${_part%/*} ]] || continue
         _psize=$(stat -c %s -- "$_part" 2>/dev/null || echo 0)
-        ((_psize > _saved && _psize <= MODEL_BYTES[$_id])) && _saved=$_psize
+        ((_psize > _saved && _psize <= MODEL_BYTES[$_id])) && download_idle "$_part" && _saved=$_psize
       done
       _bytes=$((_bytes + MODEL_BYTES[$_id] - _saved))
     fi
@@ -2793,6 +2809,7 @@ save_partial() {
     [[ -w $dir && -x $dir ]] || continue
     p=$dir/$id.part
     [[ ! -L $p && ( ! -e $p || -f $p ) ]] || continue
+    download_idle "$p" || continue
     move_partial "$src" "$p" && return 0
   done
   return 1
@@ -2801,6 +2818,7 @@ save_partial() {
 # If permissions changed mid-transfer, the download folder itself is the recovery copy. Never put it in TMP_PATHS.
 finish_download() {
   local id=$1 file=$2
+  download_idle "$file" && download_idle "$file.http" || return 0
   if ! save_partial "$id" "$file"; then
     printf '  Kept %s in %s. Check permissions and free space, then run %s again.\n' "$id" "$(disp "${file%/*}")" "$RERUN" >&2
   fi
@@ -2822,6 +2840,7 @@ drop_partial() {
   local dir
   for dir in "${PARTIAL_DIRS[@]}"; do
     [[ -d $dir && ! -L $dir && -w $dir && ! -L $dir/$1.part ]] || continue
+    download_idle "$dir/$1.part" || continue
     rm -f -- "$dir/$1.part" 2>/dev/null || true
     rmdir -- "$dir" 2>/dev/null || true
   done
@@ -2876,6 +2895,7 @@ clear_downloads() {
     [[ -d $dir && ! -L $dir ]] || continue
     for id in "${MODEL_IDS[@]}"; do
       f=$dir/${MODEL_FILE[$id]}
+      download_idle "$f" && download_idle "$f.http" || continue
       if [[ -f $f && ! -L $f ]]; then
         have=0
         find_partial "$id" && have=$(stat -c %s -- "$REPLY")

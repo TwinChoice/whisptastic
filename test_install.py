@@ -6278,26 +6278,46 @@ with open(sys.argv[sys.argv.index('-o') + 1], 'wb') as f:
         return p.pid
 
     def test_cleanup_leaves_foreign_curl_transfers_running(self):
-        """Bug: mentioning a download folder in an argument was enough to kill an unrelated curl."""
+        """A foreign curl must neither be killed nor keep a writable handle to a promoted model."""
         (self.sb.fakebin / 'flock').unlink()
-        self.assertEqual(self.sb.run_install().returncode, 0)
-        folder = self.sb.home / '.local/share/whisptastic/models/.download.other'
-        folder.mkdir()
+        models = self.sb.home / '.local/share/whisptastic/models'
+        model = models / 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+        folder = models / '.download.other'
+        partial = self.sb.home / '.local/state/whisptastic/partial/parakeet-compact.part'
+        good = self.sb.default_model_bytes
+        prefix, tail = good[:24], good[24:].upper()
+        self.assertNotEqual(prefix + tail, good)
         with socket.socket() as server:
             server.bind(('127.0.0.1', 0))
             server.listen()
             server.settimeout(10)
             url = f'http://127.0.0.1:{server.getsockname()[1]}/'
-            for output in (self.sb.root / 'elsewhere', folder / 'other.bin'):
-                p = subprocess.Popen(['/usr/bin/curl', '-q', '-s', '-A', f'reference:{folder}', '-o', str(output), url])
-                self.addCleanup(p.wait, timeout=10)
-                self.addCleanup(p.terminate)
-                connection, _ = server.accept()
-                self.addCleanup(connection.close)
-                self.assertEqual(self.sb.run_install().returncode, 0)
-                self.assertIsNone(p.poll(), f'installer stopped curl writing to {output}')
-                p.terminate()
-                p.wait(timeout=10)
+            for case, output in (('build', folder / model.name), ('resume', folder / model.name),
+                                 ('saved', partial), ('installed', folder / model.name),
+                                 ('elsewhere', self.sb.root / 'elsewhere'), ('neighbor', folder / 'other.bin')):
+                with self.subTest(case=case):
+                    if case in ('resume', 'saved'):
+                        model.unlink(missing_ok=True)
+                    output.parent.mkdir(parents=True, exist_ok=True)
+                    p = subprocess.Popen(['/usr/bin/curl', '-q', '-sN', '-A', f'reference:{folder}', '-o', str(output), url])
+                    self.addCleanup(p.wait, timeout=10)
+                    self.addCleanup(p.terminate)
+                    connection, _ = server.accept()
+                    with connection:
+                        connection.sendall(f'HTTP/1.1 200 OK\r\nContent-Length: {len(good)}\r\n\r\n'.encode() + prefix)
+                        deadline = time.monotonic() + 10
+                        while not output.exists() or output.read_bytes() != prefix:
+                            if time.monotonic() >= deadline:
+                                self.fail('curl did not write the model prefix')
+                            time.sleep(0.01)
+                        result = self.sb.run_install()
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                        self.assertIsNone(p.poll(), f'installer stopped curl writing to {output}')
+                        connection.sendall(tail)
+                        self.assertEqual(p.wait(timeout=10), 0)
+                    self.assertEqual(model.read_bytes(), good)
+                    self.assertEqual(output.read_bytes(), prefix + tail)
+                    output.unlink()
 
     def test_blocked_partial_and_leftover_folders_preserve_bytes_until_repaired(self):
         """Bug: setup linked a read-only partial to the final file or aborted at rm on the next run."""
