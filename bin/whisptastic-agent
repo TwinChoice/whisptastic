@@ -5,6 +5,11 @@
 # conversation stays visible, in any terminal. The text reaches the draft through Claude's own external editor
 # (the relay presses Ctrl+G, never text or Enter). Ctrl+G by the user keeps opening the normal editor.
 set -eu
+# Started with 2>&-, bash leaves this script open for reading as descriptor 2, and the agent would inherit that. Like
+# the relay with a closed one: the terminal in a session, otherwise nowhere. A forwarder's script arrives the same way.
+if [[ ! -e /proc/$$/fd/2 || $(</proc/$$/fdinfo/2) =~ flags:[[:space:]]*[0-7]*0[[:space:]] ]]; then
+  if [[ -t 0 && -t 1 ]]; then exec 2>&1; else exec 2>/dev/null; fi
+fi
 # whisptastic-agent NAME [ARGS...]: claude, or herdr (no agent: Herdr drops Right Ctrl pressed alone, relay.py around
 # it passes the key on to the panes). Named after Whisptastic, not after the program it starts.
 case ${1:-} in

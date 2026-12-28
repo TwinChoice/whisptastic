@@ -9546,6 +9546,55 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
                 else:
                     self.assertIsNone(seen['no_relay'])
 
+    def test_agents_can_write_errors_when_the_launcher_got_none(self):
+        """Started with 2>&-, bash leaves its script open for reading as descriptor 2, which the agent then inherited."""
+        base, share, fakes, env = self.home()
+        out, errors = base / 'seen.json', base / 'errors'
+        (share / 'bin/pi-voice').symlink_to(Path(__file__).resolve().parent / 'bin/pi-voice')
+        for name in ('claude', 'herdr', 'codex', 'aider', 'pi'):
+            fake = fakes / name
+            fake.write_text('#!/usr/bin/python3\nimport json, os, sys\n'
+                            'target = os.readlink("/proc/self/fd/2")\n'
+                            'if os.isatty(2) and os.fstat(0).st_rdev == os.fstat(2).st_rdev:\n    target = "terminal"\n'
+                            'os.write(2, b"oops\\n")\n'
+                            f'json.dump([target, os.environ.get("WHISPTASTIC_NO_RELAY")], open({str(out)!r}, "w"))\n'
+                            'sys.exit(7)\n')
+            fake.chmod(0o755)
+        no_runtime = {k: v for k, v in env.items() if k != 'XDG_RUNTIME_DIR'}
+        launchers = (['whisptastic-agent', 'claude'], ['whisptastic-agent', 'herdr'], ['codex-voice'],
+                     ['agent-voice', 'aider'], ['pi-voice'])
+
+        def seen(closing, given, on_terminal=True):
+            out.unlink(missing_ok=True)
+            command = ['sh', '-c', f'exec {shlex.join([str(share / "bin" / launcher[0]), *launcher[1:]])} {closing}']
+            if on_terminal:
+                status = run_on_terminal(command, given)
+            else:
+                status = subprocess.run(command, env=given, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                        timeout=20).returncode
+            self.assertEqual(status, 7)
+            return json.loads(out.read_text())
+
+        for launcher in launchers:
+            with self.subTest(' '.join(launcher)):
+                self.assertEqual(seen('2>&-', env), ['terminal', None])
+                self.assertEqual(seen('2>&-', env, on_terminal=False), ['/dev/null', None])
+                self.assertEqual(seen('<&- 2>&-', env, on_terminal=False), ['/dev/null', None])
+                self.assertEqual(seen(f'2>{shlex.quote(str(errors))}', env), [str(errors), None])
+                self.assertEqual(errors.read_text(), 'oops\n')
+                if launcher[-1] != 'herdr':  # needs no runtime folder, so it has no start without the relay
+                    self.assertEqual(seen('2>&-', no_runtime), ['terminal', '1'])
+                    self.assertEqual(seen('2>&-', no_runtime, on_terminal=False), ['/dev/null', '1'])
+
+    def test_the_window_launcher_keeps_its_exit_status_without_error_output(self):
+        """The key test ends with 2 where there is no terminal. Python turned that into 120 when it could not write why."""
+        _base, share, _fakes, env = self.home()
+        (share / 'bin/whisptastic').symlink_to(Path(__file__).resolve().parent / 'bin/whisptastic')
+        command = f'exec {shlex.quote(str(share / "bin/whisptastic"))} --key-test 2>&-'
+        result = subprocess.run(['sh', '-c', command], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                timeout=20)
+        self.assertEqual(result.returncode, 2)
+
     def test_claude_session_folder_stays_while_a_program_left_running_holds_it(self):
         base, share, fakes, env = self.home()
         pid = base / 'pid'

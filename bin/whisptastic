@@ -6,6 +6,10 @@
 # The library is looked up in the folder of the system's own loader, which holds the 64-bit libraries
 # (Fedora /usr/lib64, Debian and Ubuntu /usr/lib/x86_64-linux-gnu, Arch /usr/lib).
 unset LD_PRELOAD
+# Started with 2>&-, bash leaves this script open for reading as descriptor 2, where Python fails to write its errors.
+if [[ ! -e /proc/$$/fd/2 || $(</proc/$$/fdinfo/2) =~ flags:[[:space:]]*[0-7]*0[[:space:]] ]]; then
+  if [[ -t 0 && -t 1 ]]; then exec 2>&1; else exec 2>/dev/null; fi
+fi
 # COMMIT is what install.sh recorded from the release or checkout it installed.
 if [[ ${1-} == --version ]]; then
   version= commit=

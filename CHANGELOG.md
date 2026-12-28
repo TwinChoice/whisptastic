@@ -112,6 +112,9 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - A program the agent left running keeps its temporary folder; a later start removes it once nothing uses it.
 - `claude 2>file` sends error output to the file again behind the relay, and so does redirecting it to another
   terminal.
+- An agent started with error output closed (`2>&-`) can write errors again: to the terminal in a terminal session,
+  otherwise to `/dev/null`. It used to get the launcher's own script there, so its errors were lost and it could fail.
+  `whisptastic` itself no longer turns its exit status into 120 there.
 - `kill %1` or `kill -HUP %1` ends an agent suspended with <kbd>Ctrl+Z</kbd>. The relay used to stop again and
   leave the job standing.
 - Claude Code gets the dictated text also when the path of `$XDG_RUNTIME_DIR` goes through a symbolic link.

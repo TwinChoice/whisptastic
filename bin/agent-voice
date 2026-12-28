@@ -7,6 +7,11 @@
 # draft through the harness' own external editor (the relay presses its editor key, never text or Enter); draft-editor
 # appends it.
 set -eu
+# Started with 2>&-, bash leaves this script open for reading as descriptor 2, and the agent would inherit that. Like
+# the relay with a closed one: the terminal in a session, otherwise nowhere. A forwarder's script arrives the same way.
+if [[ ! -e /proc/$$/fd/2 || $(</proc/$$/fdinfo/2) =~ flags:[[:space:]]*[0-7]*0[[:space:]] ]]; then
+  if [[ -t 0 && -t 1 ]]; then exec 2>&1; else exec 2>/dev/null; fi
+fi
 case ${1:-} in
   opencode | aider | agy | pi) program=$1 ;;
   *) printf 'Usage: agent-voice opencode|aider|agy|pi [ARGS...]\n' >&2; exit 2 ;;
