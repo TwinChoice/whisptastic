@@ -100,8 +100,8 @@ In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeiche
   <kbd>Enter</kbd> erkennt den Text und kopiert ihn in die Zwischenablage; hat das Fenster den Fokus nicht, drücke
   **Alles kopieren**. <kbd>Esc</kbd> verwirft wie gewohnt. Endet der Agent, nachdem du fertig warst und während das Fenster
   noch auf die Übernahme wartet, zeigt das Fenster den Text mit **Alles kopieren**. Nach einem Signal, das den Agenten
-  beenden soll, wartet ein noch nicht angeforderter Text bis zu 10 s darauf, bevor ein weiterlaufender Agent ihn bekommt. Ein Fenster ohne Aufnahme schließt sich.
-  Dasselbe gilt, wenn der Terminal-Starter selbst beendet wird oder abstürzt.
+  beenden soll, wartet ein noch nicht angeforderter Text bis zu 10 s darauf, bevor ein weiterlaufender Agent ihn bekommt.
+  Ein Fenster ohne Aufnahme schließt sich. Dasselbe gilt, wenn der Terminal-Starter selbst beendet wird oder abstürzt.
 - Text, der mit `/`, `!` oder `#` anfangen würde, bekommt `Diktat: ` davor. So wird Diktiertes nie als Befehl ausgeführt.
 - In `whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` und `pi-voice` bleibt das Fenster nach <kbd>Enter</kbd> offen, bis der
   Editor die Entwurfsdatei geschrieben hat (die sichtbare Anzeige im Zielprogramm hängt davon ab, dass das Ziel sie
