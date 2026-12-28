@@ -168,12 +168,20 @@ await_end() {  # await_end PID...
     sleep 0.05 || true
   done
 }
+wait_prefetch() {
+  prefetch_rc=0
+  wait "$PREFETCH_PID" || prefetch_rc=$?
+  # Even on build failure or interruption, cleanup must not save or remove a replacement file.
+  ((prefetch_rc != 4)) || PREFETCH_FILE=
+  PREFETCH_PID=
+}
 stop_prefetch() {
   # the model download of start_prefetch, even when stopped before its PID was saved
   local -a p=(${PREFETCH_PID:-} $(jobs -pr))
   ((${#p[@]})) || return 0
   kill "${p[@]}" 2>/dev/null || true
   await_end "${p[@]}"
+  [[ -z ${PREFETCH_PID:-} ]] || wait_prefetch
 }
 cleanup_tmp() {
   trap '' HUP TERM  # a second signal must not cut the cleanup short
@@ -3174,14 +3182,11 @@ if [[ -n $PREFETCH_PID ]]; then
     long_step_begin "Downloading $REQUIRED_MODEL" file "$PREFETCH_FILE" "${MODEL_BYTES[$REQUIRED_MODEL]}" \
       "$REQUIRED_MODEL: still downloading"
   fi
-  prefetch_rc=0
-  wait "$PREFETCH_PID" || prefetch_rc=$?
-  PREFETCH_PID=
+  wait_prefetch
   stop_progress_printer
   CURRENT_SUBSTEP=
   ((LIVE_PROGRESS)) && printf '\r\033[K'
   if ((prefetch_rc == 4)); then
-    PREFETCH_FILE=
     fail "$REQUIRED_MODEL: a model path changed during setup. Inspect $MODELS_DIR, then run $RERUN again."
   elif ((prefetch_rc == 0)); then SWITCHED_ANY=1
   else info "$REQUIRED_MODEL: background download failed, trying again"; fi
