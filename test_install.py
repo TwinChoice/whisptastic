@@ -2895,6 +2895,7 @@ class InstallerStatusAndUxTests(unittest.TestCase):
         self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
 
     def test_missing_system_packages_fails_with_install_hint(self):
+        """A package-failure retry must retain preview mode."""
         sb = InstallerSandbox(test_passes=True)
         self.addCleanup(sb.cleanup)
         # setpriv is looked up in the system folder, which the sandbox fills from fakebin.
@@ -2916,7 +2917,7 @@ class InstallerStatusAndUxTests(unittest.TestCase):
         self.assertNotEqual(res.returncode, 0)
         self.assertIn('Missing:', res.stderr)
         self.assertIn('cmake', res.stderr)
-        self.assertIn('Then run ./install.sh again.', res.stderr)
+        self.assertIn('Then run ./install.sh --check again.', res.stderr)
         self.assertIn('setpriv', res.stderr)  # without it the window finds no microphone
 
     def test_interrupted_install_leftovers_cleaned_on_rerun(self):
@@ -4573,13 +4574,14 @@ class InstallerShellIntegrationTests(unittest.TestCase):
         self.assertNotIn('Missing: PyGObject', res.stdout + res.stderr)
 
     def test_empty_or_relative_home_is_rejected(self):
-        """install.sh rejects unset, empty, or relative HOME before touching any path."""
+        """Invalid HOME is rejected and the retry retains preview mode."""
         for bad_home in ('', 'relative/home'):
-            with self.subTest(HOME=bad_home):
-                res = self.sb.run_install('--check', extra_env={'HOME': bad_home})
-                self.assertEqual(res.returncode, 1)
-                self.assertIn('HOME is not set to an absolute path. Set it to your home folder and run '
-                              './install.sh again.', res.stderr)
+            for flags in (('--check',), ('--check', '--no-shell-integration'), ('--shell-integration',)):
+                with self.subTest(HOME=bad_home, flags=flags):
+                    res = self.sb.run_install(*flags, extra_env={'HOME': bad_home})
+                    self.assertEqual(res.returncode, 1)
+                    self.assertIn('HOME is not set to an absolute path. Set it to your home folder and run '
+                                  f'./install.sh {" ".join(flags)} again.', res.stderr)
 
     def test_x11_without_wayland_reports_no_wayland_session(self):
         """An X11 session without WAYLAND_DISPLAY is reported as missing Wayland, not headless."""
@@ -5038,6 +5040,7 @@ class InstallerNextStepTests(unittest.TestCase):
         self.assertIn('build.log). Run ./install.sh again; if it happens again, report it on GitHub', self.said())
 
     def test_a_failed_bubblewrap_probe(self):
+        """Retrying a failed sandbox probe keeps preview mode."""
         os_release = self.sb.root / 'os-release'
         os_release.write_text('ID=fedora\n', encoding='utf-8')
         script = self.sb.src / 'install.sh'
@@ -5049,16 +5052,17 @@ class InstallerNextStepTests(unittest.TestCase):
                              'Fix what keeps bubblewrap from running, then run ')):
             with self.subTest(error=error):
                 _write_exec(self.sb.fakebin / 'bwrap', f'#!/usr/bin/bash\necho "bwrap: {error}" >&2\nexit 1\n')
-                self.assertIn(said + './install.sh again', self.said('--check'))
+                self.assertIn(said + './install.sh --check again', self.said('--check'))
 
     def test_a_window_that_does_not_open_under_check(self):
+        """An opening-check retry stays a preview."""
         (self.sb.src / 'bin/whisptastic').write_text('#!/usr/bin/bash\nexit 7\n', encoding='utf-8')
         self.said(code=0)  # no display yet, so nothing is opened
         with socket.socket(socket.AF_UNIX) as display:
             display.bind(str(self.sb.runtime / 'wayland-test'))
             out = self.said('--check')
-        self.assertIn('Run ./install.sh to repair. To see the whole error, start ~/.local/bin/whisptastic in a '
-                      'terminal.', out)
+        self.assertIn('Run ./install.sh --check again after fixing the problem. To see the whole error, start '
+                      '~/.local/bin/whisptastic in a terminal.', out)
 
     def test_an_old_herdr_binding_that_stays(self):
         config = self.sb.home / '.config/herdr/config.toml'
