@@ -8391,6 +8391,98 @@ class RelayHandoverTests(unittest.TestCase):
             self.r.check_delivery()
         self.assert_returned()
 
+    def stale_claim(self, confirmed):
+        self.finished_reply()
+        path, deadline, _ = self.r.delivery
+        claim = self.bridge.taking_path(path)
+        self.addCleanup(path.parent.chmod, 0o700)
+        self.addCleanup(self.bridge._release)
+        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id}):
+            self.assertEqual(self.bridge.take_pending(), b'Hallo')
+            path.parent.chmod(0o500)
+            if confirmed:
+                self.bridge.taken()
+            else:
+                self.bridge._release()
+        with patch.object(self.relay.time, 'monotonic', return_value=deadline + 1):
+            self.r.check_delivery()
+        self.assertTrue(claim.exists())
+        if confirmed:
+            self.assertIn('done', self.sent())
+        else:
+            self.assert_returned()
+        return path
+
+    def lose_second_offer(self, confirmed):
+        path = self.stale_claim(confirmed)
+        path.parent.chmod(0o700)
+        with patch.object(self.relay.threading, 'Thread'):
+            self.assertTrue(self.r.pressed())
+        self.window = self.fake_window()
+        self.window.hides = True
+        self.r.results.put((b'Second', False, self.window))
+        self.r.handle_results()
+        self.assertEqual(json.loads(path.read_bytes())['text'], 'Second')
+        path.unlink()
+        with patch.object(self.relay.time, 'monotonic', return_value=self.r.delivery[1] + 1):
+            self.r.check_delivery()
+        self.assert_returned()
+        self.assertFalse(path.exists())
+        self.assertFalse(self.bridge.taking_path(path).exists())
+
+    def test_failed_confirmed_unlink_cannot_replace_the_next_reply(self):
+        self.lose_second_offer(confirmed=True)
+
+    def test_failed_restore_cannot_replace_the_next_reply(self):
+        self.lose_second_offer(confirmed=False)
+
+    def test_retry_waits_for_stale_claim_cleanup_then_sends_the_editor_key(self):
+        path = self.stale_claim(confirmed=True)
+        with patch.object(self.relay.threading, 'Thread'):
+            self.assertFalse(self.r.pressed())
+            path.parent.chmod(0o700)
+            self.assertTrue(self.r.pressed())
+        self.r.retry_key = True
+        self.r.results.put((b'Second', False, self.fake_window()))
+        self.r.handle_results()
+        self.r.to_agent.clear()
+        with patch.object(self.relay.time, 'monotonic', return_value=self.r.delivery[2] + 2.1):
+            self.r.check_delivery()
+        self.assertEqual(self.r.to_agent, self.r.editor_key)
+
+    def test_a_locked_claim_blocks_publication_without_losing_the_new_reply(self):
+        path = self.pending()
+        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id}):
+            self.addCleanup(self.bridge._release)
+            self.assertEqual(self.bridge.take_pending(), b'Hallo')
+            self.finished_reply()
+            self.assert_returned()
+            self.assertTrue(self.bridge.taking_path(path).exists())
+            self.assertFalse(path.exists())
+            self.assertFalse(self.r.to_agent)
+
+    def test_dead_editor_claim_must_match_the_offered_inode(self):
+        self.finished_reply()
+        path, deadline, _ = self.r.delivery
+        path.unlink()
+        self.bridge.write_pending(self.bridge.taking_path(path), b'Unrelated')
+        with patch.object(self.relay.time, 'monotonic', return_value=deadline + 1):
+            self.r.check_delivery()
+        self.assert_returned()
+        self.assertFalse(path.exists())
+
+    def test_confirmed_claim_is_removed_when_permissions_recover_before_deadline(self):
+        self.finished_reply()
+        path, deadline, _ = self.r.delivery
+        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id}):
+            self.assertEqual(self.bridge.take_pending(), b'Hallo')
+            with patch.object(os, 'unlink', side_effect=PermissionError):
+                self.bridge.taken()
+        with patch.object(self.relay.time, 'monotonic', return_value=deadline + 1):
+            self.r.check_delivery()
+        self.assertIn('done', self.sent())
+        self.assertFalse(self.bridge.taking_path(path).exists())
+
     def test_confirmed_reply_closes_without_a_copy(self):
         self.finished_reply()
         with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id}):

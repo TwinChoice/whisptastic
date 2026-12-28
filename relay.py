@@ -1809,6 +1809,22 @@ class Relay:
             self.dictation.send(state)
 
     # dictation
+    @staticmethod
+    def clear_claim(path):
+        """The claim name is shared across offers. Never reuse it while an editor still owns it."""
+        claim = taking_path(path)
+        try:
+            fd = os.open(claim, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
+        except FileNotFoundError:
+            return
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not os.path.samestat(os.fstat(fd), os.lstat(claim)):
+                raise VoiceError('Editor claim changed.')
+            os.unlink(claim)
+        finally:
+            os.close(fd)
+
     def pressed(self, right_ctrl=None):
         """A dictation key: a new dictation (True), or the last text offered again. right_ctrl: 'tap' or 'hold' when
         Right Ctrl alone opened it."""
@@ -1819,6 +1835,7 @@ class Relay:
         remove_stale()
         try:
             path = pending_path(self.relay_id, create=True)
+            self.clear_claim(path)
             try:
                 info = os.lstat(path)
             except FileNotFoundError:
@@ -1921,6 +1938,7 @@ class Relay:
             try:
                 path = pending_path(self.relay_id, create=True)
                 self.hold_live_lock()
+                self.clear_claim(path)
                 write_pending(path, text)
             except (OSError, VoiceError):
                 self.return_copy()
@@ -1955,6 +1973,14 @@ class Relay:
             return self.receipt is not None and os.fstat(self.receipt).st_mtime_ns == TAKEN_MTIME_NS
         except OSError:
             return False
+
+    def finish_confirmed(self):
+        try:
+            self.clear_claim(pending_path(self.relay_id))
+        except (OSError, VoiceError):
+            pass  # the next press must retry cleanup before it can start a dictation
+        self.forget_offer()
+        self.report(RelayState.DONE)
 
     def finish_offer(self):
         if self.copy_window is not None and not self.confirmed():
@@ -2026,7 +2052,7 @@ class Relay:
         if self.copy_window is not None and (not active_claim or self.status is not None):
             if self.confirmed():
                 untaken = False
-                self.forget_offer()
+                self.finish_confirmed()
             elif not untaken:
                 self.return_copy()
             else:
@@ -2153,7 +2179,7 @@ class Relay:
         self.waiting = None
         self.waiting_reason = None
         try:
-            if self.copy_window is not None:
+            if self.live is not None:
                 self.close_receipt()
                 self.receipt = os.open(path, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC)
             os.utime(path, follow_symlinks=False)  # opens the short window in which the editor accepts it
@@ -2242,10 +2268,17 @@ class Relay:
             self.delivery = None
             self._sync_enter_block()
             if self.confirmed():  # the draft was written but removing the claim failed
-                self.finish_offer()
+                self.finish_confirmed()
                 return
             try:  # an editor that took it but never confirmed (it died): the text comes back, it is never lost
                 if not os.path.lexists(path):
+                    info = os.lstat(claim)
+                    if self.receipt is not None and not os.path.samestat(info, os.fstat(self.receipt)):
+                        self.return_copy()
+                        return
+                    if info.st_mtime_ns == TAKEN_MTIME_NS:
+                        self.finish_confirmed()
+                        return
                     os.rename(claim, path)
             except FileNotFoundError:
                 if not os.path.lexists(path):
