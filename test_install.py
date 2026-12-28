@@ -627,13 +627,27 @@ class InstallerRequirementTests(unittest.TestCase):
         manifest = self.sb.home / '.local/share/whisptastic/.install-manifest.sha256'
         listed = manifest.read_bytes()
         self._unreadable(manifest)
+        folder = self.sb.home / '.local/share/whisptastic'
+        marker = self.sb.home / 'helper-ran'
+        _write_exec(folder / 'right-ctrl-service', f'#!/bin/sh\ntouch "{marker}"\n')
+        (folder / 'opencheck.py').write_text(f'from pathlib import Path\nPath({str(marker)!r}).touch()\n', encoding='utf-8')
 
-        for args in ((), ('--check',)):
-            with self.subTest(args=args):
-                refused = self.sb.run_install(*args)
-                self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
-                self.assertIn('.install-manifest.sha256 cannot be read', refused.stderr)
-                self.assert_no_raw_error(refused)
+        refused = self.sb.run_install()
+        self.assertEqual(refused.returncode, 1, refused.stdout + refused.stderr)
+        self.assertIn('.install-manifest.sha256 cannot be read', refused.stderr)
+        self.assert_no_raw_error(refused)
+        for script in (self.sb.src / 'install.sh', self.sb.home / '.local/share/whisptastic/install.sh'):
+            check = self.sb.run_install('--check', script=script)
+            said = check.stdout + check.stderr
+            self.assertEqual(check.returncode, 1, said)
+            self.assertIn('.install-manifest.sha256 cannot be read', said)
+            self.assertIn('ownership could not be checked', said)
+            self.assertIn('Summary', said)
+            self.assertIn('installed helpers could not be verified', said)
+            self.assertNotIn('does not match any known', said)
+            self.assertNotIn('Changed since it was installed', said)
+            self.assertFalse(marker.exists())
+            self.assert_no_raw_error(check)
         off = self.sb.run_install('--no-shell-integration')
 
         self.assertEqual(off.returncode, 1, off.stdout + off.stderr)
@@ -1660,7 +1674,11 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                     for args in (('--check',), ()) + (() if damage == 'partial' else (('--no-shell-integration',),)):
                         said = self.said(*args)
                         self.assertIn('.install-manifest.sha256', said)
-                        self.assertIn('out of the way', said)
+                        if damage == 'unreadable' and args == ('--check',):
+                            self.assertIn('ownership could not be checked', said)
+                            self.assertIn('Summary', said)
+                        else:
+                            self.assertIn('out of the way', said)
                         self.assertNotIn('needed for this run: i18n.py', said)
                     if damage != 'partial':
                         for args in (('--check',), ()):
@@ -1668,7 +1686,11 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                             out = source.stdout + source.stderr
                             self.assertEqual(source.returncode, 1, out)
                             self.assertIn('~/.local/share/whisptastic/.install-manifest.sha256', out)
-                            self.assertIn('out of the way', out)
+                            if damage == 'unreadable' and args == ('--check',):
+                                self.assertIn('ownership could not be checked', out)
+                                self.assertIn('Summary', out)
+                            else:
+                                self.assertIn('out of the way', out)
                             self.assertNotIn('Permission denied', out)
                             self.assertNotIn('Is a directory', out)
                     self.assertEqual(os.lstat(manifest).st_mode, before_mode)
@@ -1893,7 +1915,10 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                     for args in (('--check', *extra_args), extra_args):
                         source = self.sb.run_install(*args)
                         out = source.stdout + source.stderr
-                        self.assertEqual(source.returncode, 1, out)
+                        if rel == '.local/state/whisptastic/shell-files' and not args:
+                            self.assertEqual(source.returncode, 0, out)
+                        else:
+                            self.assertEqual(source.returncode, 1, out)
                         self.assertIn(f'~/{rel}', out)
                         if is_perm:
                             self.assertIn('Restore permissions', out)

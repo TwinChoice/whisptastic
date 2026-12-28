@@ -246,7 +246,7 @@ REQUIRED_MODEL=
 if [[ $SHELL_INT != off ]] || ((LIST_MODELS || ${#WANTED[@]})); then
   # The files of this folder that are installed, and read on the way. Listing the models reads only the catalog's.
   files=("${PROGRAM_FILES[@]}" "${PROGRAM_BINS[@]/#/bin/}")
-  ((!LIST_MODELS)) || files=(i18n.py backend.py models.json)
+  if ((LIST_MODELS || IN_TARGET)); then files=(i18n.py backend.py models.json); fi
   for f in "${files[@]}"; do
     [[ ! -f $HERE/$f || -r $HERE/$f ]] || {
       printf '%s cannot be read. Nothing was modified. Give yourself read access to it, then run %s again.\n' "$HERE/$f" "$RERUN" >&2
@@ -1051,11 +1051,21 @@ if ((! CHECK)) && command -v flock >/dev/null 2>&1; then
   fi
 fi
 
+MANIFEST_UNREADABLE=0
 if [[ -f $MANIFEST && ! -L $MANIFEST && ! -r $MANIFEST ]]; then
-  printf '%s cannot be read. Restore permissions on it, then run %s again.\n' "$(disp "$MANIFEST")" "$RERUN" >&2
-  exit 1
+  if ((CHECK)) && [[ $SHELL_INT != off ]]; then
+    MANIFEST_UNREADABLE=1
+  else
+    if ((IN_TARGET)); then
+      repair=$(fresh_copy "$MANIFEST")
+    else
+      repair="Move $(disp "$MANIFEST") out of the way, then run $RERUN again"
+    fi
+    printf '%s cannot be read. Restore permissions on it, then run %s again. To replace it, %s.\n' "$(disp "$MANIFEST")" "$RERUN" "${repair,}" >&2
+    exit 1
+  fi
 fi
-if [[ -L $MANIFEST || ( -e $MANIFEST && ( ! -f $MANIFEST || ! -r $MANIFEST || ! -w $MANIFEST ) ) ]]; then
+if ((!MANIFEST_UNREADABLE)) && [[ -L $MANIFEST || ( -e $MANIFEST && ( ! -f $MANIFEST || ! -r $MANIFEST || ! -w $MANIFEST ) ) ]]; then
   if ((IN_TARGET && !IS_CHECKOUT)); then
     printf '%s is not a readable, writable regular file. %s.\n' "$(disp "$MANIFEST")" "$(fresh_copy "$MANIFEST")" >&2
   else
@@ -1063,7 +1073,7 @@ if [[ -L $MANIFEST || ( -e $MANIFEST && ( ! -f $MANIFEST || ! -r $MANIFEST || ! 
   fi
   exit 1
 fi
-if [[ -f $MANIFEST && ! -L $MANIFEST ]]; then
+if [[ -f $MANIFEST && -r $MANIFEST && ! -L $MANIFEST ]]; then
   while IFS= read -r line || [[ -n $line ]]; do
     [[ $line =~ ^([0-9a-f]{64})[[:space:]][[:space:]](.+)$ ]] || continue
     # An interrupted update leaves a path listed with its old and its new hash; either one is ours.
@@ -1553,6 +1563,7 @@ check_put_target() {
   if [[ -z $new ]] && read_sha256; then new=$REPLY; fi
   if [[ -n $sha && $new == "$sha" ]]; then return 0; fi
   is_owned_put_target "$role" "$path" "$sha" && return 0
+  ((MANIFEST_UNREADABLE)) && return 0
   conflict "$path already exists and does not match any known Whisptastic file or install manifest; left untouched. Move or back it up manually, then run $RERUN again"
   return 1
 }
@@ -1592,7 +1603,7 @@ put() {  # put <role> <mode> <path> [hash of the content]  (content on stdin)
     fi
     return 0
   fi
-  if [[ -f $path ]] && ! is_owned_put_target "$role" "$path" "$sha"; then
+  if [[ -f $path ]] && ! is_owned_put_target "$role" "$path" "$sha" && ((!CHECK || !MANIFEST_UNREADABLE)); then
     fail "$path does not match any known Whisptastic file or install manifest; left untouched. Move or back it up yourself, then run $RERUN again"
   fi
   if ((CHECK)); then
@@ -1852,7 +1863,7 @@ shell_integration() {
   [[ $SHELL_INT != on ]] || again+=" --shell-integration"
   [[ $SHELL_INT != off ]] || again+=" --no-shell-integration"
   if ((SHELL_FILES_UNREADABLE)); then
-    todo "$SHELL_FILES cannot be read, so shell integration was not changed. Give yourself read access to it, then run $again"
+    todo "$SHELL_FILES cannot be read, so shell integration was not changed. Restore permissions on it, then run $again"
     return
   fi
   for rc in "${RC_FILES[@]}"; do
@@ -2017,7 +2028,7 @@ collect_blocked_write_paths() {  # collect_blocked_write_paths [all|program|othe
       add_blocked_write_path "$ENGINE_CURRENT" "exists and is not a symlink. Move or remove it yourself" 1
     fi
     check_writable_file 0 "$BUILD_LOG"
-    ((SHELL_FILES_UNREADABLE)) || check_writable_file 1 "$SHELL_FILES"
+    if [[ $scope == other ]] || ((!SHELL_FILES_UNREADABLE)); then check_writable_file 1 "$SHELL_FILES"; fi
     check_writable_file 1 "$ANSWER_FILE"
     check_writable_file 0 "$STATE_DIR/open.log"
   fi
@@ -2157,7 +2168,7 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
   # What this run executes, reads, compares or copies out of the program folder. A changed one would do harm, crash or
   # blame an intact file, while the user's own edit of any other file only has to be named.
   USED_FILES=" models.json backend.py i18n.py bridge.py relay.py hotkey.py keytest.py opencheck.py right-ctrl-service keyservice.py whisptastic-keys.service whisptastic.svg ${PROGRAM_BINS[*]/#/bin/} "
-  broken=() broken_paths=() used=() used_paths=() blocked_prog=() perm_prog=() listed=0 unlisted=0
+  broken=() broken_paths=() unreadable_paths=() used=() used_paths=() blocked_prog=() perm_prog=() listed=0 unlisted=0
   if ((!IS_CHECKOUT)); then
     collect_blocked_write_paths program
     for i in "${!BLOCKED_WRITE_PATHS[@]}"; do
@@ -2170,8 +2181,9 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
     if [[ -z ${MANIFEST_MAP[$path]:-} ]]; then unlisted=1; else listed=1; fi
     if [[ ! -f $path || ! -r $path ]]; then
       broken+=("$f"); broken_paths+=("$path")
-    elif ((IS_CHECKOUT)); then
-      continue  # a checkout: its files are in no manifest, and git shows what changed
+      [[ ! -f $path || -r $path ]] || unreadable_paths+=("$path")
+    elif ((IS_CHECKOUT || MANIFEST_UNREADABLE)); then
+      continue
     elif manifest_matches "$path" "${FILE_SHA["$path"]:-}"; then
       continue
     elif [[ $USED_FILES == *" $f "* ]]; then
@@ -2185,7 +2197,7 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
     fail "$MANIFEST does not list every program file, so they cannot be checked. $(fresh_copy "$MANIFEST")."
   fi
   # The install command takes unlisted program files over only when there is no manifest at all.
-  ((listed)) || broken_paths+=("$MANIFEST")
+  ((listed || MANIFEST_UNREADABLE)) || broken_paths+=("$MANIFEST")
   also= perm_note= model_warning=
   in_the_way=() perm_paths=("${perm_prog[@]}")
   if ((listed && !IS_CHECKOUT && ${#broken[@]} + ${#used[@]} + ${#blocked_prog[@]} + ${#perm_prog[@]})); then
@@ -2231,10 +2243,12 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
   fi
   ((${#perm_paths[@]} == 0)) || perm_note=" Restore permissions on: $(join_comma "${perm_paths[@]}")."
   broken_paths+=("${blocked_prog[@]}") used_paths+=("${blocked_prog[@]}")
-  ((${#broken[@]} == 0)) || fail "Missing or unreadable in $TARGET: $(join_comma "${broken[@]}").$also$perm_note $(fresh_copy "${broken_paths[@]}").$model_warning"
+  unreadable_note=
+  ((${#unreadable_paths[@]} == 0)) || unreadable_note="$(join_comma "${unreadable_paths[@]}") cannot be read. Restore permissions or move it out of the way. "
+  ((${#broken[@]} == 0)) || fail "${unreadable_note}Missing or unreadable in $TARGET: $(join_comma "${broken[@]}").$also$perm_note $(fresh_copy "${broken_paths[@]}").$model_warning"
   ((${#blocked_prog[@]} == 0)) || fail "Not an accessible directory: $(join_comma "${blocked_prog[@]}").$also$perm_note $(fresh_copy "${blocked_prog[@]}" "${in_the_way[@]}" "${broken_paths[@]}").$model_warning"
   # Going on would also write a manifest without the program files, and the next update would take them for foreign.
-  ((listed || IS_CHECKOUT)) || fail "$MANIFEST is missing or lists no program files, so they cannot be checked.$perm_note $(fresh_copy "$MANIFEST")."
+  ((listed || IS_CHECKOUT || MANIFEST_UNREADABLE)) || fail "$MANIFEST is missing or lists no program files, so they cannot be checked.$perm_note $(fresh_copy "$MANIFEST")."
   ((${#used[@]} == 0)) || fail "Changed since it was installed, and needed for this run: $(join_comma "${used[@]}").$also$perm_note $(fresh_copy "${used_paths[@]}").$model_warning"
   if ((${#perm_prog[@]})); then
     if ((${#changed_files[@]})); then
@@ -2426,6 +2440,9 @@ if ((ON_PATH)); then ok "$HOME/.local/bin is on PATH"
 else info "$HOME/.local/bin is not on PATH; add it or start directly with: $HOME/.local/bin/whisptastic"; fi
 
 step
+if ((MANIFEST_UNREADABLE)); then
+  todo "$MANIFEST cannot be read, so installed file ownership could not be checked. Restore permissions, then run $RERUN --check again"
+fi
 collect_blocked_write_paths all
 for i in "${!BLOCKED_WRITE_PATHS[@]}"; do
   conflict "${BLOCKED_WRITE_PATHS[i]} ${BLOCKED_WRITE_REASONS[i]}, then run $RERUN again"
@@ -3226,7 +3243,7 @@ if [[ -d "$HOME/.omp/agent" ]]; then
 fi
 shell_integration
 SERVICE_OFFER=
-if [[ -x $TARGET/right-ctrl-service ]]; then
+if ((!MANIFEST_UNREADABLE)) && [[ -x $TARGET/right-ctrl-service ]]; then
   service_status=$("$TARGET/right-ctrl-service" status || true)
   service_line=${service_status//Right Ctrl/$(key_block 'Right Ctrl')}
   case $service_status in
@@ -3435,7 +3452,9 @@ check_window() {
   WINDOW=opened
 }
 
-if window_is_open; then
+if ((MANIFEST_UNREADABLE)); then
+  info "not checked: installed helpers could not be verified"
+elif window_is_open; then
   info "not checked: Whisptastic is open (close its window to check it)"
 elif ((CHECK && TODOS > CHANGED_TODOS)); then
   info "not checked: the installation is missing or not up to date"
