@@ -6319,6 +6319,34 @@ with open(sys.argv[sys.argv.index('-o') + 1], 'wb') as f:
                     self.assertEqual(output.read_bytes(), prefix + tail)
                     output.unlink()
 
+    def test_model_cannot_gain_a_writer_during_final_verification(self):
+        """A writer that opens during verification could keep changing the model after its read-only rename."""
+        attempts = self.sb.root / 'writer-attempts'
+        _write_exec(self.sb.fakebin / 'sha256sum', f'''#!/usr/bin/python3
+import os, sys
+path = sys.argv[-1]
+if '/.download.' in path and path.endswith('.bin'):
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
+    except (PermissionError, BlockingIOError):
+        result = 'blocked'
+    else:
+        os.close(fd)
+        result = 'opened'
+    with open({str(attempts)!r}, 'a') as log:
+        print(result, file=log)
+os.execv('/usr/bin/sha256sum', sys.argv)
+''')
+        model = self.sb.home / '.local/share/whisptastic/models/ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+        for phase in ('engine build', 'model stage'):
+            with self.subTest(phase=phase):
+                model.unlink(missing_ok=True)
+                attempts.write_text('')
+                result = self.sb.run_install()
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(model.read_bytes(), self.sb.default_model_bytes)
+                self.assertEqual(set(attempts.read_text().splitlines()), {'blocked'})
+
     def test_blocked_partial_and_leftover_folders_preserve_bytes_until_repaired(self):
         """Bug: setup linked a read-only partial to the final file or aborted at rm on the next run."""
         self.assertEqual(self.sb.run_install().returncode, 0)
