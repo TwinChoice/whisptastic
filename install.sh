@@ -56,6 +56,14 @@ fi
 FILES_COMPARED=0  # until then only the install command finds out what else is in its way
 IS_CHECKOUT=0
 [[ ! -f $HERE/.git && ! -f $HERE/.git/HEAD ]] || IS_CHECKOUT=1  # .git is a file in a linked worktree
+join_comma() {
+  local out="" item
+  for item in "$@"; do
+    [[ -n $out ]] && out+=", "
+    out+="$item"
+  done
+  printf '%s' "$out"
+}
 # fresh_copy [PATH...]: how to get these program files back. The installed copy has no second copy of them, so it never
 # names itself, and the install command stops on a file it does not recognise, so what is still there has to go first.
 fresh_copy() {
@@ -643,15 +651,6 @@ disp() {
     [[ $s == "$home_no_slash" ]] && s="~"
   fi
   printf '%s' "$s"
-}
-
-join_comma() {
-  local out="" item
-  for item in "$@"; do
-    [[ -n $out ]] && out+=", "
-    out+="$item"
-  done
-  printf '%s' "$out"
 }
 
 wrap_todo_items() {
