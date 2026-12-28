@@ -6995,6 +6995,464 @@ class DictationTests(unittest.TestCase):
         self.assertTrue(d.poll())  # close() never waits
         self.assertTrue(self.wait_gone(d, 1))
 
+    HIDDEN_REPLY = 'print(\'{"version": 1, "text": "Hallo", "closes": true, "hides": true}\', flush=True)\n'
+
+    def hidden_reply_during_classification(self, suspend):
+        self.fake(self.HIDDEN_REPLY +
+                  'for line in sys.stdin.buffer:\n'
+                  '    sys.stdout.buffer.write(line); sys.stdout.buffer.flush()\n'
+                  'time.sleep(30)\n')
+        d = self.start()
+        answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
+        self.addCleanup(answer.close)
+        parsing, proceed, finished = threading.Event(), threading.Event(), threading.Event()
+        parse = d.parse
+
+        def held_parse(raw):
+            parsing.set()
+            if not proceed.wait(3):
+                raise TimeoutError('reply classification did not resume')
+            return parse(raw)
+
+        texts = []
+        reader = threading.Thread(target=lambda: texts.append(d.read_text(self.parent_r)))
+        relay = load_relay().Relay('OpenCode', ['/bin/true'])
+        relay.dictation = d
+        d.KILL_AFTER = 0
+        with patch.object(d, 'parse', side_effect=held_parse):
+            reader.start()
+            self.assertTrue(parsing.wait(3))
+            os.kill(d.child.pid, signal.SIGSTOP)
+            self.assertTrue(os.WIFSTOPPED(os.waitpid(d.child.pid, os.WUNTRACED)[1]))
+            self.addCleanup(lambda: os.kill(d.child.pid, signal.SIGCONT) if d.child.poll() is None else None)
+
+            def stop():
+                if suspend:
+                    relay.end_windows(keep_hidden=True)
+                else:
+                    d.agent_ended()
+                finished.set()
+
+            stopper = threading.Thread(target=stop)
+            stopper.start()
+            try:
+                self.assertFalse(finished.wait(0.1))
+            finally:
+                proceed.set()
+                reader.join(3)
+                stopper.join(3)
+            self.assertFalse(reader.is_alive())
+            self.assertFalse(stopper.is_alive())
+        self.assertEqual(texts, [b'Hallo'])
+        self.assertIsNone(d.child.poll())
+        if suspend:
+            d.agent_ended()
+        d.close()
+        os.kill(d.child.pid, signal.SIGCONT)
+        self.assertTrue(select.select([answer], [], [], 3)[0])
+        self.assertEqual(answer.readline(), b'{"state": "agent_gone"}\n')
+        self.assertIsNone(d.child.poll())
+
+    def test_close_does_not_wait_for_reply_input(self):
+        self.fake('time.sleep(30)\n')
+        d = self.start()
+        selecting, proceed, closed = threading.Event(), threading.Event(), threading.Event()
+        select_ready = self.bridge.select.select
+
+        def held_select(*args):
+            selecting.set()
+            if not proceed.wait(3):
+                raise TimeoutError('reply wait did not resume')
+            return select_ready(*args)
+
+        reader = threading.Thread(target=lambda: d.read_text(self.parent_r))
+        with patch.object(self.bridge.select, 'select', side_effect=held_select):
+            reader.start()
+            self.assertTrue(selecting.wait(3))
+            closer = threading.Thread(target=lambda: (d.close(), closed.set()))
+            closer.start()
+            try:
+                self.assertTrue(closed.wait(1))
+            finally:
+                proceed.set()
+                reader.join(3)
+                closer.join(3)
+            self.assertFalse(reader.is_alive())
+            self.assertFalse(closer.is_alive())
+        self.assertNotEqual(d.child.wait(timeout=3), 0)
+
+    def test_suspend_waits_for_a_read_reply_to_be_classified(self):
+        self.hidden_reply_during_classification(suspend=True)
+
+    def test_agent_end_waits_for_a_read_reply_to_be_classified(self):
+        self.hidden_reply_during_classification(suspend=False)
+
+    def stopped_hidden_window(self, state):
+        self.fake(self.HIDDEN_REPLY +
+                  'for line in sys.stdin.buffer:\n'
+                  '    sys.stdout.buffer.write(line); sys.stdout.buffer.flush()\n'
+                  'time.sleep(30)\n')
+        d = self.start()
+        answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
+        self.addCleanup(answer.close)
+        self.assertEqual(d.read_text(self.parent_r), b'Hallo')
+        os.kill(d.child.pid, signal.SIGSTOP)
+        self.assertTrue(os.WIFSTOPPED(os.waitpid(d.child.pid, os.WUNTRACED)[1]))
+        d.KILL_AFTER = 0
+        if state == 'keep_text':
+            self.assertTrue(d.release_text())
+        else:
+            d.agent_ended()
+            self.assertTrue(d.released)
+        d.close()
+        os.kill(d.child.pid, signal.SIGCONT)
+        self.assertTrue(select.select([answer], [], [], 3)[0])
+        self.assertEqual(answer.readline(), json.dumps({'state': state}).encode() + b'\n')
+        self.assertIsNone(d.child.poll())
+
+    def test_stalled_hidden_window_keeps_text_when_replacement_starts(self):
+        self.stopped_hidden_window('keep_text')
+
+    def test_stalled_hidden_window_keeps_text_when_agent_ends(self):
+        self.stopped_hidden_window('agent_gone')
+
+    def test_hidden_reply_survives_suspend_before_result_is_handled(self):
+        self.fake(self.HIDDEN_REPLY +
+                  'for line in sys.stdin.buffer:\n'
+                  '    sys.stdout.buffer.write(line); sys.stdout.buffer.flush()\n'
+                  'time.sleep(30)\n')
+        runtime = self.home / 'run'
+        runtime.mkdir(mode=0o700)
+        with patch.object(self.bridge, 'runtime_dir', return_value=runtime):
+            relay = load_relay().Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
+            self.addCleanup(relay.drop_pending)
+            d = self.start()
+            answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
+            self.addCleanup(answer.close)
+            text = d.read_text(self.parent_r)
+            relay.dictation, relay.dictating = d, True
+            relay.results.put((text, None, d))
+            relay.end_windows(keep_hidden=True)
+            self.assertIsNone(d.child.poll())
+            relay.handle_results()
+            self.assertIs(relay.window, d)
+            self.assertTrue(self.bridge.pending_path(relay.relay_id).exists())
+            relay.release_windows()
+            relay.end_windows()
+            self.assertTrue(select.select([answer], [], [], 3)[0])
+            self.assertEqual(answer.readline(), b'{"state": "delivering"}\n')
+            self.assertTrue(select.select([answer], [], [], 3)[0])
+            self.assertEqual(answer.readline(), b'{"state": "agent_gone"}\n')
+            self.assertIsNone(d.child.poll())
+
+    def hidden_reply_while_agent_ends_behind(self, queued_result):
+        self.fake(self.HIDDEN_REPLY +
+                  'for line in sys.stdin.buffer:\n'
+                  '    sys.stdout.buffer.write(line); sys.stdout.buffer.flush()\n'
+                  'time.sleep(30)\n')
+        runtime = Path(tempfile.mkdtemp(dir=self.home))
+        runtime.chmod(0o700)
+        with patch.object(self.bridge, 'runtime_dir', return_value=runtime):
+            relay_module = load_relay()
+            relay = relay_module.Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
+            self.addCleanup(relay.drop_pending)
+            d = self.start()
+            answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
+            self.addCleanup(answer.close)
+            text = d.read_text(self.parent_r)
+            path = self.bridge.pending_path(relay.relay_id, create=True)
+            if queued_result:
+                relay.dictation, relay.dictating = d, True
+                relay.results.put((text, None, d))
+            else:
+                relay.window = d
+                self.bridge.write_pending(path, text)
+                relay.delivery = (path, time.monotonic() + 10, time.monotonic())
+                relay.to_agent += relay.editor_key
+            with patch.object(signal, 'signal'), patch.object(relay, 'send'):
+                relay.end_from_behind()
+            relay.handle_results()
+            relay.check_delivery()
+            self.assertFalse(path.exists())
+            self.assertFalse(relay.to_agent)
+            self.assertIsNone(relay.delivery)
+            self.assertIsNone(relay.waiting)
+            self.assertTrue(select.select([answer], [], [], 3)[0])
+            self.assertEqual(answer.readline(), b'{"state": "agent_gone"}\n')
+            self.assertIsNone(d.child.poll())
+
+    def test_queued_hidden_reply_is_kept_when_the_agent_ends_behind(self):
+        self.hidden_reply_while_agent_ends_behind(queued_result=True)
+
+    def test_pending_hidden_reply_is_kept_when_the_agent_ends_behind(self):
+        self.hidden_reply_while_agent_ends_behind(queued_result=False)
+
+    def ending_behind_with_active_editor_claim(self, confirmed):
+        self.fake(self.HIDDEN_REPLY +
+                  'for line in sys.stdin.buffer:\n'
+                  '    sys.stdout.buffer.write(line); sys.stdout.buffer.flush()\n'
+                  'time.sleep(30)\n')
+        runtime = Path(tempfile.mkdtemp(dir=self.home))
+        runtime.chmod(0o700)
+        with patch.object(self.bridge, 'runtime_dir', return_value=runtime):
+            relay = load_relay().Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
+            self.addCleanup(relay.drop_pending)
+            self.addCleanup(self.bridge._release)
+            d = self.start()
+            answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
+            self.addCleanup(answer.close)
+            text = d.read_text(self.parent_r)
+            relay.window = d
+            path = self.bridge.pending_path(relay.relay_id, create=True)
+            self.bridge.write_pending(path, text)
+            relay.deliver(path)
+            self.assertTrue(select.select([answer], [], [], 3)[0])
+            self.assertEqual(answer.readline(), b'{"state": "delivering"}\n')
+            with patch.dict(os.environ, {'WHISPTASTIC_RELAY': relay.relay_id}):
+                self.assertEqual(self.bridge.take_pending(), b'Hallo')
+                with patch.object(signal, 'signal'), patch.object(relay, 'send'):
+                    relay.end_from_behind()
+                self.assertFalse(select.select([answer], [], [], 0.1)[0])
+                self.assertTrue(self.bridge.taking_path(path).exists())
+                if confirmed:
+                    self.bridge.taken()
+                else:
+                    self.bridge.give_back(text)
+                relay.check_delivery()
+            self.assertTrue(select.select([answer], [], [], 3)[0])
+            expected = b'{"state": "done"}\n' if confirmed else b'{"state": "agent_gone"}\n'
+            self.assertEqual(answer.readline(), expected)
+
+    def test_ending_behind_waits_for_a_confirmed_editor_claim(self):
+        self.ending_behind_with_active_editor_claim(confirmed=True)
+
+    def test_ending_behind_keeps_a_failed_editor_claim(self):
+        self.ending_behind_with_active_editor_claim(confirmed=False)
+
+    def test_give_back_overlapping_shutdown_keeps_the_returned_text(self):
+        self.fake(self.HIDDEN_REPLY +
+                  'for line in sys.stdin.buffer:\n'
+                  '    sys.stdout.buffer.write(line); sys.stdout.buffer.flush()\n'
+                  'time.sleep(30)\n')
+        runtime = Path(tempfile.mkdtemp(dir=self.home))
+        runtime.chmod(0o700)
+        with patch.object(self.bridge, 'runtime_dir', return_value=runtime):
+            relay = load_relay().Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
+            self.addCleanup(relay.drop_pending)
+            self.addCleanup(self.bridge._release)
+            d = self.start()
+            answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
+            self.addCleanup(answer.close)
+            text = d.read_text(self.parent_r)
+            relay.window = d
+            path = self.bridge.pending_path(relay.relay_id, create=True)
+            self.bridge.write_pending(path, text)
+            relay.deliver(path)
+            self.assertTrue(select.select([answer], [], [], 3)[0])
+            self.assertEqual(answer.readline(), b'{"state": "delivering"}\n')
+            returned, proceed = threading.Event(), threading.Event()
+            write = self.bridge.write_pending
+
+            def pause_after_return(path, text):
+                write(path, text)
+                returned.set()
+                if not proceed.wait(3):
+                    raise TimeoutError('give-back did not resume')
+
+            with patch.dict(os.environ, {'WHISPTASTIC_RELAY': relay.relay_id}):
+                self.assertEqual(self.bridge.take_pending(), b'Hallo')
+                with patch.object(self.bridge, 'write_pending', side_effect=pause_after_return):
+                    editor = threading.Thread(target=self.bridge.give_back, args=(text,))
+                    editor.start()
+                    try:
+                        self.assertTrue(returned.wait(3))
+                        with patch.object(signal, 'signal'), patch.object(relay, 'send'):
+                            relay.end_from_behind()
+                        self.assertTrue(path.exists())
+                    finally:
+                        proceed.set()
+                        editor.join(3)
+                    self.assertFalse(editor.is_alive())
+                relay.check_delivery()
+            self.assertTrue(select.select([answer], [], [], 3)[0])
+            self.assertEqual(answer.readline(), b'{"state": "agent_gone"}\n')
+
+    def test_final_exit_keeps_a_give_back_between_the_two_file_looks(self):
+        self.fake(self.HIDDEN_REPLY +
+                  'for line in sys.stdin.buffer:\n'
+                  '    sys.stdout.buffer.write(line); sys.stdout.buffer.flush()\n'
+                  'time.sleep(30)\n')
+        runtime = Path(tempfile.mkdtemp(dir=self.home))
+        runtime.chmod(0o700)
+        with patch.object(self.bridge, 'runtime_dir', return_value=runtime):
+            relay_module = load_relay()
+            relay = relay_module.Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
+            self.addCleanup(relay.drop_pending)
+            self.addCleanup(self.bridge._release)
+            d = self.start()
+            answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
+            self.addCleanup(answer.close)
+            text = d.read_text(self.parent_r)
+            relay.window = d
+            path = self.bridge.pending_path(relay.relay_id, create=True)
+            self.bridge.write_pending(path, text)
+            relay.deliver(path)
+            self.assertTrue(select.select([answer], [], [], 3)[0])
+            self.assertEqual(answer.readline(), b'{"state": "delivering"}\n')
+            exists = os.path.lexists
+            returned = []
+
+            def give_back_after_missing(name):
+                present = exists(name)
+                if name == path and not present and not returned:
+                    returned.append(True)
+                    self.bridge.give_back(text)
+                return present
+
+            with patch.dict(os.environ, {'WHISPTASTIC_RELAY': relay.relay_id}):
+                self.assertEqual(self.bridge.take_pending(), b'Hallo')
+                relay.status = 143
+                with patch.object(relay_module.os.path, 'lexists', side_effect=give_back_after_missing):
+                    relay.release_windows()
+            self.assertTrue(returned)
+            self.assertTrue(select.select([answer], [], [], 3)[0])
+            self.assertEqual(answer.readline(), b'{"state": "agent_gone"}\n')
+            self.assertIsNone(d.child.poll())
+
+    def test_shutdown_waits_for_an_editor_lock_before_the_claim_rename(self):
+        self.fake(self.HIDDEN_REPLY +
+                  'for line in sys.stdin.buffer:\n'
+                  '    sys.stdout.buffer.write(line); sys.stdout.buffer.flush()\n'
+                  'time.sleep(30)\n')
+        runtime = Path(tempfile.mkdtemp(dir=self.home))
+        runtime.chmod(0o700)
+        with patch.object(self.bridge, 'runtime_dir', return_value=runtime):
+            relay = load_relay().Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
+            self.addCleanup(relay.drop_pending)
+            d = self.start()
+            answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
+            self.addCleanup(answer.close)
+            text = d.read_text(self.parent_r)
+            relay.window = d
+            path = self.bridge.pending_path(relay.relay_id, create=True)
+            self.bridge.write_pending(path, text)
+            relay.deliver(path)
+            self.assertTrue(select.select([answer], [], [], 3)[0])
+            self.assertEqual(answer.readline(), b'{"state": "delivering"}\n')
+            fd = os.open(path, os.O_RDONLY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with patch.object(signal, 'signal'), patch.object(relay, 'send'):
+                    relay.end_from_behind()
+                relay.check_delivery()
+                self.assertTrue(path.exists())
+                self.assertFalse(select.select([answer], [], [], 0.1)[0])
+                os.rename(path, self.bridge.taking_path(path))
+            finally:
+                os.close(fd)
+            relay.check_delivery()
+            self.assertTrue(select.select([answer], [], [], 3)[0])
+            self.assertEqual(answer.readline(), b'{"state": "agent_gone"}\n')
+
+    def test_confirmed_take_during_shutdown_is_not_returned_as_untaken(self):
+        self.fake(self.HIDDEN_REPLY +
+                  'for line in sys.stdin.buffer:\n'
+                  '    sys.stdout.buffer.write(line); sys.stdout.buffer.flush()\n'
+                  'time.sleep(30)\n')
+        runtime = Path(tempfile.mkdtemp(dir=self.home))
+        runtime.chmod(0o700)
+        with patch.object(self.bridge, 'runtime_dir', return_value=runtime):
+            relay_module = load_relay()
+            relay = relay_module.Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
+            self.addCleanup(relay.drop_pending)
+            d = self.start()
+            answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
+            self.addCleanup(answer.close)
+            text = d.read_text(self.parent_r)
+            relay.window = d
+            path = self.bridge.pending_path(relay.relay_id, create=True)
+            self.bridge.write_pending(path, text)
+            relay.deliver(path)
+            self.assertTrue(select.select([answer], [], [], 3)[0])
+            self.assertEqual(answer.readline(), b'{"state": "delivering"}\n')
+            open_file = os.open
+
+            def confirmed(name, flags, *args, **kwargs):
+                if name == path:
+                    path.unlink()
+                    raise FileNotFoundError(name)
+                return open_file(name, flags, *args, **kwargs)
+
+            with patch.object(relay_module.os, 'open', side_effect=confirmed), \
+                    patch.object(signal, 'signal'), patch.object(relay, 'send'):
+                relay.end_from_behind()
+            self.assertFalse(select.select([answer], [], [], 0.1)[0])
+            self.assertIsNone(relay.delivery)
+
+    def test_hidden_reply_is_kept_when_the_agent_exits_after_an_ending_signal(self):
+        here = Path(__file__).resolve().parent
+        agent = self.home / 'ending-agent.py'
+        self.fake(self.HIDDEN_REPLY +
+                  f'with open({str(self.log)!r}, "wb", buffering=0) as log:\n'
+                  '    for line in sys.stdin.buffer:\n'
+                  '        log.write(line)\n'
+                  '        if b"agent_gone" in line:\n'
+                  '            break\n')
+        for sig in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=sig):
+                self.log.unlink(missing_ok=True)
+                agent.write_text('import os, signal, tty\n'
+                                 'tty.setraw(0)\n'
+                                 'os.write(1, b"{ready}")\n'
+                                 'os.read(0, 100)\n'
+                                 'os.write(1, b"{editor-key}")\n'
+                                 f'os.kill(os.getpid(), {int(sig)})\n')
+                term = PtyTerminal(self, ['/usr/bin/python3', '-EsB', str(here / 'relay.py'), '--agent', 'opencode',
+                                          '--', '/usr/bin/python3', str(agent)], private_env(self, self.home))
+                self.assertTrue(term.read(b'{ready}', seconds=10))
+                os.write(term.fd, b'\x1b\x16')
+                self.assertTrue(term.read(b'{editor-key}', seconds=10))
+                self.assertEqual(term.proc.wait(timeout=10), 128 + sig)
+                wait_until(self, lambda: self.log.exists() and b'{"state": "agent_gone"}\n' in self.log.read_bytes(),
+                           'the window did not receive agent_gone after the agent exited')
+                self.assertIn(b'{"state": "agent_gone"}\n', self.log.read_bytes())
+
+    def test_a_hidden_window_is_told_when_the_agent_ends_before_it_took_the_text(self):
+        """Asked for: the text stays to copy when the agent ends after the relay read it and before the editor took it."""
+        self.fake(self.HIDDEN_REPLY +
+                  f'with open({str(self.log)!r}, "wb", buffering=0) as log:\n'
+                  '    for line in sys.stdin.buffer:\n'
+                  '        log.write(line)\n'
+                  '        if b"agent_gone" in line:\n'
+                  '            break\n'
+                  'time.sleep(30)\n')
+        runtime = self.home / 'run'
+        runtime.mkdir(mode=0o700)
+        with patch.object(self.bridge, 'runtime_dir', return_value=runtime):
+            relay = load_relay().Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
+            self.addCleanup(relay.drop_pending)
+            d = self.start()
+            relay.results.put((d.read_text(self.parent_r), None, d))
+            relay.handle_results()
+            path = self.bridge.pending_path(relay.relay_id)
+            self.assertTrue(os.path.lexists(path))  # no editor has taken it
+            relay.release_windows()
+            relay.end_windows()
+            self.assertFalse(os.path.lexists(path))  # an agent still ending must not take it as well
+        wait_until(self, lambda: self.log.exists() and b'{"state": "agent_gone"}\n' in self.log.read_bytes(),
+                   'the window did not receive agent_gone')
+        self.assertIn(b'{"state": "agent_gone"}\n', self.log.read_bytes())
+        self.assertIsNone(d.child.poll())  # on its own now, not ended by the relay
+
+    def test_closing_a_hidden_window_sends_no_end_of_file(self):
+        """An end of file reads as an ended agent there: the window would come back on screen before the signal."""
+        self.fake(self.HIDDEN_REPLY + 'time.sleep(30)\n')
+        d = self.start()
+        d.read_text(self.parent_r)
+        d.close()
+        self.assertIsNotNone(d.fd)
+        self.assertEqual(d.child.wait(timeout=2), -signal.SIGTERM)
+
     def test_a_window_outlives_the_ended_agent(self):
         """Card answer: when the agent ends mid-dictation the window stays. It is told so, closing the dictation
         afterwards leaves it running, and the ending relay does not wait for it."""
@@ -7760,7 +8218,7 @@ class RelayCodexRetryTests(unittest.TestCase):
         self.addCleanup(runtime.stop)
         agent = bridge.AGENTS['codex']
         self.r = self.relay.Relay(agent.host, ['/bin/true'], agent.key, retry_key=agent.retry_key)
-        self.r.window = Mock(send=Mock(return_value=True), poll=Mock(return_value=True), child=Mock(), closes=False)
+        self.r.window = Mock(send=Mock(return_value=True), poll=Mock(return_value=True), child=Mock(), closes=False, hides=False)
         self.path = bridge.pending_path(self.r.relay_id, create=True)
         bridge.write_pending(self.path, b'Hallo')
         with patch.object(self.relay.time, 'monotonic', return_value=100.0):
@@ -7838,7 +8296,7 @@ class RelayHandoverTests(unittest.TestCase):
 
     @staticmethod
     def fake_window(alive=True):
-        return Mock(send=Mock(return_value=True), poll=Mock(return_value=alive), child=Mock(), closes=False)
+        return Mock(send=Mock(return_value=True), poll=Mock(return_value=alive), child=Mock(), closes=False, hides=False)
 
     def test_a_window_not_yet_started_when_the_agent_ends_never_starts(self):
         """A dictation key just before: its window would open, and record, with nothing left to dictate to."""
@@ -7855,6 +8313,209 @@ class RelayHandoverTests(unittest.TestCase):
         path = self.bridge.pending_path(self.r.relay_id, create=True)
         self.bridge.write_pending(path, b'Hallo')
         return path
+
+    def test_a_hidden_window_gets_no_error_for_esc_to_close_and_the_desktop_is_told(self):
+        """A window that shows nothing: the notification still comes, and Esc to the agent must not end the window
+        that holds the text."""
+        self.window.hides = True
+        self.r.report('not_taken')
+        self.notify.assert_called_once_with(
+            'Text nicht übernommen\nDialog im Agenten schließen, dann [Strg+Leertaste] drücken.')
+        self.r.escaped()
+        self.window.close.assert_not_called()
+        self.assertIs(self.r.window, self.window)
+
+    def test_new_dictation_keeps_the_untaken_hidden_window(self):
+        self.window.hides = True
+        self.window.release_text.return_value = True
+        self.pending()
+        self.r.offered_again = True
+        with patch.object(self.relay.threading, 'Thread'):
+            self.assertTrue(self.r.pressed())
+        self.window.close.assert_not_called()
+        self.assertIsNone(self.r.window)
+        self.assertTrue(self.r.dictating)
+
+    def test_cancelling_replacement_does_not_reoffer_the_old_text(self):
+        self.window.hides = True
+        self.window.release_text.return_value = True
+        path = self.pending()
+        self.r.offered_again = True
+        with patch.object(self.relay.threading, 'Thread'):
+            self.assertTrue(self.r.pressed())
+            self.assertFalse(path.exists())
+            window = self.r.dictation
+            self.r.results.put((None, False, window))
+            self.r.handle_results()
+            self.assertTrue(self.r.pressed())
+        self.assertTrue(self.r.dictating)
+        self.assertIsNone(self.r.delivery)
+
+    def test_cancelling_replacement_without_hidden_copy_keeps_old_text_available(self):
+        path = self.pending()
+        self.r.offered_again = True
+        with patch.object(self.relay.threading, 'Thread'):
+            self.assertTrue(self.r.pressed())
+            self.assertTrue(path.exists())
+            window = self.r.dictation
+            self.r.results.put((None, False, window))
+            self.r.handle_results()
+            self.assertFalse(self.r.pressed())
+        self.assertFalse(self.r.dictating)
+        self.assertIsNotNone(self.r.delivery)
+
+    def test_replacement_waits_when_the_old_pending_file_cannot_be_removed(self):
+        self.window.hides = True
+        self.window.release_text.return_value = True
+        self.window.released = True
+        self.window.poll.return_value = False
+        self.window.child.poll.return_value = None
+        path = self.pending()
+        self.r.offered_again = True
+        path.parent.chmod(0o500)
+        self.addCleanup(path.parent.chmod, 0o700)
+        with patch.object(self.relay.threading, 'Thread'):
+            self.assertFalse(self.r.pressed())
+            self.assertTrue(path.exists())
+            self.assertFalse(self.r.dictating)
+            self.r.tend_windows()
+            self.assertIs(self.r.window, self.window)
+            path.parent.chmod(0o700)
+            self.assertTrue(self.r.pressed())
+            self.assertFalse(path.exists())
+        self.assertIsNone(self.r.delivery)
+
+    def test_returned_copy_is_not_reoffered_if_its_preview_closes_before_cleanup(self):
+        self.window.hides = True
+        self.window.release_text.return_value = True
+        self.window.released = True
+        path = self.pending()
+        self.r.offered_again = True
+        path.parent.chmod(0o500)
+        self.addCleanup(path.parent.chmod, 0o700)
+        with patch.object(self.relay.threading, 'Thread'):
+            self.assertFalse(self.r.pressed())
+            self.window.child.poll.return_value = 0
+            self.window.poll.return_value = False
+            self.r.tend_windows()
+            self.assertIsNone(self.r.window)
+            path.parent.chmod(0o700)
+            self.assertTrue(self.r.pressed())
+            self.assertFalse(path.exists())
+            self.r.results.put((None, False, self.r.dictation))
+            self.r.handle_results()
+            self.assertTrue(self.r.pressed())
+        self.assertIsNone(self.r.delivery)
+
+    def test_returned_copy_waits_when_pending_folder_cannot_be_searched(self):
+        self.window.hides = True
+        self.window.release_text.return_value = True
+        self.window.released = True
+        path = self.pending()
+        self.r.offered_again = True
+        path.parent.chmod(0o500)
+        self.addCleanup(path.parent.chmod, 0o700)
+        with patch.object(self.relay.threading, 'Thread'):
+            self.assertFalse(self.r.pressed())
+            self.window.child.poll.return_value = 0
+            self.window.poll.return_value = False
+            self.r.tend_windows()
+            path.parent.chmod(0o400)
+            self.assertFalse(self.r.pressed())
+            self.assertFalse(self.r.dictating)
+            path.parent.chmod(0o700)
+            self.assertTrue(self.r.pressed())
+            self.assertFalse(path.exists())
+
+    def test_foreground_agent_that_survives_a_signal_keeps_its_input_and_dictation(self):
+        for sig in (signal.SIGHUP, signal.SIGTERM):
+            with self.subTest(signal=sig):
+                self.r = self.relay.Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
+                self.r.to_agent += b'typed input'
+                self.r.signals.append(sig)
+                with patch.object(self.r, 'send'), patch.object(self.relay, 'terminal_gone', return_value=False):
+                    self.r.handle_signals()
+                self.assertEqual(self.r.to_agent, b'typed input')
+                with patch.object(self.relay.threading, 'Thread'):
+                    self.assertTrue(self.r.pressed())
+                self.assertTrue(self.r.dictating)
+
+    def test_foreground_key_bridge_keeps_queued_input_after_a_signal(self):
+        bridge = self.relay.KeyBridge(['/bin/true'])
+        bridge.to_agent += b'typed input'
+        bridge.signals.append(signal.SIGTERM)
+        with patch.object(bridge, 'send'):
+            bridge.handle_signals()
+        self.assertEqual(bridge.to_agent, b'typed input')
+
+    def test_a_dictation_key_cannot_start_after_the_agent_ends_behind_the_shell(self):
+        self.r.behind = True
+        with patch.object(self.relay.threading, 'Thread'):
+            self.assertFalse(self.r.pressed())
+        self.assertFalse(self.r.dictating)
+        self.assertIsNone(self.r.delivery)
+
+    def test_a_delivery_cannot_start_after_the_agent_is_ending(self):
+        path = self.pending()
+        for state, value in (('behind', True), ('hung_up', True), ('status', 0), ('ending', True)):
+            with self.subTest(state=state):
+                self.r.behind, self.r.hung_up, self.r.status, self.r.ending = False, False, None, False
+                self.r.to_agent.clear()
+                self.r.delivery = None
+                setattr(self.r, state, value)
+                self.r.deliver(path)
+                self.assertFalse(self.r.to_agent)
+                self.assertIsNone(self.r.delivery)
+                self.assertTrue(path.exists())
+
+    def test_new_dictation_waits_if_the_hidden_copy_cannot_be_released(self):
+        self.window.hides = True
+        self.window.release_text.return_value = False
+        path = self.pending()
+        self.r.offered_again = True
+        with patch.object(self.relay.threading, 'Thread') as thread:
+            self.assertFalse(self.r.pressed())
+        self.assertIs(self.r.window, self.window)
+        self.assertTrue(path.exists())
+        self.assertFalse(self.r.dictating)
+        thread.assert_not_called()
+
+    def test_new_dictation_keeps_an_expired_hidden_copy_before_removing_the_pending_file(self):
+        self.window.hides = True
+        self.window.release_text.return_value = True
+        path = self.pending()
+        self.r.hold_live_lock()
+        self.addCleanup(self.r.drop_pending)
+        old = time.time() - self.bridge.KEEP_SECONDS - 1
+        os.utime(path, (old, old))
+        with patch.object(self.relay.threading, 'Thread'):
+            self.assertTrue(self.r.pressed())
+        self.window.close.assert_not_called()
+        self.assertFalse(path.exists())
+        self.assertTrue(self.r.dictating)
+
+    def test_new_dictation_closes_a_hidden_window_after_the_text_was_taken(self):
+        self.window.hides = True
+        with patch.object(self.relay.threading, 'Thread'):
+            self.assertTrue(self.r.pressed())
+        self.window.close.assert_called_once()
+        self.assertTrue(self.r.dictating)
+
+    def test_ctrl_z_leaves_a_hidden_window_with_the_text_the_agent_has_not_taken(self):
+        """Asked for: the text stays until the agent took it. The agent may still end while stopped or after fg."""
+        self.window.hides = True
+        dictation = self.r.dictation = self.fake_window()
+        dictation.poll.return_value = False
+        self.window.poll.return_value = False
+        self.r.pid, self.r.master = 999999999, -1
+        with patch.object(self.relay.os, 'killpg'), patch.object(self.relay.termios, 'tcgetattr'), \
+                patch.object(self.r, 'raw'), patch.object(self.r, 'restore'), patch.object(self.r, 'send'), \
+                patch.object(self.relay.select, 'select', return_value=([], [], [])), \
+                patch.object(self.relay, 'window_size', return_value=None):
+            self.r.suspend()
+        self.window.close.assert_not_called()
+        dictation.close.assert_called_once()  # a window still recording is ended as before
+        self.assertIs(self.r.window, self.window)
 
     def test_report_goes_to_the_window_and_falls_back_to_a_notification(self):
         self.r.report('late')
@@ -7921,6 +8582,56 @@ class RelayHandoverTests(unittest.TestCase):
             self.r.check_delivery()
         self.assertEqual(self.sent(), [('waiting', 'editor'), 'failed'])
         self.assertFalse(self.r.keys.block_enter)  # the user can send again
+
+    def test_a_give_back_between_the_file_looks_is_not_reported_done(self):
+        path = self.pending()
+        self.r.deliver(path)
+        self.addCleanup(self.bridge._release)
+        exists = os.path.lexists
+        returned = []
+
+        def give_back_after_missing(name):
+            present = exists(name)
+            if name == path and not present and not returned:
+                returned.append(True)
+                self.bridge.give_back(b'Hallo')
+            return present
+
+        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id}):
+            self.assertEqual(self.bridge.take_pending(), b'Hallo')
+            with patch.object(self.relay.os.path, 'lexists', side_effect=give_back_after_missing):
+                self.r.check_delivery()
+        self.assertTrue(returned)
+        self.assertTrue(path.exists())
+        self.assertIsNotNone(self.r.delivery)
+        self.assertNotIn('done', self.sent())
+
+    def test_a_give_back_before_deadline_rename_is_not_reported_done(self):
+        path = self.pending()
+        self.r.deliver(path)
+        claim = self.bridge.taking_path(path)
+        self.addCleanup(self.bridge._release)
+        rename = os.rename
+        returned = []
+
+        def give_back_before_rename(source, target):
+            if source == claim:
+                returned.append(True)
+                self.bridge.give_back(b'Hallo')
+                raise FileNotFoundError(source)
+            return rename(source, target)
+
+        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id}):
+            self.assertEqual(self.bridge.take_pending(), b'Hallo')
+            self.bridge._release()
+            late = self.r.delivery[2] + self.relay.TAKE_SECONDS + 1
+            with patch.object(self.relay.time, 'monotonic', return_value=late), \
+                    patch.object(self.relay.os, 'rename', side_effect=give_back_before_rename):
+                self.r.check_delivery()
+        self.assertTrue(returned)
+        self.assertTrue(path.exists())
+        self.assertNotIn('done', self.sent())
+        self.assertIn('not_taken', self.sent())
 
     def test_a_text_taken_right_at_the_deadline_is_done(self):
         """Asked for: the window tells the truth. The editor confirms between the relay's two looks at the file."""
@@ -8175,6 +8886,79 @@ class RelayHandoverTests(unittest.TestCase):
                 patch.object(self.r, 'drain'):
             self.r.loop(98)
         return timeouts
+
+    def test_ending_signal_is_handled_before_a_ready_editor_key_is_written(self):
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        tty.setraw(slave)
+        os.set_blocking(slave, False)
+        self.r.master, self.r.pid = master, 999999999
+        self.r.to_agent += self.r.editor_key
+        calls = []
+
+        def ready(_r, _w, _x, _timeout=None):
+            calls.append(True)
+            if len(calls) == 1:
+                self.r.signals.append(signal.SIGTERM)
+                return [], [master], []
+            self.r.status = 0
+            return [], [], []
+
+        with patch.object(self.relay.select, 'select', side_effect=ready), \
+                patch.object(self.r, 'send'), patch.object(self.r, 'follow_service'), \
+                patch.object(self.r, 'drain'), patch.object(self.r, 'write_out'):
+            self.r.loop(-1)
+        with self.assertRaises(BlockingIOError):
+            os.read(slave, 100)
+
+    def test_hung_up_stdin_is_removed_from_the_next_select(self):
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        self.r.master, self.r.pid = master, 999999999
+        reads = []
+
+        def ready(read, _write, _errors, _timeout=None):
+            reads.append(list(read))
+            if len(reads) == 1:
+                self.r.signals.append(signal.SIGHUP)
+                return [0], [], []
+            self.r.status = 0
+            return [], [], []
+
+        with patch.object(self.relay.select, 'select', side_effect=ready), \
+                patch.object(self.relay, 'terminal_gone', return_value=True), \
+                patch.object(self.r, 'follow_service'), patch.object(self.r, 'drain'), \
+                patch.object(self.r, 'write_out'):
+            self.r.loop(-1)
+        self.assertIn(0, reads[0])
+        self.assertNotIn(0, reads[1])
+
+    def test_closed_key_service_is_not_read_from_old_readiness(self):
+        import socket
+        service, peer = socket.socketpair()
+        self.addCleanup(service.close)
+        self.addCleanup(peer.close)
+        self.r.service.sock = service
+        self.r.master, self.r.pid = 99, 999999999
+        calls = []
+
+        def ready(_read, _write, _errors, _timeout=None):
+            calls.append(True)
+            if len(calls) == 1:
+                self.r.signals.extend((signal.SIGCHLD, signal.SIGTERM))
+                return [service], [], []
+            self.r.status = 0
+            return [], [], []
+
+        with patch.object(self.relay.select, 'select', side_effect=ready), \
+                patch.object(self.r, 'reap', side_effect=lambda block: self.r.leave_service()), \
+                patch.object(self.r, 'send'), patch.object(self.r, 'follow_service'), \
+                patch.object(self.r, 'drain'), patch.object(self.r, 'write_out'):
+            self.r.loop(-1)
+        self.assertIsNone(self.r.service.sock)
+        self.assertEqual(self.r.status, 0)
 
     def test_handover_polls_during_initial_service_timer_and_keeps_idle_and_esc_waits(self):
         now = [100.5]
@@ -9836,13 +10620,84 @@ class RelayWindowTests(unittest.TestCase):
         self.assertTrue(self.w.tick())
         self.assertEqual(self.w.state, 'pause')
 
-    def test_without_layer_shell_the_window_closes_as_before(self):
+    def hidden_after_the_read(self):
+        """Without layer shell: the text written and read by the relay, the window off the screen and waiting."""
         self.w.layered = False  # a normal window cannot give the keyboard back
+        self.w.window.set_visible(True)
         self.assertTrue(self.w.tick())
-        self.assertEqual(os.read(self.out_r, 4096), b'{"version": 1, "text": "Hallo Welt", "closes": true}\n')
-        self.assertFalse(self.w.tick())  # the relay has it
+        self.assertEqual(os.read(self.out_r, 4096),
+                         b'{"version": 1, "text": "Hallo Welt", "closes": true, "hides": true}\n')
+        self.assertTrue(self.w.tick())
+        self.assertFalse(self.w.window.get_visible())
+
+    def test_without_layer_shell_the_window_leaves_the_screen_and_ends_once_the_agent_has_the_text(self):
+        """Asked for: the text stays until the agent's editor took it. Nothing on screen changes for that."""
+        self.hidden_after_the_read()
+        self.send({'state': 'delivering'}, {'state': 'late'})
+        self.assertTrue(self.w.tick())
+        self.assertFalse(self.w.window.get_visible())
+        self.send({'state': 'done'})
+        self.assertFalse(self.w.tick())
         self.assertEqual((self.w.state, self.w.exit_code), ('closed', 0))
         self.assertFalse(self.w.result_due())  # not a second time on exit
+        self.w.player.play.assert_not_called()
+
+    def test_without_layer_shell_an_agent_that_ends_before_it_took_the_text_brings_the_window_back(self):
+        """Asked for: the text stays to copy when the agent ends after the relay read it and before the editor took it."""
+        self.hidden_after_the_read()
+        self.send({'state': 'agent_gone'})
+        self.assertTrue(self.w.tick())
+        self.assertTrue(self.w.window.get_visible())
+        self.assertEqual((self.w.state, self.preview_text()), ('preview', 'Hallo Welt'))
+        self.assertEqual(self.w.detail.get_text(), 'OpenCode ist beendet · nicht eingefügt')
+
+    def test_without_layer_shell_a_new_dictation_preserves_the_previous_text(self):
+        self.hidden_after_the_read()
+        self.send({'state': 'keep_text'})
+        self.assertTrue(self.w.tick())
+        self.assertTrue(self.w.window.get_visible())
+        self.assertEqual((self.w.state, self.preview_text()), ('preview', 'Hallo Welt'))
+        self.assertNotIn('beendet', self.w.detail.get_text())
+        self.assertFalse(self.w.args.relay)
+
+    def test_without_layer_shell_a_relay_that_dies_before_the_agent_took_the_text_brings_the_window_back(self):
+        """Asked for: the same with a relay that is killed and says nothing."""
+        self.hidden_after_the_read()
+        self.relay_dies()
+        self.assertTrue(self.w.tick())
+        self.assertTrue(self.w.window.get_visible())
+        self.assertEqual((self.w.state, self.preview_text()), ('preview', 'Hallo Welt'))
+
+    def test_without_layer_shell_done_read_before_the_window_saw_its_reply_taken_ends_it(self):
+        """A quick editor: the relay reports done before the window's next look at the pipe."""
+        self.w.layered = False
+        self.w.tick()
+        os.read(self.out_r, 4096)
+        self.send({'state': 'done'})
+        self.assertFalse(self.w.tick())
+        self.assertEqual((self.w.state, self.w.exit_code), ('closed', 0))
+
+    def test_without_layer_shell_an_untaken_text_survives_the_reoffer_period(self):
+        import bridge
+        self.hidden_after_the_read()
+        now = time.monotonic()
+        with patch('voice.time.monotonic', return_value=now):
+            self.send({'state': 'not_taken'})
+            self.assertTrue(self.w.tick())
+        self.assertFalse(self.w.window.get_visible())
+        self.w.player.play.assert_not_called()
+        with patch('voice.time.monotonic', return_value=now + bridge.KEEP_SECONDS + 1):
+            self.assertTrue(self.w.tick())
+            self.send({'state': 'agent_gone'})
+            self.assertTrue(self.w.tick())
+        self.assertEqual((self.w.state, self.preview_text()), ('preview', 'Hallo Welt'))
+
+    def test_without_layer_shell_a_failed_handover_ends_the_hidden_window(self):
+        """Nothing is left to hand over: no later agent end would reach a window that stayed."""
+        self.hidden_after_the_read()
+        self.send({'state': 'failed'})
+        self.assertFalse(self.w.tick())
+        self.assertEqual(self.w.state, 'closed')
 
     def test_a_failure_after_the_text_went_out_never_says_nothing_inserted(self):
         self.shell.set_keyboard_mode.side_effect = RuntimeError('compositor')
@@ -9920,8 +10775,9 @@ class RelayWindowTests(unittest.TestCase):
             self.w.tick()
             replies.append(os.read(read, 4096))
             self.w.tick()
-            self.send({'state': 'agent_gone'})  # the relay ends before the window has
-            os.close(read)
+            self.send({'state': 'done'})
+            os.close(read)  # the relay ends before the window has
+            self.w.tick()
 
         with os.fdopen(os.dup(self.w.out_fd), 'w') as stdout, patch('sys.stdout', stdout), \
                 patch.object(self.w.loop, 'run', loop), patch.object(self.w.window, 'present'), \
@@ -9931,7 +10787,7 @@ class RelayWindowTests(unittest.TestCase):
                 patch('voice.Audio', return_value=self.w.audio), patch('voice.add_unix_signal'), \
                 patch('voice.GLib.timeout_add'):
             self.assertEqual(self.w.run(), 0)
-        self.assertEqual(replies, [b'{"version": 1, "text": "Hallo Welt", "closes": true}\n'])
+        self.assertEqual(replies, [b'{"version": 1, "text": "Hallo Welt", "closes": true, "hides": true}\n'])
 
     def test_without_layer_shell_a_text_the_relay_no_longer_reads_stays_in_the_window(self):
         self.w.layered = False
@@ -9978,9 +10834,10 @@ class RelayWindowTests(unittest.TestCase):
             self.w.press(None, voice.Gdk.KEY_BackSpace, 22, 0)
         self.assertEqual(self.w.detail.get_text(), before)  # no discard question that could not be kept
         audio.assert_not_called()  # no fresh recorder to dictate into
-        self.assertEqual(os.read(self.out_r, 4096), b'{"version": 1, "text": "Hallo Welt", "closes": true}\n')
-        self.assertFalse(self.w.tick())
-        self.assertEqual((self.w.state, self.w.exit_code), ('closed', 0))
+        self.assertEqual(os.read(self.out_r, 4096),
+                         b'{"version": 1, "text": "Hallo Welt", "closes": true, "hides": true}\n')
+        self.assertTrue(self.w.tick())
+        self.assertEqual((self.w.state, self.w.window.get_visible()), ('handed', False))
 
     def test_without_layer_shell_backspace_still_asks_about_a_long_text_that_came_back(self):
         """Fault: with a key held, the agent ended and one Backspace discarded the unread text without asking."""
@@ -10114,7 +10971,7 @@ class RelayWindowTests(unittest.TestCase):
             self.w.tick()
         self.w.tick()
         self.assertEqual(got, [b'Hallo Welt'])
-        self.assertEqual((self.w.state, self.w.exit_code), ('closed', 0))
+        self.assertEqual((self.w.state, self.w.window.get_visible()), ('handed', False))
 
     def test_without_layer_shell_closing_still_asks_until_the_relay_has_a_long_text(self):
         """Closing asks about a long text until it is out, and out means read by the relay."""
@@ -10125,7 +10982,7 @@ class RelayWindowTests(unittest.TestCase):
         self.assertEqual(self.w.state, 'transcribe')
         os.read(self.out_r, 4096)
         self.w.tick()
-        self.assertEqual((self.w.state, self.w.exit_code), ('closed', 0))
+        self.assertEqual(self.w.state, 'handed')  # out: the window is off the screen, nothing left to ask about
 
     def test_without_layer_shell_a_notice_is_not_sent_into_the_closing_window(self):
         """Fault: the relay told the window that it was about to close, so no desktop notification appeared."""
@@ -10536,7 +11393,7 @@ class LastDictationTests(unittest.TestCase):
 
     @staticmethod
     def window():
-        return Mock(send=Mock(return_value=True), poll=Mock(return_value=True), child=Mock(), closes=False)
+        return Mock(send=Mock(return_value=True), poll=Mock(return_value=True), child=Mock(), closes=False, hides=False)
 
     def result(self, text, window=None):
         self.r.results.put((text, None, window or self.window()))
@@ -10915,8 +11772,8 @@ class RelayProtocolStateBaselineTests(unittest.TestCase):
     def test_all_relay_states_and_two_wait_reasons_are_defined(self):
         self.assertEqual(
             voice.RELAY_STATES,
-            ('delivering', 'waiting', 'late', 'not_taken', 'failed', 'done', 'again', 'agent_gone', 'rctrl_tap',
-             'rctrl_release', 'rctrl_pause'),
+            ('delivering', 'waiting', 'late', 'not_taken', 'failed', 'done', 'again', 'agent_gone', 'keep_text',
+             'rctrl_tap', 'rctrl_release', 'rctrl_pause'),
         )
         self.assertEqual(voice.RELAY_REASONS, ('busy', 'editor'))
 
@@ -11060,7 +11917,7 @@ class RelayLifecycleBaselineTests(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
         self.r = self.relay.Relay('Claude Code', ['/bin/true'], bridge.AGENTS['claude'].key)
-        self.window = self.r.window = Mock(send=Mock(return_value=True), poll=Mock(return_value=True), child=Mock(), closes=False)
+        self.window = self.r.window = Mock(send=Mock(return_value=True), poll=Mock(return_value=True), child=Mock(), closes=False, hides=False)
         p_notify = patch.object(self.relay, 'notify')
         self.notify = p_notify.start()
         self.addCleanup(p_notify.stop)
@@ -11081,7 +11938,7 @@ class RelayLifecycleBaselineTests(unittest.TestCase):
             thread.assert_called_once()
 
         # Result arrives while blocked by editor -> waiting: Enter unblocked
-        fake_win = Mock(send=Mock(return_value=True), poll=Mock(return_value=True), child=Mock(), closes=False)
+        fake_win = Mock(send=Mock(return_value=True), poll=Mock(return_value=True), child=Mock(), closes=False, hides=False)
         self.r.results.put((b'Hallo', None, fake_win))
         with patch.object(self.r, 'blocked', return_value='editor'):
             self.r.handle_results()

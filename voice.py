@@ -2358,10 +2358,15 @@ class VoiceWindow:
                 elif state == RelayState.AGENT_GONE:
                     self.agent_ended()
                     return True  # the pipe's end follows and no longer counts
+                elif state == RelayState.KEEP_TEXT and self.handed and not self.layered:
+                    self.args.host, self.args.relay, self.handed = None, False, False
+                    self.show_preview(self.payload)
+                    self.window.present()
+                    return True
                 elif state in TERMINAL_KEYS:
                     if not self.handed:
                         self.terminal_key(state)
-                elif self.handed and self.state == 'handed':
+                elif self.handed and (self.state == 'handed' or not self.layered):  # DONE may come before the next tick
                     self.show_relay(state, reason)
                 if self.state == WindowState.CLOSED:
                     return True  # a later line or the pipe's end must not change how the window closed
@@ -2376,11 +2381,12 @@ class VoiceWindow:
 
     def agent_ended(self):
         """The relay's agent is gone. What was said stays in this window, which now works without an agent: finishing
-        copies the text to the clipboard. A window with nothing to keep closes."""
+        copies the text to the clipboard. A window with nothing to keep closes. One hidden since the relay read its text
+        comes back."""
         host = self.args.host
         self.args.host, self.args.relay = None, False
         self.again_offered, self.start_gesture = False, None
-        if not self.layered:
+        if not self.layered and self.state != WindowState.HANDED:
             self.handed = False  # a relay whose agent is gone drops the reply: the text is still this window's
         if self.handed:
             if self.state != WindowState.HANDED or self.payload is None:  # None: only the last text was asked for
@@ -2391,6 +2397,8 @@ class VoiceWindow:
                 LayerShell.set_keyboard_mode(self.window, LayerShell.KeyboardMode.ON_DEMAND)
             self.close_button.set_tooltip_text(t('tip.close'))
             self.show_preview(self.payload)
+            if not self.layered:
+                self.window.present()
             return
         if self.state in (WindowState.PAUSE, WindowState.ERROR) and not self.total_seconds():
             self.finish()
@@ -2457,16 +2465,18 @@ class VoiceWindow:
         self.handed = True
         return True
 
-    def send_and_close(self):
-        """--relay without the floating layer: the text goes out while the window still exists, and the window closes
-        only once the relay has read it. A relay that stopped reading, or found its agent gone first, leaves it here.
-        Called on every tick until then."""
+    def send_and_hide(self):
+        """--relay without the floating layer: the text goes out while the window still exists, and the window leaves the
+        screen only once the relay has read it. A relay that stopped reading, or found its agent gone first, leaves it
+        here. Called on every tick until then. Hidden, it waits for the relay's DONE and comes back if the agent ends
+        first."""
         try:
             if not self.handed:
                 self.recorded = self.total_seconds()  # closing asks by it until the text is out
                 self.release_recorder()  # before the write: the next dictation may start as soon as the relay reads
-                # closes: the relay must not count on this window to show what happens to the text
-                if not self.write_reply({'version': 1, 'text': self.payload, 'closes': True}):
+                # closes: the relay must not count on this window to show what happens to the text. hides: it keeps the
+                # window until the agent has the text. A relay from before an update knows only closes and ends it.
+                if not self.write_reply({'version': 1, 'text': self.payload, 'closes': True, 'hides': True}):
                     self.show_finished()  # now: until the next tick, Backspace would still discard the text
                     return
             reader = select.poll()
@@ -2475,7 +2485,8 @@ class VoiceWindow:
             # can the count no longer change.
             gone = reader.poll(0)
             if not any(fcntl.ioctl(self.out_fd, termios.FIONREAD, bytes(4))):  # the bytes still unread in the pipe
-                self.finish(0)
+                self._transition(WindowState.HANDED)
+                self.window.set_visible(False)  # also gives the keyboard back to the terminal
             elif gone:
                 raise BrokenPipeError
         except OSError:  # its agent ended, or the relay itself
@@ -2490,7 +2501,7 @@ class VoiceWindow:
         is closed and the lock is free for the next dictation. again: no text, only the request for the relay's last one."""
         if not self.write_reply({'version': 1, 'again': True} if again else {'version': 1, 'text': self.payload}):
             if self.payload is not None:
-                self.show_finished()  # as in send_and_close()
+                self.show_finished()  # as in send_and_hide()
             return
         # The text is out: from here on a failure only costs looks, never a wrong "nothing inserted".
         try:
@@ -2518,6 +2529,12 @@ class VoiceWindow:
     def show_relay(self, state, reason):
         if state == RelayState.DONE:
             self.finish(0)
+            return
+        if not self.layered:  # hidden: the relay notifies the desktop of what there is to say
+            if state == RelayState.FAILED:
+                self.finish(0)
+                return
+            self.deadline = None  # the relay may outlive the reoffer period without the agent taking the text
             return
         view = relay_view(state, reason, self.args.host)
         self.relay_state = state
@@ -2600,7 +2617,7 @@ class VoiceWindow:
                         if self.layered:
                             self.hand_over()
                         else:
-                            self.send_and_close()
+                            self.send_and_hide()
                     elif self.args.host:
                         self.finish(0)
                     else:

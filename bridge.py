@@ -101,6 +101,7 @@ class RelayState(TextEnum):
     DONE = 'done'
     AGAIN = 'again'  # a last dictation is on offer (key R)
     AGENT_GONE = 'agent_gone'  # the agent ended: the window stays and copies the text to the clipboard
+    KEEP_TEXT = 'keep_text'  # another dictation replaces an untaken reply: show the old text to copy
     # Right Ctrl and Esc in the terminal while the window has no keyboard yet (it opens, or the compositor kept the
     # focus in the terminal). The window acts on them only before the handover (ignored once handed over).
     RCTRL_TAP = 'rctrl_tap'  # Right Ctrl tapped alone: as a tap in the window (start or finish hands-free)
@@ -210,7 +211,7 @@ class Spare:
 class Dictation:
     """The Whisptastic window of one relay dictation (voice.py --host AGENT --relay).
 
-    The window writes the finished text as one line and stays open; the relay then reports the handover with state
+    The window writes the finished text as one line and stays; the relay then reports the handover with state
     lines on the window's stdin (see voice.RelayInput). Writes never block: the pipe is non-blocking and every line is
     far below PIPE_BUF, so it arrives whole or not at all. A window that does not take a line counts as gone.
     The window runs in its own session, so Ctrl+Z in the terminal (killpg) never stops it.
@@ -226,8 +227,9 @@ class Dictation:
         self.closed = False  # close() came first (Ctrl+Z while the window was still starting)
         self.spare = None  # a Spare that may become this window
         self._starting = False
-        self.released = False  # agent_ended(): the window is on its own, close() leaves it
-        self.closes = False  # its reply said so: a window without the floating layer shows no handover states
+        self.released = False  # the window keeps the text on its own; close() must leave it
+        self.closes = False  # its reply said so: it ends by itself and takes no handover states
+        self.hides = False  # its reply said so: without the floating layer it is off the screen and only waits
         # start() runs on the relay's dictation thread while the main loop may already send (a Right Ctrl release):
         # lines sent before the window exists wait here and go out right after it started.
         self.lock = threading.Lock()
@@ -276,24 +278,35 @@ class Dictation:
 
     def agent_ended(self):
         """Tell the window and let it go: it keeps what was said, so close() must not end it afterwards. A window
-        that does not read the line within KILL_AFTER hangs and stays the relay's to kill. One that has not started
-        yet has heard nothing: it never starts."""
+        still recording that does not read the line within KILL_AFTER stays the relay's to kill. A hidden window has
+        already released its recorder and can receive the line later. One that has not started never starts."""
         with self.lock:
             started = self.child is not None
         if not started:
             self.close()
             return
+        self._release(RelayState.AGENT_GONE)
+
+    def release_text(self):
+        """Let a hidden window offer its untaken text before another dictation replaces it."""
+        return self._release(RelayState.KEEP_TEXT)
+
+    def _release(self, state):
         with self.lock:
-            if self.child.poll() is not None or not self._write_locked(RelayState.AGENT_GONE):
-                return
-            deadline = time.monotonic() + self.KILL_AFTER
-            # FIONREAD: the bytes still unread in the pipe. The window reads it from its main loop.
-            while any(fcntl.ioctl(self.fd, termios.FIONREAD, bytes(4))):
-                if time.monotonic() >= deadline or self.child.poll() is not None:
-                    return
-                time.sleep(0.005)
+            if self.released:
+                return True
+            if self.child is None or self.child.poll() is not None or not self._write_locked(state):
+                return False
+            if not self.hides:
+                deadline = time.monotonic() + self.KILL_AFTER
+                # A window still recording must read the release before the relay leaves it running.
+                while any(fcntl.ioctl(self.fd, termios.FIONREAD, bytes(4))):
+                    if time.monotonic() >= deadline or self.child.poll() is not None:
+                        return False
+                    time.sleep(0.005)
             self.released = True
             self._drop_input_locked()
+            return True
 
     def read_text(self, parent):
         """The cleaned text, AGAIN if the window asked for the last text once more, or None if the dictation was
@@ -310,18 +323,23 @@ class Dictation:
                     return None
                 if out not in ready:
                     continue
-                block = os.read(out.fileno(), 16384)
-                if block:
-                    chunks.extend(block)
-                    end = chunks.find(b'\n')
-                    if end >= 0:
-                        # first: a reply that parse() rejects comes from a window that closes all the same
-                        reply = json.loads(chunks[:end])
-                        self.closes = isinstance(reply, dict) and reply.get('closes') is True
-                        return self.parse(chunks[:end])
-                    if len(chunks) > MAX_REPLY:
-                        raise VoiceError('Dictation too long.')
-                    continue
+                # Emptying the pipe lets the window hide, so shutdown must see the classified reply.
+                with self.lock:
+                    block = os.read(out.fileno(), 16384)
+                    if block:
+                        chunks.extend(block)
+                        end = chunks.find(b'\n')
+                        if end >= 0:
+                            # A rejected reply still marks a window that closes by itself.
+                            reply = json.loads(chunks[:end])
+                            self.closes = isinstance(reply, dict) and reply.get('closes') is True
+                            text = self.parse(chunks[:end])
+                            if self.closes and reply.get('hides') is True:
+                                self.closes, self.hides = False, True
+                            return text
+                        if len(chunks) > MAX_REPLY:
+                            raise VoiceError('Dictation too long.')
+                        continue
                 # EOF without a line end: a window that writes its reply when it closes (no layer shell)
                 if self.child.wait(timeout=2) != 0 or not chunks:
                     return None
@@ -365,7 +383,8 @@ class Dictation:
             return
         self.closed = True
         self.early.clear()
-        self._drop_input_locked()
+        if not self.hides:  # an end of file would bring a hidden window back before the signal ends it
+            self._drop_input_locked()
         if self.spare is not None and self._starting:
             self.spare.cancel()
         if self.child is not None and self.child.poll() is None:
@@ -409,10 +428,12 @@ class Dictation:
                 self.kill_at = None
             return True
 
-    def close(self):
-        """End the window now (EOF and SIGTERM, SIGKILL later through poll()); wait only if start() is mid-handoff."""
+    def close(self, keep_hidden=False):
+        """End the window now, unless a stop must keep its hidden text. Wait for classification or a start handoff."""
         spare = None
         with self.lock:
+            if keep_hidden and self.hides:
+                return False
             if self.spare is not None and not self._starting:
                 spare, self.spare = self.spare, None
             self._close_locked()
@@ -420,6 +441,7 @@ class Dictation:
                 self._start_done.wait()
         if spare is not None:
             spare.end()
+        return True
 
 
 LIMIT = 1024 * 1024  # larger drafts are left untouched
