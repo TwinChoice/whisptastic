@@ -2551,9 +2551,9 @@ if ((CHECK && FRESH_INSTALL)); then
   info "Whisptastic is not installed yet (fresh first install)."
   info "Running $APPLY_RERUN will install $PROGRAM_TOTAL program files ($TARGET), build whisper.cpp $WHISPER_TAG ($ENGINE_ROOT), download $REQUIRED_MODEL (~$DEFAULT_MODEL_MB MB), and add ${#LAUNCHERS[@]} launchers in $HOME/.local/bin."
   if [[ -d "$HOME/.pi/agent" ]]; then info "Pi detected: $APPLY_RERUN will install its extension"; else
-    info "Pi not found (~/.pi/agent missing); after starting Pi for the first time, run $RERUN again, then /reload in Pi"; fi
+    info "Pi not found (~/.pi/agent missing); after starting Pi for the first time, run $APPLY_RERUN to install its extension, then /reload in Pi"; fi
   if [[ -d "$HOME/.omp/agent" ]]; then info "OMP detected: $APPLY_RERUN will install its extension"; else
-    info "OMP not found (~/.omp/agent missing); after starting OMP for the first time, run $RERUN again, then restart OMP"; fi
+    info "OMP not found (~/.omp/agent missing); after starting OMP for the first time, run $APPLY_RERUN to install its extension, then restart OMP"; fi
   printf '\n'
   if ((CONFLICTS)); then
     printf 'Fresh install blocked by %d conflict(s) (see CONFLICT above). Resolve them, then run %s.\n' "$CONFLICTS" "$RERUN"
@@ -3428,11 +3428,11 @@ if ((!CHECK)); then
   ((${#unstarted[@]} == 0)) || info "$(join_comma "${unstarted[@]}"): start once, then run $RERUN again"
 fi
 if ((CHECK)) && [[ $pi_ext_state == absent && $omp_ext_state == absent ]]; then
-  info "Pi and OMP extensions skipped (~/.pi/agent, ~/.omp/agent not found); after starting them, run $RERUN again, then /reload in Pi or restart OMP"
+  info "Pi and OMP extensions skipped (~/.pi/agent, ~/.omp/agent not found); after starting them, run $APPLY_RERUN to install them, then /reload in Pi or restart OMP"
 elif ((CHECK)) && [[ $pi_ext_state == absent ]]; then
-  info "Pi extension skipped (~/.pi/agent not found); after starting Pi, run $RERUN again, then /reload in Pi"
+  info "Pi extension skipped (~/.pi/agent not found); after starting Pi, run $APPLY_RERUN to install it, then /reload in Pi"
 elif ((CHECK)) && [[ $omp_ext_state == absent ]]; then
-  info "OMP extension skipped (~/.omp/agent not found); after starting OMP, run $RERUN again, then restart OMP"
+  info "OMP extension skipped (~/.omp/agent not found); after starting OMP, run $APPLY_RERUN to install it, then restart OMP"
 fi
 STAGE_NOTE[STAGE_INDEX]="$found_agents found, ${#missing_agents[@]} not installed"
 

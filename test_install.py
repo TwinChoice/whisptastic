@@ -2879,6 +2879,37 @@ class InstallerStatusAndUxTests(unittest.TestCase):
         self.assertIn('Start with: ~/.local/bin/whisptastic, or ~/.local/bin/pi-voice\n', out)
         self.assertIn('  info  Pi, OMP: start once, then run ./install.sh again\n', out)
 
+    def test_preview_names_the_install_command_for_missing_extensions(self):
+        """Extension advice from a preview must actually install the extensions."""
+        sb = InstallerSandbox(test_passes=True)
+        self.addCleanup(sb.cleanup)
+        fresh = sb.run_install('--check', '--shell-integration')
+        self.assertIn('after starting Pi for the first time, run ./install.sh --shell-integration '
+                      'to install its extension', fresh.stdout)
+        self.assertIn('after starting OMP for the first time, run ./install.sh --shell-integration '
+                      'to install its extension', fresh.stdout)
+        self.assertEqual(sb.run_install().returncode, 0)
+        installed = sb.home / '.local/share/whisptastic/install.sh'
+        pi = sb.home / '.pi/agent'
+        omp = sb.home / '.omp/agent'
+        for present, phrase in ((None, 'after starting them'),
+                                (pi, 'after starting OMP'),
+                                (omp, 'after starting Pi')):
+            with self.subTest(present=present):
+                if present:
+                    present.mkdir(parents=True)
+                result = sb.run_install('--check', '--shell-integration', script=installed)
+                self.assertIn(f'{phrase}, run ~/.local/share/whisptastic/install.sh --shell-integration '
+                              'to install', result.stdout)
+                if present:
+                    shutil.rmtree(present.parent)
+        pi.mkdir(parents=True)
+        omp.mkdir(parents=True)
+        result = sb.run_install('--shell-integration', script=installed)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((pi / 'extensions/whisptastic.ts').is_file())
+        self.assertTrue((omp / 'extensions/whisptastic.ts').is_file())
+
     def test_spaces_in_home_path_install_and_desktop_quoting(self):
         sb = InstallerSandbox(test_passes=True)
         self.addCleanup(sb.cleanup)
