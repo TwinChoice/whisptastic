@@ -1730,7 +1730,8 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
         """Unreadable, read-only, directory, symlink and partial file lists must not blame intact program files."""
         manifest = self.data / '.install-manifest.sha256'
         original = manifest.read_bytes()
-        for damage in ('unreadable', 'readonly', 'directory', 'symlink', 'partial'):
+        linked = self.sb.root / 'linked-manifest'
+        for damage in ('unreadable', 'readonly', 'directory', 'symlink', 'dangling symlink', 'partial'):
             with self.subTest(damage=damage):
                 if damage == 'unreadable':
                     manifest.chmod(0)
@@ -1739,9 +1740,12 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                 elif damage == 'directory':
                     manifest.unlink()
                     manifest.mkdir()
-                elif damage == 'symlink':
+                elif 'symlink' in damage:
+                    linked.unlink(missing_ok=True)
+                    if damage == 'symlink':
+                        linked.write_bytes(original)
                     manifest.unlink()
-                    manifest.symlink_to('/etc/hosts')
+                    manifest.symlink_to(linked)
                 else:
                     manifest.write_bytes(b'\n'.join(line for line in original.splitlines()
                                                     if line.endswith(b'/CHANGELOG.md')) + b'\n')
@@ -1756,9 +1760,10 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                             self.assertIn('Summary', said)
                         else:
                             self.assertIn('out of the way', said)
+                        self.assertEqual('is a symlink' in said, 'symlink' in damage, said)
                         self.assertNotIn('needed for this run: i18n.py', said)
                     if damage != 'partial':
-                        for args in (('--check',), ()):
+                        for args in (('--check',), (), ('--no-shell-integration',)):
                             source = self.sb.run_install(*args)
                             out = source.stdout + source.stderr
                             self.assertEqual(source.returncode, 1, out)
@@ -1768,16 +1773,21 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                                 self.assertIn('Summary', out)
                             else:
                                 self.assertIn('out of the way', out)
+                            self.assertEqual('is a symlink' in out, 'symlink' in damage, out)
                             self.assertNotIn('Permission denied', out)
                             self.assertNotIn('Is a directory', out)
                     self.assertEqual(os.lstat(manifest).st_mode, before_mode)
+                    if 'symlink' in damage:
+                        self.assertEqual(os.readlink(manifest), str(linked))
+                        self.assertEqual(linked.read_bytes() if linked.exists() else None,
+                                         original if damage == 'symlink' else None)
                     self.assertEqual((self.data / 'voice.py').read_bytes(), before_voice)
                 finally:
                     if damage in ('unreadable', 'readonly'):
                         manifest.chmod(0o600)
                     elif damage == 'directory':
                         manifest.rmdir()
-                    elif damage == 'symlink':
+                    elif 'symlink' in damage:
                         manifest.unlink()
                     manifest.write_bytes(original)
 

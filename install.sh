@@ -1095,10 +1095,12 @@ if [[ -f $MANIFEST && ! -L $MANIFEST && ! -r $MANIFEST ]]; then
   fi
 fi
 if ((!MANIFEST_UNREADABLE)) && [[ -L $MANIFEST || ( -e $MANIFEST && ( ! -f $MANIFEST || ! -r $MANIFEST || ! -w $MANIFEST ) ) ]]; then
+  problem='is not a readable, writable regular file'
+  [[ ! -L $MANIFEST ]] || problem='is a symlink and was left untouched'
   if ((IN_TARGET && !IS_CHECKOUT)); then
-    printf '%s is not a readable, writable regular file. %s.\n' "$(disp "$MANIFEST")" "$(fresh_copy "$MANIFEST")" >&2
+    printf '%s %s. %s.\n' "$(disp "$MANIFEST")" "$problem" "$(fresh_copy "$MANIFEST")" >&2
   else
-    printf '%s is not a readable, writable regular file. Move it out of the way, then run %s again.\n' "$(disp "$MANIFEST")" "$RERUN" >&2
+    printf '%s %s. Move it out of the way, then run %s again.\n' "$(disp "$MANIFEST")" "$problem" "$RERUN" >&2
   fi
   exit 1
 fi
