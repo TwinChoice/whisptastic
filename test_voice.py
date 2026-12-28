@@ -7633,6 +7633,86 @@ for line in sys.stdin:
             term.proc.send_signal(signal.SIGKILL if killed else signal.SIGTERM)
             self.assertTrue(select.select([gone], [], [], 10)[0], killed)
 
+    def signalled_handover(self, on_signal, ending_seconds):
+        """The real relay loop, terminal and editor functions; the signal comes while the editor key is still queued
+        between typed keys. Returns what the agent read, what its editor took and the states the window got."""
+        source = Path(__file__).resolve().parent
+        states, read, took = (self.base / name for name in ('states', 'read', 'took'))
+        for file in (states, read, took):
+            file.unlink(missing_ok=True)
+        launcher = self.base / '.local/bin/whisptastic'
+        launcher.write_text('#!/bin/sh\necho \'{"version":1,"text":"Hallo"}\'\n'
+                            f'while read -r line; do echo "$line" >> {states}; done\n')
+        launcher.chmod(0o755)
+        agent = self.base / 'agent'
+        agent.write_text(f'''#!/usr/bin/python3 -B
+import os, select, signal, sys, time, tty
+sys.path.insert(0, {str(source)!r})
+import bridge
+end = [time.monotonic() + 15]
+def on_signal(*_):
+    {on_signal}
+signal.signal(signal.SIGTERM, on_signal)
+signal.signal(signal.SIGHUP, on_signal)
+tty.setraw(0)
+os.write(1, b'{{ready}}')
+while time.monotonic() < end[0]:
+    if select.select([0], [], [], 0.02)[0]:
+        data = os.read(0, 100)
+        with open({str(read)!r}, 'ab') as f:
+            f.write(data)
+        if b'\\x07' in data:
+            text = bridge.take_pending()
+            if text:
+                with open({str(took)!r}, 'ab') as f:
+                    f.write(text)
+                bridge.taken()
+                end[0] = min(end[0], time.monotonic() + 0.5)
+''')
+        agent.chmod(0o755)
+        results = []
+        for sig in ('SIGTERM', 'SIGHUP'):
+            for file in (states, read, took):
+                file.unlink(missing_ok=True)
+            script = f'''import os, signal, sys
+sys.path.insert(0, {str(source)!r})
+import relay
+relay.ENDING_SECONDS = {ending_seconds}
+r = relay.Relay('Codex', [{str(agent)!r}])
+deliver, tend_spare, from_agent = r.deliver, r.tend_spare, r.from_agent
+seen = []
+def deliver_and_signal(path):
+    if not seen[1:]:
+        seen.append('signal')
+        r.to_agent += b'before '
+        deliver(path)
+        r.to_agent += b'after'
+        os.kill(os.getpid(), signal.{sig})
+    else:
+        deliver(path)
+def dictate_when_ready():
+    if r.received and not seen:
+        seen.append('dictation')
+        r.pressed()
+r.deliver, r.tend_spare = deliver_and_signal, dictate_when_ready
+sys.exit(r.run())'''
+            term = PtyTerminal(self, ['/usr/bin/python3', '-B', '-c', script], private_env(self, self.base))
+            term.read(seconds=20)
+            term.proc.wait(timeout=10)
+            text = lambda file: file.read_bytes() if file.exists() else b''
+            results.append((text(read), text(took), text(states)))
+        return results
+
+    def test_an_agent_that_tidies_up_after_a_signal_does_not_take_the_text_with_it(self):
+        for read, took, states in self.signalled_handover('end[0] = time.monotonic() + 0.5', 10):
+            self.assertEqual((read, took), (b'before after', b''))
+            self.assertIn(b'agent_gone', states)
+
+    def test_an_agent_that_survives_a_signal_gets_all_typed_keys_and_then_the_text(self):
+        for read, took, states in self.signalled_handover('pass', 0.5):
+            self.assertEqual((read, took), (b'before after\x07', b'Hallo'))
+            self.assertIn(b'done', states)
+
     def test_a_window_that_hangs_is_gone_before_the_relay_stops_or_ends(self):
         # Its recorder would go on, and no running relay could end it.
         source, relay = Path(__file__).resolve().parent, load_relay()
@@ -8617,6 +8697,87 @@ class RelayHandoverTests(unittest.TestCase):
                 with patch.object(self.relay.threading, 'Thread'):
                     self.assertTrue(self.r.pressed())
                 self.assertTrue(self.r.dictating)
+
+    def signalled(self, sig=signal.SIGTERM):
+        self.r.signals.append(sig)
+        with patch.object(self.r, 'send') as send, patch.object(self.relay, 'terminal_gone', return_value=False):
+            self.r.handle_signals()
+        send.assert_called_once()
+
+    def test_a_signal_takes_back_only_the_relays_editor_key(self):
+        """The user's own Ctrl+Alt+G is the same bytes and stays, like everything typed around it."""
+        for sig in (signal.SIGHUP, signal.SIGTERM):
+            with self.subTest(signal=sig):
+                self.setUp()
+                key, path = self.r.editor_key, self.pending()
+                self.r.to_agent += b'a' + key + b'b'
+                self.r.deliver(path)
+                self.r.to_agent += b'c' + key + b'\r'
+                self.signalled(sig)
+                self.assertEqual(bytes(self.r.to_agent), b'a' + key + b'b' + b'c' + key + b'\r')
+                self.assertEqual(self.r.waiting, path)
+                self.assertFalse(self.r.keys.block_enter)
+                self.r.check_delivery()
+                with patch.dict(os.environ, WHISPTASTIC_RELAY=self.r.relay_id):
+                    self.assertIsNone(self.bridge.take_pending())  # not for the user's own key either
+
+    def test_an_agent_that_survives_a_signal_gets_the_editor_key_once_later(self):
+        now = [100.0]
+        with patch.object(self.relay.time, 'monotonic', side_effect=lambda: now[0]):
+            path = self.pending()
+            self.r.deliver(path)
+            self.signalled()
+            now[0] += self.relay.ENDING_SECONDS - 0.1
+            self.r.check_delivery()
+            self.assertEqual(bytes(self.r.to_agent), b'')
+            now[0] += 0.2
+            self.r.check_delivery()
+            self.r.check_delivery()
+            self.assertEqual(bytes(self.r.to_agent), self.r.editor_key)
+            with patch.dict(os.environ, WHISPTASTIC_RELAY=self.r.relay_id):
+                self.assertEqual(self.bridge.take_pending(), b'Hallo')
+                self.bridge.taken()
+            self.r.check_delivery()
+        self.assertEqual(self.sent()[-1], 'done')
+
+    def test_a_text_finished_after_the_signal_waits_too_and_returns_when_the_agent_ends(self):
+        self.signalled()
+        path = self.pending()
+        self.r.deliver(path)
+        self.assertEqual(bytes(self.r.to_agent), b'')
+        self.r.status = 143
+        self.r.release_windows()
+        self.window.agent_ended.assert_called_once()
+
+    def test_waiting_for_an_ending_agent_sends_no_notification(self):
+        self.window.hides = True
+        self.r.deliver(self.pending())
+        self.signalled()
+        self.notify.assert_not_called()
+
+    def test_a_key_the_agent_already_has_keeps_its_delivery(self):
+        """Taking the text back now would open the user's own editor on that key. Only a queued retry goes."""
+        path = self.pending()
+        self.r.deliver(path)
+        self.r.key_sent = self.r.to_agent.sent(len(self.r.editor_key))
+        self.r.to_agent.press(self.r.editor_key)
+        self.signalled()
+        self.assertEqual(bytes(self.r.to_agent), b'')
+        self.assertEqual(self.r.delivery[0], path)
+        self.assertIsNone(self.r.waiting)
+
+    def test_a_partly_written_queue_still_knows_its_editor_key(self):
+        queue = self.relay.AgentInput()
+        queue += b'ab'
+        queue.press(b'\x1b\x07')
+        queue += b'cd'
+        self.assertFalse(queue.sent(1))
+        self.assertTrue(queue.withdraw())
+        self.assertEqual(bytes(queue), b'bcd')
+        queue.press(b'\x1b\x07')
+        self.assertTrue(queue.sent(4))  # up to the first half of the key
+        self.assertFalse(queue.withdraw())
+        self.assertEqual(bytes(queue), b'\x07')
 
     def test_foreground_key_bridge_keeps_queued_input_after_a_signal(self):
         bridge = self.relay.KeyBridge(['/bin/true'])

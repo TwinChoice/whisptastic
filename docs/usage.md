@@ -93,7 +93,8 @@ beside the Space setting lists all keys of the window.
 - If an agent behind a terminal launcher ends or crashes while you are dictating, the window stays. <kbd>Enter</kbd>
   transcribes and copies the text to the clipboard; if the window does not have the focus, press **Copy all**.
   <kbd>Esc</kbd> discards it as usual. If the agent ends after you finished, while the window still waits for it to take the
-  text, the window shows the text with **Copy all**. A window with nothing recorded closes. The same happens when the
+  text, the window shows the text with **Copy all**. After a signal that asks the agent to end, a text not yet requested
+  waits up to 10 s for that before it goes to an agent that keeps running. A window with nothing recorded closes. The same happens when the
   terminal launcher itself is killed or crashes.
 - Text that would start with `/`, `!` or `#` gets `Dictation: ` in front, so dictated text never runs as a command.
 - In `whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` and `pi-voice` the window stays after <kbd>Enter</kbd> until the editor

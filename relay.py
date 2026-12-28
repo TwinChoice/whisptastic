@@ -55,6 +55,7 @@ DRAIN_SECONDS = 0.5  # how long the relay waits for more output after the agent 
 DRAIN_BYTES = 256 * 1024  # and how much it reads at most: far more than a pseudo terminal holds
 SUSPEND_BYTES = 64 * 1024  # read at most this before Ctrl+Z stops the relay: a Linux pty holds about 20 KiB
 BEHIND_SECONDS = 2.0  # what an agent ended from behind the shell gets before its terminal goes
+ENDING_SECONDS = 10.0  # an agent still there this long after SIGTERM or SIGHUP lives on and gets the editor key again
 PASTE_START, PASTE_END = b'\x1b[200~', b'\x1b[201~'
 CSI = re.compile(rb'\x1b\[([0-9:;]*)([\x40-\x7e])')
 PRIVATE_MODE = re.compile(rb'\x1b\[\?([0-9;]*)([hl])')
@@ -1186,6 +1187,40 @@ BUSY_PHASES = frozenset({RelayPhase.DICTATING, RelayPhase.WAITING, RelayPhase.DE
 POLL_PHASES = frozenset({RelayPhase.WAITING, RelayPhase.DELIVERING, RelayPhase.LATE, RelayPhase.NOT_TAKEN})
 
 
+class AgentInput(bytearray):
+    """Input on its way to the agent, in order. It knows which bytes are the relay's own editor keys: the user can type
+    the same ones."""
+
+    def __init__(self):
+        super().__init__()
+        self.presses = []  # (start, end) of each editor key of which nothing was sent yet
+
+    def press(self, key):
+        self.presses.append((len(self), len(self) + len(key)))
+        self += key
+
+    def sent(self, count):
+        """Drop what the agent's terminal took; True if that includes an editor key. The rest of a key cut in two stays
+        in the queue: its first byte alone would be another key."""
+        del self[:count]
+        waiting = [(start - count, end - count) for start, end in self.presses if start >= count]
+        pressed = len(waiting) < len(self.presses)
+        self.presses = waiting
+        return pressed
+
+    def withdraw(self):
+        """Take the editor keys back; True if there were any."""
+        for start, end in reversed(self.presses):
+            del self[start:end]
+        found = bool(self.presses)
+        self.presses = []
+        return found
+
+    def clear(self):
+        super().clear()
+        self.presses = []
+
+
 class Relay:
     marks_session = True  # WHISPTASTIC_RELAY in the program's environment: an agent's session with its own dictation
 
@@ -1216,7 +1251,9 @@ class Relay:
         self.let_go_at = None  # when a LET_GO counts, as a tap or the end of a hold, unless the focus is lost first
         self.keys.paste_allowed = False  # until the agent turns bracketed paste on
         self.modes_tail = b''
-        self.to_agent = bytearray()
+        self.to_agent = AgentInput()
+        self.key_sent = False  # the agent's terminal took an editor key of this delivery
+        self.ending_until = float('-inf')  # no editor key before: a signal may be ending the agent (hold_key)
         self.results = queue.Queue()
         self.dictating = False
         self.offered_again = False
@@ -1387,7 +1424,8 @@ class Relay:
                     n = os.write(self.master, self.to_agent)
                     if self.to_agent[:n].endswith(b'\x1b'):
                         self.escape_at = time.monotonic()
-                    del self.to_agent[:n]
+                    if self.to_agent.sent(n):
+                        self.key_sent = True
                 except BlockingIOError:
                     pass
                 except OSError:
@@ -1499,8 +1537,10 @@ class Relay:
                 if terminal_gone():
                     self.hang_up()
                 elif not self.hung_up:
+                    self.hold_key()
                     self.send(sig)
             elif sig in ENDING:
+                self.hold_key()
                 self.send(signal.SIGTERM)  # end the agent cleanly, the relay restores the terminal afterwards
             elif sig == signal.SIGTSTP:  # kill -TSTP from outside: stop the agent, the keeper reports it
                 try:
@@ -1509,6 +1549,17 @@ class Relay:
                     pass
             elif sig == signal.SIGCONT:
                 pass  # handled where the relay stopped itself, see suspend()
+
+    def hold_key(self):
+        """Before a signal that may end the agent: one that still reads its input while it tidies up would take the text
+        into a draft that goes with it. What the user typed stays queued. The text waits for ENDING_SECONDS, or returns
+        to its window when the agent ends."""
+        self.ending_until = time.monotonic() + ENDING_SECONDS
+        if self.to_agent.withdraw() and self.delivery is not None and not self.key_sent:
+            path = self.delivery[0]
+            if os.path.lexists(path):  # else an editor the user opened took it already
+                self.delivery = None
+                self.deliver(path)
 
     def hang_up(self):
         """The agent's terminal goes, as it would without the relay when the user's is closed. The kernel sends one SIGHUP,
@@ -1998,6 +2049,8 @@ class Relay:
                 self.alert = state in ALERT_STATES
                 return
         key = NOTICES.get((state, reason))
+        if state == RelayState.WAITING and self.may_be_ending():
+            key = None  # the agent is most likely gone in a moment, and the window then says so
         if key:
             notify(t(key, keys=keytest.dictation_keys(brackets=True)))
 
@@ -2137,12 +2190,15 @@ class Relay:
         """The line the agent printed last, without escape sequences (redraws of the same line included)."""
         return ESCAPES.sub(b'', self.shown.rsplit(b'\n', 1)[-1]).decode('utf-8', 'replace')
 
+    def may_be_ending(self):
+        return time.monotonic() < self.ending_until
+
     def blocked(self):
         """Why the editor key must not be pressed now: 'editor' (the user's own editor is open, the key would go
-        into it, help in nano), 'busy' (see agent_busy) or None."""
+        into it, help in nano), 'busy' (see agent_busy and hold_key) or None."""
         if self.editor_open():
             return WaitReason.EDITOR
-        return WaitReason.BUSY if self.agent_busy() else None
+        return WaitReason.BUSY if self.may_be_ending() or self.agent_busy() else None
 
     def escaped(self):
         """A plain Esc went to the agent, where it also closes an open dialog. While the window shows a red error it
@@ -2189,7 +2245,8 @@ class Relay:
             return
         if self.reported != RelayState.NOT_TAKEN:  # else the keys of the failed delivery can still be queued
             forget_retries(self.relay_id)
-        self.to_agent += self.editor_key
+        self.to_agent.press(self.editor_key)
+        self.key_sent = False
         now = time.monotonic()
         self.delivery = (path, now + TAKE_SECONDS, now)
         self.retries_sent = 0
@@ -2256,7 +2313,7 @@ class Relay:
                 except (OSError, VoiceError):
                     pass
                 else:
-                    self.to_agent += self.editor_key
+                    self.to_agent.press(self.editor_key)
                     self.retries_sent = 2 if now - start >= 4.5 else 1
         if not pending_or_claim(path):
             self.delivery = None

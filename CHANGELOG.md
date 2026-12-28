@@ -241,6 +241,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   crashes the window.
   Without layer shell the text then stays in the window. It comes back to copy if the agent ends before taking it or a
   new dictation replaces it.
+  An agent told to end (SIGTERM, SIGHUP) while the relay's editor key is still queued no longer takes the text with it.
+  If it is still running after 10 s, it gets the text; what you typed reaches it either way.
 - **One press no longer discards a long finished text.** In the preview, from 30 s of audio and until the whole text is
   copied, <kbd>Esc</kbd> and × ask for a second press.
 - **A killed or crashed terminal launcher no longer takes the dictation with it.** A recording stays in the window, and a
