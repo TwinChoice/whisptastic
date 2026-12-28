@@ -649,16 +649,36 @@ class InstallerRequirementTests(unittest.TestCase):
             self.assertNotIn('Changed since it was installed', said)
             self.assertFalse(marker.exists())
             self.assert_no_raw_error(check)
-        off = self.sb.run_install('--no-shell-integration')
-
-        self.assertEqual(off.returncode, 1, off.stdout + off.stderr)
-        self.assertIn('.install-manifest.sha256 cannot be read', off.stderr)
-        self.assertIn('Restore permissions', off.stderr)
-        self.assert_no_raw_error(off)
-        self.assertIn('# >>> whisptastic >>>', bashrc.read_text(encoding='utf-8'))
-        self.assertTrue((self.sb.home / '.config/fish/conf.d/whisptastic.fish').exists())
+        for script, rerun in ((self.sb.src / 'install.sh', './install.sh'),
+                              (folder / 'install.sh', '~/.local/share/whisptastic/install.sh')):
+            for flags in (('--no-shell-integration',), ('--check', '--no-shell-integration')):
+                with self.subTest(script=script, flags=flags):
+                    off = self.sb.run_install(*flags, script=script)
+                    self.assertEqual(off.returncode, 1, off.stdout + off.stderr)
+                    self.assertIn('.install-manifest.sha256 cannot be read', off.stderr)
+                    self.assertIn('Restore permissions', off.stderr)
+                    self.assertEqual(off.stderr.count(f'run {rerun} {" ".join(flags)} again'), 2)
+                    self.assert_no_raw_error(off)
+                    self.assertIn('# >>> whisptastic >>>', bashrc.read_text(encoding='utf-8'))
+                    self.assertTrue((self.sb.home / '.config/fish/conf.d/whisptastic.fish').exists())
         manifest.chmod(0o600)
         self.assertEqual(manifest.read_bytes(), listed)  # not replaced by a list of what this run knew
+        removed = self.sb.run_install('--no-shell-integration')
+        self.assertEqual(removed.returncode, 0, removed.stdout + removed.stderr)
+        self.assertEqual(bashrc.read_text(encoding='utf-8'), '# mine\n')
+
+        other = InstallerSandbox()
+        self.addCleanup(other.cleanup)
+        other_bashrc = self._installed_with_shell_integration(other)
+        other_manifest = other.home / '.local/share/whisptastic/.install-manifest.sha256'
+        saved = other.root / 'saved-manifest'
+        other_manifest.chmod(0)
+        other_manifest.rename(saved)
+        saved.chmod(0o600)
+        removed = other.run_install('--no-shell-integration', script=other.home / '.local/share/whisptastic/install.sh')
+        self.assertEqual(removed.returncode, 0, removed.stdout + removed.stderr)
+        self.assertEqual(other_bashrc.read_text(encoding='utf-8'), '# mine\n')
+        self.assertTrue(saved.exists())
 
     def test_turning_the_integration_off_needs_no_readable_file_beside_the_installer(self):
         """It ended with a traceback and 'models.json is invalid', so the block stayed in .bashrc."""

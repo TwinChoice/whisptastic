@@ -1056,12 +1056,17 @@ if [[ -f $MANIFEST && ! -L $MANIFEST && ! -r $MANIFEST ]]; then
   if ((CHECK)) && [[ $SHELL_INT != off ]]; then
     MANIFEST_UNREADABLE=1
   else
-    if ((IN_TARGET)); then
+    again=$RERUN
+    if [[ $SHELL_INT == off ]]; then
+      ((!CHECK)) || again+=' --check'
+      again+=' --no-shell-integration'
+      repair="Move $(disp "$MANIFEST") out of the way, then run $again again"
+    elif ((IN_TARGET)); then
       repair=$(fresh_copy "$MANIFEST")
     else
-      repair="Move $(disp "$MANIFEST") out of the way, then run $RERUN again"
+      repair="Move $(disp "$MANIFEST") out of the way, then run $again again"
     fi
-    printf '%s cannot be read. Restore permissions on it, then run %s again. To replace it, %s.\n' "$(disp "$MANIFEST")" "$RERUN" "${repair,}" >&2
+    printf '%s cannot be read. Restore permissions on it, then run %s again. To replace it, %s.\n' "$(disp "$MANIFEST")" "$again" "${repair,}" >&2
     exit 1
   fi
 fi
