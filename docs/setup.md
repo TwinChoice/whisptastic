@@ -189,7 +189,8 @@ agent, so `codex -p <profile>` and `aider -v` start without dictation: use `code
 Where a launcher cannot run the relay, it prints one line that says why and starts the program without dictation:
 `$XDG_RUNTIME_DIR` is not a private (0700) tmpfs folder of yours, or, for `opencode`, `aider` and `agy`, your home
 folder path holds characters an editor command would have to quote, such as a space. Letters without accents, digits
-and `. _ / + - @ : ,` are fine. `codex-voice` only checks that `$XDG_RUNTIME_DIR` holds an absolute path.
+and `. _ / + - @ : ,` are fine. `codex-voice` only checks that `$XDG_RUNTIME_DIR` holds an absolute path. For `opencode`,
+OpenCode 1.x is also started without dictation with a short notice that version 2 is needed.
 
 Plain `herdr` becomes a function too: a call that shows Herdr in this terminal (no arguments, `--session`, `--remote`,
 `session attach`) starts as `whisptastic-agent herdr`, so [<kbd>Right Ctrl</kbd>](#right-ctrl-in-the-terminal) reaches its panes.
@@ -232,7 +233,8 @@ its draft file in `<project>/.codex/editor/` on disk; 0.165.x uses `$CODEX_HOME/
 
 Start OpenCode with `opencode-voice` instead of `opencode` (or plain `opencode` with the
 [shell integration](#shell-integration)). All arguments pass through. Press <kbd>Ctrl+Space</kbd> (reserve
-<kbd>Ctrl+Alt+V</kbd>) in the input field. Tested with OpenCode 2.4.0.
+<kbd>Ctrl+Alt+V</kbd>) in the input field. Requires OpenCode 2 or newer (tested with OpenCode 2.4.0); OpenCode 1.x
+starts without dictation with a short notice that version 2 is needed (also with the optional shell integration).
 
 For this session only, `opencode-voice` adds one key for OpenCode's external editor, <kbd>Ctrl+Alt+G</kbd>, next to yours
 (default <kbd>Ctrl+X</kbd> <kbd>E</kbd>). It passes it in `OPENCODE_CLI_CONFIG_CONTENT`, your config files stay unchanged. The relay presses

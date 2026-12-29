@@ -31,6 +31,12 @@ without_relay() {
   export WHISPTASTIC_AGENT_VOICE="${WHISPTASTIC_AGENT_VOICE:-} $name" WHISPTASTIC_NO_RELAY=1
   exec "$binary" "$@"
 }
+if [[ $name == opencode ]]; then
+  ver=$(timeout 3 "$binary" --version 2>/dev/null | head -n 1) || true
+  if [[ $ver =~ (^|[^0-9.])1\.[0-9] ]]; then
+    without_relay 'OpenCode 2 or newer is needed' "$@"
+  fi
+fi
 # OpenCode splits $VISUAL at spaces, Aider runs it through the shell: the path must not need quoting.
 [[ $share =~ ^[A-Za-z0-9._/+@:,-]+$ ]] || without_relay 'your home folder path would need quoting in an editor command' "$@"
 # The draft path below the runtime folder reaches the shell in Aider as well. Resolved, as draft-editor compares it

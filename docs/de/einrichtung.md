@@ -201,7 +201,8 @@ Kann ein Starter das Relay nicht betreiben, meldet er in einer Zeile den Grund u
 wenn `$XDG_RUNTIME_DIR` kein privater (0700) tmpfs-Ordner von dir ist oder, bei `opencode`, `aider` und `agy`, wenn der
 Pfad deines Home-Ordners Zeichen enthält, die ein Editor-Befehl in Anführungszeichen setzen müsste, etwa ein
 Leerzeichen. Buchstaben ohne Umlaute und Akzente, Ziffern und `. _ / + - @ : ,` sind in Ordnung. `codex-voice` prüft
-nur, ob in `$XDG_RUNTIME_DIR` ein absoluter Pfad steht.
+nur, ob in `$XDG_RUNTIME_DIR` ein absoluter Pfad steht. Bei `opencode` startet OpenCode 1.x ebenfalls ohne Diktat
+mit dem kurzen Hinweis, dass Version 2 nötig ist.
 
 Auch einfaches `herdr` wird zur Funktion: Ein Aufruf, der Herdr in diesem Terminal zeigt (ohne Argumente, `--session`,
 `--remote`, `session attach`), startet wie `whisptastic-agent herdr`, damit die
@@ -244,7 +245,8 @@ Codex legt seine Entwurfsdatei in `<Projekt>/.codex/editor/` auf der Festplatte 
 
 OpenCode mit `opencode-voice` statt `opencode` starten (oder einfach `opencode` mit der
 [Shell-Integration](#shell-integration)). Alle Argumente gehen durch. Im Eingabefeld <kbd>Strg+Leertaste</kbd>
-(Reserve <kbd>Strg+Alt+V</kbd>) drücken. Getestet mit OpenCode 2.4.0.
+(Reserve <kbd>Strg+Alt+V</kbd>) drücken. Voraussetzung ist OpenCode 2 oder neuer (getestet mit OpenCode 2.4.0);
+OpenCode 1.x startet ohne Diktat mit dem kurzen Hinweis, dass Version 2 nötig ist (auch mit der optionalen Shell-Integration).
 
 Nur für diese Sitzung ergänzt `opencode-voice` eine Taste für OpenCodes externen Editor, <kbd>Strg+Alt+G</kbd>, neben deiner
 (Standard <kbd>Strg+X</kbd> <kbd>E</kbd>). Es übergibt sie in `OPENCODE_CLI_CONFIG_CONTENT`, deine Konfigurationsdateien bleiben unverändert.

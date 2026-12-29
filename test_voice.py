@@ -9266,6 +9266,7 @@ class AgentVoiceLauncherTests(unittest.TestCase):
         for name in ('opencode', 'aider', 'agy', 'pi'):
             fake = self.bin / name
             fake.write_text('#!/usr/bin/python3\nimport json, os, sys\n'
+                            'if sys.argv[1:] == ["--version"]: print("2.4.0"); sys.exit(0)\n'
                             f'json.dump({{"argv": sys.argv[1:], "env": dict(os.environ), '
                             f'"tmp_mode": oct(os.stat(os.environ["TMPDIR"]).st_mode & 0o777)}}, open({str(self.out)!r}, "w"))\n')
             fake.chmod(0o755)
@@ -9302,6 +9303,18 @@ class AgentVoiceLauncherTests(unittest.TestCase):
         for given in (['--server', 'http://127.0.0.1:4096'], ['--server=http://127.0.0.1:4096'], ['--standalone']):
             _, seen = self.launch('opencode', *given)
             self.assertEqual(seen['argv'], given)
+
+    def test_opencode_1x_starts_without_dictation_and_names_version_2(self):
+        fake = self.bin / 'opencode'
+        fake.write_text('#!/usr/bin/python3\nimport json, os, sys\n'
+                        'if sys.argv[1:] == ["--version"]: print("1.19.6"); sys.exit(0)\n'
+                        'if "--standalone" in sys.argv[1:]: sys.exit(2)\n'
+                        f'json.dump({{"argv": sys.argv[1:], "env": dict(os.environ)}}, open({str(self.out)!r}, "w"))\n')
+        fake.chmod(0o755)
+        result, seen = self.launch('opencode', '-c', 'my dir')
+        self.assert_started_without_dictation(result, seen, 'opencode')
+        self.assertIn('OpenCode 2', result.stderr)
+        self.assertEqual(seen['argv'], ['-c', 'my dir'])
 
     def test_launchers_run_with_a_private_draft_folder_and_our_editor(self):
         here = Path(__file__).resolve().parent
@@ -9579,6 +9592,7 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
         for name in ('claude', 'codex', 'aider', 'opencode'):
             fake = fakes / name
             fake.write_text('#!/usr/bin/python3\nimport json, os, sys\n'
+                            'if sys.argv[1:] == ["--version"]: print("2.4.0"); sys.exit(0)\n'
                             f'json.dump({{"argv": sys.argv[1:], "visual": os.environ.get("VISUAL"), '
                             f'"no_relay": os.environ.get("WHISPTASTIC_NO_RELAY")}}, open({str(out)!r}, "w"))\nsys.exit(7)\n')
             fake.chmod(0o755)
@@ -10205,6 +10219,9 @@ SHELL_PROGRAMS = {'bash': ['bash', '-i', '-c'], 'zsh': ['zsh', '-i', '-c'], 'fis
 # A harness program that writes down how it was started: one JSON line per start.
 FAKE_HARNESS = '''#!/usr/bin/python3
 import json, os, sys
+if sys.argv[1:] == ['--version'] and not sys.stdout.isatty():
+    print('2.4.0')
+    sys.exit(0)
 with open(os.environ['WHISPTASTIC_TEST_SEEN'], 'a') as f:
     f.write(json.dumps({'name': os.path.basename(sys.argv[0]), 'argv': sys.argv[1:],
                         'tty': [os.isatty(0), os.isatty(1)],
