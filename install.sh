@@ -3829,7 +3829,7 @@ if [[ -d "$HOME/.omp/agent" ]]; then
 fi
 shell_integration
 SERVICE_OFFER=
-if ((!MANIFEST_UNREADABLE)) && [[ -x $TARGET/right-ctrl-service ]]; then
+if ((!MANIFEST_UNREADABLE && !OWN_FILES_UNVERIFIED)) && [[ -x $TARGET/right-ctrl-service ]]; then
   service_status=$("$TARGET/right-ctrl-service" status || true)
   service_line=${service_status//Right Ctrl/$(key_block 'Right Ctrl')}
   case $service_status in
@@ -4040,7 +4040,7 @@ check_window() {
   WINDOW=opened
 }
 
-if ((MANIFEST_UNREADABLE)); then
+if ((MANIFEST_UNREADABLE || OWN_FILES_UNVERIFIED)); then
   info "not checked: installed helpers could not be verified"
 elif window_is_open; then
   info "not checked: Whisptastic is open (close its window to check it)"

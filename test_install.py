@@ -1879,6 +1879,35 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
         self.said('--list-models', code=0)
         self.said('--check', code=0)
 
+    def test_a_list_that_appears_during_a_check_does_not_let_unchecked_files_run(self):
+        """An update can finish between the comparison and the file check. The check then goes on with a complete list."""
+        manifest = self.data / '.install-manifest.sha256'
+        listed = manifest.read_text(encoding='utf-8')
+        ran = self.sb.home / 'added-code-ran'
+        late = self.sb.root / 'late-list'
+        # The installer reads VERSION with head, after the comparison and before the file check.
+        _write_exec(self.sb.fakebin / 'head', f"""#!/usr/bin/bash
+[[ ! -e '{late}' ]] || /usr/bin/mv -- '{late}' '{manifest}'
+exec /usr/bin/head "$@"
+""")
+        for name, code, status in (('backend.py', f'\nopen({str(ran)!r}, "w").close()\n', 1),  # its bytecode is outdated
+                                   ('right-ctrl-service', f"#!/usr/bin/bash\n: > '{ran}'\n", 0)):
+            path = self.data / name
+            intact = path.read_bytes()
+            changed = (intact if name == 'backend.py' else b'') + code.encode()
+            path.write_bytes(changed)
+            late.write_text(listed.replace(hashlib.sha256(intact).hexdigest(), hashlib.sha256(changed).hexdigest()),
+                            encoding='utf-8')
+            manifest.unlink()
+            with self.subTest(name=name):
+                said = self.said('--check', code=status)
+                self.assertFalse(late.exists())
+                self.assertFalse(ran.exists(), said)
+                self.assertIn('not checked: installed helpers could not be verified', said)
+            ran.unlink(missing_ok=True)
+            path.write_bytes(intact)
+            manifest.write_text(listed, encoding='utf-8')
+
     def test_changed_bytecode_never_runs_in_place_of_the_checked_source(self):
         """Python trusts bytecode that holds the hash of its source, so code hidden there ran with every file intact."""
         ran = self.sb.home / 'added-code-ran'
