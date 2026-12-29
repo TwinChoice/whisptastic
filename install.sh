@@ -53,9 +53,20 @@ IN_TARGET=0
 if [[ -z ${WHISPTASTIC_RERUN:-} && -L $TARGET && $HERE -ef $TARGET && ! $PWD -ef $HERE ]]; then
   printf -v RERUN '%q' "$HERE/install.sh"
 fi
+# For Whisptastic's own Python files. Their bytecode in __pycache__ holds only a hash of the source, so a changed one
+# would run although the source matches the file list. With this prefix Python finds no bytecode and compiles the source.
+OWN_PYTHON=(/usr/bin/python3 -B -X pycache_prefix=/dev/null)
 FILES_COMPARED=0  # until then only the install command finds out what else is in its way
 IS_CHECKOUT=0
 [[ ! -f $HERE/.git && ! -f $HERE/.git/HEAD ]] || IS_CHECKOUT=1  # .git is a file in a linked worktree
+join_comma() {
+  local out="" item
+  for item in "$@"; do
+    [[ -n $out ]] && out+=", "
+    out+="$item"
+  done
+  printf '%s' "$out"
+}
 # fresh_copy [PATH...]: how to get these program files back. The installed copy has no second copy of them, so it never
 # names itself, and the install command stops on a file it does not recognise, so what is still there has to go first.
 fresh_copy() {
@@ -319,11 +330,74 @@ for f in models.json backend.py i18n.py; do
 done
 # The same validation as the app (backend.load_catalog, strict): one bad entry stops the installer instead
 # of installing from half a catalog. Captured first, because a failing process substitution would not stop set -e.
+# Importing a module runs it, so the installed copy first compares both modules with its file list. If one differs or
+# cannot be compared, only the JSON is read: --check and an install go on to the file check below, which says what to do.
+# The first line of the output is the result of that comparison. It is a run of its own, because a Python module it
+# loaded before reading the catalog could no longer be hidden by a foreign file there, and that file would go unnamed.
 catalog_status=0
+own_modules=trusted  # or unlisted, or changed and the names
+if ((IN_TARGET && !IS_CHECKOUT)); then
+  catalog=$(/usr/bin/python3 -I -B -c '
+import hashlib, json, os, re, sys
+from pathlib import Path
+here, manifest = sys.argv[1:]
+
+def changed_modules():
+    """The names that differ from the file list, or None if it does not cover both."""
+    names = ("i18n.py", "backend.py")
+    # Hashed before the list is read: an update running meanwhile lists a new hash before it replaces the file.
+    found = {name: hashlib.sha256((Path(here) / name).read_bytes()).hexdigest() for name in names}
+    listed = {name: set() for name in names}
+    try:
+        if os.path.islink(manifest):
+            return None
+        lines = Path(manifest).read_bytes().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        entry = re.fullmatch(rb"([0-9a-f]{64})\s\s(/.*)", line)
+        for name in names:
+            # Any home folder will do: after a rename the list still names the old one.
+            if entry and entry[2].endswith(b"/.local/share/whisptastic/" + name.encode()):
+                listed[name].add(entry[1].decode())
+    changed = [name for name in names
+               if listed[name] and (found[name] not in listed[name] or os.path.islink(os.path.join(here, name)))]
+    return changed if changed or all(listed.values()) else None
+
+def plain_catalog():
+    """The entries without the two modules. Checked as far as bash needs it, which evaluates what it calculates with."""
+    entries = json.loads((Path(here) / "models.json").read_text(encoding="utf-8"))["models"]
+    fields = (("id", r"[a-z0-9-]{1,40}"), ("file", r"ggml-[A-Za-z0-9._-]{1,80}\.bin"), ("sha256", r"[0-9a-f]{64}"),
+              ("bytes", r"[1-9][0-9]{0,15}"), ("url", r"https://[A-Za-z0-9._/-]+"))
+    for entry in entries:
+        if not all(re.fullmatch(pattern, str(entry[field])) for field, pattern in fields):
+            raise ValueError(entry)
+    if not any(entry.get("default", False) is True for entry in entries):
+        raise ValueError("no default model")
+    return entries
+
+changed = changed_modules()
+print("unlisted" if changed is None else " ".join(["changed", *changed]) if changed else "trusted", flush=True)
+if changed is None or changed:
+    try:
+        for m in plain_catalog():
+            print(m["id"], m["file"], m["sha256"], m["bytes"], int(m.get("default", False) is True), m["url"])
+    except Exception:
+        sys.exit(8)
+' "$HERE" "$MANIFEST") || catalog_status=$?
+  own_modules=${catalog%%$'\n'*}
+  catalog=${catalog#*$'\n'}
+fi
+if [[ $own_modules == changed* ]] && ((LIST_MODELS || catalog_status)); then  # the file check below is never reached
+  read -r -a changed_modules <<< "${own_modules#changed}"
+  printf 'Changed since it was installed, and needed for this run: %s. %s.\n' \
+    "$(join_comma "${changed_modules[@]}")" "$(fresh_copy "${changed_modules[@]/#/"$TARGET/"}")" >&2
+  exit 1
+fi
 read_catalog() {  # with "bypass", files in $HERE cannot replace Python's own modules
-  local flags=(-I -B)
+  local flags=(-I)
   [[ $1 != bypass ]] || flags+=(-S)
-  /usr/bin/python3 "${flags[@]}" -c '
+  "${OWN_PYTHON[@]}" "${flags[@]}" -c '
 import os, sys
 here, bypass = sys.argv[1], sys.argv[2] == "bypass"
 started_with = set(sys.modules)
@@ -393,7 +467,9 @@ for line in lines:
 }
 # The second pass decides whose fault a failure is: without files that hide a Python module, such as a json.py of the
 # user, an intact file can no longer fail because of them.
-catalog=$(read_catalog plain 2>/dev/null) || { catalog_status=0; catalog=$(read_catalog bypass) || catalog_status=$?; }
+if [[ $own_modules == trusted ]]; then
+  catalog=$(read_catalog plain 2>/dev/null) || { catalog_status=0; catalog=$(read_catalog bypass) || catalog_status=$?; }
+fi
 manifest_helper_state() {  # prints match, changed, or unknown for one file under $HERE
   local name=$1 sha
   if ((IN_TARGET)) && [[ -f $MANIFEST && -r $MANIFEST && ! -L $MANIFEST ]] && command -v sha256sum >/dev/null; then
@@ -578,15 +654,6 @@ disp() {
     [[ $s == "$home_no_slash" ]] && s="~"
   fi
   printf '%s' "$s"
-}
-
-join_comma() {
-  local out="" item
-  for item in "$@"; do
-    [[ -n $out ]] && out+=", "
-    out+="$item"
-  done
-  printf '%s' "$out"
 }
 
 wrap_todo_items() {
@@ -2440,7 +2507,7 @@ else
   printf 'Program folder: %s\n\n' "$(disp "$TARGET")"
 fi
 
-# Hashed before the first stage: the stages run and copy these files. Only the model list above had to load backend.py.
+# Hashed before the first stage: the stages run and copy these files.
 # Without sha256sum nothing can be compared, and the first stage stops with the packages to install.
 changed_files=() changed_paths=()
 HAVE_SHA256SUM=0
@@ -2486,8 +2553,8 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
   also= perm_note= model_warning=
   in_the_way=() perm_paths=("${perm_prog[@]}")
   if ((listed && !IS_CHECKOUT && ${#broken[@]} + ${#used[@]} + ${#blocked_prog[@]} + ${#perm_prog[@]})); then
-    # The install command stops on each of these, so one message names them all.
-    FILES_COMPARED=1
+    # The install command stops on each of these, so one message names them all, unless the model list is unchecked.
+    [[ $own_modules != trusted ]] || FILES_COMPARED=1
     in_the_way=("${changed_paths[@]}")
     ((${#broken[@]} == 0)) || in_the_way+=("${used_paths[@]}")
     ((${#broken[@]} + ${#used[@]} == 0)) || in_the_way+=("${blocked_prog[@]}")
@@ -2544,6 +2611,14 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
   fi
   FILES_COMPARED=1
 fi
+# The two modules may not have been compared, although the file check passed: --check goes on with a list it cannot
+# read, and an update that finishes in between completes the list. --check then runs none of the installed copy's own
+# files, while an install would need them.
+OWN_FILES_UNVERIFIED=0
+[[ $own_modules == trusted ]] || OWN_FILES_UNVERIFIED=1
+if ((OWN_FILES_UNVERIFIED && HAVE_SHA256SUM && !CHECK)); then
+  fail "The installed files changed while this run was starting. Nothing was modified. Run $RERUN again."
+fi
 
 step
 # backend.py runs some tools only from here: one found elsewhere on PATH would pass setup and fail at recording.
@@ -2590,7 +2665,7 @@ else info "No Wayland display in this shell (WAYLAND_DISPLAY is unset); Whisptas
 if [[ -n ${XDG_RUNTIME_DIR:-} && -S ${XDG_RUNTIME_DIR}/pipewire-0 ]]; then ok "PipeWire socket available"
 else info "PipeWire socket not detected in XDG_RUNTIME_DIR; recording needs a running PipeWire session"; fi
 
-mapfile -d '' -t BWRAP_PROBE_ARGS < <(/usr/bin/python3 -I -B -c '
+((OWN_FILES_UNVERIFIED)) || mapfile -d '' -t BWRAP_PROBE_ARGS < <("${OWN_PYTHON[@]}" -I -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import backend
@@ -2684,7 +2759,9 @@ offer_bwrap_apparmor() {
   fi
 }
 
-if bwrap_probe; then
+if ((OWN_FILES_UNVERIFIED)); then
+  info "bubblewrap sandbox not checked: backend.py could not be verified"
+elif bwrap_probe; then
   ok "bubblewrap user namespace sandbox works"
 else
   offer_bwrap_apparmor || true
@@ -3300,7 +3377,7 @@ fi
 
 # The opening check needs the window lock, and a window still dictating would go on with the old program. A window whose
 # text is finished has given the lock up: the update goes ahead, and that preview runs the old program until it closes.
-window_is_open() { /usr/bin/python3 -EsB "$HERE/opencheck.py" running 2>/dev/null; }
+window_is_open() { "${OWN_PYTHON[@]}" -Es "$HERE/opencheck.py" running 2>/dev/null; }
 if ((! CHECK)) && window_is_open; then
   if [[ -t 0 && -t 1 ]]; then
     printf '\n'
@@ -3757,7 +3834,7 @@ if [[ -d "$HOME/.omp/agent" ]]; then
 fi
 shell_integration
 SERVICE_OFFER=
-if ((!MANIFEST_UNREADABLE)) && [[ -x $TARGET/right-ctrl-service ]]; then
+if ((!MANIFEST_UNREADABLE && !OWN_FILES_UNVERIFIED)) && [[ -x $TARGET/right-ctrl-service ]]; then
   service_status=$("$TARGET/right-ctrl-service" status || true)
   service_line=${service_status//Right Ctrl/$(key_block 'Right Ctrl')}
   case $service_status in
@@ -3828,7 +3905,8 @@ os.replace(tmp, path)  # atomic: Herdr never sees a half-written config
   fi
 fi
 # start <plain> <launcher>: how to start a harness with dictation, plain when the shell integration is on
-EXTRA_KEY=$(/usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import hotkey; print(hotkey.label(hotkey.configured()) if hotkey.configured() else "")' "$HERE")
+EXTRA_KEY=
+((OWN_FILES_UNVERIFIED)) || EXTRA_KEY=$("${OWN_PYTHON[@]}" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import hotkey; print(hotkey.label(hotkey.configured()) if hotkey.configured() else "")' "$HERE")
 start() { if ((SHELL_ACTIVE)); then printf '%s (or %s)' "$1" "$2"; else printf '%s' "$2"; fi; }
 agent_row() {
   local name=$1 cmd=$2 keys colw=25
@@ -3937,7 +4015,7 @@ has_desktop() {
   [[ -S $socket ]]
 }
 
-opencheck() { /usr/bin/python3 -EsB "$TARGET/opencheck.py" "$@"; }
+opencheck() { "${OWN_PYTHON[@]}" -Es "$TARGET/opencheck.py" "$@"; }
 
 window_failed() {  # window_failed REASON
   local repair="Run $RERUN to repair" again="run $RERUN again"
@@ -3967,7 +4045,7 @@ check_window() {
   WINDOW=opened
 }
 
-if ((MANIFEST_UNREADABLE)); then
+if ((MANIFEST_UNREADABLE || OWN_FILES_UNVERIFIED)); then
   info "not checked: installed helpers could not be verified"
 elif window_is_open; then
   info "not checked: Whisptastic is open (close its window to check it)"
@@ -4010,7 +4088,7 @@ else
   discard_previous
   if ((!CHECK)) && [[ ! -e $STATE_DIR/ctrl-space-notice && ( -z $INSTALLED_VERSION || $INSTALLED_VERSION != "$THIS_VERSION" ) ]]; then
     if [[ -n $INSTALLED_VERSION && $INSTALLED_VERSION != "$THIS_VERSION" ]] &&
-       /usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import hotkey; sys.exit(0 if "dictation_key" not in hotkey.read_settings() else 1)' "$HERE"; then
+       "${OWN_PYTHON[@]}" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import hotkey; sys.exit(0 if "dictation_key" not in hotkey.read_settings() else 1)' "$HERE"; then
       info "The new extra key is $(key_block 'Ctrl+Space'); Settings › Dictation key can restore $(key_block 'Meta+Space')."
     fi
     mkdir -p -- "$STATE_DIR"
@@ -4028,7 +4106,7 @@ key_place() {
   fi
   name=${TERM_PROGRAM:-}
   if [[ -n $name ]]; then version=${TERM_PROGRAM_VERSION:-}
-  else name=$(/usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import keytest
+  else name=$("${OWN_PYTHON[@]}" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import keytest
 print(keytest.detect()[0] or "")' "$TARGET" 2>/dev/null || true)
   fi
   printf '%s%s' "${name:-this terminal}" "${version:+ $version}"
