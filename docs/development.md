@@ -47,8 +47,7 @@ real one, and its script in a folder of its own).
 
 ## Releases and version numbers
 
-During development, `VERSION` ends in `-dev`. Remove the suffix before tagging the release.
-Pushing the tag `v1.18.0` makes the release
+`VERSION` names the next release with `-dev` (`1.18.0-dev`). Pushing the tag `v1.18.0` makes the release
 ([release.yml](../.github/workflows/release.yml)): the unit tests on the four distributions, then
 `tools/release/pack.sh` packs the archive (with `VERSION` 1.18.0 and its `COMMIT`), its checksum file and
 `get-whisptastic.sh`; `tools/release/ci-install.sh` installs that packed release on each distribution and opens the

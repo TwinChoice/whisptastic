@@ -50,6 +50,9 @@ does not open, the previous version is put back.
 
 ### Release installer
 
+This download arrives with the release of version 1.18.0 and is not published yet. Until then, install from source as
+above.
+
 ```sh
 curl -fsSL https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh | bash
 ```
