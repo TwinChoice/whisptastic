@@ -12,7 +12,6 @@ if [[ ! -e /proc/$$/fd/2 || $(</proc/$$/fdinfo/2) =~ flags:[[:space:]]*[0-7]*0[[
 fi
 # COMMIT is what install.sh recorded from the release or checkout it installed.
 if [[ ${1-} == --version ]]; then
-  version= commit=
   { read -r version < "$HOME/.local/share/whisptastic/VERSION"; } 2>/dev/null || version=unknown
   { read -r commit < "$HOME/.local/share/whisptastic/COMMIT"; } 2>/dev/null || commit=
   printf 'Whisptastic %s%s\n' "$version" "${commit:+ (commit $commit)}"

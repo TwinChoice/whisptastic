@@ -152,7 +152,6 @@ RERUN+=$MODE_ARGS
 
 TMP_PATHS=()
 PROGRESS_PID=
-INTERRUPTED=0
 SWITCHED_ANY=0
 INSTALL_DONE=0  # installed and opened: only questions are left
 PREFETCH_TARGET=  # the model file that start_prefetch may put in place
@@ -291,9 +290,9 @@ fi
 
 # Each module comes after the ones it imports, so an update cut off between two files still starts.
 PROGRAM_FILES=(
-  i18n.py keyservice.py backend.py hotkey.py dictionary.py sound.py keytest.py bridge.py
+  i18n.py keyservice.py backend.py hotkey.py dictionary.py sound.py bridge.py keytest.py
   opencheck.py voice.py settings_window.py relay.py start_voice.py start_relay.py
-  voice.css harness.mjs agent-editor codex-editor draft-editor
+  voice.css harness.mjs agent-editor codex-editor draft-editor find-program.sh
   right-ctrl-service whisptastic-keys.service
   shell-init.sh shell-init.fish whisptastic.svg whisptastic-mark.svg
   icons/whisptastic-mini-symbolic.svg icons/whisptastic-expand-symbolic.svg
@@ -524,12 +523,14 @@ while read -r id file sha bytes default url; do
   [[ $default == 1 ]] && REQUIRED_MODEL=$id
 done <<< "$catalog"
 fi
-declare -A _seen_wanted=()
+declare -A _seen_wanted=() WANTED_SET=()
+[[ -z $REQUIRED_MODEL ]] || WANTED_SET[$REQUIRED_MODEL]=1
 _dedup_wanted=()
 for id in "${WANTED[@]+"${WANTED[@]}"}"; do
   [[ -n $id && -n ${MODEL_FILE[$id]:-} ]] || { printf 'Unknown model: %s (see %s --list-models)\n' "$id" "$BASE_RERUN" >&2; exit 2; }
   if [[ -z ${_seen_wanted[$id]:-} ]]; then
     _seen_wanted[$id]=1
+    WANTED_SET[$id]=1
     _dedup_wanted+=("$id")
   fi
 done
@@ -549,13 +550,10 @@ fi
 
 IS_TTY_OUT=0
 [[ -t 1 ]] && IS_TTY_OUT=1
-IS_TTY_ERR=0
-[[ -t 2 ]] && IS_TTY_ERR=1
-COLOR_OUT=$KEY_COLOR
 COLOR_ERR=0
-((IS_TTY_ERR)) && [[ -z ${NO_COLOR:-} && ${TERM:-} != dumb ]] && COLOR_ERR=1
+[[ -t 2 && -z ${NO_COLOR:-} && ${TERM:-} != dumb ]] && COLOR_ERR=1
 # Redrawing a live progress line emits CSI K (ESC), so NO_COLOR and TERM=dumb stay plain text too.
-LIVE_PROGRESS=$COLOR_OUT
+LIVE_PROGRESS=$KEY_COLOR
 
 UTF8_LOCALE=0
 case ${LC_ALL:-${LC_CTYPE:-${LANG:-}}} in
@@ -569,7 +567,7 @@ else
   SPINNER_FRAMES=('-' '\' '|' '/')
 fi
 
-if ((COLOR_OUT)); then
+if ((KEY_COLOR)); then
   C_RST=$'\033[0m'
   C_H=$'\033[1m'
   C_HN=$'\033[1;36m'
@@ -710,9 +708,7 @@ collapse_stage_files() {
 
 record_stage_open() {
   local msg=$1
-  if ((STAGE_INDEX > 0)) && [[ -z ${STAGE_FIRST_OPEN[STAGE_INDEX]:-} ]]; then
-    STAGE_FIRST_OPEN[STAGE_INDEX]=$msg
-  fi
+  [[ -n ${STAGE_FIRST_OPEN[STAGE_INDEX]:-} ]] || STAGE_FIRST_OPEN[STAGE_INDEX]=$msg
 }
 
 ok() {
@@ -753,9 +749,7 @@ close_stage() {
 }
 
 stage_heading() {
-  local total=$STAGE_TOTAL
-  ((STAGE_INDEX <= STAGE_TOTAL)) || total=$STAGE_INDEX
-  printf '\n%s== %d/%d%s %s%s%s\n' "$C_HN" "$STAGE_INDEX" "$total" "$C_RST" "$C_H" "$CURRENT_STAGE_TITLE" "$C_RST"
+  printf '\n%s== %d/%d%s %s%s%s\n' "$C_HN" "$STAGE_INDEX" "$STAGE_TOTAL" "$C_RST" "$C_H" "$CURRENT_STAGE_TITLE" "$C_RST"
 }
 
 todo() {
@@ -764,10 +758,8 @@ todo() {
   msg=$(disp "$*")
   printf '  %sTODO%s  %s\n' "$C_TODO" "$C_RST" "$msg"
   TODOS=$((TODOS + 1))
-  if ((STAGE_INDEX > 0)); then
-    STAGE_TODOS[STAGE_INDEX]=$(( ${STAGE_TODOS[STAGE_INDEX]:-0} + 1 ))
-    record_stage_open "$msg"
-  fi
+  STAGE_TODOS[STAGE_INDEX]=$(( ${STAGE_TODOS[STAGE_INDEX]:-0} + 1 ))
+  record_stage_open "$msg"
 }
 
 todo_group() {
@@ -776,16 +768,10 @@ todo_group() {
   shift 3
   local msg
   msg=$(disp "$lead")
-  if (($#)); then
-    wrap_todo_items "$msg" "$@"
-  else
-    printf '  %sTODO%s  %s\n' "$C_TODO" "$C_RST" "$msg"
-  fi
+  wrap_todo_items "$msg" "$@"
   TODOS=$((TODOS + count))
-  if ((STAGE_INDEX > 0)); then
-    STAGE_TODOS[STAGE_INDEX]=$(( ${STAGE_TODOS[STAGE_INDEX]:-0} + count ))
-    record_stage_open "$summary_note"
-  fi
+  STAGE_TODOS[STAGE_INDEX]=$(( ${STAGE_TODOS[STAGE_INDEX]:-0} + count ))
+  record_stage_open "$summary_note"
 }
 
 conflict() {
@@ -794,10 +780,8 @@ conflict() {
   msg=$(disp "$*")
   printf '  %sCONFLICT%s  %s\n' "$CE_ERR" "$CE_RST" "$msg" >&2
   CONFLICTS=$((CONFLICTS + 1))
-  if ((STAGE_INDEX > 0)); then
-    STAGE_CONFLICTS[STAGE_INDEX]=$(( ${STAGE_CONFLICTS[STAGE_INDEX]:-0} + 1 ))
-    record_stage_open "$msg"
-  fi
+  STAGE_CONFLICTS[STAGE_INDEX]=$(( ${STAGE_CONFLICTS[STAGE_INDEX]:-0} + 1 ))
+  record_stage_open "$msg"
 }
 
 fail_item() {
@@ -806,10 +790,8 @@ fail_item() {
   msg=$(disp "$*")
   printf '  %sFAIL%s  %s\n' "$CE_ERR" "$CE_RST" "$msg" >&2
   FAILURES=$((FAILURES + 1))
-  if ((STAGE_INDEX > 0)); then
-    STAGE_FAILURES[STAGE_INDEX]=$(( ${STAGE_FAILURES[STAGE_INDEX]:-0} + 1 ))
-    record_stage_open "$msg"
-  fi
+  STAGE_FAILURES[STAGE_INDEX]=$(( ${STAGE_FAILURES[STAGE_INDEX]:-0} + 1 ))
+  record_stage_open "$msg"
 }
 
 fail() {
@@ -834,14 +816,7 @@ changed() { if ((CHECK)); then ok "$@"; else info "$@"; fi; }  # one of the user
 step() {
   ((STAGE_INDEX == 0)) || close_stage
   STAGE_INDEX=$((STAGE_INDEX + 1))
-  local short title
-  if ((STAGE_INDEX <= STAGE_TOTAL)); then
-    short=${STAGES[STAGE_INDEX - 1]%%|*}
-    title=${STAGES[STAGE_INDEX - 1]#*|}
-  else
-    title=${1:-"Stage $STAGE_INDEX"}
-    short=$title
-  fi
+  local short=${STAGES[STAGE_INDEX - 1]%%|*} title=${STAGES[STAGE_INDEX - 1]#*|}
   CURRENT_STAGE_TITLE=$title
   CURRENT_SUBSTEP=
   STAGE_SHORT[STAGE_INDEX]=$short
@@ -935,7 +910,6 @@ refresh_menu_caches() {
 }
 
 on_int() {
-  INTERRUPTED=1
   trap '' INT HUP TERM  # a second Ctrl+C would end this run before the download job has saved its bytes
   stop_progress_printer
   stop_prefetch  # before the message, which says whether the model has arrived
@@ -943,9 +917,7 @@ on_int() {
   local detail="" stage_desc
   [[ -n ${CURRENT_SUBSTEP:-} ]] && detail=" ($CURRENT_SUBSTEP)"
   if ((STAGE_INDEX > 0)); then
-    local total=$STAGE_TOTAL
-    ((STAGE_INDEX > total)) && total=$STAGE_INDEX
-    stage_desc="stage ${STAGE_INDEX}/${total}, ${CURRENT_STAGE_TITLE}${detail}"
+    stage_desc="stage ${STAGE_INDEX}/${STAGE_TOTAL}, ${CURRENT_STAGE_TITLE}${detail}"
   else
     stage_desc="startup"
   fi
@@ -994,7 +966,6 @@ init_build_log() {
 
 STEP_LOG_OFFSET=0
 STEP_START_SEC=0
-STEP_LABEL=
 
 progress_printer() {
   [[ -z ${LOCK_FD:-} ]] || exec {LOCK_FD}<&-  # drop lock fd so a SIGKILLed run's spinner cannot block reruns
@@ -1074,7 +1045,6 @@ progress_printer() {
 long_step_begin() {
   local label=$1 mode=$2 watch_file=${3:-} expected_bytes=${4:-0} plain_msg=${5:-}
   init_build_log
-  STEP_LABEL=$label
   CURRENT_SUBSTEP=$label
   printf '\n=== %s ===\n' "$label" >> "$BUILD_LOG"
   STEP_LOG_OFFSET=$(stat -c %s -- "$BUILD_LOG" 2>/dev/null || echo 0)
@@ -1105,7 +1075,6 @@ run_logged() {
   local rc=0
   "$@" >> "$BUILD_LOG" 2>&1 || rc=$?
   if ((rc != 0)); then
-    ((INTERRUPTED)) && return "$rc"
     stop_progress_printer
     ((LIVE_PROGRESS)) && printf '\r\033[K'
     CURRENT_SUBSTEP=
@@ -1473,24 +1442,10 @@ is_known_launcher_hash() {
     codex-voice:506ca5f40c580471eb336874a33af05a4c2228e8ef1d4499b483db1f4314275b) return 0 ;;
     codex-voice:d3c601d18f97008dadd3c1b80f89c4d8dc828ea771ec1ab35eb734175e4b6aba) return 0 ;;
     codex-voice:dfa347fd2331780a92ea4a0a3ee1e9a490fcb496a07cd6992388e824d360c100) return 0 ;;
-    agent-voice:8897d55df6819370e7f7cec6591b0d4174e8a3a1a1bfa423b9dad2e241877c75) return 0 ;;
-    agent-voice:a34285d4406a17feabc62abd6f901b6ea0bd2343f50b8ad7d5596290c17efab0) return 0 ;;
     opencode-voice:ecb0cca18360f00e2d22ef2c4241856bc1bf9c7590c0ebd0458aa81493a4994d) return 0 ;;
     opencode-voice:d8816fee760a33855102f0398adb9d41660f2363e0911f66e7bc5aa71ee6ca95) return 0 ;;
     aider-voice:a3cf837a9705fb10b00b226b2b6879c5770b61e78513c7dd7320499528180256) return 0 ;;
     aider-voice:7670c407ac6ad5895a05437de845a6549d97eed6f80d1468aad87f4b44f8082f) return 0 ;;
-  esac
-  return 1
-}
-
-is_known_old_symbolic_icon() {
-  local path=$1 sha
-  [[ -f $path && ! -L $path ]] || return 1
-  manifest_matches "$path" && return 0
-  sha=$(file_sha256 "$path")
-  case ${path##*/}:$sha in
-    whisptastic-pill-symbolic.svg:f2f600597914abb4d5eef9c6124f33fac226bcddc3aa1e900b7945e50f086480) return 0 ;;
-    whisptastic-studio-symbolic.svg:73682b17885f4c243e0f8417ff4bbd8c2c704393a1b3ba066d813a817eeb87f4) return 0 ;;
   esac
   return 1
 }
@@ -1715,8 +1670,6 @@ except OSError as e:
 
 is_known_whisptastic_desktop() {
   local path=$1 line
-  [[ -f $path && ! -L $path && -r $path ]] || return 1
-  manifest_matches "$path" && return 0
   grep -qxF '[Desktop Entry]' "$path" || return 1
   grep -qxF 'Name=Whisptastic' "$path" || return 1
   grep -qxF 'Icon=whisptastic' "$path" || return 1
@@ -1733,23 +1686,7 @@ is_known_whisptastic_desktop() {
 # byte-exact matching keeps any user-edited copy a conflict.
 is_known_pre17_whisptastic_desktop() {
   local path=$1
-  [[ -f $path && ! -L $path ]] || return 1
   [[ $(file_sha256 "$path") == "$(emit_pre17_desktop_entry | sha256sum | cut -d' ' -f1)" ]]
-}
-
-is_known_herdr_desktop() {
-  local path=$1 line
-  [[ -f $path && ! -L $path && -r $path ]] || return 1
-  manifest_matches "$path" && return 0
-  grep -qxF '[Desktop Entry]' "$path" || return 1
-  grep -qxF "Exec=$HOME/.local/bin/herdr-voice" "$path" || return 1
-  grep -qxE '(Icon=(vox|whisptastic)|StartupWMClass=(herdr-voice|whisptastic))' "$path" || return 1
-  grep -qxE '(Name=(VOX|Whisptastic|herdr-voice)|StartupWMClass=(herdr-voice|whisptastic))' "$path" || return 1
-  while IFS= read -r line; do
-    [[ -z $line ]] && continue
-    [[ $line =~ ^(\[Desktop\ Entry\]|(Type|Name|GenericName(\[de\])?|Comment(\[de\])?|Exec|Icon|Terminal|Categories|StartupWMClass)=) ]] || return 1
-  done < "$path"
-  return 0
 }
 
 is_known_extension() {
@@ -1855,16 +1792,26 @@ check_put_target() {
   fi
   if [[ -z $sha ]] && read_sha256 < "$path"; then sha=$REPLY; fi
   if [[ -z $new ]] && read_sha256; then new=$REPLY; fi
-  if [[ -n $sha && $new == "$sha" ]]; then return 0; fi
-  is_owned_put_target "$role" "$path" "$sha" && return 0
+  if [[ -n $sha && $new == "$sha" ]] || is_owned_put_target "$role" "$path" "$sha"; then return 0; fi
   ((MANIFEST_UNREADABLE)) && return 0
   conflict "$path already exists and does not match any known Whisptastic file or install manifest; left untouched. Move or back it up manually, then run $RERUN again"
   return 1
 }
 
+put_record() {
+  local state=$1 printer=$2 msg=$3
+  local -n _grp=$4
+  PUT_LAST_STATE=$state
+  if ((PUT_GROUP_ACTIVE == 1)); then
+    _grp+=("${path#"$PUT_GROUP_BASE/"}")
+  elif ((PUT_GROUP_ACTIVE == 0)); then
+    "$printer" "$msg"
+  fi
+}
+
 # Write a file only if its content differs AND ownership is proven (defense in depth after preflight).
 put() {  # put <role> <mode> <path> [hash of the content]  (content on stdin)
-  local role=$1 mode=$2 path=$3 new=${4:-} tmp= dir stage sha= rel backup_dest grp_name REPLY
+  local role=$1 mode=$2 path=$3 new=${4:-} tmp= dir stage sha= rel backup_dest REPLY
   PUT_LAST_STATE=
   if [[ -L $path ]]; then
     fail "$path is a symlink; refusing to overwrite it. Move or remove it yourself, then run $RERUN again"
@@ -1888,26 +1835,14 @@ put() {  # put <role> <mode> <path> [hash of the content]  (content on stdin)
   fi
   if [[ -n $sha && $new == "$sha" ]]; then
     record_manifest "$path" "$sha"
-    PUT_LAST_STATE=same
-    if ((PUT_GROUP_ACTIVE == 1)); then
-      grp_name=${path#"$PUT_GROUP_BASE/"}
-      PUT_GROUP_SAME+=("$grp_name")
-    elif ((PUT_GROUP_ACTIVE == 0)); then
-      ok "$path"
-    fi
+    put_record same ok "$path" PUT_GROUP_SAME
     return 0
   fi
   if [[ -f $path ]] && ! is_owned_put_target "$role" "$path" "$sha" && ((!CHECK || !MANIFEST_UNREADABLE)); then
     fail "$path does not match any known Whisptastic file or install manifest; left untouched. Move or back it up yourself, then run $RERUN again"
   fi
   if ((CHECK)); then
-    PUT_LAST_STATE=todo
-    if ((PUT_GROUP_ACTIVE == 1)); then
-      grp_name=${path#"$PUT_GROUP_BASE/"}
-      PUT_GROUP_CHANGED+=("$grp_name")
-    elif ((PUT_GROUP_ACTIVE == 0)); then
-      todo "$path missing or different"
-    fi
+    put_record todo todo "$path missing or different" PUT_GROUP_CHANGED
     return 0
   fi
   if [[ -f $path && $role == target && $PRE_MANIFEST_TARGET == 1 ]] && ! manifest_matches "$path" "$sha"; then
@@ -1934,13 +1869,7 @@ put() {  # put <role> <mode> <path> [hash of the content]  (content on stdin)
   mv -f -- "$stage" "$path"
   SWITCHED_ANY=1
   record_manifest "$path" "$sha"
-  PUT_LAST_STATE=written
-  if ((PUT_GROUP_ACTIVE == 1)); then
-    grp_name=${path#"$PUT_GROUP_BASE/"}
-    PUT_GROUP_CHANGED+=("$grp_name")
-  elif ((PUT_GROUP_ACTIVE == 0)); then
-    ok "$path written"
-  fi
+  put_record written ok "$path written" PUT_GROUP_CHANGED
 }
 
 pyc_blocked() { [[ -L $1 || (-e $1 && ! (-f $1 && -r $1)) ]]; }
@@ -2121,24 +2050,20 @@ fi
 declare -A RC_STATE=()
 LOGIN_SHELL=${SHELL:-}
 LOGIN_SHELL=${LOGIN_SHELL##*/}
-SHELL_ON=0
 FISH_OURS=0
 WANT_FISH=0
 
 probe_shell_state() {
   LOGIN_SHELL=${SHELL:-}
   LOGIN_SHELL=${LOGIN_SHELL##*/}
-  SHELL_ON=0
   RC_STATE=()
   local rc
   for rc in "${RC_FILES[@]}"; do
     RC_STATE[$rc]=$(rc_block state "$rc" 2>/dev/null) || RC_STATE[$rc]=unreadable
-    [[ ${RC_STATE[$rc]} == current || ${RC_STATE[$rc]} == outdated ]] && SHELL_ON=1
   done
   FISH_OURS=0
   if [[ -f $FISH_CONF && ! -L $FISH_CONF ]] && is_known_fish_conf "$FISH_CONF"; then
     FISH_OURS=1
-    SHELL_ON=1
   fi
   WANT_FISH=0  # write or refresh conf.d/whisptastic.fish
   if [[ $SHELL_INT == on ]]; then
@@ -2150,6 +2075,12 @@ probe_shell_state() {
 
 # Shell integration: only on request (--shell-integration), then kept and refreshed by later runs until
 # --no-shell-integration. Each startup file is backed up before it changes; nothing outside the block is touched.
+drop_manifest() {
+  drop "$1"
+  unset "MANIFEST_MAP[$1]"
+  MANIFEST_DIRTY=1
+}
+
 shell_integration() {
   SHELL_ACTIVE=0  # a startup file or the fish file loads the integration now
   SHELL_FOUND=0   # a shell to add it to
@@ -2198,9 +2129,7 @@ shell_integration() {
   if [[ $SHELL_INT == off && ( -e $FISH_CONF || -L $FISH_CONF ) ]]; then
     if ((FISH_OURS)) && ((CHECK)); then todo "$FISH_CONF (removed with --no-shell-integration)"
     elif ((FISH_OURS)); then
-      drop "$FISH_CONF"
-      unset "MANIFEST_MAP[$FISH_CONF]"
-      MANIFEST_DIRTY=1
+      drop_manifest "$FISH_CONF"
       changed "$FISH_CONF removed"
     elif [[ -f $FISH_CONF && ! -r $FISH_CONF ]]; then
       todo "$FISH_CONF cannot be read and was kept. Give yourself read access to it, then run $again, or delete it yourself"
@@ -2210,8 +2139,7 @@ shell_integration() {
   elif ((WANT_FISH)); then
     SHELL_FOUND=1
     put fish_conf 644 "$FISH_CONF" < <(emit_fish_conf)
-    # put leaves it missing or different under --check
-    if [[ -f $FISH_CONF && $(file_sha256 "$FISH_CONF") == "$(emit_fish_conf | sha256sum | cut -d' ' -f1)" ]]; then
+    if [[ $PUT_LAST_STATE != todo ]]; then
       note_shell_file "$FISH_CONF"
       SHELL_ACTIVE=1
     fi
@@ -2227,9 +2155,7 @@ shell_integration() {
       continue
     fi
     if ((CHECK)); then todo "$conf (removed with --no-shell-integration)"; continue; fi
-    drop "$conf"
-    unset "MANIFEST_MAP[$conf]"
-    MANIFEST_DIRTY=1
+    drop_manifest "$conf"
     changed "$conf removed"
   done
   if [[ $SHELL_INT == on ]] && ((!SHELL_FOUND)); then
@@ -2411,13 +2337,10 @@ for proc in Path("/proc").glob("[0-9]*"):
 }
 
 estimate_download_bytes() {
-  local _id _wanted _w _have _mpath _saved _part _psize
+  local _id _have _mpath _saved _part _psize
   _bytes=0 _busy_download=0
   for _id in "${MODEL_IDS[@]}"; do
-    _wanted=0
-    [[ $_id == "$REQUIRED_MODEL" ]] && _wanted=1
-    for _w in "${WANTED[@]+"${WANTED[@]}"}"; do [[ $_w == "$_id" ]] && _wanted=1; done
-    ((_wanted)) || continue
+    [[ -n ${WANTED_SET[$_id]:-} ]] || continue
     _have=0
     for _mpath in "$MODELS_DIR/${MODEL_FILE[$_id]}" "$LEGACY_WHISPER/models/${MODEL_FILE[$_id]}"; do
       [[ -f $_mpath && ! -L $_mpath ]] \
@@ -2626,6 +2549,7 @@ SYSTEM_BIN=/usr/bin
 BWRAP=$SYSTEM_BIN/bwrap
 find_missing() {
   local cmd
+  missing=()
   for cmd in python3 flock sha256sum curl git cmake make c++; do
     command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
   done
@@ -2635,11 +2559,9 @@ find_missing() {
   /usr/bin/python3 -I -B -c 'import cairo, gi; gi.require_foreign("cairo"); gi.require_version("Gtk", "4.0"); from gi.repository import Gtk' \
     2>/dev/null || missing+=("PyGObject with cairo/GTK 4")
 }
-missing=()
 find_missing
 if ((${#missing[@]})) && offer_packages "${missing[*]}"; then
   hash -r
-  missing=()
   find_missing
 fi
 if ((${#missing[@]})); then
@@ -2761,37 +2683,32 @@ offer_bwrap_apparmor() {
 
 if ((OWN_FILES_UNVERIFIED)); then
   info "bubblewrap sandbox not checked: backend.py could not be verified"
-elif bwrap_probe; then
+elif bwrap_probe || { offer_bwrap_apparmor || true; bwrap_probe; }; then
   ok "bubblewrap user namespace sandbox works"
 else
-  offer_bwrap_apparmor || true
-  if bwrap_probe; then
-    ok "bubblewrap user namespace sandbox works"
+  if bwrap_userns_err; then
+    todo "bubblewrap user namespace sandbox failed (user namespaces blocked)"
   else
-    if bwrap_userns_err; then
-      todo "bubblewrap user namespace sandbox failed (user namespaces blocked)"
+    todo "bubblewrap sandbox probe failed"
+  fi
+  if [[ -n $BWRAP_ERR ]]; then
+    first_line=${BWRAP_ERR%%$'\n'*}
+    info "bwrap: ${first_line#bwrap: }"
+  fi
+  if apparmor_blocks_bwrap; then
+    if [[ -e $BWRAP_AA_DST ]]; then
+      info "On Ubuntu, reload the profile: sudo apparmor_parser -r $BWRAP_AA_DST"
+    elif [[ -L $BWRAP_AA_DST ]]; then
+      info "$BWRAP_AA_DST is a broken symlink: remove it, then run $RERUN again"
+    elif [[ -f $BWRAP_AA_SRC ]] && ! bwrap_aa_src_ok; then
+      info "$BWRAP_AA_SRC is not in the expected form, so no copy with mediate_deleted can be made from it"
     else
-      todo "bubblewrap sandbox probe failed"
+      info "On Ubuntu 24.04, copy bwrap-userns-restrict with mediate_deleted (LP #2072811): sudo apt install apparmor-profiles && sed 's/flags=(attach_disconnected)/flags=(attach_disconnected,mediate_deleted)/g' $BWRAP_AA_SRC | sudo tee $BWRAP_AA_DST >/dev/null && sudo apparmor_parser -r $BWRAP_AA_DST"
     fi
-    if [[ -n $BWRAP_ERR ]]; then
-      first_line=${BWRAP_ERR%%$'\n'*}
-      info "bwrap: ${first_line#bwrap: }"
-    fi
-    if apparmor_blocks_bwrap; then
-      if [[ -e $BWRAP_AA_DST ]]; then
-        info "On Ubuntu, reload the profile: sudo apparmor_parser -r $BWRAP_AA_DST"
-      elif [[ -L $BWRAP_AA_DST ]]; then
-        info "$BWRAP_AA_DST is a broken symlink: remove it, then run $RERUN again"
-      elif [[ -f $BWRAP_AA_SRC ]] && ! bwrap_aa_src_ok; then
-        info "$BWRAP_AA_SRC is not in the expected form, so no copy with mediate_deleted can be made from it"
-      else
-        info "On Ubuntu 24.04, copy bwrap-userns-restrict with mediate_deleted (LP #2072811): sudo apt install apparmor-profiles && sed 's/flags=(attach_disconnected)/flags=(attach_disconnected,mediate_deleted)/g' $BWRAP_AA_SRC | sudo tee $BWRAP_AA_DST >/dev/null && sudo apparmor_parser -r $BWRAP_AA_DST"
-      fi
-    elif bwrap_userns_err; then
-      info "Allow unprivileged user namespaces for bubblewrap on your system, then run $RERUN again"
-    else
-      info "Fix what keeps bubblewrap from running, then run $RERUN again"
-    fi
+  elif bwrap_userns_err; then
+    info "Allow unprivileged user namespaces for bubblewrap on your system, then run $RERUN again"
+  else
+    info "Fix what keeps bubblewrap from running, then run $RERUN again"
   fi
 fi
 ON_PATH=0
@@ -2957,7 +2874,6 @@ fetch_model() {  # fetch_model ID FILE: resumes drops/stalls, retries transient 
       read -r http_code < "$file.http" || true
       remove_download "$file.http" || return 23
     fi
-    ((INTERRUPTED)) && return "$rc"
     size=$(stat -c %s -- "$file" 2>/dev/null || echo 0)
     ((size == expect)) && return 0
     # The last failure must leave the file for the next run, including a drop during a byte-zero retry.
@@ -3159,9 +3075,22 @@ clone_engine() {  # clone_engine DEST: retries transient network drops and abort
       exec git clone -c advice.detachedHead=false -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 \
         --quiet --depth 1 --branch "$WHISPER_TAG" \
         https://github.com/ggml-org/whisper.cpp.git "$dest" ) >> "$BUILD_LOG" 2>&1 || rc=$?
-    ((rc == 0 || INTERRUPTED)) && return "$rc"
+    ((rc == 0)) && return "$rc"
   done
   return "$rc"
+}
+
+build_vulkan() {
+  local src=$1 build=$2 f
+  long_step_begin "GPU build (Vulkan)" log "" 0 "GPU build (Vulkan) started"
+  run_logged cmake -S "$src" -B "$build" -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF \
+    || fail "GPU build (Vulkan) configure failed (see $BUILD_LOG). Fix what it shows, such as a missing package or a full disk, then run $RERUN again"
+  run_logged cmake --build "$build" --target whisper-cli parakeet-cli -j "$(nproc)" \
+    || fail "GPU build (Vulkan) failed (see $BUILD_LOG). Fix what it shows, such as a missing package or a full disk, then run $RERUN again"
+  for f in "${ENGINE_VULKAN_FILES[@]}"; do
+    [[ -f "$build/${f#build-vulkan/}" ]] || fail "Vulkan build incomplete: missing ${f#build-vulkan/} (see $BUILD_LOG). Run $RERUN again; if it happens again, report it on GitHub"
+  done
+  long_step_done "GPU build (Vulkan) done"
 }
 
 step
@@ -3186,24 +3115,14 @@ if verify_engine_dir "$WHISPER_DIR" 2>/dev/null; then
     detail "No Vulkan build, Whisptastic runs on the CPU"
   elif ((CHECK)); then
     todo "GPU build (Vulkan) missing (dependencies are there)"
-    [[ -z ${STAGE_FIRST_OPEN[STAGE_INDEX]:-} ]] && STAGE_FIRST_OPEN[STAGE_INDEX]="build GPU (Vulkan)"
   else
     vstage=$(mktemp -d "$WHISPER_DIR/.build-vulkan.tmp.XXXXXX")
     TMP_PATHS+=("$vstage")
-    long_step_begin "GPU build (Vulkan)" log "" 0 "GPU build (Vulkan) started"
-    run_logged cmake -S "$WHISPER_DIR" -B "$vstage" -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF \
-      || fail "GPU build (Vulkan) configure failed (see $BUILD_LOG). Fix what it shows, such as a missing package or a full disk, then run $RERUN again"
-    run_logged cmake --build "$vstage" --target whisper-cli parakeet-cli -j "$(nproc)" \
-      || fail "GPU build (Vulkan) failed (see $BUILD_LOG). Fix what it shows, such as a missing package or a full disk, then run $RERUN again"
-    for f in "${ENGINE_VULKAN_FILES[@]}"; do
-      rel=${f#build-vulkan/}
-      [[ -f "$vstage/$rel" ]] || fail "Vulkan build incomplete: missing $rel (see $BUILD_LOG). Run $RERUN again; if it happens again, report it on GitHub"
-    done
+    build_vulkan "$WHISPER_DIR" "$vstage"
     SWITCHED_ANY=1
     rm -rf -- "$WHISPER_DIR/build-vulkan"
     mv -- "$vstage" "$WHISPER_DIR/build-vulkan"
     write_engine_stamp "$WHISPER_DIR"
-    long_step_done "GPU build (Vulkan) done"
   fi
 elif ((CHECK)); then
   if ((! CONFLICTS)); then
@@ -3241,15 +3160,7 @@ else
   done
   long_step_done "CPU build done"
   if ((VULKAN_DEPS)); then
-    long_step_begin "GPU build (Vulkan)" log "" 0 "GPU build (Vulkan) started"
-    run_logged cmake -S "$stage" -B "$stage/build-vulkan" -DGGML_VULKAN=ON -DCMAKE_BUILD_TYPE=Release -DWHISPER_BUILD_TESTS=OFF \
-      || fail "GPU build (Vulkan) configure failed (see $BUILD_LOG). Fix what it shows, such as a missing package or a full disk, then run $RERUN again"
-    run_logged cmake --build "$stage/build-vulkan" --target whisper-cli parakeet-cli -j "$(nproc)" \
-      || fail "GPU build (Vulkan) failed (see $BUILD_LOG). Fix what it shows, such as a missing package or a full disk, then run $RERUN again"
-    for f in "${ENGINE_VULKAN_FILES[@]}"; do
-      [[ -f "$stage/$f" ]] || fail "Vulkan build incomplete: missing $f (see $BUILD_LOG). Run $RERUN again; if it happens again, report it on GitHub"
-    done
-    long_step_done "GPU build (Vulkan) done"
+    build_vulkan "$stage" "$stage/build-vulkan"
   else
     detail "No Vulkan build, Whisptastic runs on the CPU"
   fi
@@ -3281,11 +3192,11 @@ opt_missing=()
 PREFETCH_FILE=
 for id in "${MODEL_IDS[@]}"; do
   model=${MODEL_FILE[$id]}
+  model_mb=$(((MODEL_BYTES[$id] + 500000) / 1000000))
   path="$MODELS_DIR/$model"
   legacy_path="$LEGACY_WHISPER/models/$model"
   wanted=0
-  [[ $id == "$REQUIRED_MODEL" ]] && wanted=1
-  for w in "${WANTED[@]+"${WANTED[@]}"}"; do [[ $w == "$id" ]] && wanted=1; done
+  [[ -n ${WANTED_SET[$id]:-} ]] && wanted=1
   if [[ -f "$path" && ! -L "$path" ]]; then
     [[ -r $path ]] || fail "$id: $path cannot be read. Give yourself read access to it, then run $RERUN again"
     if model_intact "$id" "$path"; then
@@ -3311,7 +3222,6 @@ for id in "${MODEL_IDS[@]}"; do
       dir=$(mktemp -d "$MODELS_DIR/.download.XXXXXX")
       ACTIVE_DOWNLOAD_ID=$id
       ACTIVE_DOWNLOAD_FILE="$dir/$model"
-      model_mb=$(((MODEL_BYTES[$id] + 500000) / 1000000))
       long_step_begin "Copying $id" file "$dir/$model" "${MODEL_BYTES[$id]}" \
         "$id: copying ${model_mb} MB from $LEGACY_WHISPER"
       run_logged cp -- "$legacy_path" "$dir/$model" \
@@ -3330,7 +3240,6 @@ for id in "${MODEL_IDS[@]}"; do
   elif ((!wanted)); then
     opt_missing+=("$id")
   elif ((CHECK)); then
-    model_mb=$(((MODEL_BYTES[$id] + 500000) / 1000000))
     todo "$id missing (~${model_mb} MB download on install)"
     ((STAGE_TODOS[STAGE_INDEX] == 1)) && STAGE_FIRST_OPEN[STAGE_INDEX]="download $id"
   else
@@ -3343,7 +3252,6 @@ for id in "${MODEL_IDS[@]}"; do
     # Until resume finishes the name might belong to someone else. A moved partial is recoverable in the staging folder.
     ACTIVE_DOWNLOAD_ID=$id
     ACTIVE_DOWNLOAD_FILE="$dir/$model"
-    model_mb=$(((MODEL_BYTES[$id] + 500000) / 1000000))
     long_step_begin "Downloading $id" file "$dir/$model" "${MODEL_BYTES[$id]}" \
       "$id: downloading ~${model_mb} MB"
     while :; do
@@ -3430,9 +3338,7 @@ if ((!IN_TARGET)); then
     fi
     old_tests=$((old_tests + 1))
     ((CHECK)) && continue
-    drop "$TARGET/$f"
-    unset "MANIFEST_MAP[$TARGET/$f]"
-    MANIFEST_DIRTY=1
+    drop_manifest "$TARGET/$f"
   done
   if ((old_tests && CHECK)); then todo "$old_tests old test files (removed on install)"
   elif ((old_tests)); then
@@ -3462,12 +3368,10 @@ l_same_n=${#PUT_GROUP_SAME[@]}
 l_changed_n=${#l_changed[@]}
 l_total=$((l_changed_n + l_same_n))
 
-PUT_GROUP_ACTIVE=2
-put icon 644 "$HOME/.local/share/icons/hicolor/scalable/apps/whisptastic.svg" < "$HERE/whisptastic.svg"
+PUT_GROUP_ACTIVE=2 put icon 644 "$HOME/.local/share/icons/hicolor/scalable/apps/whisptastic.svg" < "$HERE/whisptastic.svg"
 icon_state=$PUT_LAST_STATE
-put desktop 644 "$HOME/.local/share/applications/whisptastic.desktop" < <(emit_desktop_entry)
+PUT_GROUP_ACTIVE=2 put desktop 644 "$HOME/.local/share/applications/whisptastic.desktop" < <(emit_desktop_entry)
 desk_state=$PUT_LAST_STATE
-PUT_GROUP_ACTIVE=0
 
 s6_icon_menu_open=0
 _l_changed_word="launchers"; ((l_changed_n == 1)) && _l_changed_word="launcher"
@@ -3500,10 +3404,12 @@ else
   elif ((l_changed_n == 0)) && [[ $icon_state == same && $desk_state == same ]]; then
     ok "all $l_total launchers, icon and menu entry unchanged"
   else
-    if ((l_changed_n > 0 && l_same_n > 0)); then
-      ok "$l_changed_n $_l_changed_word updated, $l_same_n unchanged"
-    elif ((l_changed_n > 0)); then
-      ok "$l_changed_n $_l_changed_word installed"
+    if ((l_changed_n > 0)); then
+      if ((l_same_n > 0)); then
+        ok "$l_changed_n $_l_changed_word updated, $l_same_n unchanged"
+      else
+        ok "$l_changed_n $_l_changed_word installed"
+      fi
     else
       ok "all $l_total launchers unchanged"
     fi
@@ -3513,41 +3419,11 @@ else
       ok "icon updated, menu entry unchanged"
     elif [[ $desk_state == written ]]; then
       ok "menu entry updated, icon unchanged"
-    else
-      ok "icon and menu entry unchanged"
     fi
   fi
 fi
 
 s6_before_legacy=${STAGE_TODOS[STAGE_INDEX]:-0}
-
-# Icons of 1.4.0 that moved to icons/ under new names: removed only if proven Whisptastic's own.
-for old in "$TARGET/whisptastic-pill-symbolic.svg" "$TARGET/whisptastic-studio-symbolic.svg"; do
-  [[ -e $old || -L $old ]] || continue
-  if ! is_known_old_symbolic_icon "$old"; then
-    info "kept $old (not recognized as an old Whisptastic icon)"
-    continue
-  fi
-  if ((CHECK)); then todo "Old icon $old (removed on install)"; else drop "$old"; ok "$old removed"; fi
-done
-
-# Entries of the earlier name VOX: removed only if proven to be Whisptastic's own.
-old="$HOME/.local/share/applications/herdr-voice.desktop"
-if [[ -e $old || -L $old ]]; then
-  if is_known_herdr_desktop "$old"; then
-    if ((CHECK)); then todo "Old VOX entry $old (removed on install)"; else drop "$old"; ok "$old removed"; fi
-  else
-    info "kept $old (not recognized as a Whisptastic desktop entry)"
-  fi
-fi
-old="$HOME/.local/share/icons/hicolor/scalable/apps/vox.svg"
-if [[ -e $old || -L $old ]]; then
-  if [[ -f $old && ! -L $old ]] && { manifest_matches "$old" || is_known_svg_hash "$(file_sha256 "$old")"; }; then
-    if ((CHECK)); then todo "Old VOX icon $old (removed on install)"; else drop "$old"; ok "$old removed"; fi
-  else
-    info "kept $old (not recognized as a Whisptastic icon)"
-  fi
-fi
 
 # Hashes are tied to both path and bytes from tagged releases before 1.7.0.
 is_known_pre17_file() {
@@ -3729,9 +3605,7 @@ fi
 old="$TARGET/claude-editor"
 if ((!IN_TARGET)) && [[ -e $old || -L $old ]]; then
   if is_known_old_claude_editor "$old"; then
-    PUT_GROUP_ACTIVE=2
-    put old_ed 755 "$old" < <(emit_editor_forwarder)
-    PUT_GROUP_ACTIVE=0
+    PUT_GROUP_ACTIVE=2 put old_ed 755 "$old" < <(emit_editor_forwarder)
     case $PUT_LAST_STATE in
       same)    ok "claude-editor forwards to agent-editor" ;;
       todo)    todo "claude-editor to replace with a forwarder to agent-editor" ;;
@@ -3751,7 +3625,6 @@ for old in "$HOME/.pi/agent/extensions/herdr-voice.ts" "$HOME/.omp/agent/extensi
 done
 if [[ ! -L $HOME/.local && ! -L $HOME/.local/share && -d $OLD_TARGET && ! -L $OLD_TARGET \
       && $(realpath -- "$OLD_TARGET") != "$HERE" && ! -e $OLD_TARGET/.git && ! -L $OLD_TARGET/.git ]]; then
-  # Only migrate if OLD_TARGET itself is proven to be an old Whisptastic/herdr-voice install.
   if is_recognized_old_target; then
     for f in backend.py i18n.py voice.py settings_window.py voice.css harness.mjs whisptastic.svg \
              whisptastic-mark.svg whisptastic-pill-symbolic.svg whisptastic-studio-symbolic.svg \
@@ -3780,8 +3653,7 @@ if [[ ! -L $HOME/.local && ! -L $HOME/.local/share && -d $OLD_TARGET && ! -L $OL
       info "kept $old (not a recognized original editor)"
     fi
     if ! ((CHECK)); then
-      [[ -L $OLD_TARGET/icons ]] || rmdir -- "$OLD_TARGET/icons" 2>/dev/null || true
-      [[ -L $OLD_TARGET/bin ]] || rmdir -- "$OLD_TARGET/bin" 2>/dev/null || true
+      rmdir -- "$OLD_TARGET/icons" "$OLD_TARGET/bin" 2>/dev/null || true
     fi
     left=0
     while IFS= read -r -d '' entry; do
@@ -3816,22 +3688,17 @@ if ((CHECK)); then
 fi
 
 step
-pi_ext_state=absent
-if [[ -d "$HOME/.pi/agent" ]]; then
-  PUT_GROUP_ACTIVE=2
-  put pi_ext 644 "$HOME/.pi/agent/extensions/whisptastic.ts" < <(emit_pi_extension)
-  PUT_GROUP_ACTIVE=0
-  pi_ext_state=$PUT_LAST_STATE
-  [[ $pi_ext_state == todo ]] && todo "$HOME/.pi/agent/extensions/whisptastic.ts missing or different"
-fi
-omp_ext_state=absent
-if [[ -d "$HOME/.omp/agent" ]]; then
-  PUT_GROUP_ACTIVE=2
-  put omp_ext 644 "$HOME/.omp/agent/extensions/whisptastic.ts" < <(emit_omp_extension)
-  PUT_GROUP_ACTIVE=0
-  omp_ext_state=$PUT_LAST_STATE
-  [[ $omp_ext_state == todo ]] && todo "$HOME/.omp/agent/extensions/whisptastic.ts missing or different"
-fi
+put_extension() {
+  local role=$1 dir=$2 emitter=$3
+  local -n _state=$4
+  _state=absent
+  [[ -d $dir ]] || return 0
+  PUT_GROUP_ACTIVE=2 put "$role" 644 "$dir/extensions/whisptastic.ts" < <("$emitter")
+  _state=$PUT_LAST_STATE
+  [[ $_state != todo ]] || todo "$dir/extensions/whisptastic.ts missing or different"
+}
+put_extension pi_ext "$HOME/.pi/agent" emit_pi_extension pi_ext_state
+put_extension omp_ext "$HOME/.omp/agent" emit_omp_extension omp_ext_state
 shell_integration
 SERVICE_OFFER=
 if ((!MANIFEST_UNREADABLE && !OWN_FILES_UNVERIFIED)) && [[ -x $TARGET/right-ctrl-service ]]; then
@@ -3906,7 +3773,7 @@ os.replace(tmp, path)  # atomic: Herdr never sees a half-written config
 fi
 # start <plain> <launcher>: how to start a harness with dictation, plain when the shell integration is on
 EXTRA_KEY=
-((OWN_FILES_UNVERIFIED)) || EXTRA_KEY=$("${OWN_PYTHON[@]}" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import hotkey; print(hotkey.label(hotkey.configured()) if hotkey.configured() else "")' "$HERE")
+((OWN_FILES_UNVERIFIED)) || EXTRA_KEY=$("${OWN_PYTHON[@]}" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import i18n, hotkey, keytest; i18n.set_language("en"); print(keytest.label(hotkey.configured()) if hotkey.configured() else "")' "$HERE")
 start() { if ((SHELL_ACTIVE)); then printf '%s (or %s)' "$1" "$2"; else printf '%s' "$2"; fi; }
 agent_row() {
   local name=$1 cmd=$2 keys colw=25
@@ -3917,41 +3784,21 @@ agent_row() {
 found_agents=0
 missing_agents=()
 FIRST_AGENT=
-if command -v claude >/dev/null 2>&1 || [[ -x $HOME/.local/bin/claude ]]; then
-  agent_row "Claude Code" "$(start claude 'whisptastic-agent claude')"
-  FIRST_AGENT=${FIRST_AGENT:-claude}
-  found_agents=$((found_agents + 1))
-else
-  missing_agents+=("Claude Code")
-fi
-if command -v codex >/dev/null 2>&1; then
-  agent_row "Codex" "$(start codex codex-voice)"
-  FIRST_AGENT=${FIRST_AGENT:-codex}
-  found_agents=$((found_agents + 1))
-else
-  missing_agents+=("Codex")
-fi
-if command -v opencode >/dev/null 2>&1; then
-  agent_row "OpenCode" "$(start opencode opencode-voice)"
-  FIRST_AGENT=${FIRST_AGENT:-opencode}
-  found_agents=$((found_agents + 1))
-else
-  missing_agents+=("OpenCode")
-fi
-if command -v aider >/dev/null 2>&1; then
-  agent_row "Aider" "$(start aider aider-voice)"
-  FIRST_AGENT=${FIRST_AGENT:-aider}
-  found_agents=$((found_agents + 1))
-else
-  missing_agents+=("Aider")
-fi
-if command -v agy >/dev/null 2>&1 || [[ -x $HOME/.local/bin/agy ]]; then
-  agent_row "Antigravity" "$(start agy agy-voice)"
-  FIRST_AGENT=${FIRST_AGENT:-agy}
-  found_agents=$((found_agents + 1))
-else
-  missing_agents+=("Antigravity")
-fi
+for _row in \
+  "Claude Code|claude|claude|whisptastic-agent claude|1" \
+  "Codex|codex|codex|codex-voice|0" \
+  "OpenCode|opencode|opencode|opencode-voice|0" \
+  "Aider|aider|aider|aider-voice|0" \
+  "Antigravity|agy|agy|agy-voice|1"; do
+  IFS='|' read -r _aname _acmd _aplain _alauncher _alocal <<< "$_row"
+  if command -v "$_acmd" >/dev/null 2>&1 || { ((_alocal)) && [[ -x $HOME/.local/bin/$_acmd ]]; }; then
+    agent_row "$_aname" "$(start "$_aplain" "$_alauncher")"
+    FIRST_AGENT=${FIRST_AGENT:-$_acmd}
+    found_agents=$((found_agents + 1))
+  else
+    missing_agents+=("$_aname")
+  fi
+done
 pi_bin=0
 if command -v pi >/dev/null 2>&1 || [[ -x $HOME/bin/pi ]]; then pi_bin=1; fi
 if ((pi_bin)) || [[ $pi_ext_state != absent ]]; then
@@ -4187,10 +4034,8 @@ close_stage
 if ((CHECK || TODOS || CONFLICTS || FAILURES)); then
 printf '\n%sSummary%s\n' "$C_H" "$C_RST"
 open_stages=0
-stage_count=$STAGE_TOTAL
-((STAGE_INDEX > stage_count)) && stage_count=$STAGE_INDEX
-for ((i = 1; i <= stage_count; i++)); do
-  s_short=${STAGE_SHORT[i]:-${STAGES[i - 1]%%|*}}
+for ((i = 1; i <= STAGE_TOTAL; i++)); do
+  s_short=${STAGE_SHORT[i]}
   s_fail=${STAGE_FAILURES[i]:-0}
   s_conf=${STAGE_CONFLICTS[i]:-0}
   s_todo=${STAGE_TODOS[i]:-0}

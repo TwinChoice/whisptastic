@@ -91,12 +91,10 @@ export function validKey(name) {
 
 // Same rule as hotkey.reserved: legacy terminals drop Shift from Ctrl+Shift+letter, and Alt plus the bytes of Tab,
 // Enter or Backspace is a key people type.
-const ALT_COLLIDES = new Set(['ctrl+i', 'ctrl+j', 'ctrl+m', 'ctrl+h']);
 function reserved(mods, key) {
   const name = (keep) => [...mods.filter(keep), key].join('+');
   return BLOCKED.has(name(() => true)) || BLOCKED.has(name((m) => m !== 'shift'))
-    || (mods.includes('alt') && (ALT_COLLIDES.has(name((m) => m !== 'alt' && m !== 'shift'))
-      || BLOCKED.has(name((m) => m !== 'alt' && m !== 'shift'))));
+    || (mods.includes('alt') && BLOCKED.has(name((m) => m !== 'alt' && m !== 'shift')));
 }
 
 export function dictationKeys(data = settings()) {

@@ -15,9 +15,7 @@ from pathlib import Path
 import sys
 
 from backend import VoiceError, runtime_dir
-from bridge import (AGENTS, FOLDER_PREFIX, fill_draft, give_back, open_in_private_folder, take_pending, taken,
-                    user_editor)
-from i18n import t
+from bridge import AGENTS, FOLDER_PREFIX, hand_over, normal_editor, open_in_private_folder
 
 FOLDER_TAIL = 8  # mktemp XXXXXXXX in agent-voice
 
@@ -51,22 +49,6 @@ def draft_relative(name, agent, value):
     return rel if agent.draft.fullmatch(rel) else None
 
 
-def is_draft(name, agent, value):
-    return draft_relative(name, agent, value) is not None
-
-
-def normal_editor(args):
-    if not os.isatty(0):
-        # A tool the agent runs (git commit without -m) inherits $VISUAL: fail fast instead of blocking.
-        print(t('editor.no_terminal'), file=sys.stderr)
-        return 1
-    try:
-        user_editor(args)
-    except OSError:
-        print(t('editor.no_fallback'), file=sys.stderr)
-    return 1
-
-
 def main():
     args = sys.argv[1:]
     name, agent = agent_of(args[0]) if args else (None, None)
@@ -75,21 +57,7 @@ def main():
     rel = draft_relative(name, agent, args[0]) if agent is not None and len(args) == 1 else None
     if rel is None:
         return normal_editor(args)
-    text = take_pending()
-    if text is None:
-        return normal_editor(args)  # the user's own editor key
-    try:
-        with open_in_private_folder(own_folder(name), rel, private_file=False) as draft:
-            written = fill_draft(draft, lambda _parent: text)
-    except (OSError, KeyError, ValueError, TypeError, AttributeError, VoiceError):
-        give_back(text)
-        print(t('editor.failed'), file=sys.stderr)
-        return 1
-    if not written:  # the agent ended meanwhile: the text stays for the next dictation key
-        give_back(text)
-        return 1
-    taken()
-    return 0
+    return hand_over(args, lambda: open_in_private_folder(own_folder(name), rel, private_file=False))
 
 
 if __name__ == '__main__':

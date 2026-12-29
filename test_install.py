@@ -150,7 +150,7 @@ exec(sys.argv[1])' "${{@: -1}}"
         copy_files = [
             'backend.py', 'bridge.py', 'relay.py', 'hotkey.py', 'keytest.py',
             'dictionary.py', 'i18n.py', 'voice.py', 'settings_window.py', 'sound.py', 'opencheck.py', 'start_voice.py', 'start_relay.py',
-            'voice.css', 'harness.mjs', 'agent-editor', 'codex-editor', 'draft-editor',
+            'voice.css', 'harness.mjs', 'agent-editor', 'codex-editor', 'draft-editor', 'find-program.sh',
             'keyservice.py', 'right-ctrl-service', 'whisptastic-keys.service',
             'shell-init.sh', 'shell-init.fish', 'whisptastic.svg', 'whisptastic-mark.svg',
             'icons/whisptastic-mini-symbolic.svg', 'icons/whisptastic-expand-symbolic.svg',
@@ -982,15 +982,6 @@ class InstallerLegacyDataSafetyTests(unittest.TestCase):
                     else:
                         old.unlink()
 
-    def test_pre_17_original_symbolic_icons_retired(self):
-        old = self._old_release()
-        for name in ('whisptastic-pill-symbolic.svg', 'whisptastic-studio-symbolic.svg'):
-            shutil.copyfile(REPO / 'tests/fixtures/v1.4.0' / name, old / name)
-        result = self.sb.run_install()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        for name in ('whisptastic-pill-symbolic.svg', 'whisptastic-studio-symbolic.svg'):
-            self.assertFalse((old / name).exists())
-
     def test_update_removes_only_the_test_files_the_manifest_proves_ours(self):
         """The unit tests are not part of the installed program, and an update removes the ones it had installed."""
         self.assertEqual(self.sb.run_install().returncode, 0)
@@ -1024,60 +1015,6 @@ class InstallerLegacyDataSafetyTests(unittest.TestCase):
         self.assertTrue((old / 'bin').is_symlink())
         self.assertEqual(files, {p.name: p.read_bytes() for p in external.iterdir()})
         self.assertIn('kept', res.stdout)
-
-    def test_foreign_vox_svg_preserved(self):
-        vox = self.sb.home / '.local/share/icons/hicolor/scalable/apps/vox.svg'
-        vox.parent.mkdir(parents=True, exist_ok=True)
-        vox.write_text('Fremddatei', encoding='utf-8')
-
-        res = self.sb.run_install()
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertTrue(vox.is_file(), 'foreign vox.svg was deleted!')
-        self.assertEqual(vox.read_text(encoding='utf-8'), 'Fremddatei')
-
-    def test_own_old_vox_svg_removed(self):
-        vox = self.sb.home / '.local/share/icons/hicolor/scalable/apps/vox.svg'
-        vox.parent.mkdir(parents=True, exist_ok=True)
-        vox.write_text(OLD_WHISPTASTIC_SVG, encoding='utf-8')
-
-        res = self.sb.run_install()
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertFalse(vox.exists(), 'own old shipped vox.svg should be removed')
-
-    def test_symlink_vox_svg_preserved_even_when_pointing_to_own_svg(self):
-        real_file = self.sb.home / 'my-real-icon.svg'
-        real_file.write_text(OLD_WHISPTASTIC_SVG, encoding='utf-8')
-        vox = self.sb.home / '.local/share/icons/hicolor/scalable/apps/vox.svg'
-        vox.parent.mkdir(parents=True, exist_ok=True)
-        vox.symlink_to(real_file)
-
-        res = self.sb.run_install()
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertTrue(vox.is_symlink(), 'symlink vox.svg must never be deleted')
-        self.assertTrue(real_file.is_file())
-        self.assertEqual(real_file.read_text(encoding='utf-8'), OLD_WHISPTASTIC_SVG)
-
-    def test_foreign_and_symlink_herdr_voice_desktop_preserved_own_removed(self):
-        apps = self.sb.home / '.local/share/applications'
-        apps.mkdir(parents=True, exist_ok=True)
-        desk = apps / 'herdr-voice.desktop'
-        foreign = f'[Desktop Entry]\nName=Other Tool\nExec={self.sb.home}/.local/bin/herdr-voice\nIcon=other\n'
-        desk.write_text(foreign, encoding='utf-8')
-
-        res = self.sb.run_install()
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertTrue(desk.is_file(), 'foreign herdr-voice.desktop was deleted!')
-        self.assertEqual(desk.read_text(encoding='utf-8'), foreign)
-
-        # Now replace with genuine old VOX/herdr-voice desktop entry -> removed.
-        own = (
-            '[Desktop Entry]\nType=Application\nName=VOX\n'
-            f'Exec={self.sb.home}/.local/bin/herdr-voice\nIcon=vox\nStartupWMClass=herdr-voice\n'
-        )
-        desk.write_text(own, encoding='utf-8')
-        res2 = self.sb.run_install()
-        self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
-        self.assertFalse(desk.exists(), 'own old herdr-voice.desktop should be removed')
 
 
 OLD_CLAUDE_VOICE = (
@@ -1385,8 +1322,6 @@ printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 498
 
         target = self.sb.home / '.local/share/whisptastic'
         target.mkdir(parents=True, exist_ok=True)
-        old_pill = target / 'whisptastic-pill-symbolic.svg'
-        old_pill.write_text(OLD_PILL_SYMBOLIC_SVG, encoding='utf-8')
         # Pre-manifest target proof: old install.sh + VERSION + modified voice.py -> backed up!
         (target / 'install.sh').write_text('#!/usr/bin/bash\n# Whisptastic installer: old\n', encoding='utf-8')
         (target / 'VERSION').write_text('1.14.2\n', encoding='utf-8')
@@ -1396,7 +1331,6 @@ printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 498
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual(launcher.read_bytes(), (self.sb.src / 'bin/whisptastic-agent').read_bytes())
         self.assertEqual(icon.read_bytes(), (self.sb.src / 'whisptastic.svg').read_bytes())
-        self.assertFalse(old_pill.exists(), 'own old 1.4.0 symbolic icon should be removed')
         manifest = target / '.install-manifest.sha256'
         self.assertTrue(manifest.is_file(), 'install manifest must be written')
         backups = list(target.glob('.bak.*'))
@@ -3567,11 +3501,11 @@ sys.exit(subprocess.Popen(['/usr/bin/sleep', '30']).wait())
         # Stage 5: 13 changed program files collapse into ONE TODO line with subfolder counts.
         s5 = out[out.find('== 5/8 '):out.find('== 6/8 ')]
         self.assertEqual(s5.count('  TODO  '), 1, s5)
-        self.assertIn('13 of 49 to update:', s5)
+        self.assertIn('13 of 50 to update:', s5)
         self.assertIn('bin/ (2 files)', s5)
         self.assertIn('icons/whisptastic-mini-symbolic.svg', s5)
         self.assertNotIn('bin/whisptastic ', s5)
-        self.assertIn('36 up to date', s5)
+        self.assertIn('37 up to date', s5)
 
         # Stage 6: 3 launchers + 2 claude-voice + 1 claude-editor = 3 TODO lines (6 open items).
         s6 = out[out.find('== 6/8 '):out.find('== 7/8 ')]

@@ -17,6 +17,8 @@ import re
 import stat
 import unicodedata
 
+import i18n
+
 PATH = Path.home() / '.config/whisptastic/dictionary.txt'
 ARROW = '->'
 MAX_BYTES = 64 * 1024
@@ -204,7 +206,6 @@ def read(path=None):
 def load(path=None, symbols=False):
     """The dictionary, or an empty one if the file is missing or cannot be used (dictation must still work).
     symbols: with the built-in SPOKEN_SYMBOLS, also when the file cannot be used."""
-    path = PATH if path is None else path
     try:
         return Dictionary(read(path), symbols)
     except (DictionaryError, OSError):
@@ -217,25 +218,11 @@ def write(text, path=None):
     if len(data) > MAX_BYTES:
         raise DictionaryError('dict.too_big')
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-    try:
-        with os.fdopen(fd, 'wb') as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    i18n.write_private(path, data, sync=True)
 
 
 def add(heard, word, path=None):
     """Appends an entry to the current file content. Returns the new Dictionary."""
-    path = PATH if path is None else path
     raw_heard = heard.strip() if heard else ''
     heard = clean_side(raw_heard) if raw_heard else None
     word = clean_side(word or '', symbols=bool(heard))
@@ -254,7 +241,6 @@ def add(heard, word, path=None):
 def remove(index, line, path=None):
     """Removes line number index (0-based) if the file still has exactly that line there. Returns the new
     Dictionary, or None if the file changed in the meantime (the caller reloads and shows the new state)."""
-    path = PATH if path is None else path
     current = Dictionary(read(path))
     if index >= len(current.lines) or current.lines[index] != line:
         return None

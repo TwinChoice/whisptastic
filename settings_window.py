@@ -14,7 +14,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
 from i18n import t
 import i18n
-from backend import (Audio, CATALOG_BY_FILE, hardware, VoiceError, engine_options, installed_models,
+from backend import (Audio, CATALOG_BY_FILE, detect_hardware, VoiceError, engine_options, installed_models,
                      audio_inventory, microphone_choices, resolve_microphone)
 import dictionary
 import hotkey
@@ -76,7 +76,7 @@ def ellipsized_factory():
 def gpu_subtitle(hw):
     """What the system has and whether Whisptastic can use it, in one line."""
     if hw.gpu_ready:
-        return t('sub.gpu_on', gpu=hw.gpu_ready)
+        return hw.gpu_ready
     if not hw.gpus:
         return t('sub.gpu_none')
     amd = next((name for name in hw.gpus if name.startswith('AMD')), None)
@@ -332,13 +332,10 @@ def key_name(keys, keyval, code, mods):
     if mods & (Gdk.ModifierType.SUPER_MASK | Gdk.ModifierType.META_MASK):
         names.add('super')
     base = keyval
-    try:
-        group = keys.get_group() if keys.get_current_event() is not None else 0
-        found = keys.get_widget().get_display().translate_key(code, 0, group)
-        if found and found[0]:
-            base = found[1]
-    except (AttributeError, TypeError):
-        pass
+    group = keys.get_group() if keys.get_current_event() is not None else 0
+    found = keys.get_widget().get_display().translate_key(code, 0, group)
+    if found and found[0]:
+        base = found[1]
     char = chr(Gdk.keyval_to_unicode(Gdk.keyval_to_lower(base)) or 0)
     key = 'space' if char == ' ' else char if char.isascii() and char.isalnum() else None
     return hotkey.name_of(names, key.lower()) if key else None
@@ -347,6 +344,24 @@ def key_name(keys, keyval, code, mods):
 def key_label(name):
     """Key name as it is printed on the keyboard, in the interface language; 'none' for no extra key."""
     return keytest.label(name) if name else t('key.none')
+
+
+def window_chrome(window, title_text, width, on_close, extra=None):
+    surface = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=['voice-surface'])
+    surface.set_size_request(width, -1)
+    window.set_child(Gtk.WindowHandle(child=surface))
+    header = Gtk.Box(spacing=8, css_classes=['voice-header'])
+    title = voice.label(title_text, 'voice-dialog-title')
+    title.set_hexpand(True)
+    header.append(title)
+    if extra is not None:
+        header.append(extra)
+    header.append(voice.close_button(on_close))
+    surface.append(header)
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    for edge, size in (('top', 16), ('bottom', 20), ('start', 20), ('end', 20)):
+        getattr(box, f'set_margin_{edge}')(size)
+    return surface, box
 
 
 class DictionaryWindow:
@@ -362,21 +377,9 @@ class DictionaryWindow:
         keys.connect('key-pressed', self.key)
         self.window.add_controller(keys)
         self.window.connect('notify::is-active', lambda *_: self.window.is_active() and self.reload())
-        surface = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=['voice-surface'])
-        surface.set_size_request(520, -1)
-        self.window.set_child(Gtk.WindowHandle(child=surface))
-        header = Gtk.Box(spacing=8, css_classes=['voice-header'])
-        title = voice.label(t('dict.title'), 'voice-dialog-title')
-        title.set_hexpand(True)
-        header.append(title)
         self.info, card = info_button(t('info.dict.tip'))
         fill_info(card, t('row.dictionary'), t('info.dict.note'), foot=t('info.dict.word.text'))
-        header.append(self.info)
-        header.append(voice.close_button(self.close))
-        surface.append(header)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        for edge, size in (('top', 16), ('bottom', 20), ('start', 20), ('end', 20)):
-            getattr(box, f'set_margin_{edge}')(size)
+        surface, box = window_chrome(self.window, t('dict.title'), 520, self.close, self.info)
         surface.append(box)
 
         rows = group(box, None)
@@ -525,18 +528,7 @@ class SettingsWindow:
         keys.connect('key-pressed', self.key)
         self.window.add_controller(keys)
 
-        surface = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=['voice-surface'])
-        surface.set_size_request(560, -1)
-        self.window.set_child(Gtk.WindowHandle(child=surface))
-        header = Gtk.Box(spacing=8, css_classes=['voice-header'])
-        title = voice.label(t('settings.title'), 'voice-dialog-title')
-        title.set_hexpand(True)
-        header.append(title)
-        header.append(voice.close_button(self.close))
-        surface.append(header)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        for edge, size in (('top', 16), ('bottom', 20), ('start', 20), ('end', 20)):
-            getattr(box, f'set_margin_{edge}')(size)
+        surface, box = window_chrome(self.window, t('settings.title'), 560, self.close)
         self.scroll = Gtk.ScrolledWindow(child=box, hscrollbar_policy=Gtk.PolicyType.NEVER,
                                          propagate_natural_height=True, propagate_natural_width=False,
                                          min_content_width=560, max_content_width=560)
@@ -588,7 +580,7 @@ class SettingsWindow:
         self.info, self.info_card = info_button(t('model.info_tip'))
         row(rows, t('row.model'), '', self.model, self.info)
         self.show_model_info()
-        hw = hardware(refresh=True)  # re-read on every open: a new card or driver shows up at once
+        hw = detect_hardware()  # re-read on every open: a new card or driver shows up at once
         gpu_ok = hw.gpu_ready is not None
         self.gpu = Gtk.Switch(active=options['gpu'] and gpu_ok, sensitive=gpu_ok)
         self.gpu.update_property([Gtk.AccessibleProperty.LABEL], [t('row.gpu')])
@@ -689,16 +681,13 @@ class SettingsWindow:
         voice.save_settings(**changes)
 
     def model_changed(self, *_):
-        if not self.models:
-            return
         self.save(model=self.models[self.model.get_selected()])
         self.show_model_info()
 
     def show_model_info(self):
-        """Info card: name, one-line advice, then the facts as an aligned label/value grid."""
-        while (child := self.info_card.get_first_child()) is not None:
-            self.info_card.remove(child)
         if not self.models:
+            while (child := self.info_card.get_first_child()) is not None:
+                self.info_card.remove(child)
             self.info_card.append(voice.label(t('model.none_info'), 'voice-info-note', wrap=True))
             return
         entry = CATALOG_BY_FILE[self.models[self.model.get_selected()]]
@@ -892,8 +881,7 @@ class SettingsWindow:
         self.test_query = None
         self.close_test_audio()
         self.test_button.set_label(t('test.start'))
-        if self.test_button.get_active():
-            self.test_button.set_active(False)
+        self.test_button.set_active(False)
         set_sub(self.verdict, message or '')
         self.level = 0.0
         self.glide()
@@ -904,7 +892,6 @@ class SettingsWindow:
         self.bars.queue_draw()
 
     def draw_bars(self, _area, cr, width, height):
-        """Segmented level meter drawn strictly from the 5-token palette (zero gradients)."""
         palette = voice.PALETTE[voice.theme()]
         lit_colour = {
             'green': palette['accent'],
@@ -990,7 +977,6 @@ class SettingsWindow:
             return True
         return False
 
-    # extra dictation key
     def record_key(self):
         self.recording_key = True
         self.key_button.set_label(t('key.press'))
@@ -1021,7 +1007,6 @@ class SettingsWindow:
             self.save(dictation_key=name)
         self.key_button.set_label(key_label(hotkey.configured(self.settings)))
         self.key_button.get_child().add_css_class('voice-key')
-        self.key_button.get_child().set_halign(Gtk.Align.START)
         self.show_key_notes()
 
     def show_key_notes(self):

@@ -34,33 +34,25 @@ RESULTS_CSV = Path(__file__).with_name('results.csv')
 DEFAULT_CACHE = Path.home() / '.cache' / 'whisptastic-bench'
 
 # All current catalog models plus laptop-sized candidates supported by whisper.cpp 1.9.5.
+_CATALOG_BY_ID = {m['id']: m for m in backend.load_catalog()}
 BENCH_MODELS = [
     {
         'id': 'parakeet-compact',
         'name': 'Parakeet TDT 0.6B v3 (q4_k)',
-        'file': 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin',
-        'engine': 'parakeet',
-        'in_catalog': True,
         'languages': ['de', 'en'],
         'license': 'CC-BY-4.0',
-        'url': 'https://huggingface.co/ggml-org/parakeet-GGUF/resolve/main/ggml-parakeet-tdt-0.6b-v3-q4_k.bin',
     },
     {
         'id': 'parakeet-precise',
         'name': 'Parakeet TDT 0.6B v3 (q8_0)',
-        'file': 'ggml-parakeet-tdt-0.6b-v3-q8_0.bin',
-        'engine': 'parakeet',
-        'in_catalog': True,
         'languages': ['de', 'en'],
         'license': 'CC-BY-4.0',
-        'url': 'https://huggingface.co/ggml-org/parakeet-GGUF/resolve/main/ggml-parakeet-tdt-0.6b-v3-q8_0.bin',
     },
     {
         'id': 'parakeet-f16',
         'name': 'Parakeet TDT 0.6B v3 (f16)',
         'file': 'ggml-parakeet-tdt-0.6b-v3-f16.bin',
         'engine': 'parakeet',
-        'in_catalog': False,
         'languages': ['de', 'en'],
         'license': 'CC-BY-4.0',
         'url': 'https://huggingface.co/ggml-org/parakeet-GGUF/resolve/main/ggml-parakeet-tdt-0.6b-v3-f16.bin',
@@ -68,19 +60,14 @@ BENCH_MODELS = [
     {
         'id': 'whisper-turbo',
         'name': 'Whisper large-v3-turbo (q5_0)',
-        'file': 'ggml-large-v3-turbo-q5_0.bin',
-        'engine': 'whisper',
-        'in_catalog': True,
         'languages': ['de', 'en'],
         'license': 'MIT',
-        'url': 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin',
     },
     {
         'id': 'whisper-turbo-q8',
         'name': 'Whisper large-v3-turbo (q8_0)',
         'file': 'ggml-large-v3-turbo-q8_0.bin',
         'engine': 'whisper',
-        'in_catalog': False,
         'languages': ['de', 'en'],
         'license': 'MIT',
         'url': 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin',
@@ -90,7 +77,6 @@ BENCH_MODELS = [
         'name': 'Whisper large-v3 (q5_0)',
         'file': 'ggml-large-v3-q5_0.bin',
         'engine': 'whisper',
-        'in_catalog': False,
         'languages': ['de', 'en'],
         'license': 'MIT',
         'url': 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-q5_0.bin',
@@ -98,44 +84,38 @@ BENCH_MODELS = [
     {
         'id': 'whisper-medium',
         'name': 'Whisper medium (q5_0)',
-        'file': 'ggml-medium-q5_0.bin',
-        'engine': 'whisper',
-        'in_catalog': True,
         'languages': ['de', 'en'],
         'license': 'MIT',
-        'url': 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium-q5_0.bin',
     },
     {
         'id': 'whisper-small',
         'name': 'Whisper small (f16)',
-        'file': 'ggml-small.bin',
-        'engine': 'whisper',
-        'in_catalog': True,
         'languages': ['de', 'en'],
         'license': 'MIT',
-        'url': 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin',
     },
     {
         'id': 'whisper-base',
         'name': 'Whisper base (f16)',
-        'file': 'ggml-base.bin',
-        'engine': 'whisper',
-        'in_catalog': True,
         'languages': ['de', 'en'],
         'license': 'MIT',
-        'url': 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin',
     },
     {
         'id': 'distil-large-v3.5',
         'name': 'Distil-Whisper large-v3.5 (f16, EN only)',
         'file': 'ggml-distil-large-v3.5.bin',
         'engine': 'whisper',
-        'in_catalog': False,
         'languages': ['en'],
         'license': 'MIT',
         'url': 'https://huggingface.co/distil-whisper/distil-large-v3.5-ggml/resolve/main/ggml-model.bin',
     },
 ]
+for _m in BENCH_MODELS:
+    _cat = _CATALOG_BY_ID.get(_m['id'])
+    _m['in_catalog'] = _cat is not None
+    if _cat is not None:
+        _m['file'] = _cat['file']
+        _m['engine'] = _cat['engine']
+        _m['url'] = _cat['url']
 
 
 def normalize_text(text):
@@ -159,10 +139,6 @@ def normalize_text(text):
 def edit_distance(ref_words, hyp_words):
     """Standard Levenshtein word edit distance."""
     m, n = len(ref_words), len(hyp_words)
-    if m == 0:
-        return n
-    if n == 0:
-        return m
     prev = list(range(n + 1))
     curr = [0] * (n + 1)
     for i in range(1, m + 1):
@@ -200,15 +176,11 @@ def ensure_pcm16_wav(wav_path):
         check=True,
     )
     tmp.replace(wav_path)
-    with wave.open(str(wav_path), 'rb') as wf:
-        if wf.getnchannels() != 1 or wf.getsampwidth() != 2 or wf.getframerate() != 16000:
-            raise RuntimeError(f'Unexpected WAV format after conversion in {wav_path}')
 
 
 def prepare_audio(manifest, cache_dir):
     """Download FLEURS test archives (if needed) and extract only the manifest clips."""
     audio_dir = cache_dir / 'audio'
-    audio_dir.mkdir(parents=True, exist_ok=True)
     for lang, info in manifest['languages'].items():
         lang_dir = audio_dir / lang
         lang_dir.mkdir(parents=True, exist_ok=True)
@@ -223,10 +195,8 @@ def prepare_audio(manifest, cache_dir):
                 for member in tf:
                     base = Path(member.name).name
                     if base in missing and member.isfile():
-                        src = tf.extractfile(member)
-                        if src is not None:
-                            (lang_dir / base).write_bytes(src.read())
-                            extracted += 1
+                        (lang_dir / base).write_bytes(tf.extractfile(member).read())
+                        extracted += 1
             if extracted != len(missing):
                 raise RuntimeError(f'[{lang}] expected {len(missing)} clips, extracted {extracted}')
         for w in wanted:

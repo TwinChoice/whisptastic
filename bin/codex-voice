@@ -12,19 +12,8 @@ if [[ ! -e /proc/$$/fd/2 || $(</proc/$$/fdinfo/2) =~ flags:[[:space:]]*[0-7]*0[[
 fi
 # Codex from PATH, never this script itself nor a Whisptastic forwarder in the program folder (bin, shims), which
 # would start this launcher again.
-self=$(readlink -f -- "${BASH_SOURCE[0]}")
-own_bin=$(readlink -m -- "$HOME/.local/share/whisptastic/bin") own_shims=$(readlink -m -- "$HOME/.local/share/whisptastic/shims")
-codex=
-IFS=: read -r -a dirs <<< "${PATH:-}"
-for dir in "${dirs[@]}"; do
-  candidate="$dir/codex"
-  [[ $dir == /* && -x $candidate && ! -d $candidate ]] || continue
-  resolved=$(readlink -f -- "$candidate")
-  [[ $resolved != "$self" && $resolved != "$own_bin/"* && $resolved != "$own_shims/"* ]] || continue
-  codex=$candidate
-  break
-done
-[[ -n $codex ]] || { printf 'codex not found in PATH.\n' >&2; exit 127; }
+source "$HOME/.local/share/whisptastic/find-program.sh"
+codex=$(find_program codex "$(readlink -f -- "${BASH_SOURCE[0]}")") || exit $?
 # A shell inside Codex, or a copy of this script in PATH under the name codex, which would call itself forever.
 [[ -z ${WHISPTASTIC_CODEX_VOICE:-} ]] || { printf 'codex-voice is already running here. Use a new terminal, or remove a copy of it that PATH finds as codex.\n' >&2; exit 1; }
 export WHISPTASTIC_CODEX_VOICE=1

@@ -44,7 +44,7 @@ import hotkey
 import keyservice
 import keytest
 from bridge import (AGENTS, ALERT_STATES, FAIL_SECONDS, KEEP_SECONDS, LATE_SECONDS, RELAY_ID, RETRY_MARK, TAKE_SECONDS,
-                    TAKEN_MTIME_NS, TAKING, Dictation, RelayState, Spare, TextEnum, WaitReason, editor_lock, forget_retries, live_lock,
+                    TAKEN_MTIME_NS, TAKING, Dictation, RelayState, Spare, WaitReason, editor_lock, forget_retries, live_lock,
                     mark_retry, note_user_key, pending_dir, pending_path, retry_mark, taking_path, write_pending)
 from i18n import t
 
@@ -467,14 +467,10 @@ def key_event(params, final):
     if final == b'R' and not event:
         return None  # CSI row ; column R is a cursor position report, F3 has CSI 13 ~ in the protocol
     keys = fields[0].split(b':')
-    if (len(keys) > 3 or not all(k.isdigit() or not k for k in keys) or (mods and not mods.isdigit())
-            or (event and not event.isdigit()) or len(params) > 96):
+    if (len(keys) > 3 or (event and not event.isdigit()) or len(params) > 96):
         return None
-    try:
-        text = ''.join(chr(c) for c in (int(t) for t in fields[2].split(b':') if t) if 32 <= c < 0x110000
-                       and not 0x7f <= c < 0xa0) if len(fields) > 2 else ''
-    except ValueError:
-        return None
+    text = ''.join(chr(c) for c in (int(t) for t in fields[2].split(b':') if t) if 32 <= c < 0x110000
+                   and not 0x7f <= c < 0xa0) if len(fields) > 2 else ''
     first = number(keys[0], 0)
     return KeyEvent(first if final == b'u' else 0, fields[0], number(mods, 1), number(event, PRESS), text,
                     first or 1, final)
@@ -537,8 +533,6 @@ def narrow(event, flags, cursor_keys=False):
     if event.event == RELEASE and code in (9, 13, 127) and (not mods or not flags & 1):
         return b''  # unmodified Enter, Tab and Backspace have no release without flag 8, so a shell stays usable
     if event.event != PRESS:
-        if event.final == b'u':
-            return kitty_key(event, flags)
         return kitty_key(event, flags, event.final, event.number)
     alt = b'\x1b' if mods & ALT else b''
     if code in ENTER_KEYS:
@@ -604,9 +598,7 @@ class KeyFilter:
         """Returns (bytes for the agent, number of key presses)."""
         before = self.held
         out, presses = self._feed(self.held + data)
-        if not self.held:
-            self.held_since = 0.0
-        elif not (before and self.held == before + data):  # not just the same sequence growing
+        if self.held and not (before and self.held == before + data):  # not just the same sequence growing
             self.held_since = time.monotonic()  # a new incomplete sequence gets its own full wait
         return out, presses
 
@@ -778,7 +770,7 @@ class KeyFilter:
 
     def flush(self):
         """Held bytes after ESCAPE_WAIT: they were not our key."""
-        held, self.held, self.held_since = self.held, b'', 0.0
+        held, self.held = self.held, b''
         if held:
             self.note(KEY)
         self.escapes += held == b'\x1b'
@@ -826,7 +818,6 @@ class HerdrKeys:
 
     def __init__(self):
         self.held = b''
-        self.held_since = 0.0
         self.pressed_at = None  # Right Ctrl is down alone, nothing passed on yet
         self.holding = False  # passed on as a hold, its release is still to come
         self.watched = False  # the focus has not left since that hold went out
@@ -1151,12 +1142,7 @@ def keep_session(argv, set_up):
         signal.signal(sig, signal.SIG_IGN)
     os.close(set_up)
     while True:
-        try:
-            _, status = os.waitpid(agent, os.WUNTRACED)
-        except InterruptedError:
-            continue
-        except ChildProcessError:
-            return 1
+        _, status = os.waitpid(agent, os.WUNTRACED)
         if os.WIFSTOPPED(status):
             os.kill(os.getpid(), signal.SIGSTOP)  # the relay sees this and suspends; its SIGCONT wakes us
             foreground(agent)
@@ -1166,25 +1152,6 @@ def keep_session(argv, set_up):
                 pass
             continue
         return os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status)
-
-
-class RelayPhase(TextEnum):
-    """High-level lifecycle of one dictation/handover in Relay."""
-    IDLE = 'idle'
-    DICTATING = 'dictating'
-    WAITING = 'waiting'
-    DELIVERING = 'delivering'
-    LATE = 'late'
-    NOT_TAKEN = 'not_taken'
-    ALERT = 'alert'
-
-
-# Phases in which Enter must not submit the agent's draft, a second dictation key is ignored,
-# or the main select() loop must poll timers/files.
-ENTER_BLOCKED_PHASES = frozenset({RelayPhase.DICTATING, RelayPhase.DELIVERING, RelayPhase.LATE, RelayPhase.NOT_TAKEN})
-BUSY_PHASES = frozenset({RelayPhase.DICTATING, RelayPhase.WAITING, RelayPhase.DELIVERING,
-                         RelayPhase.LATE, RelayPhase.NOT_TAKEN})
-POLL_PHASES = frozenset({RelayPhase.WAITING, RelayPhase.DELIVERING, RelayPhase.LATE, RelayPhase.NOT_TAKEN})
 
 
 class AgentInput(bytearray):
@@ -1255,7 +1222,6 @@ class Relay:
         self.key_sent = False  # the agent's terminal took an editor key of this delivery
         self.ending_until = float('-inf')  # no editor key before: a signal may be ending the agent (hold_key)
         self.results = queue.Queue()
-        self.dictating = False
         self.offered_again = False
         self.copy_window = None  # AGAIN asks for a previous reply and has no transcript of its own
         self.receipt = None
@@ -1285,30 +1251,12 @@ class Relay:
         self.status = None
         self.received = 0  # bytes read from the agent's pseudo terminal
 
-    @property
-    def phase(self):
-        """Current lifecycle phase derived from the relay's active dictation/delivery state."""
-        if self.dictating:
-            return RelayPhase.DICTATING
-        if self.delivery is not None:
-            if self.reported == RelayState.NOT_TAKEN:
-                return RelayPhase.NOT_TAKEN
-            if self.reported == RelayState.LATE:
-                return RelayPhase.LATE
-            return RelayPhase.DELIVERING
-        if self.waiting is not None:
-            return RelayPhase.WAITING
-        if self.alert:
-            return RelayPhase.ALERT
-        return RelayPhase.IDLE
-
     def _sync_enter_block(self):
         # A busy agent or an open editor needs Enter. A text waiting only for the key gap is about to be inserted, so
         # Enter would submit the draft without it.
-        self.keys.block_enter = (self.phase in ENTER_BLOCKED_PHASES
-                                 or self.phase == RelayPhase.WAITING and self.waiting_reason is None)
+        self.keys.block_enter = (self.dictation is not None or self.delivery is not None
+                                 or self.waiting is not None and self.waiting_reason is None)
 
-    # terminal state of the user's terminal
     def raw(self):
         try:
             tty.setraw(0, termios.TCSANOW)
@@ -1366,18 +1314,15 @@ class Relay:
             self.follow_service()
             due = min((d for d in (self.keys.deadline(), self.flags.deadline(), self.rctrl_due(), self.service_due(),
                                    self.hang_up_at) if d), default=None)
-            busy = self.phase in POLL_PHASES or bool(self.closing)
+            busy = self.delivery is not None or self.waiting is not None or bool(self.closing)
             timeout = max(0.0, due - time.monotonic()) if due else None
             if busy:
                 timeout = 0.25 if timeout is None else min(timeout, 0.25)
             agent_side = [] if self.hung_up else [self.master]  # after hang_up() it would always read as ended
             want_write = [self.master] if self.to_agent else []
             service = [self.service.sock] if self.service.sock else []
-            try:
-                typed = [] if self.behind or self.hung_up else user  # no reads behind the shell or after hang-up
-                readable, writable, _ = select.select(typed + agent_side + [wake_r] + service, want_write, [], timeout)
-            except InterruptedError:
-                readable, writable = [], []
+            typed = [] if self.behind or self.hung_up else user  # no reads behind the shell or after hang-up
+            readable, writable, _ = select.select(typed + agent_side + [wake_r] + service, want_write, [], timeout)
             if wake_r in readable:
                 try:
                     while os.read(wake_r, 512):
@@ -1442,10 +1387,7 @@ class Relay:
         if self.status > 128 and not (self.behind and self.received == self.received_behind):
             # killed by a signal: it could not switch its terminal modes back. Same reset a shell would need. Behind a
             # shell only after output of the agent: else it would undo what the shell set for its prompt.
-            try:
-                os.write(1, b'\x1b[<u\x1b[?2004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?1049l\x1b[?25h')
-            except OSError:
-                pass
+            self.write_out(b'\x1b[<u\x1b[?2004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?1049l\x1b[?25h')
 
     def drain(self):
         """Last output of the agent (its goodbye, terminal resets) after it exited.
@@ -1520,6 +1462,14 @@ class Relay:
         if extra and keytest.needs_protocol(extra) and not keytest.already_told(keytest.fingerprint()):
             notify(t('relay.no_protocol', key=f'[{keytest.label(extra)}]', fixed=f'[{keytest.label(hotkey.FIXED)}]'))
 
+    def resize(self):
+        size = window_size(0)
+        if size:
+            try:
+                fcntl.ioctl(self.master, termios.TIOCSWINSZ, size)
+            except OSError:
+                pass
+
     def handle_signals(self):
         while self.signals:
             sig = self.signals.pop(0)
@@ -1527,12 +1477,7 @@ class Relay:
                 self.reap(block=False)
                 self.tend_windows()
             elif sig == signal.SIGWINCH:
-                size = window_size(0)
-                if size:
-                    try:
-                        fcntl.ioctl(self.master, termios.TIOCSWINSZ, size)  # the kernel tells the agent
-                    except OSError:
-                        pass
+                self.resize()  # the kernel tells the agent
             elif sig == signal.SIGHUP:
                 if terminal_gone():
                     self.hang_up()
@@ -1659,12 +1604,7 @@ class Relay:
         self.attrs = attrs
         self.raw()
         self.follow_right_ctrl()
-        size = window_size(0)
-        if size:
-            try:
-                fcntl.ioctl(self.master, termios.TIOCSWINSZ, size)
-            except OSError:
-                pass
+        self.resize()
         self.send(signal.SIGCONT)
 
     def end_from_behind(self):
@@ -1714,7 +1654,6 @@ class Relay:
             self.keys.escapes = 0
             self.escaped()
 
-    # Right Ctrl in the terminal
     def follow_right_ctrl(self):
         """WIDE on while the terminal has the protocol and Right Ctrl dictation is switched on, else off."""
         want = self.kitty and not self.refused and self.watcher.right_ctrl and self.status is None and not self.behind
@@ -1826,7 +1765,7 @@ class Relay:
             elif self.let_go_at is not None:
                 self.let_go()
             # after let_go, which ends the pending press the repeat would otherwise belong to
-            gesture = self.rctrl_seen.follow(gesture, self.rctrl_at is not None, self.phase != RelayPhase.DICTATING)
+            gesture = self.rctrl_seen.follow(gesture, self.rctrl_at is not None, self.dictation is None)
             if gesture is None:
                 self.rctrl_at = None
             elif gesture == PRESS:
@@ -1848,7 +1787,7 @@ class Relay:
                     self.tell_window(RelayState.RCTRL_PAUSE)
 
     def right_ctrl(self, hold):
-        if self.phase == RelayPhase.DICTATING:
+        if self.dictation is not None:
             if not hold:
                 self.tell_window(RelayState.RCTRL_TAP)  # the window has no keyboard (yet): the tap goes to it
             return
@@ -1859,7 +1798,6 @@ class Relay:
         if self.dictation is not None:
             self.dictation.send(state)
 
-    # dictation
     @staticmethod
     def clear_claim(path):
         """The claim name is shared across offers. Never reuse it while an editor still owns it."""
@@ -1881,7 +1819,7 @@ class Relay:
         Right Ctrl alone opened it."""
         if self.ending or self.hung_up or self.behind or self.status is not None:
             return False  # no new dictation when the agent is ending
-        if self.phase in BUSY_PHASES:
+        if self.dictation is not None or self.delivery is not None or self.waiting is not None:
             return False  # one dictation at a time; Whisptastic itself allows only one window as well
         remove_stale()
         try:
@@ -1925,9 +1863,8 @@ class Relay:
         self.offered_again = False
         self.forget_offer()
         self.close_window()  # the error of the last dictation, the new one gets its own window
-        self.dictating = True
-        self._sync_enter_block()
         self.dictation = Dictation()
+        self._sync_enter_block()
         self.dictation.spare, self.spare = self.spare, None
         threading.Thread(target=self.dictate, args=(self.dictation, right_ctrl), daemon=True).start()
         return True
@@ -1958,7 +1895,6 @@ class Relay:
                 text, error, window = self.results.get_nowait()
             except queue.Empty:
                 return
-            self.dictating = False
             self.dictation = None
             self.spare_due = True
             self.rctrl_hold = False
@@ -2156,7 +2092,8 @@ class Relay:
         if self.spare is not None and self.spare.child.poll() is not None:
             self.spare.end()
             self.spare = None
-        if (self.spare_due and self.status is None and not (self.hung_up or self.behind) and self.phase == RelayPhase.IDLE
+        if (self.spare_due and self.status is None and not (self.hung_up or self.behind)
+                and self.dictation is None and self.delivery is None and self.waiting is None and not self.alert
                 and self.window is None and not self.closing):
             self.spare_due = False
             try:
@@ -2208,7 +2145,7 @@ class Relay:
         transcribing."""
         if self.alert:
             self.close_window()
-        if self.phase == RelayPhase.DICTATING and (self.flags.wide or self.keys.focus.wanted or self.rctrl_hold):
+        if self.dictation is not None and (self.flags.wide or self.keys.focus.wanted or self.rctrl_hold):
             self.rctrl_hold = False
             self.tell_window(RelayState.RCTRL_PAUSE)
 
@@ -2254,6 +2191,11 @@ class Relay:
         self._sync_enter_block()
         self.report(RelayState.DELIVERING)
 
+    @staticmethod
+    def _age_pending(path):
+        old = time.time() - TAKE_SECONDS - 1
+        os.utime(path, (old, old), follow_symlinks=False)
+
     def check_delivery(self):
         if self.ending and self.delivery:
             path = self.delivery[0]
@@ -2270,22 +2212,16 @@ class Relay:
             self.delivery = None
             self._sync_enter_block()
             return
-        reason = self.blocked() if self.waiting else None
-        if self.waiting and not reason:
+        if self.waiting:
             self.deliver(self.waiting)
-        elif self.waiting:
-            if reason != self.waiting_reason:  # the user's editor closed, Aider still answers (or the other way)
-                self.waiting_reason = reason
-                self.report(RelayState.WAITING, reason)
-                self._sync_enter_block()
+        if self.waiting:
             path_waiting = self.waiting
             expired = time.monotonic() > self.waiting_until
             if expired:
                 self.waiting = None
                 self.waiting_reason = None
             try:  # young while it waits (no other relay's cleanup takes it), and outside the take window
-                old = time.time() - TAKE_SECONDS - 1
-                os.utime(path_waiting, (old, old), follow_symlinks=False)
+                self._age_pending(path_waiting)
             except OSError:
                 self.waiting = self.waiting_reason = None
                 self._sync_enter_block()
@@ -2345,8 +2281,7 @@ class Relay:
                 self.return_copy()
                 return
             try:  # close the window: from now on only the next Ctrl+Alt+V offers it, never the user's own editor key
-                old = time.time() - TAKE_SECONDS - 1
-                os.utime(path, (old, old), follow_symlinks=False)
+                self._age_pending(path)
             except OSError:
                 self.return_copy()
                 return

@@ -113,37 +113,22 @@ MUTED_DB = -72.0  # a muted mic delivers about -84 dBFS; a real room is near -50
 MUTED_TICKS = 80  # 2 s of 25 ms frames
 WAVE_MIN_SPAN = 14.0  # dB from flat to full height at least, so noise never fills the meter
 WAVE_CURVE = 0.7  # < 1 lifts quiet syllables so soft speech moves the wave visibly
-# 5-token palette (rgb 0..1) mirroring voice.css (--bg, --surface, --ink, --accent, --signal).
-# Zero gradients: waveform, live dot, and settings level bars draw solely from these 5 tokens.
+# 5-token palette (rgb 0..1) mirroring voice.css (--ink, --accent, --signal), zero gradients.
 PALETTE = {
     'dark': {
-        'bg': (0.067, 0.075, 0.090),
-        'surface': (0.106, 0.122, 0.149),
         'ink': (0.933, 0.945, 0.965),
         'accent': (0.176, 0.643, 0.973),
         'signal': (0.898, 0.282, 0.365),
     },
     'light': {
-        'bg': (0.973, 0.976, 0.984),
-        'surface': (0.922, 0.937, 0.957),
         'ink': (0.078, 0.094, 0.125),
         'accent': (0.039, 0.400, 0.761),
         'signal': (0.784, 0.157, 0.243),
     },
 }
-# Live dot colours per theme, mapped strictly onto the 5-token palette.
-DOT = {
-    mode: {
-        'rec': p['signal'],
-        'accent': p['accent'],
-        'ok': p['accent'],
-        'idle': p['ink'],
-        'warn': p['signal'],
-    }
-    for mode, p in PALETTE.items()
-}
+
+
 class WindowState(TextEnum):
-    """Lifecycle states of VoiceWindow."""
     PAUSE = 'pause'
     RECORD = 'record'
     TRANSCRIBE = 'transcribe'
@@ -154,7 +139,6 @@ class WindowState(TextEnum):
 
 
 class DotMode(TextEnum):
-    """Visual modes of the live indicator dot."""
     IDLE = 'idle'
     PAUSED = 'paused'
     CONNECTING = 'connecting'
@@ -165,34 +149,17 @@ class DotMode(TextEnum):
     ALERT = 'alert'
 
 
-WINDOW_TRANSITIONS = {
-    WindowState.PAUSE: frozenset({
-        WindowState.PAUSE, WindowState.RECORD, WindowState.TRANSCRIBE,
-        WindowState.HANDED, WindowState.ERROR, WindowState.CLOSED,
-    }),
-    WindowState.RECORD: frozenset({WindowState.PAUSE, WindowState.ERROR, WindowState.CLOSED}),
-    WindowState.TRANSCRIBE: frozenset({
-        WindowState.PAUSE, WindowState.HANDED, WindowState.PREVIEW,
-        WindowState.ERROR, WindowState.CLOSED,
-    }),
-    WindowState.HANDED: frozenset({
-        WindowState.HANDED, WindowState.PREVIEW, WindowState.ERROR, WindowState.CLOSED,
-    }),
-    WindowState.PREVIEW: frozenset({WindowState.ERROR, WindowState.CLOSED}),
-    WindowState.ERROR: frozenset({WindowState.PAUSE, WindowState.ERROR, WindowState.CLOSED}),
-    WindowState.CLOSED: frozenset({WindowState.CLOSED}),
-}
 CLOSE_CONFIRM_STATES = frozenset({WindowState.RECORD, WindowState.PAUSE, WindowState.TRANSCRIBE})
 RESET_BLOCKED_STATES = frozenset({WindowState.PREVIEW, WindowState.CLOSED, WindowState.HANDED})
 RECORD_OR_PAUSE = frozenset({WindowState.RECORD, WindowState.PAUSE})
 KEY_IGNORED_STATES = frozenset({WindowState.TRANSCRIBE, WindowState.ERROR, WindowState.CLOSED})
 
 DOT_COLOUR = {
-    DotMode.IDLE: 'idle', DotMode.PAUSED: 'idle', DotMode.CONNECTING: 'rec', DotMode.LIVE: 'rec',
-    DotMode.PROCESSING: 'accent', DotMode.DONE: 'ok', DotMode.FAILED: 'warn', DotMode.ALERT: 'rec',
+    DotMode.IDLE: 'ink', DotMode.PAUSED: 'ink', DotMode.CONNECTING: 'signal', DotMode.LIVE: 'signal',
+    DotMode.PROCESSING: 'accent', DotMode.DONE: 'accent', DotMode.FAILED: 'signal', DotMode.ALERT: 'signal',
 }
 DOT_PULSE = 1.6  # s per ring of the live indicator
-SETTINGS = Path.home() / '.config/whisptastic/settings.json'
+SETTINGS = i18n.SETTINGS
 ALERT_SECONDS = 30  # a handover error stays this long after the text went to the relay, unless closed with ×
 
 
@@ -227,21 +194,8 @@ def save_settings(**changes):
         saved = i18n.parse_settings(path)
         broken = saved is None and os.path.lexists(path)
         data = {**(saved or {}), **changes}
-        # a fresh private file under an unused name: never through a planted file or link, never readable by others
-        tmp = path.with_name(f'.{path.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp')
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-        try:
-            with os.fdopen(fd, 'w', encoding='utf-8') as f:
-                json.dump(data, f, indent=2)
-            if broken:  # only now: a full disk must leave the hand-written file where it is
-                os.rename(path, unused_backup(path))
-            os.replace(tmp, path)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+        backup = (lambda: os.rename(path, unused_backup(path))) if broken else None
+        i18n.write_private(path, json.dumps(data, indent=2).encode('utf-8'), before_replace=backup)
     except OSError:
         pass  # a preference must never break dictation
 
@@ -348,9 +302,6 @@ class KeyText(Gtk.TextView):
 
     def set_xalign(self, value):
         self.set_justification(Gtk.Justification.RIGHT if value >= 1 else Gtk.Justification.LEFT)
-
-    def set_justify(self, value):
-        self.set_justification(value)
 
 
 def key_words(text):
@@ -509,13 +460,6 @@ def share(value, default):
     return default
 
 
-def drag_margin(committed, dx, span, width, edge=LAYER_EDGE):
-    """New left margin while dragging, kept fully on screen."""
-    if span - width - 2 * edge <= 0:
-        return max(0, (span - width) // 2)  # same rule as layer_margin
-    return int(round(max(edge, min(span - width - edge, committed + dx))))
-
-
 def clamp_margin(value, span, size, edge=LAYER_EDGE):
     """Margin along one axis that keeps the layer fully inside `span`."""
     if span - size - 2 * edge <= 0:
@@ -525,9 +469,7 @@ def clamp_margin(value, span, size, edge=LAYER_EDGE):
 
 def layer_margin(center, span, width, edge=LAYER_EDGE):
     """Left margin that puts the layer's centre at `center` (share of the monitor width), fully on screen."""
-    if span - width - 2 * edge <= 0:
-        return max(0, (span - width) // 2)
-    return int(round(min(max(center * span - width / 2, edge), span - width - edge)))
+    return clamp_margin(center * span - width / 2, span, width, edge)
 
 
 
@@ -641,11 +583,7 @@ class LevelMeter:
         return value
 
     def draw(self, _area, cr, width, height):
-        """Flat, gradient-free mirrored acoustic bar meter driven strictly by measured loudness.
-
-        Newest levels sit on the right; silence stays a quiet centre hairline, speech lifts crisp
-        discrete bars drawn solely from the 5-token palette.
-        """
+        """Newest levels sit on the right."""
         middle = height / 2
         palette = PALETTE[theme()]
         ink = palette['ink']
@@ -660,7 +598,6 @@ class LevelMeter:
         pitch = 6.0 if width >= 240 else 5.0
         bar_w = 3.0 if width >= 240 else 2.5
         count = max(12, int((width + (pitch - bar_w)) // pitch))
-        # Map the rolling 128-sample history cleanly across `count` bars (newest on right).
         span = len(envelope)
         max_half = max(2.0, height / 2 - 2.0)
         offset_x = (width - (count * pitch - (pitch - bar_w))) / 2
@@ -698,37 +635,15 @@ class LevelMeter:
             area.queue_draw()
 
 
-class ConfirmState(TextEnum):
-    """Two-step confirmation guard for destructive actions (Esc/close, Backspace/reset)."""
-    IDLE = 'idle'
-    ARMED = 'armed'
-
-
 class ConfirmGuard:
-    """Requires a second trigger within `window` seconds when `required` is True.
-
-    Transitions: IDLE --(required)--> ARMED(at=now) --(within window)--> IDLE (confirmed)
-                 ARMED --(expired)--> IDLE (re-arms on next required trigger)
-                 ARMED --(disarm)--> IDLE
-    """
+    """Requires a second trigger within `window` seconds when `required` is True."""
 
     def __init__(self, window=RESET_CONFIRM_WINDOW):
         self.window = window
         self._armed_at = None
 
-    @property
-    def armed_at(self):
-        return 0.0 if self._armed_at is None else self._armed_at
-
-    @armed_at.setter
-    def armed_at(self, value):
-        self._armed_at = None if not value else value
-
     def is_armed(self, now):
         return self._armed_at is not None and now - self._armed_at <= self.window
-
-    def state(self, now):
-        return ConfirmState.ARMED if self.is_armed(now) else ConfirmState.IDLE
 
     def disarm(self):
         self._armed_at = None
@@ -769,26 +684,17 @@ class RightCtrlGesture:
     def cancel_timer(self):
         if self.timer_id is not None:
             timer_id, self.timer_id = self.timer_id, None
-            try:
-                GLib.source_remove(timer_id)
-            except (ValueError, GLib.Error):
-                pass
+            GLib.source_remove(timer_id)
 
     def begin_hold(self, keycode, now):
-        self.cancel_timer()
-        self.token += 1
+        self.clear_press()
         self.keycode = keycode
         self.pressed_at = now
-        self.hold_started = False
-        self.stopping_toggle = False
         return self.token
 
     def begin_stop(self, keycode):
-        self.cancel_timer()
-        self.token += 1
+        self.clear_press()
         self.keycode = keycode
-        self.pressed_at = 0.0
-        self.hold_started = False
         self.stopping_toggle = True
 
     def clear_press(self):
@@ -836,46 +742,6 @@ class VoiceWindow:
     handed = False  # --relay: the reply went to the relay, the window takes nothing more
     mode_note_until = None  # until then the footer names the Space mode
 
-    @property
-    def right_ctrl(self):
-        gesture = self.__dict__.get('_right_ctrl')
-        if gesture is None:
-            gesture = RightCtrlGesture()
-            self._right_ctrl = gesture
-        return gesture
-
-    @property
-    def close_guard(self):
-        guard = self.__dict__.get('_close_guard')
-        if guard is None:
-            guard = ConfirmGuard()
-            self._close_guard = guard
-        return guard
-
-    @property
-    def reset_guard(self):
-        guard = self.__dict__.get('_reset_guard')
-        if guard is None:
-            guard = ConfirmGuard()
-            self._reset_guard = guard
-        return guard
-
-    @property
-    def close_armed_at(self):
-        return self.close_guard.armed_at
-
-    @close_armed_at.setter
-    def close_armed_at(self, value):
-        self.close_guard.armed_at = value
-
-    @property
-    def reset_armed_at(self):
-        return self.reset_guard.armed_at
-
-    @reset_armed_at.setter
-    def reset_armed_at(self, value):
-        self.reset_guard.armed_at = value
-
     def __init__(self, args):
         self.args = args
         self.loop = GLib.MainLoop()
@@ -886,12 +752,11 @@ class VoiceWindow:
         self.window.connect('notify::is-active', self.focus_changed)
         self.active_once = False
         self.activated_at = 0.0
-        self._close_guard = ConfirmGuard()
-        self._reset_guard = ConfirmGuard()
-        self._right_ctrl = RightCtrlGesture()
+        self.close_guard = ConfirmGuard()
+        self.reset_guard = ConfirmGuard()
+        self.right_ctrl = RightCtrlGesture()
         self.held = set()
         self.pending_action = None
-        self.space_mode = 'tap'
         self.record_key = None
         self.audio = None
         self.runtime = None
@@ -909,7 +774,6 @@ class VoiceWindow:
         self.state = WindowState.PAUSE
         self.in_fd, self.out_fd = 0, 1  # the private pipes of a bound harness (--host)
         self.relay_input = RelayInput()
-        self.relay_state = None
         self.recorded = 0.0  # length of the recording once its recorder is gone (handover, preview)
         self.sounded = None  # the error state the sound already played for
         self.player = sound.Player()
@@ -981,16 +845,6 @@ class VoiceWindow:
         keys.connect('key-released', self.release)
         self.window.add_controller(keys)
 
-    def _transition(self, target):
-        """Move to `target` if allowed by WINDOW_TRANSITIONS."""
-        current = WindowState(self.state)
-        target = WindowState(target)
-        if target not in WINDOW_TRANSITIONS[current]:
-            raise RuntimeError(f'invalid window transition: {current} -> {target}')
-        self.state = target
-
-    # ---- layout ---------------------------------------------------------------------------------
-
     def live_dot(self):
         """Live indicator; colour and ease-out pulse follow self.dot_mode."""
         area = Gtk.DrawingArea(content_width=20, content_height=20, valign=Gtk.Align.CENTER)
@@ -1000,8 +854,8 @@ class VoiceWindow:
         return area
 
     def draw_dot(self, _area, cr, width, height):
-        colour_key = DOT_COLOUR.get(self.dot_mode, 'idle')
-        r, g, b = DOT[theme()][colour_key]
+        colour_key = DOT_COLOUR[self.dot_mode]
+        r, g, b = PALETTE[theme()][colour_key]
         cx, cy = width / 2, height / 2
         if self.dot_mode == 'live':
             phase = (time.monotonic() % DOT_PULSE) / DOT_PULSE
@@ -1010,7 +864,7 @@ class VoiceWindow:
             cr.set_line_width(1.5)
             cr.arc(cx, cy, 4.5 + eased * 4.5, 0, 2 * math.pi)
             cr.stroke()
-        alpha = 0.36 if colour_key == 'idle' else 0.55 if self.dot_mode == 'connecting' else 1.0
+        alpha = 0.36 if colour_key == 'ink' else 0.55 if self.dot_mode == 'connecting' else 1.0
         cr.set_source_rgba(r, g, b, alpha)
         cr.arc(cx, cy, 4.5, 0, 2 * math.pi)
         cr.fill()
@@ -1088,7 +942,6 @@ class VoiceWindow:
         # Right of the timer: only the way out or the reason; what is going on stands in the line above.
         self.detail = KeyText(style='voice-detail')
         self.detail.set_xalign(1)
-        self.detail.set_justify(Gtk.Justification.RIGHT)
         self.detail.set_max_width_chars(34)
         self.detail.set_hexpand(True)
         self.detail.set_halign(Gtk.Align.END)
@@ -1152,8 +1005,6 @@ class VoiceWindow:
                                          'voice-flat')
         pill.append(self.studio_button)
         return pill
-
-    # ---- floating layer -------------------------------------------------------------------------
 
     def setup_layer(self):
         """Float above the chat on the overlay layer, anchored bottom-left and placed by margins, so it
@@ -1283,13 +1134,16 @@ class VoiceWindow:
 
     def end_terminal_hold(self, transcribe):
         """The hold that began in the terminal ended: transcribe once (let go) or only pause (another key, Esc, focus)."""
-        if self.right_ctrl.start_waits(TERMINAL_HOLD):
-            self.right_ctrl.starting = None
-        if self.state != WindowState.RECORD or self.record_key != TERMINAL_HOLD:
-            return
-        self.pause()
-        if transcribe and self.state == WindowState.PAUSE and self.audio is not None and self.audio.segments:
-            self.transcribe()
+        try:
+            if self.right_ctrl.start_waits(TERMINAL_HOLD):
+                self.right_ctrl.starting = None
+            if self.state != WindowState.RECORD or self.record_key != TERMINAL_HOLD:
+                return
+            self.pause()
+            if transcribe and self.state == WindowState.PAUSE and self.audio is not None and self.audio.segments:
+                self.transcribe()
+        except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
+            self.recover(exc)
 
     def terminal_key(self, state):
         """Right Ctrl and Esc the relay saw in the terminal while this window had no keyboard."""
@@ -1326,10 +1180,7 @@ class VoiceWindow:
             seat = self.window.get_display().get_default_seat()
             keyboard = seat.get_keyboard() if seat is not None else None
             if keyboard is not None and not keyboard.get_modifier_state() & Gdk.ModifierType.CONTROL_MASK:
-                try:
-                    self.end_terminal_hold(transcribe=True)
-                except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
-                    self.recover(exc)
+                self.end_terminal_hold(transcribe=True)
         return False
 
     def double_click(self):
@@ -1417,7 +1268,7 @@ class VoiceWindow:
             return
         self.drag_offset = (dx, dy)
         width, height = self.layer_size()
-        self.set_margin((drag_margin(self.committed[0], dx, self.span[0], width),
+        self.set_margin((clamp_margin(self.committed[0] + dx, self.span[0], width),
                          clamp_margin(self.committed[1] - dy, self.span[1], height)))
 
     def drag_end(self, *_):
@@ -1662,7 +1513,7 @@ class VoiceWindow:
         self.right_ctrl.reset_all()
         self.exit_code = code
         self.deadline = None  # else the pending tick finds it due and finishes again, which ends the wait in keep_copy()
-        self._transition(WindowState.CLOSED)
+        self.state = WindowState.CLOSED
         self.loop.quit()
 
     def request_close(self):
@@ -1696,11 +1547,14 @@ class VoiceWindow:
         return True
 
     def _cancel_right_ctrl_press(self, pause_hold=False):
-        was_hold = (self.right_ctrl.active and self.right_ctrl.hold_started
-                    and not self.right_ctrl.stopping_toggle)
-        self.right_ctrl.clear_press()
-        if pause_hold and was_hold and self.state == WindowState.RECORD:
-            self.pause()
+        try:
+            was_hold = (self.right_ctrl.active and self.right_ctrl.hold_started
+                        and not self.right_ctrl.stopping_toggle)
+            self.right_ctrl.clear_press()
+            if pause_hold and was_hold and self.state == WindowState.RECORD:
+                self.pause()
+        except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
+            self.recover(exc)
 
     def _right_ctrl_hold_timeout(self, token):
         gesture = self.right_ctrl
@@ -1748,7 +1602,7 @@ class VoiceWindow:
         if self.state == WindowState.TRANSCRIBE and self.payload is not None and not self.handed:
             self.keep_text()  # the text exists, only its way out failed
             return
-        self._transition(WindowState.ERROR)
+        self.state = WindowState.ERROR
         try:
             self.close_audio()
         except Exception:  # noqa: BLE001 - raised through tick, it would end the window's timer
@@ -1800,7 +1654,7 @@ class VoiceWindow:
         self.pending_action = None
         self.deadline = None
         self.right_ctrl.reset_all()
-        self._transition(WindowState.PAUSE)
+        self.state = WindowState.PAUSE
         self.play_error()
         self.present_state(t('status.recording_kept'), failure_reason(exc, 'error.recording'), 'failed',
                            seconds=self.total_seconds())
@@ -1837,7 +1691,7 @@ class VoiceWindow:
         except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
             self.fail(exc)
             return
-        self._transition(WindowState.PAUSE)
+        self.state = WindowState.PAUSE
         self.deadline = None
         self.present_state(t('state.ready'), '')
 
@@ -1848,10 +1702,7 @@ class VoiceWindow:
     def press(self, _keys, key, code, mods):
         if self.menu_open():
             if self.right_ctrl.active:
-                try:
-                    self._cancel_right_ctrl_press(pause_hold=True)
-                except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
-                    self.recover(exc)
+                self._cancel_right_ctrl_press(pause_hold=True)
             # The window controller runs in the capture phase, before the menu. Keys belong to the open
             # menu: Esc only closes it, Space/Enter must never start or finish a recording behind it.
             if key == Gdk.KEY_Escape:
@@ -1866,10 +1717,7 @@ class VoiceWindow:
             if self.right_ctrl.active:
                 self._cancel_right_ctrl_press(pause_hold=False)
             if self.terminal_hold():
-                try:
-                    self.end_terminal_hold(transcribe=False)  # stop mic and clear hold so release never transcribes
-                except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
-                    self.recover(exc)
+                self.end_terminal_hold(transcribe=False)  # stop mic and clear hold so release never transcribes
             self.held.add(code)
             self.request_close()
             return True
@@ -1884,15 +1732,9 @@ class VoiceWindow:
         waiting = self.right_ctrl.starting is not None
         if self.right_ctrl.active and code != self.right_ctrl.keycode:
             # Another key pressed with Right Ctrl (e.g. Ctrl+C/V) ends the gesture without auto-transcribing.
-            try:
-                self._cancel_right_ctrl_press(pause_hold=True)
-            except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
-                self.recover(exc)
+            self._cancel_right_ctrl_press(pause_hold=True)
         if self.terminal_hold() and key != Gdk.KEY_Control_R:
-            try:
-                self.end_terminal_hold(transcribe=False)  # the same for a hold that began in the terminal
-            except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
-                self.recover(exc)
+            self.end_terminal_hold(transcribe=False)  # the same for a hold that began in the terminal
         if waiting and (key in RESET or not self.double_click() and not self.terminal_hold()):
             self.right_ctrl.starting = None  # nobody finds the microphone on after pressing another key
             self.show_waiting()
@@ -1950,14 +1792,12 @@ class VoiceWindow:
                 elif key in ENTER and self.audio.segments:
                     action = 'transcribe'
                 elif self.state == 'pause' and self.record_key is None:
-                    action = 'start'
-                else:
-                    return True
-                if action == 'start':
                     # Start on key-down (Space and Enter): the recorder needs ~0.2 s, waiting for the
                     # release would cut the first syllable. The release is swallowed via the pending action.
                     self.start_recording(None, key)
                     action = 'none'
+                else:
+                    return True
                 self.pending_action = (code, action, key)
                 if was_recording:
                     self.pause()
@@ -1971,12 +1811,7 @@ class VoiceWindow:
         if key == Gdk.KEY_Control_R and self.terminal_hold():
             # pressed in the terminal, let go here: the press never reached this window
             self.held.discard(code)
-            try:
-                self.end_terminal_hold(transcribe=True)
-            except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
-                self.recover(exc)
-            return
-        if self.menu_open() and code not in self.held:
+            self.end_terminal_hold(transcribe=True)
             return
         down = code in self.held
         self.held.discard(code)
@@ -2012,13 +1847,10 @@ class VoiceWindow:
             elif code == self.record_key and self.state == 'record':
                 self.pause()
             elif self.pending_action is not None and code == self.pending_action[0]:
-                _, action, key = self.pending_action
+                _, action, _key = self.pending_action
                 self.pending_action = None
-                if self.state == 'pause':
-                    if action == 'start':
-                        self.start_recording(None, key)
-                    elif action == 'transcribe' and self.audio.segments:
-                        self.transcribe()
+                if self.state == 'pause' and action == 'transcribe' and self.audio.segments:
+                    self.transcribe()
         except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
             self.recover(exc)
 
@@ -2106,10 +1938,7 @@ class VoiceWindow:
         self.kicker.set_text(t('state.waiting_microphone').upper() if waiting else text)
 
     def _on_mic_menu_show(self, *_):
-        try:
-            self._cancel_right_ctrl_press(pause_hold=True)
-        except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
-            self.recover(exc)
+        self._cancel_right_ctrl_press(pause_hold=True)
         self.fill_mic_menu()
 
     def fill_mic_menu(self):
@@ -2215,7 +2044,7 @@ class VoiceWindow:
         self.record_key = keycode
         self.right_ctrl.tapped_recording = keycode is None and start_key == Gdk.KEY_Control_R
         self.close_guard.disarm()
-        self._transition(WindowState.RECORD)
+        self.state = WindowState.RECORD
         self.quiet_ticks = 0
         self.pacer = FramePacer()
         # The footer shows the keys; the message area only speaks up when something is unusual.
@@ -2233,7 +2062,7 @@ class VoiceWindow:
         self.record_key = None
         self.right_ctrl.tapped_recording = False
         self.close_guard.disarm()
-        self._transition(WindowState.PAUSE)
+        self.state = WindowState.PAUSE
         close_empty = self.ended_during_record
         self.ended_during_record = False
         if close_empty and not self.total_seconds():
@@ -2248,7 +2077,7 @@ class VoiceWindow:
         audio = self.audio
         language, options, words = self.args.language, engine_options(load_settings()), dictation_words()
         self.close_guard.disarm()
-        self._transition(WindowState.TRANSCRIBE)
+        self.state = WindowState.TRANSCRIBE
         self.preparing = True
         self.quiet_skipped = False
         detail = t('detail.agent_gone', agent=self.ended_agent) if self.ended_agent else t('detail.local')
@@ -2488,7 +2317,7 @@ class VoiceWindow:
             # can the count no longer change.
             gone = reader.poll(0)
             if not any(fcntl.ioctl(self.out_fd, termios.FIONREAD, bytes(4))):  # the bytes still unread in the pipe
-                self._transition(WindowState.HANDED)
+                self.state = WindowState.HANDED
                 self.window.set_visible(False)  # also gives the keyboard back to the terminal
             elif gone:
                 raise BrokenPipeError
@@ -2509,7 +2338,7 @@ class VoiceWindow:
         # The text is out: from here on a failure only costs looks, never a wrong "nothing inserted".
         try:
             self.recorded = self.total_seconds()
-            self._transition(WindowState.HANDED)
+            self.state = WindowState.HANDED
             self.deadline = None
             self.release_recorder()
             LayerShell.set_keyboard_mode(self.window, LayerShell.KeyboardMode.NONE)
@@ -2525,7 +2354,7 @@ class VoiceWindow:
             self.window.set_visible(False)
             self.window.set_visible(True)
         except Exception:  # noqa: BLE001
-            self._transition(WindowState.HANDED)
+            self.state = WindowState.HANDED
             self.deadline = None
         self.show_relay(RelayState.DELIVERING, None)
 
@@ -2540,7 +2369,6 @@ class VoiceWindow:
             self.deadline = None  # the relay may outlive the reoffer period without the agent taking the text
             return
         view = relay_view(state, reason, self.args.host)
-        self.relay_state = state
         self.present_state(view.title, view.detail, view.style, seconds=self.recorded)
         if (view.style == 'alert' or state == RelayState.WAITING) and self.view == 'pill':
             self.toggle_view('studio')  # the explanation only fits the studio
@@ -2647,7 +2475,7 @@ class VoiceWindow:
             self.copy(self.payload)
 
     def show_preview(self, text):
-        self._transition(WindowState.PREVIEW)
+        self.state = WindowState.PREVIEW
         self.deadline = time.monotonic() + PREVIEW_SECONDS
         self.recorded = self.total_seconds() or self.recorded  # request_close() asks by it after release_recorder()
         self.present_state(t('status.ready'), '', 'finished', self.recorded)
@@ -2932,7 +2760,6 @@ def main():
     parser = argparse.ArgumentParser(description=t('app.description'))
     parser.add_argument('--language', default='auto', choices=('de', 'en', 'auto'))
     parser.add_argument('--host', choices=HOSTS, help=argparse.SUPPRESS)
-    parser.add_argument('--pi', dest='host', action='store_const', const='Pi', help=argparse.SUPPRESS)
     # the terminal relay (relay.py): text line at once, then state lines on stdin until the handover ends
     parser.add_argument('--relay', action='store_true', help=argparse.SUPPRESS)
     # the relay saw Right Ctrl alone in the terminal: record at once, hands-free (tap) or until it is let go (hold)

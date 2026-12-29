@@ -23,7 +23,8 @@ import threading
 import time
 
 from backend import MAX_TEXT, VoiceError, clean_text, runtime_dir
-from i18n import SETTINGS
+import i18n
+from i18n import SETTINGS, t
 
 
 class Agent:
@@ -568,19 +569,8 @@ def pending_dir(create=False):
 
 def write_pending(path, text):
     """Atomic: a half-written file is never visible (temporary name, then rename)."""
-    # random part: a leftover of a crashed write under a reused PID must not block the next one
-    tmp = path.with_name(f'.{path.name}.{os.getpid()}.{secrets.token_hex(4)}')
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-    try:
-        with os.fdopen(fd, 'wb') as f:
-            f.write(json.dumps({'version': 1, 'text': text.decode('utf-8')}, ensure_ascii=False).encode('utf-8'))
-        os.rename(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    data = json.dumps({'version': 1, 'text': text.decode('utf-8')}, ensure_ascii=False).encode('utf-8')
+    i18n.write_private(path, data)
 
 
 def taking_path(path):
@@ -777,15 +767,10 @@ def run_holding(fd, argv):
             os._exit(127)
     for sig in (signal.SIGINT, signal.SIGQUIT):
         signal.signal(sig, signal.SIG_IGN)
-    while True:
-        try:
-            _, status = os.waitpid(pid, 0)
-            break
-        except ChildProcessError:
-            status = 0
-            break
-        except InterruptedError:
-            continue
+    try:
+        _, status = os.waitpid(pid, 0)
+    except ChildProcessError:
+        status = 0
     os.close(fd)
     code = os.waitstatus_to_exitcode(status)
     sys.exit(128 - code if code < 0 else code)  # killed by a signal: 128 + n, as a shell reports it
@@ -809,3 +794,37 @@ def user_editor(args, own=OWN_EDITORS):
     if lock is None:
         os.execv(argv[0], argv)
     run_holding(lock, argv)
+
+
+def normal_editor(args):
+    if not os.isatty(0):
+        # A tool the agent runs (git commit without -m) inherits $VISUAL: fail fast instead of blocking.
+        print(t('editor.no_terminal'), file=sys.stderr)
+        return 1
+    try:
+        user_editor(args)
+    except OSError:
+        print(t('editor.no_fallback'), file=sys.stderr)
+    return 1
+
+
+def deliver_to_draft(text, open_draft):
+    try:
+        with open_draft() as draft:
+            written = fill_draft(draft, lambda _parent: text)
+    except (OSError, KeyError, ValueError, TypeError, AttributeError, VoiceError):
+        give_back(text)
+        print(t('editor.failed'), file=sys.stderr)
+        return 1
+    if not written:  # the agent ended meanwhile: the text stays for the next dictation key
+        give_back(text)
+        return 1
+    taken()
+    return 0
+
+
+def hand_over(args, open_draft):
+    text = take_pending()
+    if text is None:
+        return normal_editor(args)
+    return deliver_to_draft(text, open_draft)

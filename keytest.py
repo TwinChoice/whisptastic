@@ -16,7 +16,6 @@ layers instead of guessing:
 Terminals and multiplexers are recognised by the environment variables they set themselves. Inside a multiplexer those
 can come from the terminal the multiplexer was started in.
 """
-from enum import Enum
 import os
 from pathlib import Path
 import re
@@ -28,6 +27,7 @@ import termios
 import time
 import tty
 
+import bridge
 import hotkey
 import keyservice
 from i18n import STRINGS, t
@@ -134,14 +134,7 @@ def needs_protocol(name):
     return 'super' in mods or hotkey.legacy(mods, key) is None
 
 
-class _TextEnum(str, Enum):
-    """String-valued enum compatible with Python 3.8+."""
-
-    def __str__(self):
-        return self.value
-
-
-class KeyTestOutcome(_TextEnum):
+class KeyTestOutcome(bridge.TextEnum):
     """Result of an interactive `whisptastic --key-test` run."""
     OK = 'ok'
     PLAIN = 'plain'
@@ -150,7 +143,7 @@ class KeyTestOutcome(_TextEnum):
     ABORTED = 'aborted'
 
 
-class RightCtrlOutcome(_TextEnum):
+class RightCtrlOutcome(bridge.TextEnum):
     """Result of the Right Ctrl part of `whisptastic --key-test`."""
     OK = 'ok'
     NO_RELEASE = 'no_release'
@@ -164,24 +157,17 @@ class RightCtrlOutcome(_TextEnum):
     ABORTED = 'aborted'
 
 
-class WatchState(_TextEnum):
+class WatchState(bridge.TextEnum):
     """Lifecycle of ProtocolWatch while snooping the agent's protocol query."""
     IDLE = 'idle'
     ASKED = 'asked'
     DONE = 'done'
 
 
-class ProtocolVerdict(_TextEnum):
+class ProtocolVerdict(bridge.TextEnum):
     """Decision reported by ProtocolWatch once the terminal answers."""
     SUPPORTED = 'supported'
     UNSUPPORTED = 'unsupported'
-
-
-WATCH_TRANSITIONS = {
-    WatchState.IDLE: frozenset({WatchState.ASKED}),
-    WatchState.ASKED: frozenset({WatchState.DONE}),
-    WatchState.DONE: frozenset(),
-}
 
 
 def advice(outcome, terminal, multiplexers, name, owner=None):
@@ -261,11 +247,6 @@ class ProtocolWatch:
         self.wanted = None  # number of the DA1 answer that decides
         self.answered_da1 = 0
 
-    def _transition(self, target):
-        if target not in WATCH_TRANSITIONS[self.state]:
-            raise RuntimeError(f'invalid protocol watch transition: {self.state} -> {target}')
-        self.state = target
-
     def agent_output(self, data):
         if self.state == WatchState.DONE:
             return
@@ -275,7 +256,7 @@ class ProtocolWatch:
                 continue  # counted with the previous read
             if match.group() == QUERY:
                 if self.state == WatchState.IDLE:
-                    self._transition(WatchState.ASKED)
+                    self.state = WatchState.ASKED
                     self.wanted = self.asked_da1 + 1
             else:
                 self.asked_da1 += 1
@@ -298,7 +279,7 @@ class ProtocolWatch:
                     verdict = ProtocolVerdict.UNSUPPORTED
         self.tail_in = tail(seen)
         if verdict:
-            self._transition(WatchState.DONE)
+            self.state = WatchState.DONE
         return verdict
 
 
@@ -328,7 +309,6 @@ def fingerprint(env=None):
     return '+'.join([terminal or 'unknown'] + multiplexers)
 
 
-# interactive test
 def wait_input(fd, seconds, wake=None):
     end = time.monotonic() + seconds
     while True:
@@ -340,8 +320,6 @@ def wait_input(fd, seconds, wake=None):
             os.read(wake, 4096)
         if fd in ready:
             return True
-        if not ready:
-            return False
 
 
 def read_until(fd, pattern, seconds, wake=None):
@@ -349,8 +327,7 @@ def read_until(fd, pattern, seconds, wake=None):
     data = b''
     end = time.monotonic() + seconds
     while not pattern.search(data):
-        left = end - time.monotonic()
-        if left <= 0 or not wait_input(fd, left, wake):
+        if not wait_input(fd, end - time.monotonic(), wake):
             break
         chunk = os.read(fd, 4096)
         if not chunk:
@@ -492,8 +469,6 @@ def right_ctrl_events(data):
     """What one read holds with RIGHT_CTRL_PUSH on: 'press' and 'release' of Right Ctrl, 'quit' (q, Esc, Ctrl+C),
     'other' for any other key. Other modifiers alone and releases count as nothing."""
     import relay  # the relay's own reader, so the test sees what the relay would see
-    if data in QUIT:
-        return ['quit']
     found = []
     for match in relay.CSI.finditer(data):
         event = relay.key_event(match.group(1), match.group(2)) if match.group(2) in relay.KEY_FINALS else None
@@ -608,15 +583,14 @@ def run_service_test():
 
 
 def main():
+    name = hotkey.configured() or hotkey.FIXED
     if os.environ.get('TERM') == 'dumb' and os.isatty(0) and os.isatty(1):
-        name = hotkey.configured() or hotkey.FIXED
         print(key_blocks(t('keytest.dumb', key=label(name))))
         return 2
     if not (os.isatty(0) and os.isatty(1)):
         print(t('keytest.no_tty'), file=sys.stderr)
         return 2
     try:
-        name = hotkey.configured() or hotkey.FIXED
         terminal, multiplexers = detect()
         found = [t(f'keytest.name.{terminal}') if terminal else t('keytest.name.unknown')]
         found += [t(f'keytest.name.{m}') for m in multiplexers]

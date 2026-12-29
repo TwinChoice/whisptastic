@@ -13,14 +13,10 @@ this is the user's own Ctrl+G and the user's normal editor opens. Sending stays 
 import os
 from pathlib import Path
 import re
-import stat
-import subprocess
 import sys
 
 from backend import VoiceError
-from bridge import (editor_done, fill_draft, give_back, leftover_key, open_in_private_folder, take_pending, taken,
-                    user_editor)
-from i18n import t
+from bridge import deliver_to_draft, editor_done, leftover_key, normal_editor, open_in_private_folder, take_pending
 
 DRAFT_NAME = re.compile(r'\.tmp[A-Za-z0-9]{6}\.md')
 
@@ -46,7 +42,6 @@ def is_codex_draft(value):
     if parent is None:
         return False
     allowed = {_resolved(codex_home() / 'editor'), _resolved(Path.cwd() / '.codex/editor')}
-    allowed.discard(None)
     return parent in allowed
 
 
@@ -63,27 +58,9 @@ def open_codex_draft(folder, name):
             raise VoiceError('Unsafe draft folder.')
         if info.st_mode & 0o077:
             os.fchmod(a, 0o700)
-        fd = os.open(name, os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=a)
-        finfo = os.fstat(fd)
-        if (not stat.S_ISREG(finfo.st_mode) or finfo.st_uid != os.getuid()
-                or finfo.st_nlink != 1 or finfo.st_mode & 0o077):
-            os.close(fd)
-            raise VoiceError('Unsafe draft file.')
-        return os.fdopen(fd, 'r+b', buffering=0)
     finally:
         os.close(a)
-
-
-def normal_editor(args):
-    if not os.isatty(0):
-        # A tool the agent runs (git commit without -m) inherits $VISUAL: fail fast instead of blocking.
-        print(t('editor.no_terminal'), file=sys.stderr)
-        return 1
-    try:
-        user_editor(args)
-    except OSError:
-        print(t('editor.no_fallback'), file=sys.stderr)
-    return 1
+    return open_in_private_folder(folder, name)
 
 
 def main():
@@ -102,18 +79,7 @@ def main():
 
 
 def insert(text, path):
-    try:
-        with open_codex_draft(path.parent.resolve(strict=True), path.name) as draft:
-            written = fill_draft(draft, lambda _parent: text)
-    except (OSError, KeyError, ValueError, TypeError, AttributeError, VoiceError, subprocess.SubprocessError):
-        give_back(text)
-        print(t('editor.failed'), file=sys.stderr)
-        return 1
-    if not written:  # the agent ended meanwhile: the text stays for the next dictation key
-        give_back(text)
-        return 1
-    taken()
-    return 0
+    return deliver_to_draft(text, lambda: open_codex_draft(path.parent.resolve(strict=True), path.name))
 
 
 if __name__ == '__main__':

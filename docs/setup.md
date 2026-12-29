@@ -122,7 +122,7 @@ What it does:
    no start has to. Python checks each against its source. After an upgrade of the system Python, run the install command
    again; until then every start compiles them itself.
 6. Installs `whisptastic`, `whisptastic-agent`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` and `pi-voice` to
-   `~/.local/bin/`, plus icon and menu entry, and removes old VOX/`herdr-voice` files only if proven to be Whisptastic's
+   `~/.local/bin/`, plus icon and menu entry, and removes old `herdr-voice` files only if proven to be Whisptastic's
    own.
 7. Writes the Pi and OMP extensions if `~/.pi/agent` or `~/.omp/agent` already exists. If you install or start Pi or OMP
    later, run `~/.local/share/whisptastic/install.sh` again, then `/reload` in Pi or restart OMP. With `--shell-integration` it also hooks

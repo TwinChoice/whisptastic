@@ -64,11 +64,6 @@ def log_size(log):
         return 0
 
 
-def session_env():
-    # a check started inside an agent session must not look like part of it
-    return {key: value for key, value in os.environ.items() if key != 'WHISPTASTIC_RELAY'}
-
-
 def running():
     """A window of this session holds the runtime lock until its text is finished: an open preview does not count."""
     from backend import VoiceError, lock_runtime, runtime_dir
@@ -99,7 +94,7 @@ def menu(desktop, log):
     try:
         command = exec_of(desktop)
         with open(log, 'ab') as errors:
-            result = subprocess.run([command, '--open-check'], env=session_env(), cwd=Path.home(),
+            result = subprocess.run([command, '--open-check'], cwd=Path.home(),
                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors,
                                     start_new_session=True, timeout=WINDOW_SECONDS, check=False)
     except subprocess.TimeoutExpired:
@@ -258,7 +253,6 @@ def rightctrl(log):
             try:
                 with open(log, 'ab') as errors:
                     os.dup2(errors.fileno(), 2)
-                os.environ.pop('WHISPTASTIC_RELAY', None)
                 relay_side(log, work, 'rightctrl')
                 code = 0
             finally:

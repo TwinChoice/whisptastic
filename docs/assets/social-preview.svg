@@ -1,10 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
   <defs>
-    <clipPath id="clip">
-      <rect width="1280" height="640" rx="0"/>
-    </clipPath>
-    
     <linearGradient id="m-band" gradientUnits="userSpaceOnUse" x1="24" y1="0" x2="205" y2="0">
       <stop offset="0" stop-color="#bd93f9"/>
       <stop offset="0.55" stop-color="#6f8dff"/>
@@ -16,7 +12,7 @@
     </linearGradient>
 
   </defs>
-  <g clip-path="url(#clip)">
+  <g>
     <rect width="1280" height="640" fill="#111317"/>
     <line x1="64" y1="0" x2="64" y2="640" stroke="#eef1f6" stroke-opacity="0.025" stroke-width="1"/>
     <line x1="128" y1="0" x2="128" y2="640" stroke="#eef1f6" stroke-opacity="0.025" stroke-width="1"/>
@@ -59,5 +55,4 @@
     <rect x="789" y="419" width="145" height="32" rx="6" fill="#1b1f26" stroke="#eef1f6" stroke-opacity="0.12" stroke-width="1"/><text x="861.5" y="440" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="16" font-weight="500" fill="#eef1f6" fill-opacity="0.68">whisper.cpp</text>
     <rect x="944" y="419" width="101" height="32" rx="6" fill="#1b1f26" stroke="#eef1f6" stroke-opacity="0.12" stroke-width="1"/><text x="994.5" y="440" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="16" font-weight="500" fill="#eef1f6" fill-opacity="0.68">Offline</text>
   </g>
-  
 </svg>

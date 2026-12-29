@@ -118,7 +118,7 @@ class CodexLateRetryTests(unittest.TestCase):
         editor = load_codex_editor()
         with patch.object(editor.sys, 'argv', ['codex-editor', str(draft)]), \
                 patch.object(editor.os, 'isatty', return_value=True), \
-                patch.object(editor, 'user_editor') as user_editor:
+                patch.object(bridge, 'user_editor') as user_editor:
             yield editor.main, user_editor, draft
 
     def ago(self, seconds):
@@ -228,8 +228,8 @@ class CodexLateRetryTests(unittest.TestCase):
         self.queue_two_keys()
         with patch.object(editor.sys, 'argv', ['codex-editor', str(draft)]), \
                 patch.object(editor.os, 'isatty', return_value=True), \
-                patch.object(editor, 'user_editor') as user_editor, \
-                patch.object(editor, 'fill_draft', side_effect=OSError):
+                patch.object(bridge, 'user_editor') as user_editor, \
+                patch.object(bridge, 'fill_draft', side_effect=OSError):
             self.assertEqual(editor.main(), 1)
             second = editor.main()
             user_editor.assert_not_called()

@@ -18,19 +18,8 @@ case ${1:-} in
 esac
 # The program from PATH (native installer, npm or a package), never this script itself nor a Whisptastic forwarder in
 # the program folder (bin, shims), which would start this launcher again.
-self=$(readlink -f -- "${BASH_SOURCE[0]}")
-own_bin=$(readlink -m -- "$HOME/.local/share/whisptastic/bin") own_shims=$(readlink -m -- "$HOME/.local/share/whisptastic/shims")
-program=
-IFS=: read -r -a dirs <<< "${PATH:-}"
-for dir in "${dirs[@]}" "$HOME/.local/bin"; do
-  candidate="$dir/$name"
-  [[ $dir == /* && -x $candidate && ! -d $candidate ]] || continue
-  resolved=$(readlink -f -- "$candidate")
-  [[ $resolved != "$self" && $resolved != "$own_bin/"* && $resolved != "$own_shims/"* ]] || continue
-  program=$candidate
-  break
-done
-[[ -n $program ]] || { printf '%s not found in PATH.\n' "$name" >&2; exit 127; }
+source "$HOME/.local/share/whisptastic/find-program.sh"
+program=$(find_program "$name" "$(readlink -f -- "${BASH_SOURCE[0]}")" "$HOME/.local/bin") || exit $?
 # The program may be a wrapper of the user's that calls this launcher: it would start itself forever. Counted per
 # program instead of refused at once, because a real Claude may start another one from its own shell.
 starts=0

@@ -33,7 +33,6 @@ window.voice-window {
   }
 }
 
-/* CSD floating card: flat surface, hairline border, soft neutral shadow; zero gradients. */
 window.voice-window.csd {
   background-color: var(--bg);
   background-image: none;
@@ -49,31 +48,22 @@ window.voice-window.csd {
 window.voice-window.csd.pill {
   border-radius: 999px;
 }
-window.voice-window.csd:backdrop {
-  border-color: alpha(var(--ink), 0.12);
-}
 window.voice-window .voice-no-titlebar {
   min-height: 0;
   background: none;
   box-shadow: none;
 }
 
-/* Header (symmetric 20 px sides) */
 .voice-window .voice-header {
   padding: 16px 20px 0 20px;
 }
-.voice-window .voice-wordmark {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--ink);
-}
+.voice-window .voice-wordmark,
 .voice-window .voice-dialog-title {
   font-size: 16px;
   font-weight: 600;
   color: var(--ink);
 }
 
-/* Shared controls: 32 px height, 8 px radius, quiet hairline, 140 ms transition */
 .voice-window button {
   min-height: 32px;
   border-radius: 8px;
@@ -134,14 +124,10 @@ window.voice-window .voice-no-titlebar {
   background: none;
 }
 .voice-window menubutton.voice-chip > button {
-  min-height: 32px;
-  padding: 0 12px;
-  border-radius: 8px;
   background-color: transparent;
   border: 1px solid alpha(var(--ink), 0.12);
   color: alpha(var(--ink), 0.72);
   font-size: 12px;
-  font-weight: 500;
 }
 .voice-window menubutton.voice-chip > button:hover,
 .voice-window menubutton.voice-chip > button:checked {
@@ -152,11 +138,9 @@ window.voice-window .voice-no-titlebar {
   -gtk-icon-size: 14px;
 }
 .voice-window .voice-chip-arrow {
-  -gtk-icon-size: 12px;
   opacity: 0.64;
 }
 
-/* Live indicator, state line, tabular timer, reason */
 .voice-window .voice-kicker {
   font-family: "JetBrains Mono", monospace;
   font-size: 12px;
@@ -192,7 +176,6 @@ window.voice-window .voice-no-titlebar {
   font-weight: 400;
 }
 
-/* Flat accent progress bar: zero gradients */
 .voice-window progressbar trough {
   background-color: var(--surface);
   min-height: 8px;
@@ -209,7 +192,6 @@ window.voice-window .voice-no-titlebar {
   border-radius: 4px;
 }
 
-/* Footer (symmetric 20 px sides) */
 .voice-window .voice-footer {
   padding: 12px 20px;
   border-top: 1px solid alpha(var(--ink), 0.10);
@@ -243,16 +225,13 @@ window.voice-window .voice-no-titlebar {
 .voice-window button.voice-primary {
   min-height: 36px;
   padding: 0 16px;
-  border-radius: 8px;
   border: 1px solid transparent;
   background-color: var(--accent);
   color: var(--bg);
   font-weight: 600;
-  font-size: 13px;
 }
 .voice-window button.voice-primary:hover {
   background-color: alpha(var(--accent), 0.88);
-  color: var(--bg);
 }
 .voice-window button.voice-primary:disabled {
   background-color: var(--surface);
@@ -270,15 +249,10 @@ window.voice-window .voice-no-titlebar {
   color: alpha(var(--ink), 0.40);
 }
 
-/* Round actions (Studio footer & Pill) */
 .voice-window button.voice-round {
   min-width: 40px;
   min-height: 40px;
-  padding: 0;
   border-radius: 999px;
-}
-.voice-window button.voice-round image {
-  -gtk-icon-size: 16px;
 }
 .voice-window button.voice-round.voice-go {
   background-color: var(--accent);
@@ -287,7 +261,6 @@ window.voice-window .voice-no-titlebar {
 }
 .voice-window button.voice-round.voice-go:hover {
   background-color: alpha(var(--accent), 0.88);
-  color: var(--bg);
 }
 .voice-window button.voice-round.voice-go:disabled {
   background-color: var(--surface);
@@ -313,7 +286,6 @@ window.voice-window .voice-no-titlebar {
   background-color: var(--surface);
 }
 
-/* Compact Pill view (56 px tall, ~360 px wide: fits comfortably inside 390 px) */
 .voice-window .voice-pill {
   min-height: 40px;
   padding: 8px 8px 8px 16px;
@@ -323,7 +295,6 @@ window.voice-window .voice-no-titlebar {
   min-height: 36px;
 }
 
-/* Standalone preview */
 .voice-window .voice-preview {
   border: 1px solid alpha(var(--ink), 0.12);
   border-radius: 8px;
@@ -340,7 +311,6 @@ window.voice-window .voice-no-titlebar {
   color: var(--bg);
 }
 
-/* Settings & Dictionary: clear grouping rhythm (16 px above group title, 8 px below) */
 .voice-window .voice-group-title {
   font-size: 12px;
   font-weight: 600;
@@ -374,7 +344,6 @@ window.voice-window .voice-no-titlebar {
   color: alpha(var(--ink), 0.64);
 }
 
-/* Hardware expander row */
 .voice-window button.voice-expander {
   min-height: 36px;
   padding: 12px 16px;
@@ -408,9 +377,7 @@ window.voice-window .voice-no-titlebar {
 /* Settings form controls */
 .voice-window dropdown > button {
   color: var(--ink);
-  font-size: 13px;
   font-weight: 400;
-  padding: 0 12px;
 }
 .voice-window dropdown > button arrow {
   margin-left: 8px;
@@ -442,8 +409,7 @@ window.voice-window .voice-no-titlebar {
   background-color: var(--accent);
   border-color: transparent;
 }
-.voice-window switch > slider,
-.voice-window switch:checked > slider {
+.voice-window switch > slider {
   min-width: 16px;
   min-height: 16px;
   margin: 3px;
@@ -459,7 +425,6 @@ window.voice-window .voice-no-titlebar {
     border: 1px solid alpha(var(--ink), 0.16);
   }
   .voice-window switch:checked > slider {
-    background-color: var(--bg);
     border-color: transparent;
   }
 }
@@ -476,10 +441,7 @@ window.voice-window .voice-no-titlebar {
   color: var(--accent);
 }
 .voice-window .voice-info-glyph {
-  font-family: Cantarell, "Noto Sans", sans-serif;
-  font-style: normal;
   font-weight: 600;
-  font-size: 13px;
 }
 .voice-window scrollbar slider {
   margin: 0;
@@ -492,7 +454,6 @@ window.voice-window .voice-no-titlebar {
   background-color: alpha(var(--ink), 0.40);
 }
 
-/* Text entries & field buttons */
 .voice-window entry {
   min-height: 32px;
   border-radius: 8px;
@@ -517,14 +478,11 @@ window.voice-window .voice-no-titlebar {
 }
 .voice-window button.voice-field {
   color: var(--ink);
-  font-size: 13px;
   font-weight: 400;
-  padding: 0 12px;
 }
 
 /* Popovers & menus: 12 px outer, 4 px padding -> 8 px inner rows */
-.voice-window popover > contents,
-.voice-window popover.menu > contents {
+.voice-window popover > contents {
   background-color: var(--bg);
   color: var(--ink);
   border: 1px solid alpha(var(--ink), 0.14);
@@ -533,8 +491,7 @@ window.voice-window .voice-no-titlebar {
   box-shadow: 0 8px 24px alpha(#000000, 0.32);
 }
 @media (prefers-color-scheme: light) {
-  .voice-window popover > contents,
-  .voice-window popover.menu > contents {
+  .voice-window popover > contents {
     box-shadow: 0 8px 24px alpha(var(--ink), 0.14);
   }
 }
@@ -575,10 +532,8 @@ window.voice-window .voice-no-titlebar {
   color: var(--ink);
 }
 
-/* Info card popover */
 .voice-window popover.voice-info > contents {
   padding: 0;
-  border-radius: 12px;
 }
 .voice-window .voice-info-card {
   padding: 16px;
@@ -611,11 +566,6 @@ window.voice-window .voice-no-titlebar {
   border-top: 1px solid alpha(var(--ink), 0.10);
 }
 
-/* Microphone menu popover */
-.voice-window popover.voice-mic-popover > contents {
-  padding: 4px;
-  border-radius: 12px;
-}
 .voice-window .voice-mic-menu {
   min-width: 256px;
 }
@@ -644,8 +594,7 @@ window.voice-window .voice-no-titlebar {
   outline: none;
 }
 .voice-window list.voice-mic-list > row:hover,
-.voice-window list.voice-mic-list > row:active,
-.voice-window list.voice-mic-list > row:selected {
+.voice-window list.voice-mic-list > row:active {
   background-color: var(--surface);
   color: var(--ink);
 }
@@ -661,8 +610,6 @@ window.voice-window .voice-no-titlebar {
   background-color: transparent;
   color: alpha(var(--ink), 0.64);
   font-size: 12px;
-  font-weight: 500;
-  min-height: 32px;
 }
 .voice-window button.voice-menu-more:hover {
   background-color: var(--surface);
@@ -679,8 +626,6 @@ window.voice-window .voice-no-titlebar {
 .voice-window button:active,
 .voice-window button:checked,
 .voice-window button:focus:hover,
-.voice-window dropdown > button:focus,
-.voice-window dropdown > button:hover,
 .voice-window menubutton > button:focus,
 .voice-window spinbutton:focus,
 .voice-window spinbutton:focus-within,
@@ -691,37 +636,16 @@ window.voice-window .voice-no-titlebar {
   box-shadow: none;
   outline: none;
 }
-.voice-window button.voice-primary:hover,
-.voice-window button.voice-primary:focus,
-.voice-window button.voice-round.voice-go:hover,
-.voice-window button.voice-round.voice-go:focus,
 .voice-window switch:checked:hover,
-.voice-window switch:checked:focus,
-.voice-window button.voice-flat:hover,
-.voice-window button.voice-flat:focus {
+.voice-window switch:checked:focus {
   border-color: transparent;
-}
-.voice-window button.voice-close:hover {
-  border-color: alpha(var(--signal), 0.28);
-}
-.voice-window button.voice-round.voice-rec:hover {
-  border-color: alpha(var(--signal), 0.28);
 }
 .voice-window button.voice-test:checked {
   border-color: alpha(var(--accent), 0.40);
 }
-.voice-window .voice-modes button:hover,
-.voice-window .voice-modes button:focus,
-.voice-window .voice-modes button:checked {
-  border-color: transparent;
-}
 
 /* Keep Breeze from painting DropDown's value row solid blue (verified by StyleTests) */
-.voice-window dropdown > button row,
-.voice-window dropdown > button row:hover,
-.voice-window dropdown > button row:active,
-.voice-window dropdown > button row:selected,
-.voice-window dropdown > button row:selected:hover {
+.voice-window dropdown > button row {
   background: transparent;
   box-shadow: none;
   outline: none;

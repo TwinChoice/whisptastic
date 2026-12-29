@@ -13,30 +13,19 @@ if [[ ! -e /proc/$$/fd/2 || $(</proc/$$/fdinfo/2) =~ flags:[[:space:]]*[0-7]*0[[
   if [[ -t 0 && -t 1 ]]; then exec 2>&1; else exec 2>/dev/null; fi
 fi
 case ${1:-} in
-  opencode | aider | agy | pi) program=$1 ;;
+  opencode | aider | agy | pi) name=$1 ;;
   *) printf 'Usage: agent-voice opencode|aider|agy|pi [ARGS...]\n' >&2; exit 2 ;;
 esac
-name=$1
 shift
 share="$HOME/.local/share/whisptastic"
 # A shell inside the harness, or a copy of a launcher in PATH under its name, which would call itself forever.
-[[ " ${WHISPTASTIC_AGENT_VOICE:-} " != *" $name "* ]] || { printf '%s-voice is already running here. Use a new terminal, or remove a copy of it that PATH finds as %s.\n' "$name" "$program" >&2; exit 1; }
+[[ " ${WHISPTASTIC_AGENT_VOICE:-} " != *" $name "* ]] || { printf '%s-voice is already running here. Use a new terminal, or remove a copy of it that PATH finds as %s.\n' "$name" "$name" >&2; exit 1; }
 # The harness from PATH, never a Whisptastic launcher or forwarder in the program folder (bin, shims).
-own_bin=$(readlink -m -- "$share/bin") own_shims=$(readlink -m -- "$share/shims")
-binary=
-IFS=: read -r -a dirs <<< "${PATH:-}"
-for dir in "${dirs[@]}" "$HOME/.local/bin"; do
-  candidate="$dir/$program"
-  [[ $dir == /* && -x $candidate && ! -d $candidate ]] || continue
-  resolved=$(readlink -f -- "$candidate")
-  [[ $resolved == "$own_bin/"* || $resolved == "$own_shims/"* ]] && continue
-  binary=$candidate
-  break
-done
-[[ -n $binary ]] || { printf '%s not found in PATH.\n' "$program" >&2; exit 127; }
+source "$share/find-program.sh"
+binary=$(find_program "$name" "$(readlink -f -- "${BASH_SOURCE[0]}")" "$HOME/.local/bin") || exit $?
 # REASON [ARGS...]: without what the relay needs the harness still starts by its own name, only without dictation.
 without_relay() {
-  printf 'whisptastic: %s, so %s starts without dictation. `command %s` or WHISPTASTIC_NO_RELAY=1 skips Whisptastic.\n' "$1" "$program" "$program" >&2 || true
+  printf 'whisptastic: %s, so %s starts without dictation. `command %s` or WHISPTASTIC_NO_RELAY=1 skips Whisptastic.\n' "$1" "$name" "$name" >&2 || true
   shift
   # The mark ends a wrapper loop. NO_RELAY lets a shell inside the harness start it again instead of meeting the mark.
   export WHISPTASTIC_AGENT_VOICE="${WHISPTASTIC_AGENT_VOICE:-} $name" WHISPTASTIC_NO_RELAY=1
@@ -51,7 +40,6 @@ if [[ $runtime != /* || -L "$runtime" ]] || ! runtime=$(realpath -e -- "$runtime
     ! -d "$runtime" || ! -O "$runtime" || $(stat -c %a -- "$runtime") != 700 || $(findmnt -n -o FSTYPE --target "$runtime") != tmpfs ]]; then
   without_relay 'no private tmpfs runtime folder (XDG_RUNTIME_DIR)' "$@"
 fi
-pending="$runtime/whisptastic-pending"
 # Remove draft folders left behind by a crashed session (same lock scheme as whisptastic-agent claude): each folder holds a lock
 # the harness and all its child processes inherit (fd 9). Folders without a lock file are never touched.
 # DIR: removes it unless a process still holds the lock in it. chmod first: a tool may leave a folder without write

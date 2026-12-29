@@ -128,7 +128,7 @@ Was es macht:
    nach `__pycache__/`, damit das nicht jeder Start tun muss. Python gleicht jede übersetzte Datei mit ihrer Quelle ab.
    Nach einem Upgrade des System-Pythons den Installationsbefehl erneut ausführen; bis dahin übersetzt jeder Start selbst.
 6. Legt `whisptastic`, `whisptastic-agent`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` und `pi-voice` in
-   `~/.local/bin/` ab, dazu Icon und Menüeintrag, und entfernt alte VOX-/`herdr-voice`-Dateien nur, wenn sie
+   `~/.local/bin/` ab, dazu Icon und Menüeintrag, und entfernt alte `herdr-voice`-Dateien nur, wenn sie
    nachweislich von Whisptastic stammen.
 7. Schreibt die Pi- und OMP-Erweiterung, wenn `~/.pi/agent` oder `~/.omp/agent` schon existiert. Wenn du Pi oder OMP
    erst später installierst oder startest, `~/.local/share/whisptastic/install.sh` danach erneut ausführen, dann in Pi `/reload` bzw. OMP neu

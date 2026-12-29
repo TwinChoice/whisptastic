@@ -51,9 +51,6 @@ STRINGS = {
         'col_wer': 'Combined WER DE + EN (%, lower is better)',
         'default': 'Default',
         'candidate': 'Candidate',
-        'gpu': 'GPU',
-        'de': 'DE',
-        'en': 'EN',
         'dec': '.',
     },
     'de': {
@@ -64,9 +61,6 @@ STRINGS = {
         'col_wer': 'Wortfehlerrate DE + EN (%, kleiner ist besser)',
         'default': 'Standard',
         'candidate': 'Kandidat',
-        'gpu': 'GPU',
-        'de': 'DE',
-        'en': 'EN',
         'dec': ',',
     },
 }
@@ -135,8 +129,8 @@ def render_svg(models_by_id, lang, theme_name):
         elif not r['in_catalog']:
             sub_parts.append(s['candidate'])
         if gpu:
-            sub_parts.append(f'{s["gpu"]} {fmt(gpu["rtf"], 2, s["dec"])}x')
-        sub_parts.append(f'{s["de"]} {fmt(wer_de, 1, s["dec"])}% · {s["en"]} {fmt(wer_en, 1, s["dec"])}%')
+            sub_parts.append(f'GPU {fmt(gpu["rtf"], 2, s["dec"])}x')
+        sub_parts.append(f'DE {fmt(wer_de, 1, s["dec"])}% · EN {fmt(wer_en, 1, s["dec"])}%')
         subtitle = ' · '.join(sub_parts)
 
         rtf_w = max(8.0, (cpu_rtf / max_rtf) * rtf_bar_max)

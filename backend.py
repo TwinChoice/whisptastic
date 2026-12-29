@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Local audio I/O. Audio is nameless; Whisper output paths exist only in private sandbox tmpfs."""
 import array
+from collections import namedtuple
 from contextlib import suppress
 import errno
 import json
@@ -166,7 +167,6 @@ def load_catalog(path=CATALOG_FILE, strict=False):
 
 
 CATALOG = load_catalog()
-ENGINES = {entry['file']: entry['engine'] for entry in CATALOG}
 CATALOG_BY_FILE = {entry['file']: entry for entry in CATALOG}
 PREFERRED_MODELS = tuple(e['file'] for e in CATALOG if e.get('default')) + tuple(
     e['file'] for e in sorted(CATALOG, key=lambda e: (e.get('wer') is None, e.get('wer') or 0)) if not e.get('default'))
@@ -320,7 +320,7 @@ def engine_options(settings):
     options['model'] = next((m for m in PREFERRED_MODELS if model_ready(m)), DEFAULT_ENGINE['model'])
     options['threads'] = min(4, limit)
     model = settings.get('model')
-    if isinstance(model, str) and model in ENGINES and model_ready(model):
+    if isinstance(model, str) and model in CATALOG_BY_FILE and model_ready(model):
         options['model'] = model
     threads = settings.get('threads')
     if isinstance(threads, int) and not isinstance(threads, bool) and 1 <= threads <= 64:
@@ -352,7 +352,7 @@ def runtime_dir():
     except OSError:
         raise VoiceError(t('error.runtime_check')) from None
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise VoiceError(t('error.runtime_missing'))
+        raise VoiceError(t('error.runtime_check'))
     if (path, info.st_dev) not in TMPFS_SEEN:
         try:
             fs = subprocess.check_output(['/usr/bin/findmnt', '-n', '-o', 'FSTYPE', '--target', path],
@@ -360,7 +360,7 @@ def runtime_dir():
         except (OSError, subprocess.SubprocessError):
             raise VoiceError(t('error.runtime_check')) from None
         if fs != 'tmpfs':
-            raise VoiceError(t('error.runtime_missing'))
+            raise VoiceError(t('error.runtime_check'))
         TMPFS_SEEN.add((path, info.st_dev))
     return path
 
@@ -390,13 +390,11 @@ def anonymous_file(path):
 
 def bwrap_userns_blocked(diagnostic):
     """True when bwrap failed because AppArmor or the kernel blocked unprivileged user namespaces."""
-    if diagnostic is None:
-        return False
     if not isinstance(diagnostic, (bytes, bytearray)):
         try:
             diagnostic.seek(0)
             diagnostic = diagnostic.read(16384)
-        except OSError:
+        except (AttributeError, OSError):
             return False
     low = bytes(diagnostic).lower()
     return b'bwrap:' in low and any(
@@ -426,24 +424,13 @@ HEADSET_FORM_FACTORS = ('headset', 'handsfree', 'headphone')
 HEADSET_PROFILES = ('headset-head-unit', 'headset-head-unit-msbc', 'headset-head-unit-cvsd', 'handsfree')
 
 
-class Microphone:
+class Microphone(namedtuple('Microphone', ('name', 'label', 'kind', 'priority'))):
     """One PipeWire capture source, described with the system's own metadata (as KDE shows it)."""
-
-    __slots__ = ('name', 'label', 'kind', 'priority')
-
-    def __init__(self, name, label, kind, priority):
-        self.name, self.label, self.kind, self.priority = name, label, kind, priority
 
     @property
     def title(self):
         kind = KIND_LABELS[self.kind]
         return f'{self.label} · {t(kind) if kind in STRINGS else kind}'
-
-    def __eq__(self, other):
-        return isinstance(other, Microphone) and (self.name, self.label, self.kind) == (other.name, other.label, other.kind)
-
-    def __repr__(self):
-        return f'Microphone({self.name!r}, {self.kind})'
 
 
 class AudioInventory:
@@ -635,11 +622,10 @@ class Hardware:
         return self.gpu_ready or (self.gpus[0] if self.gpus else None)
 
 
-def pci_name(vendor, device, sources=None):
+def pci_name(vendor, device):
     """Marketing name from the system's pci.ids, e.g. 'Phoenix1 [Radeon 740M / 760M / 780M]'."""
-    sources = PCI_IDS if sources is None else sources  # looked up at call time, so tests can swap it
     vendor, device = vendor.lower().removeprefix('0x'), device.lower().removeprefix('0x')
-    for path in sources:
+    for path in PCI_IDS:
         try:
             with open(path, encoding='utf-8', errors='replace') as f:
                 in_vendor = False
@@ -686,7 +672,7 @@ def narrow(name, cpu):
 
 def detect_hardware(cpuinfo=Path('/proc/cpuinfo'), drm=Path('/sys/class/drm'), sys_cpu=None):
     cpu, cores, threads = None, set(), 0
-    physical = core = None
+    physical = None
     try:
         for line in cpuinfo.read_text(errors='replace').splitlines():
             key, _, value = line.partition(':')
@@ -698,8 +684,7 @@ def detect_hardware(cpuinfo=Path('/proc/cpuinfo'), drm=Path('/sys/class/drm'), s
             elif key == 'physical id':
                 physical = value
             elif key == 'core id':
-                core = value
-                cores.add((physical, core))
+                cores.add((physical, value))
     except (OSError, ValueError):
         pass
     gpus = []
@@ -725,16 +710,6 @@ def detect_hardware(cpuinfo=Path('/proc/cpuinfo'), drm=Path('/sys/class/drm'), s
     return Hardware(cpu or t('hw.cpu_unknown'), len(cores) or threads, threads, len(affinity),
                     gpus, ready_name, (GPU_BUILD / 'libggml-vulkan.so.0').is_file(),
                     max_threads(affinity, sys_cpu=sys_cpu, cpuinfo=cpuinfo))
-
-
-_HARDWARE = []
-
-
-def hardware(refresh=False):
-    """Detected once per process (at app start); refresh=True reads again."""
-    if refresh or not _HARDWARE:
-        _HARDWARE[:] = [detect_hardware()]
-    return _HARDWARE[0]
 
 
 def system_libs():
@@ -832,7 +807,7 @@ def transcriber_command(language, options, gpu=None):
         raise VoiceError(t('error.no_model'))
     if gpu is None and options.get('gpu'):
         gpu = gpu_device()
-    if ENGINES[options['model']] == 'parakeet':
+    if CATALOG_BY_FILE[options['model']]['engine'] == 'parakeet':
         return parakeet_command(options['threads'], model, gpu)
     return whisper_command(language, options['threads'], model, gpu, options.get('prompt'))
 
@@ -906,18 +881,13 @@ def pw_record_flags():
     global _pw_record_flags
     if _pw_record_flags is not None:
         return _pw_record_flags
-    fallback = ('--raw', f'--sample-count={RATE * (HOLD_SECONDS + 2)}')
+    supported = (('--raw', '--raw'), ('--sample-count', f'--sample-count={RATE * (HOLD_SECONDS + 2)}'))
     try:
         help_text = subprocess.check_output(['/usr/bin/pw-record', '--help'], env={}, cwd='/', stderr=subprocess.STDOUT,
                                             text=True, errors='replace', timeout=2)
     except (OSError, subprocess.SubprocessError):
-        return fallback
-    flags = []
-    if '--raw' in help_text:
-        flags.append('--raw')
-    if '--sample-count' in help_text:
-        flags.append(f'--sample-count={RATE * (HOLD_SECONDS + 2)}')
-    _pw_record_flags = tuple(flags)
+        return tuple(flag for _, flag in supported)
+    _pw_record_flags = tuple(flag for name, flag in supported if name in help_text)
     return _pw_record_flags
 
 
@@ -1424,7 +1394,7 @@ class Audio:
     def start_early(self, language, options=None, words=None):
         """Let step_early() recognize finished pieces while recording, with what transcribe() will get."""
         attempt = self.engine_attempt(language, options, words)
-        engine, gpu = ENGINES.get(attempt[1].get('model')), bool(attempt[1].get('gpu'))
+        engine, gpu = CATALOG_BY_FILE.get(attempt[1].get('model'), {}).get('engine'), bool(attempt[1].get('gpu'))
         if engine != 'parakeet' and not (engine == 'whisper' and gpu):
             self.drop_early()
             return
@@ -1632,14 +1602,14 @@ class Audio:
                 if silent:
                     continue
                 non_silent.append((start, end))
-                if ENGINES.get(options['model']) == 'whisper' and only_noise(self.wav.fileno(), start, end):
+                if CATALOG_BY_FILE.get(options['model'], {}).get('engine') == 'whisper' and only_noise(self.wav.fileno(), start, end):
                     quiet_skipped = True
                     continue
                 kept.append((start, end))
             pieces, self.quiet_skipped = (kept, quiet_skipped) if kept else (non_silent, False)
         self.pieces, self.piece, self.texts = pieces, 0, []
         self.use_early()
-        if self.early_hung and ENGINES.get(options.get('model')) == 'whisper':
+        if self.early_hung and CATALOG_BY_FILE.get(options.get('model'), {}).get('engine') == 'whisper':
             self.attempt = (language, {**options, 'gpu': False})  # the card hung while recording
         self.joined = self.join_early()
         if not self.joined:
@@ -1715,7 +1685,7 @@ class Audio:
         in its own nameless file. The engine can never change the audio a CPU retry transcribes again."""
         source = self.wav
         start, end = self.pieces[self.piece]
-        if ENGINES.get(self.attempt[1]['model']) == 'parakeet':
+        if CATALOG_BY_FILE.get(self.attempt[1]['model'], {}).get('engine') == 'parakeet':
             end = trim_trailing_noise(self.wav.fileno(), start, end)
         if (start, end) != (0, self.size):
             source = anonymous_file(self.path)
@@ -1782,7 +1752,7 @@ class Audio:
             heard = self.out.read(MAX_TEXT + 1)
             # parakeet-cli exits 0 even if it skipped or broke off the audio: only its closing newline says it finished.
             model = (self.attempt or (None, {}))[1].get('model')
-            failed = ENGINES.get(model) == 'parakeet' and len(heard) <= MAX_TEXT and not heard.endswith(b'\n')
+            failed = CATALOG_BY_FILE.get(model, {}).get('engine') == 'parakeet' and len(heard) <= MAX_TEXT and not heard.endswith(b'\n')
         if (failed or not os.fstat(self.out.fileno()).st_size) and folder_full(self.wav.fileno()):
             raise VoiceError(t('error.no_space'))
         if failed:

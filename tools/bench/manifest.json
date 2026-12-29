@@ -10,7 +10,6 @@
       "tsv_url": "https://huggingface.co/datasets/google/fleurs/resolve/main/data/de_de/test.tsv",
       "audio_tar_url": "https://huggingface.co/datasets/google/fleurs/resolve/main/data/de_de/audio/test.tar.gz",
       "clip_count": 26,
-      "tech_clip_count": 9,
       "total_duration_s": 302.34,
       "clips": [
         {
@@ -228,7 +227,6 @@
       "tsv_url": "https://huggingface.co/datasets/google/fleurs/resolve/main/data/en_us/test.tsv",
       "audio_tar_url": "https://huggingface.co/datasets/google/fleurs/resolve/main/data/en_us/audio/test.tar.gz",
       "clip_count": 30,
-      "tech_clip_count": 12,
       "total_duration_s": 300.26,
       "clips": [
         {

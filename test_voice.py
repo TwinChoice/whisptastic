@@ -39,6 +39,7 @@ i18n.set_language('de')  # the assertions below read German texts; English has i
 
 # Never touch the real user preferences from tests.
 voice.SETTINGS = Path(backend.runtime_dir()) / f'whisptastic-test-{os.getpid()}' / 'settings.json'
+import bridge
 import dictionary
 import hotkey
 dictionary.PATH = voice.SETTINGS.parent / 'dictionary.txt'
@@ -730,7 +731,7 @@ class ModelCatalogTests(unittest.TestCase):
 
     def test_settings_model_of_wrong_type_is_ignored(self):
         for value in ([], {}, 3, None):
-            self.assertIn(backend.engine_options({'model': value})['model'], backend.ENGINES)
+            self.assertIn(backend.engine_options({'model': value})['model'], backend.CATALOG_BY_FILE)
 
     def test_install_script_refuses_a_broken_catalog(self):
         folder = Path(tempfile.mkdtemp())
@@ -842,7 +843,7 @@ class HardwareTests(unittest.TestCase):
 
     def test_real_machine_is_detected_quickly(self):
         start = time.perf_counter()
-        hw = backend.hardware(refresh=True)
+        hw = backend.detect_hardware()
         self.assertLess(time.perf_counter() - start, 0.5)
         self.assertGreaterEqual(hw.threads, hw.cores)
 
@@ -1074,6 +1075,9 @@ class KeyStateTests(unittest.TestCase):
         self.w.held = set()
         self.w.player, self.w.in_fd = Mock(), 0
         self.w.pending_action = None
+        self.w.close_guard = voice.ConfirmGuard()
+        self.w.reset_guard = voice.ConfirmGuard()
+        self.w.right_ctrl = voice.RightCtrlGesture()
         self.w.space_mode = 'tap'
         self.w.record_key = None
         self.w.payload = None
@@ -1615,9 +1619,9 @@ class KeyStateTests(unittest.TestCase):
         self.assertEqual(voice.layer_margin(0.0, 2560, 600), voice.LAYER_EDGE)
         self.assertEqual(voice.layer_margin(1.0, 2560, 600), 2560 - 600 - voice.LAYER_EDGE)
         self.assertEqual(voice.layer_margin(0.5, 500, 600), 0)  # wider than the screen: no negative margin
-        self.assertEqual(voice.drag_margin(400, 120, 2560, 600), 520)
-        self.assertEqual(voice.drag_margin(400, -900, 2560, 600), voice.LAYER_EDGE)
-        self.assertEqual(voice.drag_margin(1900, 500, 2560, 600), 2560 - 600 - voice.LAYER_EDGE)
+        self.assertEqual(voice.clamp_margin(400 + 120, 2560, 600), 520)
+        self.assertEqual(voice.clamp_margin(400 - 900, 2560, 600), voice.LAYER_EDGE)
+        self.assertEqual(voice.clamp_margin(1900 + 500, 2560, 600), 2560 - 600 - voice.LAYER_EDGE)
 
     def test_saved_position_is_validated(self):
         for saved, expected in ((0.25, 0.25), ('x', 0.5), (7, 0.5), (None, 0.5), (True, 0.5)):
@@ -2472,7 +2476,7 @@ class SettingsWindowTests(unittest.TestCase):
         # Fixed example hardware, so every test machine shows the same rows and limits (4 physical cores).
         example = backend.Hardware('Example CPU', 4, 8, 8, ['Example GPU'], 'Example GPU', True)
         with patch('voice.audio_inventory', return_value=backend.AudioInventory()), \
-                patch('settings_window.hardware', return_value=example), \
+                patch('settings_window.detect_hardware', return_value=example), \
                 patch('voice.load_settings', return_value={}):
             self.s = settings_window.SettingsWindow(self.w)
 
@@ -2651,7 +2655,7 @@ class SettingsWindowTests(unittest.TestCase):
             with patch('voice.SETTINGS', settings_path), \
                     patch('voice.audio_inventory', return_value=backend.AudioInventory()), \
                     patch('backend.max_threads', return_value=8), \
-                    patch('settings_window.hardware', return_value=hw):
+                    patch('settings_window.detect_hardware', return_value=hw):
                 s = self.sw.SettingsWindow(self.w)
             try:
                 adj = s.threads.get_adjustment()
@@ -2861,7 +2865,7 @@ class SettingsWindowTests(unittest.TestCase):
         """Settings and Dictionary clamp their scroll area on short monitors."""
         example = backend.Hardware('Example CPU', 4, 8, 8, ['Example GPU'], 'Example GPU', True)
         with patch('settings_window.audio_inventory', return_value=backend.AudioInventory()), \
-                patch('settings_window.hardware', return_value=example), \
+                patch('settings_window.detect_hardware', return_value=example), \
                 patch('voice.load_settings', return_value={}), \
                 patch('settings_window.monitor_height', return_value=540):
             short = self.sw.SettingsWindow(self.w)
@@ -2879,7 +2883,7 @@ class SettingsWindowTests(unittest.TestCase):
             self.assertLessEqual(short_dict.window.get_height(), 460)
             self.assertEqual(short_dict.scroll.get_max_content_height(), 150)
         with patch('settings_window.audio_inventory', return_value=backend.AudioInventory()), \
-                patch('settings_window.hardware', return_value=example), \
+                patch('settings_window.detect_hardware', return_value=example), \
                 patch('voice.load_settings', return_value={}), \
                 patch('settings_window.monitor_height', return_value=1080):
             tall = self.sw.SettingsWindow(self.w)
@@ -2905,7 +2909,7 @@ class SettingsChoiceTests(unittest.TestCase):
         example = backend.Hardware('Example CPU', 4, 8, 8, ['Example GPU'], 'Example GPU', True)
         for patcher in (patch('voice.SETTINGS', self.settings_path), patch('i18n.SETTINGS', self.settings_path),
                         patch('hotkey.SETTINGS', self.settings_path), patch('dictionary.PATH', self.words_path),
-                        patch('settings_window.hardware', return_value=example)):
+                        patch('settings_window.detect_hardware', return_value=example)):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.addCleanup(i18n.set_language, 'de')
@@ -3136,7 +3140,7 @@ class MicrophoneTestLoopTests(unittest.TestCase):
                         patch('settings_window.audio_inventory',
                               return_value=backend.AudioInventory([microphone], 'mic1')),
                         patch('voice.MIC_WAIT', 5),
-                        patch('settings_window.hardware', return_value=example),
+                        patch('settings_window.detect_hardware', return_value=example),
                         patch('settings_window.Audio', RecorderStandIn),
                         patch('settings_window.time.monotonic', side_effect=lambda: self.now)):
             patcher.start()
@@ -3811,7 +3815,7 @@ class StyleTests(unittest.TestCase):
                 self.assertIn(light_bg, provider.to_string())
                 w = voice.VoiceWindow(SimpleNamespace(host='Pi', language='de'))
                 with patch.object(voice, 'audio_inventory', return_value=backend.AudioInventory()), \
-                        patch.object(settings_window, 'hardware', return_value=example):
+                        patch.object(settings_window, 'detect_hardware', return_value=example):
                     sw = settings_window.SettingsWindow(w)
                 try:
                     with patch.object(w.wave, 'queue_draw') as wave_draw, \
@@ -4354,7 +4358,7 @@ class SlowDeviceTests(unittest.TestCase):
         example = backend.Hardware('Example CPU', 4, 8, 8, ['Example GPU'], 'Example GPU', True)
         for patcher in (patch('voice.load_settings', side_effect=lambda: dict(self.settings)),
                         patch('voice.save_settings', side_effect=lambda **new: self.settings.update(new)),
-                        patch('settings_window.hardware', return_value=example), patch('settings_window.Audio'),
+                        patch('settings_window.detect_hardware', return_value=example), patch('settings_window.Audio'),
                         patch('voice.LayerShell', None), patch('voice.dictation_words', return_value=())):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -4715,10 +4719,6 @@ class LanguageTests(unittest.TestCase):
         i18n.set_language('de')
         self.assertEqual(backend.clean_text(b'/help'), 'Diktat: /help')
 
-    def test_unknown_language_falls_back_to_english(self):
-        i18n.set_language('fr')
-        self.assertEqual(i18n.language(), 'en')
-
     def test_system_language_ignores_the_c_locale_of_harnesses(self):
         with patch.dict(os.environ, {'LANG': 'C.UTF-8', 'LC_ALL': '', 'LC_MESSAGES': '', 'LANGUAGE': ''}), \
                 patch.object(i18n, 'read_small', return_value=b'[Formats]\nLANG=de_DE.UTF-8\n'):
@@ -4976,8 +4976,8 @@ class ClaudeEditorTests(unittest.TestCase):
 
     def main(self, argv, pending=None):
         with patch.object(self.editor.sys, 'argv', ['agent-editor', *argv]), \
-                patch.object(self.editor, 'take_pending', return_value=pending), \
-                patch.object(self.editor, 'user_editor', side_effect=SystemExit(0)) as user:
+                patch.object(bridge, 'take_pending', return_value=pending), \
+                patch.object(bridge, 'user_editor', side_effect=SystemExit(0)) as user:
             try:
                 code = self.editor.main()
             except SystemExit:
@@ -5016,35 +5016,18 @@ class ClaudeEditorTests(unittest.TestCase):
 
     def test_failed_hand_over_gives_the_text_back(self):
         with patch.dict(os.environ, {'WHISPTASTIC_CLAUDE_TMP': str(self.runtime / 'whisptastic-claude.other')}), \
-                patch.object(self.editor, 'give_back') as give_back, patch('sys.stderr'):
+                patch.object(bridge, 'give_back') as give_back, patch('sys.stderr'):
             code, _ = self.main([str(self.draft)], pending=b'Hallo')
         self.assertEqual(code, 1)
         give_back.assert_called_once_with(b'Hallo')
 
     def test_agent_that_ended_meanwhile_gets_the_text_back_not_done(self):
-        with patch.object(self.editor, 'fill_draft', return_value=False), \
-                patch.object(self.editor, 'give_back') as give_back, patch.object(self.editor, 'taken') as taken:
+        with patch.object(bridge, 'fill_draft', return_value=False), \
+                patch.object(bridge, 'give_back') as give_back, patch.object(bridge, 'taken') as taken:
             code, _ = self.main([str(self.draft)], pending=b'Hallo')
         self.assertEqual(code, 1)
         give_back.assert_called_once_with(b'Hallo')
         taken.assert_not_called()
-
-    def test_sessions_started_before_1_7_keep_working(self):
-        old_root = self.runtime / 'herdr-voice-claude.old'
-        old_root.mkdir(mode=0o700)
-        folder = old_root / f'claude-{os.getuid()}'
-        folder.mkdir(mode=0o700)
-        draft = folder / self.draft.name
-        draft.write_bytes(b'alt')
-        draft.chmod(0o600)
-        with patch.dict(os.environ, {'HERDR_VOICE_CLAUDE_TMP': str(old_root)}):
-            os.environ.pop('WHISPTASTIC_CLAUDE_TMP', None)
-            code, user = self.main([str(draft)], pending=b'Hallo Claude')
-        self.assertEqual(code, 0)
-        self.assertEqual(draft.read_bytes(), b'alt\n\nHallo Claude')
-        user.assert_not_called()
-        with patch.dict(os.environ, {'HERDR_VOICE_CLAUDE_TMP': str(old_root)}):
-            self.assertEqual(self.editor.draft_root_env(), str(self.root))  # the new name wins
 
     def test_other_documents_open_in_the_normal_editor(self):
         code, user = self.main(['/tmp/notes.md'], pending=b'Hallo')
@@ -5056,7 +5039,7 @@ class ClaudeEditorTests(unittest.TestCase):
         fake = other / self.draft.name
         fake.write_bytes(b'x')
         fake.chmod(0o600)
-        with patch('sys.stderr'), patch.object(self.editor, 'give_back') as give_back:
+        with patch('sys.stderr'), patch.object(bridge, 'give_back') as give_back:
             code, _ = self.main([str(fake)], pending=b'Hallo')
         self.assertEqual(code, 1)
         self.assertEqual(fake.read_bytes(), b'x')
@@ -5251,10 +5234,7 @@ class SettingsFileTests(unittest.TestCase):
             voice.save_settings(view='mini')
             before = path.read_bytes()
 
-            def broken_dump(data, f, **kw):
-                f.write('{"view": ')  # half written, then the disk is full
-                raise OSError(28, 'No space left on device')
-            with patch.object(voice.json, 'dump', side_effect=broken_dump):
+            with patch.object(i18n.os, 'replace', side_effect=OSError(28, 'No space left on device')):
                 voice.save_settings(view='full')
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual([p.name for p in path.parent.iterdir()], ['settings.json'])  # no temporary file left
@@ -5576,8 +5556,11 @@ class HotkeyTests(unittest.TestCase):
                     'ctrl+' * 20 + 'v'):
             self.assertIsNone(hotkey.parse(bad), bad)
         self.assertEqual(hotkey.name_of({'super'}, 'space'), 'super+space')
-        self.assertEqual(hotkey.label('ctrl+alt+v'), 'Ctrl+Alt+V')
-        self.assertEqual(hotkey.label('super+space'), 'Meta+Space')
+        import keytest
+        self.addCleanup(i18n.set_language, i18n.language())
+        i18n.set_language('en')
+        self.assertEqual(keytest.label('ctrl+alt+v'), 'Ctrl+Alt+V')
+        self.assertEqual(keytest.label('super+space'), 'Meta+Space')
 
     def test_unsafe_keys_are_refused(self):
         for name, why in (('space', 'key.needs_modifier'), ('shift+a', 'key.needs_modifier'),
@@ -6936,7 +6919,7 @@ class DictationTests(unittest.TestCase):
             answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
             self.addCleanup(answer.close)
             text = d.read_text(self.parent_r)
-            relay.dictation, relay.dictating = d, True
+            relay.dictation = d
             relay.results.put((text, None, d))
             relay.end_windows(keep_hidden=True)
             self.assertIsNone(d.child.poll())
@@ -6967,7 +6950,7 @@ class DictationTests(unittest.TestCase):
             text = d.read_text(self.parent_r)
             path = self.bridge.pending_path(relay.relay_id, create=True)
             if queued_result:
-                relay.dictation, relay.dictating = d, True
+                relay.dictation = d
                 relay.results.put((text, None, d))
             else:
                 relay.window = d
@@ -7411,7 +7394,7 @@ for line in sys.stdin:
                 r.pressed()
             self.assertIs(r.dictation.spare, spare)
             self.assertIsNone(r.spare)
-            r.dictating, r.dictation = False, None
+            r.dictation = None
             r.spare_due, r.status = True, 0
             r.tend_spare()
             start.assert_called_once()  # none for an agent that has just ended
@@ -7713,13 +7696,13 @@ class CodexEditorTests(unittest.TestCase):
 
     def test_missing_fallback_editor_is_reported(self):
         with patch.object(self.editor.sys, 'argv', ['codex-editor', '/tmp/COMMIT_EDITMSG']), \
-                patch.object(self.editor, 'user_editor', side_effect=FileNotFoundError), patch('sys.stderr'):
+                patch.object(bridge, 'user_editor', side_effect=FileNotFoundError), patch('sys.stderr'):
             self.assertEqual(self.editor.main(), 1)
 
     def test_other_files_open_in_a_normal_editor(self):
         with patch.object(self.editor.sys, 'argv', ['codex-editor', '/tmp/COMMIT_EDITMSG']), \
                 patch.object(self.editor, 'take_pending', return_value=b'Hallo') as take, \
-                patch.object(self.editor, 'user_editor', side_effect=SystemExit(0)) as user:
+                patch.object(bridge, 'user_editor', side_effect=SystemExit(0)) as user:
             with self.assertRaises(SystemExit):
                 self.editor.main()
         self.assertEqual(user.call_args.args[0], ['/tmp/COMMIT_EDITMSG'])
@@ -7731,7 +7714,7 @@ class CodexEditorTests(unittest.TestCase):
         path.chmod(0o600)
         with patch.object(self.editor.sys, 'argv', ['codex-editor', str(path)]), \
                 patch.object(self.editor, 'take_pending', return_value=None), \
-                patch.object(self.editor, 'user_editor', side_effect=SystemExit(0)) as user:
+                patch.object(bridge, 'user_editor', side_effect=SystemExit(0)) as user:
             with self.assertRaises(SystemExit):
                 self.editor.main()
         self.assertEqual(user.call_args.args[0], [str(path)])
@@ -7752,7 +7735,7 @@ class CodexEditorTests(unittest.TestCase):
         path.chmod(0o644)  # readable by others: refused
         with patch.object(self.editor.sys, 'argv', ['codex-editor', str(path)]), \
                 patch.object(self.editor, 'take_pending', return_value=b'Hallo'), patch('sys.stderr'), \
-                patch.object(self.editor, 'give_back') as give_back:
+                patch.object(bridge, 'give_back') as give_back:
             self.assertEqual(self.editor.main(), 1)
         self.assertEqual(path.read_bytes(), b'vorher')
         give_back.assert_called_once_with(b'Hallo')
@@ -7826,8 +7809,8 @@ class DraftEditorTests(unittest.TestCase):
 
     def run_editor(self, *args, pending=b'Hallo OpenCode'):
         with patch.object(self.editor.sys, 'argv', ['draft-editor', *args]), \
-                patch.object(self.editor, 'take_pending', return_value=pending) as take, \
-                patch.object(self.editor, 'user_editor', side_effect=SystemExit(0)) as user, patch('sys.stderr'):
+                patch.object(bridge, 'take_pending', return_value=pending) as take, \
+                patch.object(bridge, 'user_editor', side_effect=SystemExit(0)) as user, patch('sys.stderr'):
             try:
                 code = self.editor.main()
             except SystemExit:
@@ -7866,11 +7849,11 @@ class DraftEditorTests(unittest.TestCase):
                  (self.folder / 'tmpa1b_c9z0.md', 'opencode'),  # Aider's name in OpenCode's folder
                  (self.folder / '..' / 'whisptastic-opencode.Ab12Cd34' / 'x.md', 'opencode')]
         for path, name in cases:
-            self.assertFalse(self.editor.is_draft(name, self.editor.AGENTS[name], str(path)), path)
-        self.assertTrue(self.editor.is_draft('opencode', self.editor.AGENTS['opencode'], str(self.draft)))
-        self.assertTrue(self.editor.is_draft('opencode', self.editor.AGENTS['opencode'],
-                                             str(self.folder / '..' / self.folder.name / self.draft.name)))
-        self.assertFalse(self.editor.is_draft('opencode', self.editor.AGENTS['opencode'], self.draft.name))
+            self.assertIsNone(self.editor.draft_relative(name, self.editor.AGENTS[name], str(path)), path)
+        self.assertIsNotNone(self.editor.draft_relative('opencode', self.editor.AGENTS['opencode'], str(self.draft)))
+        self.assertIsNotNone(self.editor.draft_relative('opencode', self.editor.AGENTS['opencode'],
+                                                          str(self.folder / '..' / self.folder.name / self.draft.name)))
+        self.assertIsNone(self.editor.draft_relative('opencode', self.editor.AGENTS['opencode'], self.draft.name))
 
     def test_folder_must_be_ours_by_name_place_and_mode(self):
         for value in ('', 'relative/whisptastic-opencode.Ab12Cd34', '/tmp/whisptastic-opencode.Ab12Cd34',
@@ -7880,7 +7863,7 @@ class DraftEditorTests(unittest.TestCase):
                 with self.assertRaises(backend.VoiceError, msg=value):
                     self.editor.own_folder('opencode')
         self.folder.chmod(0o755)  # readable by others: refused, the dictation is given back
-        with patch.object(self.editor, 'give_back') as give_back:
+        with patch.object(bridge, 'give_back') as give_back:
             code, _, _ = self.run_editor('--agent=opencode', str(self.draft))
         self.assertEqual(code, 1)
         give_back.assert_called_once_with(b'Hallo OpenCode')
@@ -7891,13 +7874,13 @@ class DraftEditorTests(unittest.TestCase):
         target.write_bytes(b'fremd')
         self.draft.unlink()
         self.draft.symlink_to(target)
-        with patch.object(self.editor, 'give_back') as give_back:
+        with patch.object(bridge, 'give_back') as give_back:
             code, _, _ = self.run_editor('--agent=opencode', str(self.draft))
         self.assertEqual((code, target.read_bytes()), (1, b'fremd'))
         give_back.assert_called_once()
         self.draft.unlink()
         os.link(target, self.draft)
-        with patch.object(self.editor, 'give_back'):
+        with patch.object(bridge, 'give_back'):
             code, _, _ = self.run_editor('--agent=opencode', str(self.draft))
         self.assertEqual((code, target.read_bytes()), (1, b'fremd'))
 
@@ -7918,7 +7901,7 @@ class DraftEditorTests(unittest.TestCase):
         # A world-readable subdirectory or symlinked subdirectory must be refused.
         sub.chmod(0o755)
         with patch.dict(os.environ, {'WHISPTASTIC_AGENT_TMP': str(folder)}), \
-                patch.object(self.editor, 'give_back') as give_back:
+                patch.object(bridge, 'give_back') as give_back:
             code, _, _ = self.run_editor('--agent=pi', str(draft), pending=b'Nochmals')
         self.assertEqual(code, 1)
         give_back.assert_called_once_with(b'Nochmals')
@@ -7930,7 +7913,7 @@ class DraftEditorTests(unittest.TestCase):
         sym_sub = folder / 'pi-editor-Sym123'
         sym_sub.symlink_to(target_dir)
         with patch.dict(os.environ, {'WHISPTASTIC_AGENT_TMP': str(folder)}), \
-                patch.object(self.editor, 'give_back') as give_back:
+                patch.object(bridge, 'give_back') as give_back:
             code, _, _ = self.run_editor('--agent=pi', str(sym_sub / 'prompt.md'), pending=b'Geheim')
         self.assertEqual(code, 1)
         give_back.assert_called_once_with(b'Geheim')
@@ -8355,7 +8338,7 @@ class RelayHandoverTests(unittest.TestCase):
             self.assertTrue(self.r.pressed())
         self.window.close.assert_not_called()
         self.assertIsNone(self.r.window)
-        self.assertTrue(self.r.dictating)
+        self.assertIsNotNone(self.r.dictation)
 
     def test_cancelling_replacement_does_not_reoffer_the_old_text(self):
         self.window.hides = True
@@ -8369,7 +8352,7 @@ class RelayHandoverTests(unittest.TestCase):
             self.r.results.put((None, False, window))
             self.r.handle_results()
             self.assertTrue(self.r.pressed())
-        self.assertTrue(self.r.dictating)
+        self.assertIsNotNone(self.r.dictation)
         self.assertIsNone(self.r.delivery)
 
     def test_cancelling_replacement_without_hidden_copy_keeps_old_text_available(self):
@@ -8382,7 +8365,7 @@ class RelayHandoverTests(unittest.TestCase):
             self.r.results.put((None, False, window))
             self.r.handle_results()
             self.assertFalse(self.r.pressed())
-        self.assertFalse(self.r.dictating)
+        self.assertIsNone(self.r.dictation)
         self.assertIsNotNone(self.r.delivery)
 
     def test_replacement_waits_when_the_old_pending_file_cannot_be_removed(self):
@@ -8398,7 +8381,7 @@ class RelayHandoverTests(unittest.TestCase):
         with patch.object(self.relay.threading, 'Thread'):
             self.assertFalse(self.r.pressed())
             self.assertTrue(path.exists())
-            self.assertFalse(self.r.dictating)
+            self.assertIsNone(self.r.dictation)
             self.r.tend_windows()
             self.assertIs(self.r.window, self.window)
             path.parent.chmod(0o700)
@@ -8443,7 +8426,7 @@ class RelayHandoverTests(unittest.TestCase):
             self.r.tend_windows()
             path.parent.chmod(0o400)
             self.assertFalse(self.r.pressed())
-            self.assertFalse(self.r.dictating)
+            self.assertIsNone(self.r.dictation)
             path.parent.chmod(0o700)
             self.assertTrue(self.r.pressed())
             self.assertFalse(path.exists())
@@ -8459,7 +8442,7 @@ class RelayHandoverTests(unittest.TestCase):
                 self.assertEqual(self.r.to_agent, b'typed input')
                 with patch.object(self.relay.threading, 'Thread'):
                     self.assertTrue(self.r.pressed())
-                self.assertTrue(self.r.dictating)
+                self.assertIsNotNone(self.r.dictation)
 
     def signalled(self, sig=signal.SIGTERM):
         self.r.signals.append(sig)
@@ -8554,7 +8537,7 @@ class RelayHandoverTests(unittest.TestCase):
         self.r.behind = True
         with patch.object(self.relay.threading, 'Thread'):
             self.assertFalse(self.r.pressed())
-        self.assertFalse(self.r.dictating)
+        self.assertIsNone(self.r.dictation)
         self.assertIsNone(self.r.delivery)
 
     def test_a_delivery_cannot_start_after_the_agent_is_ending(self):
@@ -8579,7 +8562,7 @@ class RelayHandoverTests(unittest.TestCase):
             self.assertFalse(self.r.pressed())
         self.assertIs(self.r.window, self.window)
         self.assertTrue(path.exists())
-        self.assertFalse(self.r.dictating)
+        self.assertIsNone(self.r.dictation)
         thread.assert_not_called()
 
     def test_new_dictation_keeps_an_expired_hidden_copy_before_removing_the_pending_file(self):
@@ -8594,14 +8577,14 @@ class RelayHandoverTests(unittest.TestCase):
             self.assertTrue(self.r.pressed())
         self.window.close.assert_not_called()
         self.assertFalse(path.exists())
-        self.assertTrue(self.r.dictating)
+        self.assertIsNotNone(self.r.dictation)
 
     def test_new_dictation_closes_a_hidden_window_after_the_text_was_taken(self):
         self.window.hides = True
         with patch.object(self.relay.threading, 'Thread'):
             self.assertTrue(self.r.pressed())
         self.window.close.assert_called_once()
-        self.assertTrue(self.r.dictating)
+        self.assertIsNotNone(self.r.dictation)
 
     def test_ctrl_z_leaves_a_hidden_window_with_the_text_the_agent_has_not_taken(self):
         """Asked for: the text stays until the agent took it. The agent may still end while stopped or after fg."""
@@ -8996,7 +8979,7 @@ class RelayHandoverTests(unittest.TestCase):
         dictation.close.assert_called_once()  # a window still recording: its own session would keep it open
         spare.end.assert_called_once()  # it would wait for a key that a stopped relay cannot see
         with patch.object(self.relay, 'Spare') as start:
-            self.r.dictating, self.r.dictation = False, None
+            self.r.dictation = None
             self.r.tend_windows()
             self.r.tend_spare()
         self.assertIs(self.r.spare, start.return_value)  # after fg the next dictation starts as fast as before
@@ -9226,7 +9209,7 @@ class RelayHandoverTests(unittest.TestCase):
         with patch.object(self.r, 'blocked', side_effect=lambda: 'editor' if now[0] < 400.3 else None):
             with patch.object(self.relay.time, 'monotonic', side_effect=lambda: now[0]):
                 self.r.deliver(path)
-            self.assertEqual(self.r.phase, self.relay.RelayPhase.WAITING)
+            self.assertIsNotNone(self.r.waiting)
 
             def on_wait(timeout, seen):
                 if self.r.delivery is not None:
@@ -9259,7 +9242,7 @@ def link_share(base, *extra, shims=False):
     if shims:
         (share / 'shims').mkdir()
     for f in ('start_relay.py', 'relay.py', 'bridge.py', 'backend.py', 'hotkey.py', 'keyservice.py', 'keytest.py',
-              'i18n.py', 'dictionary.py', *extra):
+              'i18n.py', 'dictionary.py', 'find-program.sh', *extra):
         (share / f).symlink_to(here / f)
     return share
 
@@ -11431,7 +11414,7 @@ class CloseConfirmTests(unittest.TestCase):
         for state in ('record', 'transcribe'):
             with self.subTest(state=state):
                 self.w.state = state
-                self.w.close_armed_at = 0.0
+                self.w.close_guard.disarm()
                 self.w.close_request()
                 self.assertEqual(self.w.state, state)
 
@@ -11949,7 +11932,7 @@ class RelayLifecycleBaselineTests(unittest.TestCase):
         # Start dictating: Enter blocked, second press ignored
         with patch.object(self.relay.threading, 'Thread') as thread:
             self.r.pressed()
-            self.assertTrue(self.r.dictating)
+            self.assertIsNotNone(self.r.dictation)
             self.assertTrue(self.r.keys.block_enter)
             self.r.pressed()
             thread.assert_called_once()
@@ -11959,7 +11942,7 @@ class RelayLifecycleBaselineTests(unittest.TestCase):
         self.r.results.put((b'Hallo', None, fake_win))
         with patch.object(self.r, 'blocked', return_value='editor'):
             self.r.handle_results()
-        self.assertFalse(self.r.dictating)
+        self.assertIsNone(self.r.dictation)
         self.assertIsNotNone(self.r.waiting)
         self.assertFalse(self.r.keys.block_enter)
 
@@ -11977,21 +11960,24 @@ class RelayLifecycleBaselineTests(unittest.TestCase):
         self.assertFalse(self.r.keys.block_enter)
 
     def test_phase_tracks_full_slow_delivery_progression(self):
-        self.assertEqual(self.r.phase, self.relay.RelayPhase.IDLE)
+        self.assertIsNone(self.r.delivery)
+        self.assertIsNone(self.r.waiting)
+        self.assertFalse(self.r.alert)
         path = self.pending()
         self.r.deliver(path)
-        self.assertEqual(self.r.phase, self.relay.RelayPhase.DELIVERING)
+        self.assertIsNotNone(self.r.delivery)
+        self.assertIsNone(self.r.reported)
         start = self.r.delivery[2]
         with patch.object(self.relay.time, 'monotonic', return_value=start + self.relay.LATE_SECONDS + 0.1):
             self.r.check_delivery()
-        self.assertEqual(self.r.phase, self.relay.RelayPhase.LATE)
+        self.assertEqual(self.r.reported, self.relay.RelayState.LATE)
         with patch.object(self.relay.time, 'monotonic', return_value=start + self.relay.FAIL_SECONDS + 0.1):
             self.r.check_delivery()
-        self.assertEqual(self.r.phase, self.relay.RelayPhase.NOT_TAKEN)
+        self.assertEqual(self.r.reported, self.relay.RelayState.NOT_TAKEN)
         self.assertTrue(self.r.keys.block_enter)
         with patch.object(self.relay.time, 'monotonic', return_value=start + self.relay.TAKE_SECONDS + 0.1):
             self.r.check_delivery()
-        self.assertEqual(self.r.phase, self.relay.RelayPhase.ALERT)
+        self.assertTrue(self.r.alert)
         self.assertFalse(self.r.keys.block_enter)
 
 
@@ -12009,7 +11995,7 @@ class ConfirmGuardBaselineTests(unittest.TestCase):
             lambda: self.w.transcribe(),
         ):
             self.w.state = 'pause'
-            self.w.close_armed_at = 0.0
+            self.w.close_guard.disarm()
             self.w.request_close()
             self.assertTrue(self.w.close_pending())
             with patch('voice.dictation_words', return_value=None), \
@@ -12020,19 +12006,19 @@ class ConfirmGuardBaselineTests(unittest.TestCase):
 
     def test_confirm_guard_state_machine_and_early_monotonic_clock(self):
         guard = voice.ConfirmGuard(window=2.5)
-        self.assertEqual(guard.state(0.5), voice.ConfirmState.IDLE)
+        self.assertFalse(guard.is_armed(0.5))
         # Even right after boot (monotonic < window), first press must arm instead of confirming.
         self.assertFalse(guard.step(0.5, required=True))
-        self.assertEqual(guard.state(0.5), voice.ConfirmState.ARMED)
-        self.assertEqual(guard.state(3.0), voice.ConfirmState.ARMED)
-        self.assertEqual(guard.state(3.1), voice.ConfirmState.IDLE)
+        self.assertTrue(guard.is_armed(0.5))
+        self.assertTrue(guard.is_armed(3.0))
+        self.assertFalse(guard.is_armed(3.1))
         # Second press within window confirms and returns to IDLE.
         self.assertTrue(guard.step(2.0, required=True))
-        self.assertEqual(guard.state(2.0), voice.ConfirmState.IDLE)
+        self.assertFalse(guard.is_armed(2.0))
         # Disarm clears ARMED back to IDLE.
         self.assertFalse(guard.step(10.0, required=True))
         guard.disarm()
-        self.assertEqual(guard.state(10.5), voice.ConfirmState.IDLE)
+        self.assertFalse(guard.is_armed(10.5))
 
 
 class WindowLifecycleBaselineTests(unittest.TestCase):
@@ -12064,23 +12050,9 @@ class WindowLifecycleBaselineTests(unittest.TestCase):
                 audio_cls.assert_not_called()
             self.assertEqual(self.w.state, state)
 
-    def test_invalid_window_state_transition_is_rejected(self):
-        self.w.state = voice.WindowState.CLOSED
-        with self.assertRaises(RuntimeError):
-            self.w._transition(voice.WindowState.RECORD)
-        self.w.state = voice.WindowState.PREVIEW
-        with self.assertRaises(RuntimeError):
-            self.w._transition(voice.WindowState.PAUSE)
-
 
 class KeyTestStateBaselineTests(unittest.TestCase):
     """Baseline contract for keytest.ProtocolWatch states and keytest outcomes."""
-
-    def test_protocol_watch_rejects_invalid_transition(self):
-        import keytest
-        w = keytest.ProtocolWatch()
-        with self.assertRaises(RuntimeError):
-            w._transition(keytest.WatchState.DONE)
 
     def test_state_enums_avoid_python311_strenum_and_format_as_plain_strings(self):
         import bridge
@@ -12092,10 +12064,8 @@ class KeyTestStateBaselineTests(unittest.TestCase):
         for member in (
             bridge.RelayState.DELIVERING,
             bridge.WaitReason.EDITOR,
-            relay.RelayPhase.WAITING,
             voice.WindowState.RECORD,
             voice.DotMode.LIVE,
-            voice.ConfirmState.ARMED,
             keytest.WatchState.ASKED,
             keytest.ProtocolVerdict.SUPPORTED,
             keytest.KeyTestOutcome.OK,
@@ -14102,7 +14072,7 @@ class RightCtrlUiTests(unittest.TestCase):
 
         example = backend.Hardware('Example CPU', 4, 8, 8, ['Example GPU'], 'Example GPU', True)
         with patch('voice.audio_inventory', return_value=backend.AudioInventory()), \
-                patch('settings_window.hardware', return_value=example), \
+                patch('settings_window.detect_hardware', return_value=example), \
                 patch('voice.load_settings', return_value={}):
             s = settings_window.SettingsWindow(self.w)
         self.addCleanup(lambda: s.close(show_main=False))

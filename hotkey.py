@@ -14,13 +14,12 @@ Terminals send a key in up to three forms, and the relay matches all of them:
 mods = 1 + shift 1, alt 2, ctrl 4, super 8.
 """
 import os
-from pathlib import Path
 import re
 import subprocess
 
 import i18n
 
-SETTINGS = Path.home() / '.config/whisptastic/settings.json'
+SETTINGS = i18n.SETTINGS
 FIXED = 'ctrl+alt+v'
 DEFAULT = 'ctrl+space'
 RIGHT_CTRL_HOLD_MS = 250  # Right Ctrl alone: shorter is a tap (hands-free), from here on hold-to-talk
@@ -42,9 +41,6 @@ BLOCKED = frozenset({
 
 # Legacy bytes of Tab, Enter and Backspace: with Alt in front they are Alt+Tab, Alt+Enter (a new line in Claude
 # Code) and Alt+Backspace, keys people type all the time.
-ALT_COLLIDES = frozenset({'ctrl+i', 'ctrl+j', 'ctrl+m', 'ctrl+h'})
-
-
 def reserved(mods, key):
     """The key is one the terminal or the relay needs, or one whose legacy bytes are the same as such a key: legacy
     terminals drop Shift from Ctrl+Shift+letter (Ctrl+Shift+D sends Ctrl+D, an EOF), and Ctrl+Alt+M is ESC CR.
@@ -52,7 +48,7 @@ def reserved(mods, key):
     if name_of(mods, key) in BLOCKED or name_of(mods - {'shift'}, key) in BLOCKED | {FIXED}:
         return True
     # Alt puts ESC in front: ESC + Ctrl+C is also Esc and then Ctrl+C in one read (SSH, tmux)
-    return 'alt' in mods and name_of(mods - {'alt', 'shift'}, key) in BLOCKED | ALT_COLLIDES
+    return 'alt' in mods and name_of(mods - {'alt', 'shift'}, key) in BLOCKED
 
 
 def parse(name):
@@ -167,9 +163,7 @@ class Watcher:
     """Re-reads the key and the Right Ctrl switch when settings.json changes, so both apply to running sessions."""
 
     def __init__(self):
-        self.stamp = None
-        self.key = keys()
-        self.right_ctrl = right_ctrl_dictation(read_settings())
+        self.stamp = False
         self.check()
 
     def check(self):
@@ -184,16 +178,6 @@ class Watcher:
             self.key = keys(settings)
             self.right_ctrl = right_ctrl_dictation(settings)
         return self.key
-
-
-def label(name):
-    """'super+space' -> 'Meta+Space' as people write it on the keyboard."""
-    parsed = parse(name)
-    if parsed is None:
-        return name
-    mods, key = parsed
-    words = {'ctrl': 'Ctrl', 'shift': 'Shift', 'alt': 'Alt', 'super': 'Meta'}
-    return '+'.join([words[m] for m in MODIFIERS if m in mods] + ['Space' if key == 'space' else key.upper()])
 
 
 # Desktop shortcuts that take the key before any terminal sees it.
@@ -240,10 +224,7 @@ def gnome_owner(mods, key):
 
 def desktop_owner(name):
     """Name of the desktop action that already uses the key, or None (also when nothing can be asked)."""
-    parsed = parse(name)
-    if parsed is None:
-        return None
-    mods, key = parsed
+    mods, key = parse(name)
     # Only the running desktop counts: gsettings also answers on KDE, with GNOME defaults nobody uses there.
     desktop = os.environ.get('XDG_CURRENT_DESKTOP', '').upper().split(':')
     if 'KDE' in desktop:

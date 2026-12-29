@@ -8,6 +8,7 @@ and the Plasma and system locale files are read as well. Every visible text goes
 """
 import json
 import os
+import secrets
 import stat
 from pathlib import Path
 
@@ -16,11 +17,9 @@ CHOICES = ('auto', 'en', 'de')
 SETTINGS = Path.home() / '.config/whisptastic/settings.json'
 
 STRINGS = {
-    # language picker
     'lang.auto': {'en': 'Automatic', 'de': 'Automatisch'},
     'lang.en': {'en': 'English', 'de': 'English'},
     'lang.de': {'en': 'Deutsch', 'de': 'Deutsch'},
-    # window, buttons, tooltips
     'app.description': {'en': 'Whisptastic: local dictation for Wayland', 'de': 'Whisptastic: lokales Diktat für Wayland'},
     'app.recording_title': {'en': '● Whisptastic · recording', 'de': '● Whisptastic · Aufnahme'},
     'tip.close': {'en': 'Close (Esc)', 'de': 'Schließen (Esc)'},
@@ -54,7 +53,6 @@ STRINGS = {
     'hint.done': {'en': 'Done', 'de': 'Fertig'},
     'hint.restart': {'en': 'Start over', 'de': 'Neu starten'},
     'hint.close': {'en': 'Close', 'de': 'Schließen'},
-    # states
     'state.ready': {'en': 'Ready', 'de': 'Bereit'},
     'state.waiting_microphone': {'en': 'Waiting for the microphone', 'de': 'Warte auf das Mikrofon'},
     'state.recording': {'en': 'Recording', 'de': 'Aufnahme'},
@@ -91,10 +89,7 @@ STRINGS = {
     'error.recording': {'en': 'Recording error.', 'de': 'Aufnahmefehler.'},
     'error.no_signal': {'en': 'No signal. Check the microphone.', 'de': 'Kein Signal. Mikrofon prüfen.'},
     'error.no_display': {'en': 'No Wayland desktop found.', 'de': 'Kein Wayland-Desktop gefunden.'},
-    # backend
     'error.runtime_check': {'en': 'Private memory folder not usable.', 'de': 'Privater Speicherordner nicht nutzbar.'},
-    'error.runtime_missing': {'en': 'Private memory folder not usable.',
-                              'de': 'Privater Speicherordner nicht nutzbar.'},
     'error.already_open': {'en': 'Whisptastic is already open.', 'de': 'Whisptastic ist schon offen.'},
     'error.no_microphone': {'en': 'No microphone found. Connect one.',
                             'de': 'Kein Mikrofon gefunden. Eines anschließen.'},
@@ -137,7 +132,6 @@ STRINGS = {
     'bus.internal': {'en': 'Built-in', 'de': 'Intern'},
     'bus.external': {'en': 'External', 'de': 'Extern'},
     'prefix.dictation': {'en': 'Dictation: ', 'de': 'Diktat: '},
-    # settings
     'settings.title': {'en': 'Settings', 'de': 'Einstellungen'},
     'settings.window': {'en': 'Whisptastic · Settings', 'de': 'Whisptastic · Einstellungen'},
     'group.input': {'en': 'Input', 'de': 'Eingabe'},
@@ -173,7 +167,6 @@ STRINGS = {
     'sound.serious': {'en': 'Error, distinct', 'de': 'Fehler deutlich'},
     'tip.sound_preview': {'en': 'Listen', 'de': 'Anhören'},
     'row.language': {'en': 'Language', 'de': 'Sprache'},
-    # extra dictation key
     'row.key': {'en': 'Dictation key', 'de': 'Diktiertaste'},
     'sub.key_recording': {'en': 'Press the key · Backspace for none', 'de': 'Taste drücken · Rücktaste für keine'},
     'key.press': {'en': 'Press a key …', 'de': 'Taste drücken …'},
@@ -316,7 +309,6 @@ STRINGS = {
                        'de': 'Gehörtes wird durch deine Schreibweise ersetzt, nur ganze Wörter.'},
     'info.dict.word.text': {'en': 'A word alone is a spelling hint for Whisper models.',
                             'de': 'Ein Wort allein ist ein Schreibhinweis für Whisper-Modelle.'},
-    # dictionary
     'row.dictionary': {'en': 'Dictionary', 'de': 'Wörterbuch'},
     'row.symbols': {'en': 'Spoken symbols', 'de': 'Gesprochene Zeichen'},
     'sub.symbols': {'en': '"slash" becomes /', 'de': '„Schrägstrich“ wird /'},
@@ -346,7 +338,6 @@ STRINGS = {
     'dict.not_utf8': {'en': 'Not used: not UTF-8', 'de': 'Nicht genutzt: kein UTF-8'},
     'dict.no_editor': {'en': 'No text editor found. File: {path}', 'de': 'Kein Texteditor gefunden. Datei: {path}'},
     'sub.bluetooth': {'en': ' · Bluetooth …', 'de': ' · Bluetooth …'},
-    'sub.gpu_on': {'en': '{gpu}', 'de': '{gpu}'},
     'sub.gpu_unsupported': {'en': '{gpu} · AMD only', 'de': '{gpu} · nur AMD'},
     'sub.gpu_no_build': {'en': '{gpu} · run ~/.local/share/whisptastic/install.sh',
                          'de': '{gpu} · ~/.local/share/whisptastic/install.sh ausführen'},
@@ -501,7 +492,7 @@ def resolve(choice):
 
 
 def set_language(code):
-    _current[0] = code if code in LANGUAGES else 'en'
+    _current[0] = code
 
 
 def language():
@@ -511,6 +502,28 @@ def language():
 def t(key, /, **values):
     text = STRINGS[key][_current[0]]
     return text.format(**values) if values else text
+
+
+def write_private(path, data, sync=False, before_replace=None):
+    """Write data atomically to a private (0600) file: never through a planted file or link, and never leaving
+    a crashed partial behind under a reused PID."""
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.{secrets.token_hex(4)}')
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data)
+            if sync:
+                f.flush()
+                os.fsync(f.fileno())
+        if before_replace is not None:
+            before_replace()
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 set_language(resolve(configured()))
