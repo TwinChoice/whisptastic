@@ -597,20 +597,25 @@ class BackendTests(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get('VOICE_INTEGRATION') == '1', 'optional: uses installed model and synthetic speech')
     def test_offline_whisper(self):
+        wav = spoken_wave()
         cmd = backend.whisper_command('de', 4, backend.MODELS / 'ggml-small.bin')
         reader, writer = os.pipe()
         try:
             p = subprocess.Popen(cmd[:1] + ['--info-fd', str(writer)] + cmd[1:],
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                  env={}, pass_fds=(writer,))
+        except BaseException:
+            os.close(reader)
+            raise
         finally:
             os.close(writer)
-        with os.fdopen(reader, 'rb') as f:
-            info = json.load(f)
-        try:
-            stdout, stderr = p.communicate(EngineIntegrationTests().speech(), timeout=30)
-        finally:
-            backend.kill(p)
+        with p:
+            try:
+                with os.fdopen(reader, 'rb') as f:
+                    info = json.load(f)
+                stdout, stderr = p.communicate(wav, timeout=30)
+            finally:
+                backend.kill(p)
         host_net = Path('/proc/self/ns/net').stat().st_ino
         self.assertNotEqual(host_net, info['net-namespace'])
         self.assertEqual(p.returncode, 0)
