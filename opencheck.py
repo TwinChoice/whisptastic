@@ -179,7 +179,7 @@ def relay_side(log, work, mode, prompt='', expected='rightctrl'):
             pass  # no dictation follows the check
 
     relay.Dictation = CheckDictation
-    program = [sys.executable, '-EsB', str(Path(__file__).resolve()), 'standin', mode, str(work), prompt]
+    program = [sys.executable, '-EsB', '-X', 'pycache_prefix=/dev/null', str(Path(__file__).resolve()), 'standin', mode, str(work), prompt]
     return CheckRelay(HOST, program).run()
 
 

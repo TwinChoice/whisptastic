@@ -53,6 +53,9 @@ IN_TARGET=0
 if [[ -z ${WHISPTASTIC_RERUN:-} && -L $TARGET && $HERE -ef $TARGET && ! $PWD -ef $HERE ]]; then
   printf -v RERUN '%q' "$HERE/install.sh"
 fi
+# For Whisptastic's own Python files. Their bytecode in __pycache__ holds only a hash of the source, so a changed one
+# would run although the source matches the file list. With this prefix Python finds no bytecode and compiles the source.
+OWN_PYTHON=(/usr/bin/python3 -B -X pycache_prefix=/dev/null)
 FILES_COMPARED=0  # until then only the install command finds out what else is in its way
 IS_CHECKOUT=0
 [[ ! -f $HERE/.git && ! -f $HERE/.git/HEAD ]] || IS_CHECKOUT=1  # .git is a file in a linked worktree
@@ -392,9 +395,9 @@ if [[ $own_modules == changed* ]] && ((LIST_MODELS || catalog_status)); then  # 
   exit 1
 fi
 read_catalog() {  # with "bypass", files in $HERE cannot replace Python's own modules
-  local flags=(-I -B)
+  local flags=(-I)
   [[ $1 != bypass ]] || flags+=(-S)
-  /usr/bin/python3 "${flags[@]}" -c '
+  "${OWN_PYTHON[@]}" "${flags[@]}" -c '
 import os, sys
 here, bypass = sys.argv[1], sys.argv[2] == "bypass"
 started_with = set(sys.modules)
@@ -2657,7 +2660,7 @@ else info "PipeWire socket not detected in XDG_RUNTIME_DIR; recording needs a ru
 # --check goes on when the file list cannot be read, and then runs none of the installed copy's own files.
 OWN_FILES_UNVERIFIED=0
 [[ $own_modules == trusted ]] || OWN_FILES_UNVERIFIED=1
-((OWN_FILES_UNVERIFIED)) || mapfile -d '' -t BWRAP_PROBE_ARGS < <(/usr/bin/python3 -I -B -c '
+((OWN_FILES_UNVERIFIED)) || mapfile -d '' -t BWRAP_PROBE_ARGS < <("${OWN_PYTHON[@]}" -I -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 import backend
@@ -3369,7 +3372,7 @@ fi
 
 # The opening check needs the window lock, and a window still dictating would go on with the old program. A window whose
 # text is finished has given the lock up: the update goes ahead, and that preview runs the old program until it closes.
-window_is_open() { /usr/bin/python3 -EsB "$HERE/opencheck.py" running 2>/dev/null; }
+window_is_open() { "${OWN_PYTHON[@]}" -Es "$HERE/opencheck.py" running 2>/dev/null; }
 if ((! CHECK)) && window_is_open; then
   if [[ -t 0 && -t 1 ]]; then
     printf '\n'
@@ -3898,7 +3901,7 @@ os.replace(tmp, path)  # atomic: Herdr never sees a half-written config
 fi
 # start <plain> <launcher>: how to start a harness with dictation, plain when the shell integration is on
 EXTRA_KEY=
-((OWN_FILES_UNVERIFIED)) || EXTRA_KEY=$(/usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import hotkey; print(hotkey.label(hotkey.configured()) if hotkey.configured() else "")' "$HERE")
+((OWN_FILES_UNVERIFIED)) || EXTRA_KEY=$("${OWN_PYTHON[@]}" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import hotkey; print(hotkey.label(hotkey.configured()) if hotkey.configured() else "")' "$HERE")
 start() { if ((SHELL_ACTIVE)); then printf '%s (or %s)' "$1" "$2"; else printf '%s' "$2"; fi; }
 agent_row() {
   local name=$1 cmd=$2 keys colw=25
@@ -4007,7 +4010,7 @@ has_desktop() {
   [[ -S $socket ]]
 }
 
-opencheck() { /usr/bin/python3 -EsB "$TARGET/opencheck.py" "$@"; }
+opencheck() { "${OWN_PYTHON[@]}" -Es "$TARGET/opencheck.py" "$@"; }
 
 window_failed() {  # window_failed REASON
   local repair="Run $RERUN to repair" again="run $RERUN again"
@@ -4080,7 +4083,7 @@ else
   discard_previous
   if ((!CHECK)) && [[ ! -e $STATE_DIR/ctrl-space-notice && ( -z $INSTALLED_VERSION || $INSTALLED_VERSION != "$THIS_VERSION" ) ]]; then
     if [[ -n $INSTALLED_VERSION && $INSTALLED_VERSION != "$THIS_VERSION" ]] &&
-       /usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import hotkey; sys.exit(0 if "dictation_key" not in hotkey.read_settings() else 1)' "$HERE"; then
+       "${OWN_PYTHON[@]}" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import hotkey; sys.exit(0 if "dictation_key" not in hotkey.read_settings() else 1)' "$HERE"; then
       info "The new extra key is $(key_block 'Ctrl+Space'); Settings › Dictation key can restore $(key_block 'Meta+Space')."
     fi
     mkdir -p -- "$STATE_DIR"
@@ -4098,7 +4101,7 @@ key_place() {
   fi
   name=${TERM_PROGRAM:-}
   if [[ -n $name ]]; then version=${TERM_PROGRAM_VERSION:-}
-  else name=$(/usr/bin/python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import keytest
+  else name=$("${OWN_PYTHON[@]}" -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import keytest
 print(keytest.detect()[0] or "")' "$TARGET" 2>/dev/null || true)
   fi
   printf '%s%s' "${name:-this terminal}" "${version:+ $version}"

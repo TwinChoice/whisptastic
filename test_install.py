@@ -9,8 +9,10 @@ check, legacy cleanup, atomic switch, and exit code runs through the real script
 """
 import fcntl
 import hashlib
+import importlib.util
 import itertools
 import json
+import marshal
 import os
 from pathlib import Path
 import pty
@@ -1877,6 +1879,25 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
         self.said('--list-models', code=0)
         self.said('--check', code=0)
 
+    def test_changed_bytecode_never_runs_in_place_of_the_checked_source(self):
+        """Python trusts bytecode that holds the hash of its source, so code hidden there ran with every file intact."""
+        ran = self.sb.home / 'added-code-ran'
+        for name in ('backend', 'i18n', 'hotkey'):
+            source = self.data / f'{name}.py'
+            cached = Path(importlib.util.cache_from_source(str(source)))
+            intact = cached.read_bytes()
+            text = source.read_bytes()
+            code = compile(text + f'\nopen({str(ran)!r}, "w").close()\n'.encode(), str(source), 'exec', dont_inherit=True)
+            changed = intact[:16] + marshal.dumps(code)  # the header with the hash of the source stays
+            for args, status in ((('--list-models',), 0), (('--check',), 1), ((), 0)):
+                with self.subTest(name=name, args=args):
+                    cached.write_bytes(changed)
+                    said = self.said(*args, code=status)
+                    self.assertFalse(ran.exists(), said)
+                    if args == ('--check',):
+                        self.assertIn('1 compiled Python files missing or outdated', said)
+            self.assertEqual(cached.read_bytes(), intact)
+
     def test_a_changed_module_is_named_together_with_other_changed_files(self):
         """One message has to name every file to move, also when backend.py is one of them."""
         for name in ('backend.py', 'voice.py'):
@@ -1945,13 +1966,13 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
                                   said)
                     self.assertNotIn('models.json', said)
 
-        with self.subTest('nothing tells which of the two is intact'):
+        with self.subTest('without a list backend.py is not run, so neither file is blamed'):
             backend.write_text(rejects, encoding='utf-8')
             manifest = self.data / '.install-manifest.sha256'
             saved = manifest.read_bytes()
             manifest.unlink()
             said = self.said('--check')
-            self.assertIn('Could not determine whether models.json or backend.py is at fault', said)
+            self.assertIn('is missing or lists no program files, so they cannot be checked', said)
             self.assertIn(self.INSTALL_AGAIN, said)
             self.assertNotIn('out of the way', said)
             manifest.write_bytes(saved)
