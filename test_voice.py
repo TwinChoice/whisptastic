@@ -15725,7 +15725,7 @@ class TerminalRightCtrlWindowTests(MockWindowTestCase):
         """A user who discarded a take after agent_gone is actively using the window, so an empty pause stays open."""
         self.w.again_button = Mock()
         self.w.runtime = Path('/run/test')
-        self.w.lock = None
+        self.w.release_lock()
         self.w.show_now()
         self.w.start_recording(None, voice.Gdk.KEY_space)
         self.w.audio.size = int(voice.RATE * 2)
@@ -15738,7 +15738,6 @@ class TerminalRightCtrlWindowTests(MockWindowTestCase):
         fresh_audio = Mock(size=0, segments=0, size_since_start=0)
         fresh_audio.stop.return_value = False
         devnull = os.open(os.devnull, os.O_RDONLY)
-        self.addCleanup(os.close, devnull)
         with patch('voice.Audio', return_value=fresh_audio), \
                 patch('voice.lock_runtime', return_value=devnull), \
                 patch('voice.os.close'):
@@ -15753,7 +15752,7 @@ class TerminalRightCtrlWindowTests(MockWindowTestCase):
         """Discarding a recording that was running when agent_gone arrived clears ended_during_record in reset()."""
         self.w.again_button = Mock()
         self.w.runtime = Path('/run/test')
-        self.w.lock = None
+        self.w.release_lock()
         self.w.show_now()
         self.w.start_recording(None, voice.Gdk.KEY_space)
         self.relay('agent_gone')
@@ -15761,7 +15760,6 @@ class TerminalRightCtrlWindowTests(MockWindowTestCase):
         fresh_audio = Mock(size=0, segments=0, size_since_start=0)
         fresh_audio.stop.return_value = False
         devnull = os.open(os.devnull, os.O_RDONLY)
-        self.addCleanup(os.close, devnull)
         with patch('voice.Audio', return_value=fresh_audio), \
                 patch('voice.lock_runtime', return_value=devnull), \
                 patch('voice.os.close'):

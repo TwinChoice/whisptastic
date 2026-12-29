@@ -217,10 +217,14 @@ exec(sys.argv[1])' "${{@: -1}}"
     def _populate_fakebin(self):
         _write_exec(self.fakebin / 'git', f'''#!/usr/bin/bash
 set -eu
+if [[ ${{FAKE_GIT_FAIL:-0}} == 1 ]]; then
+  echo "fatal: simulated git failure" >&2
+  exit 128
+fi
 if [[ ${{1:-}} == clone ]]; then
   dest="${{@: -1}}"
   mkdir -p "$dest/.git"
-  printf '%s\\n' "{WHISPER_COMMIT}" > "$dest/.git/FAKE_COMMIT"
+  printf '%s\\n' "${{FAKE_GIT_COMMIT:-{WHISPER_COMMIT}}}" > "$dest/.git/FAKE_COMMIT"
   exit 0
 fi
 if [[ ${{1:-}} == -C ]]; then
@@ -232,6 +236,11 @@ if [[ ${{1:-}} == -C ]]; then
       ;;
     rev-parse)
       cat "$dir/.git/FAKE_COMMIT" 2>/dev/null || echo "{WHISPER_COMMIT}"
+      ;;
+    status)
+      if [[ ${{FAKE_GIT_DIRTY:-0}} == 1 ]]; then
+        echo " M CMakeLists.txt"
+      fi
       ;;
     *)
       exit 0 ;;
