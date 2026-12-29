@@ -425,7 +425,7 @@ window.voice-window .voice-no-titlebar {
     border: 1px solid alpha(var(--ink), 0.16);
   }
   .voice-window switch:checked > slider {
-    border-color: transparent;
+    border: none;
   }
 }
 .voice-window button.voice-test {
