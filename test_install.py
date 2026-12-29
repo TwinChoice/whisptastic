@@ -5978,6 +5978,76 @@ sys.exit(subprocess.Popen(['/usr/bin/sleep', '30']).wait())
         self.assertEqual(self._read_records(log)[0]['have'], 24)
         self.assertEqual(model.read_bytes(), self.sb.default_model_bytes)
 
+    def test_failed_build_preserves_both_files_during_a_resume_collision(self):
+        """Cleanup used to save a stranger's file over the partial if the build ended before conflict detection."""
+        for early in (True, False):
+            with self.subTest(build_ends_before_conflict_report=early):
+                sb = InstallerSandbox()
+                self.addCleanup(sb.cleanup)
+                partial = sb.home / '.local/state/whisptastic/partial/parakeet-compact.part'
+                partial.parent.mkdir(parents=True)
+                partial.write_bytes(sb.default_model_bytes[:18])
+                models = sb.home / '.local/share/whisptastic/models'
+                ready = sb.root / 'collision'
+                stopped = sb.root / 'stopped'
+                _write_exec(sb.fakebin / 'stat', f'''#!/usr/bin/python3
+import os, pathlib, signal, sys, time
+folders = list(pathlib.Path({str(models)!r}).glob('.download.build.*'))
+ready = pathlib.Path({str(ready)!r})
+if sys.argv[-1] == {str(partial)!r} and folders and not ready.exists():
+    path = folders[0] / 'ggml-parakeet-tdt-0.6b-v3-q4_k.bin'
+    path.write_bytes(b'other download')
+    installer = int(path.parent.name.rsplit('.', 1)[1])
+    # stat may run under a command substitution. Synchronize with the actual background job.
+    job = os.getppid()
+    while job > 1:
+        parent = int(pathlib.Path(f'/proc/{{job}}/stat').read_text().split()[3])
+        if parent == installer:
+            break
+        job = parent
+    else:
+        sys.exit(7)
+    if {early}:
+        os.kill(job, signal.SIGSTOP)
+    try:
+        ready.write_text(str(job))
+        if {early}:
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                status = pathlib.Path(f'/proc/{{job}}/status').read_text().splitlines()
+                if any(int(s.split()[1], 16) & (1 << (signal.SIGTERM - 1)) for s in status if s.startswith('ShdPnd:')):
+                    pathlib.Path({str(stopped)!r}).touch()
+                    break
+    finally:
+        if {early}:
+            os.kill(job, signal.SIGCONT)
+os.execv('/usr/bin/stat', sys.argv)
+''')
+                _write_exec(sb.fakebin / 'cmake', f'''#!/usr/bin/python3
+import os, pathlib, select, sys, time
+ready = pathlib.Path({str(ready)!r})
+deadline = time.monotonic() + 10
+while not ready.exists() or not ready.stat().st_size:
+    if time.monotonic() > deadline:
+        sys.exit(8)
+    time.sleep(0.01)
+if not {early}:
+    try:
+        fd = os.pidfd_open(int(ready.read_text()))
+    except ProcessLookupError:
+        pass
+    else:
+        if not select.select([fd], [], [], 10)[0]:
+            sys.exit(9)
+    pathlib.Path({str(stopped)!r}).touch()
+sys.exit(1)
+''')
+                result = sb.run_install()
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertTrue(stopped.exists(), 'build failure missed the requested prefetch timing')
+                self.assertEqual(partial.read_bytes(), sb.default_model_bytes[:18])
+                self.assertEqual([p.read_bytes() for p in models.glob('.download.build.*/*.bin')], [b'other download'])
+
     def test_prefetch_partial_survives_drop_and_build_failure(self):
         with self.subTest('prefetch drop handed to stage 4'):
             sb = InstallerSandbox()

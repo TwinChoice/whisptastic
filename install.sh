@@ -171,8 +171,6 @@ await_end() {  # await_end PID...
 wait_prefetch() {
   prefetch_rc=0
   wait "$PREFETCH_PID" || prefetch_rc=$?
-  # Even on build failure or interruption, cleanup must not save or remove a replacement file.
-  ((prefetch_rc != 4)) || PREFETCH_FILE=
   PREFETCH_PID=
 }
 stop_prefetch() {
@@ -188,7 +186,12 @@ cleanup_tmp() {
   stop_progress_printer
   stop_prefetch
   if [[ -n ${PREFETCH_FILE:-} ]]; then
-    finish_download "$REQUIRED_MODEL" "$PREFETCH_FILE"
+    # Only a stopped transfer (5) hands its file back. A signal during resume can mask a name conflict (4).
+    if [[ ${prefetch_rc:-} == 5 ]]; then
+      finish_download "$REQUIRED_MODEL" "$PREFETCH_FILE"
+    else
+      rmdir -- "${PREFETCH_FILE%/*}" 2>/dev/null || true
+    fi
   fi
   if [[ -n ${ACTIVE_DOWNLOAD_ID:-} && -n ${ACTIVE_DOWNLOAD_FILE:-} ]]; then
     finish_download "$ACTIVE_DOWNLOAD_ID" "$ACTIVE_DOWNLOAD_FILE"
@@ -2962,7 +2965,6 @@ load_partial() {
   ((rc != 3)) || return 1  # the partial disappeared or acquired a writer after find_partial
   if ((rc == 4)); then
     ((BASHPID == $$)) || exit 4
-    ACTIVE_DOWNLOAD_FILE=
     fail "Cannot resume $p because $dest appeared during setup. Inspect it, then run $RERUN again."
   fi
   if ((rc)) || [[ $(stat -c %h -- "$dest" 2>/dev/null) != 1 ]] || ! chmod 600 -- "$dest"; then
@@ -3043,11 +3045,14 @@ start_prefetch() {
     [[ -z ${LOCK_FD:-} ]] || exec {LOCK_FD}<&-  # drop lock fd so an orphaned prefetch cannot block reruns after SIGKILL
     # Only the lock holder saves a partial (in stage 4 or cleanup_tmp). An orphan must not race the next run's rename.
     # Ctrl+C reaches no background command, so on_int ends this job with SIGTERM. A closed terminal sends SIGHUP as well.
-    trap 'trap "" TERM HUP; [[ -z ${!:-} ]] || { kill $! 2>/dev/null || true; await_end $!; }; exit 1' TERM HUP
+    stop_rc=4
+    trap 'trap "" TERM HUP; [[ -z ${!:-} ]] || { kill $! 2>/dev/null || true; await_end $!; }; exit "$stop_rc"' TERM HUP
     resumed=0
     load_partial "$id" "$PREFETCH_FILE" && resumed=1
     while :; do
-      fetch_model "$id" "$PREFETCH_FILE" || exit 1
+      stop_rc=5
+      fetch_model "$id" "$PREFETCH_FILE" || exit 5
+      stop_rc=4
       if put_model "$id" "$PREFETCH_FILE" "$path"; then
         rmdir -- "$dir" && exit 0
         exit 1
@@ -3255,9 +3260,10 @@ for id in "${MODEL_IDS[@]}"; do
     prepare_model_storage
     dir=$(mktemp -d "$MODELS_DIR/.download.XXXXXX")
     resumed=0
-    ACTIVE_DOWNLOAD_ID=$id  # before the saved bytes move, so that any exit from here on saves them again
-    ACTIVE_DOWNLOAD_FILE="$dir/$model"
     load_partial "$id" "$dir/$model" && resumed=1
+    # Until resume finishes the name might belong to someone else. A moved partial is recoverable in the staging folder.
+    ACTIVE_DOWNLOAD_ID=$id
+    ACTIVE_DOWNLOAD_FILE="$dir/$model"
     model_mb=$(((MODEL_BYTES[$id] + 500000) / 1000000))
     long_step_begin "Downloading $id" file "$dir/$model" "${MODEL_BYTES[$id]}" \
       "$id: downloading ~${model_mb} MB"
