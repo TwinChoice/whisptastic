@@ -7,6 +7,13 @@ does not submit the draft. The target program may store or process it. A local m
 
 Found a vulnerability? See [SECURITY.md](../SECURITY.md).
 
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="assets/architecture-en-light.svg">
+    <img alt="Whisptastic architecture: GTK 4 overlay, offline Bubblewrap sandboxes for pw-record and whisper.cpp, private JSON pipe, and official draft handover to coding tools or standalone preview" src="assets/architecture-en-dark.svg" width="100%">
+  </picture>
+</div>
+
 ## Sandboxes (bubblewrap)
 
 **Recognition (whisper.cpp)**

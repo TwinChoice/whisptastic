@@ -24,6 +24,13 @@ selbst in die Standard-Ansicht. Hell und dunkel folgen dem System, auch während
 **Verschieben:** irgendeine freie Stelle greifen und ziehen. Die Position wird gespeichert und bleibt zwischen den
 Leisten.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="../screenshots/studio-de-light.png">
+    <img alt="Whisptastic-Standardfenster während der Aufnahme mit Timer, Live-Wellenform, aktiven Tasten in der Fußzeile sowie Aufnahme- und Fertig-Knopf" src="../screenshots/studio-de-dark.png" width="480">
+  </picture>
+</p>
+
 ## Tasten
 
 | Taste | Macht |

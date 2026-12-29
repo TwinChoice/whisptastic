@@ -2,6 +2,17 @@
 
 [README](../../README.de.md) · **Einrichtung** · [Bedienung](bedienung.md) · [Modelle](modelle.md) · [Sicherheit](sicherheit.md) · [Fehlerhilfe](fehlerhilfe.md) · [Entwicklung](entwicklung.md)
 
+## Voraussetzungen und getestete Plattformen
+
+| Bereich | Stand |
+| --- | --- |
+| **Architektur & Basis** | Linux `x86_64`, System-Python ab 3.12 (Debian 12 und Ubuntu 22.04 sind zu alt), Wayland-Sitzung, PipeWire, GTK 4, privates tmpfs-`$XDG_RUNTIME_DIR`, unprivilegiertes Bubblewrap. |
+| **Fedora 44 (KDE Plasma 6, PipeWire 1.6)** | Auf echtem Desktop getestet, mit echtem Mikrofon und AMD-Grafikkarte (Mesa RADV, Vulkan). |
+| **Debian 13, Ubuntu 24.04, Arch Linux** | Im Container getestet: Installer, Unit-Tests und Spracherkennung auf der CPU. Noch nicht auf echtem Desktop geprüft. |
+| **Andere `x86_64`-Distributionen** | Ungetestet. ARM und X11 werden nicht unterstützt. |
+| **Desktop-Overlay** | Schwebende Ebene (`gtk4-layer-shell`) auf **KDE Plasma 6** getestet. Unter **GNOME** öffnet es als normales Fenster. **Sway** und **Hyprland** sind ungetestet. |
+| **GPU-Beschleunigung** | Optional. Genutzt werden nur **AMD**-Karten (Mesa RADV, Vulkan). Alles andere rechnet auf dem Prozessor. |
+
 ## Pakete
 
 Fehlt ein Paket, zeigt der Installer den passenden Befehl für deine Distribution. Dieselben Listen hier:
@@ -32,11 +43,6 @@ Nur für die Integrationstests: `espeak-ng` und `ffmpeg`.
 
 Andere Distributionen sind ungetestet. `install.sh` prüft Befehle und Dateien statt Paketnamen, daher können
 entsprechende Bibliotheken dort funktionieren.
-
-**Plattform und Desktop:** Whisptastic braucht x86-64-Linux mit einer Wayland-Sitzung und PipeWire. Es gibt keine
-allgemeine GPU- oder X11-Zusage (optionale GPU-Beschleunigung wird nur für AMD Mesa RADV Vulkan gebaut). Unter KDE
-Plasma schwebt es über dem Chat (`gtk4-layer-shell`, getestet). Andere Desktops mit Layer-Shell-Unterstützung wie Sway
-oder Hyprland sind ungetestet. Sonst, zum Beispiel unter GNOME, öffnet es ein normales Fenster.
 
 **Datenschutz:** Whisptastic nimmt lokal auf und sendet den Entwurf nicht ab. Das Zielprogramm kann ihn speichern oder
 verarbeiten. Details dazu, was im Speicher bleibt, was auf Platte landet und was die Zielprogramme behalten, stehen in
@@ -430,6 +436,13 @@ Zusatztaste und dann <kbd>Rechte Strg</kbd> allein samt Loslassen. Wird das Rela
 jede Taste als Escape-Code, bis `reset` oder ein neues Fenster.
 
 ## Wörterbuch
+
+<p align="center">
+  <picture>
+      <source media="(prefers-color-scheme: light)" srcset="../screenshots/dictionary-de-light.png">
+      <img alt="Whisptastic-Wörterbuch mit eigenen Ersetzungen und Whisper-Hinweisen" src="../screenshots/dictionary-de-dark.png" width="430">
+  </picture>
+</p>
 
 Einstellungen › Wörterbuch › Bearbeiten, oder die Datei `~/.config/whisptastic/dictionary.txt` in einem beliebigen
 Editor. Ein Eintrag pro Zeile:

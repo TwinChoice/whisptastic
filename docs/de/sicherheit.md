@@ -7,6 +7,13 @@ nimmt lokal auf und sendet den Entwurf nicht ab. Das Zielprogramm kann ihn speic
 
 Sicherheitslücke gefunden? Siehe [SECURITY.md](../../SECURITY.md).
 
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="../assets/architecture-de-light.svg">
+    <img alt="Whisptastic-Aufbau: GTK-4-Overlay, Offline-Bubblewrap-Sandboxen für pw-record und whisper.cpp, private JSON-Pipe und offizielle Entwurfsübergabe an Coding-Tools oder Vorschau" src="../assets/architecture-de-dark.svg" width="100%">
+  </picture>
+</div>
+
 ## Sandboxen (bubblewrap)
 
 **Erkennung (whisper.cpp)**

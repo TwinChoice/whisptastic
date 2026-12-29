@@ -2,6 +2,17 @@
 
 [README](../README.md) · **Setup** · [Usage](usage.md) · [Models](models.md) · [Security](security.md) · [Troubleshooting](troubleshooting.md) · [Development](development.md)
 
+## Requirements and tested platforms
+
+| Area | Status |
+| --- | --- |
+| **Architecture & stack** | Linux `x86_64`, system Python 3.12 or newer (Debian 12 and Ubuntu 22.04 are too old), Wayland session, PipeWire, GTK 4, private tmpfs `$XDG_RUNTIME_DIR`, unprivileged Bubblewrap. |
+| **Fedora 44 (KDE Plasma 6, PipeWire 1.6)** | Tested on a real desktop with a real microphone and an AMD GPU (Mesa RADV, Vulkan). |
+| **Debian 13, Ubuntu 24.04, Arch Linux** | Tested in containers: installer, unit tests, and CPU recognition. Not yet tested on a real desktop. |
+| **Other `x86_64` distributions** | Untested. ARM and X11 are not supported. |
+| **Desktop overlay** | Floating overlay (`gtk4-layer-shell`) tested on **KDE Plasma 6**. On **GNOME** it opens as a normal window. **Sway** and **Hyprland** are untested. |
+| **GPU acceleration** | Optional. Only **AMD** GPUs (Mesa RADV, Vulkan) are used. All other hardware runs on the CPU. |
+
 ## Packages
 
 When a package is missing, the installer prints the right command for your distribution. The same lists here:
@@ -31,11 +42,6 @@ sudo pacman -S --needed vulkan-headers vulkan-icd-loader shaderc spirv-headers v
 Only for the integration tests: `espeak-ng` and `ffmpeg`.
 
 Other distributions are untested. `install.sh` checks commands and files rather than package names, so installing the equivalent libraries may work.
-
-**Platform and desktop:** Whisptastic requires x86-64 Linux with a Wayland session and PipeWire. No general GPU or X11
-support is promised (optional GPU acceleration is built only for AMD Mesa RADV Vulkan). On KDE Plasma it floats above
-the chat (`gtk4-layer-shell`, tested). Other desktops with layer-shell support, such as Sway or Hyprland, are untested.
-Elsewhere, for example on GNOME, it opens as a normal window.
 
 **Privacy:** Whisptastic records locally and does not submit the draft. The target program may store or process it. See
 [Security and privacy](security.md) for what stays in memory, what touches disk and what the target tools keep.
@@ -410,6 +416,13 @@ first and then <kbd>Right Ctrl</kbd> alone with its release. If the relay is kil
 every key as an escape code until `reset` or a new window.
 
 ## Dictionary
+
+<p align="center">
+  <picture>
+      <source media="(prefers-color-scheme: light)" srcset="screenshots/dictionary-en-light.png">
+      <img alt="Whisptastic personal dictionary window with custom word replacements and Whisper hints" src="screenshots/dictionary-en-dark.png" width="430">
+  </picture>
+</p>
 
 Settings › Dictionary › Edit, or the file `~/.config/whisptastic/dictionary.txt` in any editor. One entry per line:
 

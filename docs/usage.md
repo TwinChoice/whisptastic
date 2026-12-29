@@ -23,6 +23,13 @@ view by itself. Light and dark follow the system, also while the window is open 
 
 **Moving it:** grab any free area and drag. The spot is saved and kept between the panels.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="screenshots/studio-en-light.png">
+    <img alt="Whisptastic standard recording window with timer, live waveform, active footer keys, and record/done buttons" src="screenshots/studio-en-dark.png" width="480">
+  </picture>
+</p>
+
 ## Keys
 
 | Key | Does |

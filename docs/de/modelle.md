@@ -94,9 +94,37 @@ oder Voxtral laufen nicht mit whisper.cpp und bräuchten eine neue Engine.
 7. Messen (unten) und `wer` eintragen.
 8. `VERSION` und `CHANGELOG.md` hochzählen, committen.
 
+## Messergebnisse
+
+Gemessen auf einem Laptop mit 8-Kern-x86_64-APU (4 CPU-Threads, `nice -n 19`) und integrierter Vulkan-Grafik (Mesa RADV). Der Testsatz umfasst 56 Clips aus [google/fleurs](https://huggingface.co/datasets/google/fleurs) (CC-BY-4.0): 26 deutsche Clips (5,04 Min., davon 9 mit Fachbegriffen) und 30 englische Clips (5,00 Min., davon 12 mit Fachbegriffen). Jeder Clip läuft in einer frischen Bubblewrap-Sandbox, genau wie beim Diktieren im Alltag. Die Wortfehlerrate (WER) wird nach Kleinschreibung und ohne Satzzeichen berechnet, Zahlen bleiben wie geschrieben.
+
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="../assets/benchmark-de-light.svg">
+    <img alt="FLEURS-Vergleich von CPU-Echtzeitfaktor und Wortfehlerrate für Deutsch und Englisch bei Parakeet TDT und Whisper" src="../assets/benchmark-de-dark.svg" width="100%">
+  </picture>
+</div>
+
+| Modell | Katalog-ID | Größe | WER DE | WER EN | RTF CPU | RTF GPU | RAM-Spitze (CPU) | Lizenz |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **Parakeet TDT 0.6B v3 q4_k** *(Standard)* | `parakeet-compact` | 396 MiB | 5,5 % | 3,5 % | 0,13x | 0,18x | 533 MiB | CC-BY-4.0 |
+| Parakeet TDT 0.6B v3 q8_0 | `parakeet-precise` | 638 MiB | 6,2 % | 3,6 % | 0,22x | 0,19x | 765 MiB | CC-BY-4.0 |
+| Parakeet TDT 0.6B v3 f16 | *nicht im Katalog* | 1198 MiB | 6,2 % | 3,6 % | 0,21x | 0,14x | 1326 MiB | CC-BY-4.0 |
+| Whisper medium q5_0 | `whisper-medium` | 514 MiB | 5,7 % | 3,5 % | 1,16x | 0,23x | 1119 MiB | MIT |
+| Whisper large-v3-turbo q5_0 | `whisper-turbo` | 547 MiB | 5,7 % | 3,5 % | 1,27x | 0,43x | 795 MiB | MIT |
+| Whisper large-v3-turbo q8_0 | *nicht im Katalog* | 834 MiB | 5,7 % | 3,6 % | 1,18x | 0,23x | 1081 MiB | MIT |
+| Whisper large-v3 q5_0 | *nicht im Katalog* | 1031 MiB | 5,3 % | 3,3 % | 1,97x | 0,33x | 1979 MiB | MIT |
+| Whisper small f16 | `whisper-small` | 465 MiB | 12,1 % | 4,5 % | 0,43x | 0,20x | 752 MiB | MIT |
+| Whisper base f16 | `whisper-base` | 141 MiB | 20,7 % | 8,3 % | 0,13x | 0,13x | 285 MiB | MIT |
+| Distil-Whisper large-v3.5 f16 *(nur EN)* | *nicht im Katalog* | 1449 MiB | k. A. | 3,9 % | 2,50x | 0,27x | 1653 MiB | MIT |
+
+**Warum der Katalog unverändert bleibt:** `parakeet-compact` (Parakeet TDT 0.6B v3 q4_k) bleibt der Standard. Auf diesem Laptop erreicht es 5,5 % WER im Deutschen und 3,5 % im Englischen (3,7 % und 2,1 % bei den Fachbegriff-Sätzen) bei 0,13x Echtzeit auf der CPU und 533 MiB RAM-Spitze. `Whisper large-v3 q5_0` liegt insgesamt 0,2 Prozentpunkte niedriger, schneidet aber bei Fachbegriffen schlechter ab (4,7 % DE, 3,8 % EN), rechnet auf der CPU 15-mal langsamer und belegt knapp 2 GiB RAM. `Distil-Whisper large-v3.5` versteht nur Englisch und liegt selbst dort hinter Parakeet. Andere aktuelle Modellfamilien wie NVIDIA Canary, Qwen3-ASR, Moonshine oder Voxtral laufen nicht auf dem `whisper.cpp`-Backend (`whisper-cli` und `parakeet-cli`) und bräuchten eine eigene, separat gesandboxte Engine.
+
+**Grenzen dieser Messung:** FLEURS besteht aus vorgelesenen Sätzen, nicht aus freiem Diktat. Der deutsche FLEURS-Testsatz enthält nur männliche Sprecher (der englische enthält weibliche und männliche Stimmen). WER und GPU-Geschwindigkeit decken alle 56 Clips ab, CPU-Geschwindigkeit und CPU-RAM wurden an einer festen Teilmenge von 10 Clips gemessen (5 Deutsch, 5 Englisch). Die RAM-Spitze gilt damit für kurze Diktate. Eine Aufnahme über etwa einer halben Minute wird in Stücken von höchstens 32 s erkannt, an Sprechpausen geschnitten, und Parakeet compact bleibt dann bei etwa 650 MiB, auch bei 15 Minuten. Da Whisptastic für jedes Diktat eine frische Sandbox startet, kostet der Vulkan-Start bei kurzen Clips rund 1 s, sodass die CPU bei kurzen Parakeet-Aufnahmen etwas schneller ist als die GPU. Bei längeren Aufnahmen liegt die GPU vorn.
+
 ## Wiederholbarer Vergleich
 
-Die Zahlen in der README stammen aus [tools/bench/benchmark.py](../../tools/bench/benchmark.py). Das Skript lädt 56 Clips aus [google/fleurs](https://huggingface.co/datasets/google/fleurs) (CC-BY-4.0) nach ID in `~/.cache/whisptastic-bench/` und lässt jedes Modell in Whisptastics Bubblewrap-Sandbox laufen (`nice -n 19`, 4 CPU-Threads).
+Die Zahlen oben stammen aus [tools/bench/benchmark.py](../../tools/bench/benchmark.py). Das Skript lädt 56 Clips aus [google/fleurs](https://huggingface.co/datasets/google/fleurs) (CC-BY-4.0) nach ID in `~/.cache/whisptastic-bench/` und lässt jedes Modell in Whisptastics Bubblewrap-Sandbox laufen (`nice -n 19`, 4 CPU-Threads).
 
 - Testsatz: 26 deutsche Clips (5,04 Min., 9 mit Fachbegriffen, im FLEURS-`de_de`-Testsatz nur männliche Sprecher) und 30 englische Clips (5,00 Min., 12 mit Fachbegriffen, weibliche und männliche Stimmen).
 - Normalisierung: Kleinschreibung, Satzzeichen entfernt (Trennzeichen in Zahlen bleiben erhalten, Bindestriche werden zu Leerzeichen), Zahlen wie geschrieben.
