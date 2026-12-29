@@ -9,12 +9,7 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ## [Unreleased]
 
-### Fixed
-
-- Antigravity CLI 1.6.5 draft names are recognised when handing text to the editor.
-- The waveform in the dictation window follows the voice for the whole recording. It no longer goes flat after
-  speaking without a pause, or with a microphone that carries hum, rumble or a DC offset, and hum or room noise
-  alone no longer shows as a voice.
+## [1.18.0] - 2026-12-30
 
 ### Added
 
@@ -98,6 +93,10 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ### Fixed
 
+- Antigravity CLI 1.6.5 draft names are recognised when handing text to the editor.
+- The waveform in the dictation window follows the voice for the whole recording. It no longer goes flat after
+  speaking without a pause, or with a microphone that carries hum, rumble or a DC offset, and hum or room noise
+  alone no longer shows as a voice.
 - **Holding <kbd>Esc</kbd> no longer discards a long recording in a Pi or OMP terminal that reports no key release.**
   A held key counts as one press at most. For <kbd>Esc</kbd> typed in such a terminal, the two presses that discard must
   be at least 1 s apart.
@@ -920,8 +919,9 @@ First release.
 - Settings: microphone with live test, model, GPU (AMD/Vulkan), threads, Space mode, language (English/German).
 - `install.sh` with `--check` and `--herdr`.
 
-[Unreleased]: https://github.com/TwinChoice/whisptastic/compare/v1.17.0...HEAD
-[1.17.0]: https://github.com/TwinChoice/whisptastic/compare/v1.16.0...v1.17.0
+[Unreleased]: https://github.com/TwinChoice/whisptastic/compare/v1.18.0...HEAD
+[1.18.0]: https://github.com/TwinChoice/whisptastic/compare/v1.16.0...v1.18.0
+[1.17.0]: https://github.com/TwinChoice/whisptastic/compare/v1.16.0...8130cda8126619045ff2582e93c449380f491a65
 [1.16.0]: https://github.com/TwinChoice/whisptastic/compare/v1.13.2...v1.16.0
 [1.15.0]: https://github.com/TwinChoice/whisptastic/compare/v1.13.2...v1.16.0
 [1.14.2]: https://github.com/TwinChoice/whisptastic/compare/v1.13.2...v1.16.0
