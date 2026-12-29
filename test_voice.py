@@ -3398,7 +3398,7 @@ class HarnessExtensionTests(unittest.TestCase):
                 self.assertEqual(self.escapes_heard((0, '\x1b[27u'), (1100, repeat), (1500, '\x1b[27;1:3u')), 1)
 
     def test_two_escape_presses_are_two(self):
-        """README.md: press Esc twice within 2.5 s to discard a long recording, a second apart where the terminal
+        """docs/usage.md: press Esc twice within 2.5 s to discard a long recording, a second apart where the terminal
         reports no release, at once where it does."""
         self.assertEqual(self.escapes_heard((0, 'escape'), (1300, 'escape')), 2)
         for host in ('pi', 'omp'):
