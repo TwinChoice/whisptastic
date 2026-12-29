@@ -186,8 +186,9 @@ cleanup_tmp() {
   stop_progress_printer
   stop_prefetch
   if [[ -n ${PREFETCH_FILE:-} ]]; then
-    # Only a stopped transfer (5) hands its file back. A signal during resume can mask a name conflict (4).
-    if [[ ${prefetch_rc:-} == 5 ]]; then
+    # Two signals can mask the job's exit status. Only a transfer between resume and verification
+    # hands its file back: either name check may have found someone else's file instead.
+    if [[ -d $PREFETCH_STATE/fetching ]]; then
       finish_download "$REQUIRED_MODEL" "$PREFETCH_FILE"
     else
       rmdir -- "${PREFETCH_FILE%/*}" 2>/dev/null || true
@@ -3039,20 +3040,21 @@ start_prefetch() {
   prepare_model_storage
   clear_downloads
   mkdir -- "$dir" 2>/dev/null || return 0
+  PREFETCH_STATE=$(mktemp -d "$ENGINE_ROOT/.staging-$WHISPER_TAG.XXXXXX")
+  TMP_PATHS+=("$PREFETCH_STATE")
   PREFETCH_FILE="$dir/$model"
   PREFETCH_TARGET=$path
   (
     [[ -z ${LOCK_FD:-} ]] || exec {LOCK_FD}<&-  # drop lock fd so an orphaned prefetch cannot block reruns after SIGKILL
     # Only the lock holder saves a partial (in stage 4 or cleanup_tmp). An orphan must not race the next run's rename.
     # Ctrl+C reaches no background command, so on_int ends this job with SIGTERM. A closed terminal sends SIGHUP as well.
-    stop_rc=4
-    trap 'trap "" TERM HUP; [[ -z ${!:-} ]] || { kill $! 2>/dev/null || true; await_end $!; }; exit "$stop_rc"' TERM HUP
+    trap 'trap "" TERM HUP; [[ -z ${!:-} ]] || { kill $! 2>/dev/null || true; await_end $!; }; exit 1' TERM HUP
     resumed=0
     load_partial "$id" "$PREFETCH_FILE" && resumed=1
     while :; do
-      stop_rc=5
-      fetch_model "$id" "$PREFETCH_FILE" || exit 5
-      stop_rc=4
+      mkdir -- "$PREFETCH_STATE/fetching" || exit 1
+      fetch_model "$id" "$PREFETCH_FILE" || exit 1
+      rmdir -- "$PREFETCH_STATE/fetching" || exit 1
       if put_model "$id" "$PREFETCH_FILE" "$path"; then
         rmdir -- "$dir" && exit 0
         exit 1
