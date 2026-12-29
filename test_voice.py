@@ -4411,10 +4411,15 @@ class SlowDeviceTests(unittest.TestCase):
         self.assertTrue(self.w.menu_open())
 
     def wait_for_focus(self, widget):
+        """Until the menu has finished its own focus on the saved microphone. A menu opened again puts its first focus
+        on the first row at once, while the window's step for the saved row waits for the row's height and runs with
+        the next frame. Without that frame the step runs later and takes the keyboard back from where a test moved
+        it."""
         def reached():
             self.events()
-            return self.w.window.get_focus() is widget
+            return self.w.window.get_focus() is widget and widget.get_height()
         wait_until(self, reached, 'the focus on the saved microphone')
+        require_frames(self, self.w.window, 1)
 
     def titles(self):
         return [self.w.mic_list.get_row_at_index(i).get_child().get_last_child().get_text()
