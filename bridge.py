@@ -57,9 +57,9 @@ AGENTS = {
     # Ctrl+X Ctrl+E, Aider's own binding (aider/io.py), also in its yes/no questions (confirm_ask). aider/editor.py
     # writes tempfile.mkstemp(suffix='.md'). Measured with aider 0.86.2.
     'aider': Agent('Aider', b'\x18\x05', r'tmp[a-z0-9_]{8}\.md', alone=True, question=r'\(Y\)es/\(N\)o'),
-    # Ctrl+G opens $VISUAL/$EDITOR (editing.OpenEditor, splitEditorCommand) with Go os.CreateTemp("", "jetski-prompt-*.txt")
-    # in $TMPDIR. Inspected in agy 1.5.30 (live hand-over unverified without login).
-    'agy': Agent('Antigravity', b'\x07', r'jetski-prompt-[0-9]+\.txt'),
+    # Ctrl+G opens $VISUAL/$EDITOR (editing.OpenEditor, splitEditorCommand) with Go os.CreateTemp("",
+    # "antigravity-prompt-*.txt") in $TMPDIR (1.5.30 used "jetski-prompt-*.txt"). Measured with agy 1.6.5.
+    'agy': Agent('Antigravity', b'\x07', r'(?:jetski|antigravity)-prompt-[0-9]+\.txt'),
     # Ctrl+G (app.editor.external) opens $VISUAL/$EDITOR (split on spaces) with $TMPDIR/pi-editor-XXXXXX/prompt.md
     # (Node mkdtempSync, 0700 subdir). Measured with pi 1.8.0.
     'pi': Agent('Pi', b'\x07', r'pi-editor-[A-Za-z0-9._-]{6}/prompt\.md'),

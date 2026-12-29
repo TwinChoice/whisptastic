@@ -85,8 +85,6 @@ Whether <kbd>Right Ctrl</kbd> alone works depends on your terminal. Check with `
 
 [OpenCode](docs/setup.md#opencode) · [Aider](docs/setup.md#aider) · [Pi and OMP](docs/setup.md#pi-and-omp) · [Claude Code](docs/setup.md#claude-code) · [Codex](docs/setup.md#codex) · [Antigravity CLI](docs/setup.md#antigravity-cli) · [Shell integration](docs/setup.md#shell-integration) · [Tested versions](docs/development.md)
 
-The hand-over to Antigravity CLI has not yet been verified in the running client.
-
 ## Network access and where your text goes
 
 **Audio:** Whisptastic starts `pw-record` and local speech recognition with `bwrap --unshare-all`. Both processes run in

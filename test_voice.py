@@ -7776,6 +7776,8 @@ class AgentTableTests(unittest.TestCase):
         self.assertTrue(aider.fullmatch('tmpa1b_c9z0.md'))
         self.assertTrue(agy.fullmatch('jetski-prompt-123456789.txt'))
         self.assertTrue(agy.fullmatch('jetski-prompt-0.txt'))
+        self.assertTrue(agy.fullmatch('antigravity-prompt-123456789.txt'))
+        self.assertTrue(agy.fullmatch('antigravity-prompt-0.txt'))
         self.assertTrue(pi.fullmatch('pi-editor-eUJRa9/prompt.md'))
         self.assertTrue(pi.fullmatch('pi-editor-Ab_1-9/prompt.md'))
         for bad in ('1795426085387.txt', '../1795426085387.md', '179542608538.md', 'x1795426085387.md'):
@@ -7783,7 +7785,9 @@ class AgentTableTests(unittest.TestCase):
         for bad in ('tmpa1b_c9z.md', 'tmpA1B_C9Z0.md', 'tmpa1b_c9z0.txt', 'foo/tmpa1b_c9z0.md'):
             self.assertFalse(aider.fullmatch(bad), bad)
         for bad in ('jetski-prompt-.txt', 'jetski-prompt-abc.txt', 'jetski-prompt-123.md',
-                    '../jetski-prompt-123.txt', 'foo/jetski-prompt-123.txt'):
+                    '../jetski-prompt-123.txt', 'foo/jetski-prompt-123.txt',
+                    'antigravity-prompt-.txt', 'antigravity-prompt-abc.txt', 'antigravity-prompt-123.md',
+                    '../antigravity-prompt-123.txt', 'foo/antigravity-prompt-123.txt'):
             self.assertFalse(agy.fullmatch(bad), bad)
         for bad in ('prompt.md', 'pi-editor-short/prompt.md', 'pi-editor-eUJRa9/other.md',
                     '../pi-editor-eUJRa9/prompt.md', 'a/pi-editor-eUJRa9/prompt.md', 'pi-editor-eUJRa9/../prompt.md'):

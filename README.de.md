@@ -86,8 +86,6 @@ Ob die rechte <kbd>Strg</kbd> allein funktioniert, hängt vom Terminal ab. Prüf
 
 [OpenCode](docs/de/einrichtung.md#opencode) · [Aider](docs/de/einrichtung.md#aider) · [Pi und OMP](docs/de/einrichtung.md#pi-und-omp) · [Claude Code](docs/de/einrichtung.md#claude-code) · [Codex](docs/de/einrichtung.md#codex) · [Antigravity CLI](docs/de/einrichtung.md#antigravity-cli) · [Shell-Integration](docs/de/einrichtung.md#shell-integration) · [Getestete Versionen](docs/de/entwicklung.md)
 
-Die Übergabe an Antigravity CLI ist noch nicht im laufenden Client verifiziert.
-
 ## Netzwerkzugriff und Textübergabe
 
 **Audio:** Whisptastic startet `pw-record` und die lokale Spracherkennung mit `bwrap --unshare-all`. Beide Prozesse
