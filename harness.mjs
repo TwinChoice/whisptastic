@@ -9,6 +9,9 @@ import { join } from 'node:path';
 const MAX_REPLY = 2 * 96 * 1024 + 1024;
 const MAX_SETTINGS = 64 * 1024; // same limit as i18n.MAX_SETTINGS
 const SHORTCUT = 'ctrl+alt+v';
+// Without key event types a held Esc reads as one press after another, the first repeat after the keyboard's delay
+// (500 to 600 ms by default). Unless the release was reported, an Esc therefore counts only after this long without one.
+const ESC_PAUSE_MS = 1000;
 // settings.json "dictation_key": one more key, Ctrl+Space when missing, none when "". Same rules as hotkey.py.
 const DEFAULT_KEY = 'ctrl+space';
 const MODIFIERS = ['ctrl', 'shift', 'alt', 'super'];
@@ -152,6 +155,7 @@ export function registerVoice(pi, host, matchesKey, truncateToWidth, command = '
       let finished = false;
       let rejected;
       let escaped = false;
+      let escAt = -Infinity;
       let killTimer;
       let bytes = 0;
       const chunks = [];
@@ -196,13 +200,22 @@ export function registerVoice(pi, host, matchesKey, truncateToWidth, command = '
       });
       return {
         render: (width) => [truncateToWidth(T().help, width)],
+        wantsKeyRelease: true, // pi-tui keeps releases from a component that does not ask
         handleInput: (key) => {
           if (matchesKey(key, 'ctrl+c')) return cancelActive?.();
-          // The window decides, so a long recording takes a second press. A held key (kitty repeat or release) is one press.
-          if (matchesKey(key, 'escape') && !/:[23][u~]$/.test(key)) {
-            escaped = true;
-            child.stdin.write('esc\n');
+          // The window decides, so a long recording takes a second press. A held key is one press.
+          // The release of Esc (codepoint 27, event 3) is read from its bytes: OMP's matchesKey is false for it.
+          if (/^\x1b\[27(:\d*)*;\d*:3(;[\d:]*)?u$/.test(key)) {
+            escAt = -Infinity;
+            return;
           }
+          if (!matchesKey(key, 'escape') || /:2(;[\d:]*)?[u~]$/.test(key)) return;
+          const now = performance.now();
+          const held = now - escAt < ESC_PAUSE_MS;
+          escAt = now;
+          if (held) return;
+          escaped = true;
+          child.stdin.write('esc\n');
         },
         invalidate() {},
         dispose() { if (!finished) cancelActive?.(); },

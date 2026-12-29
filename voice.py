@@ -1596,6 +1596,12 @@ class VoiceWindow:
         # actions instead of waiting for releases that will never arrive here.
         self.held.clear()
         self.pending_action = None
+        # A forgotten key that is still down repeats as a new press once the window has the keyboard again: it must
+        # not answer a "discard?" asked before.
+        self.close_guard.disarm()
+        self.reset_guard.disarm()
+        if self.asked is not None:
+            self.withdraw_question()  # at once: "press again" no longer holds
 
     def fail(self, exc):
         self.right_ctrl.reset_all()

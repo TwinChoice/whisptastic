@@ -43,7 +43,7 @@ Leisten.
 | <kbd>P</kbd> | Standard ↔ Mini (auch der Bild-im-Bild-Knopf, in Mini der Pfeile-Knopf) |
 | <kbd>S</kbd> | Einstellungen (nur bei ausgeschaltetem Mikro) |
 | <kbd>R</kbd> | letztes Diktat erneut einfügen (nur Terminal-Agenten, siehe unten) |
-| <kbd>Esc</kbd> | schließen und verwerfen. Ab 30 s Audio, auch während der Erkennung und solange ein fertiger Text in der Vorschau nicht vollständig kopiert ist: zweimal innerhalb von 2,5 s drücken. Der ×-Knopf fragt genauso |
+| <kbd>Esc</kbd> | schließen und verwerfen. Ab 30 s Audio, auch während der Erkennung und solange ein fertiger Text in der Vorschau nicht vollständig kopiert ist: zweimal innerhalb von 2,5 s drücken (bei <kbd>Esc</kbd> in einem Pi- oder OMP-Terminal, das kein Loslassen meldet, mindestens 1 s Abstand lassen). Der ×-Knopf fragt genauso |
 
 Der Mikrofon-Chip oben öffnet ein Menü mit allen Mikrofonen. Umschalten geht zwischen zwei Aufnahmen.
 
@@ -121,7 +121,9 @@ In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeiche
 - In Pi und OMP schließt das Fenster nach <kbd>Enter</kbd> sofort; die Erweiterung wartet dann das Prozessende ab, prüft, ob
   Sitzung und Eingabefeld unverändert sind (andernfalls behält sie den Text, und die
   nächste Diktat-Nutzung fügt ihn ein), fügt den Entwurf ohne Abschicken ein und bestätigt das Einfügen im Chat. <kbd>Esc</kbd> im Terminal tut, was <kbd>Esc</kbd> im Fenster tut, eine lange Aufnahme
-  verlangt also einen zweiten Druck. <kbd>Strg+Z</kbd> im Agenten schließt das Fenster; eine noch laufende Aufnahme wird verworfen,
+  verlangt also einen zweiten Druck. Eine Ausnahme: Ein <kbd>Esc</kbd> in einem Pi- oder OMP-Terminal, das kein Loslassen
+  meldet, zählt erst nach einer Sekunde ohne weiteres <kbd>Esc</kbd>, zwischen den beiden Drücken also mindestens 1 s
+  Abstand lassen. <kbd>Strg+Z</kbd> im Agenten schließt das Fenster; eine noch laufende Aufnahme wird verworfen,
   ein fertiger Text kommt mit der nächsten Diktiertaste erneut.
 - **Letztes Diktat erneut.** Das Relay der Terminal-Agenten hält den zuletzt diktierten Text in seinem Arbeitsspeicher
   (siehe [sicherheit.md](sicherheit.md)). Ging ein Diktat im Agenten schief (Entwurf verworfen, falsche Eingabe), das
