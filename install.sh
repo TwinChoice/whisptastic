@@ -2611,6 +2611,14 @@ if ((IN_TARGET && HAVE_SHA256SUM)); then
   fi
   FILES_COMPARED=1
 fi
+# The two modules may not have been compared, although the file check passed: --check goes on with a list it cannot
+# read, and an update that finishes in between completes the list. --check then runs none of the installed copy's own
+# files, while an install would need them.
+OWN_FILES_UNVERIFIED=0
+[[ $own_modules == trusted ]] || OWN_FILES_UNVERIFIED=1
+if ((OWN_FILES_UNVERIFIED && HAVE_SHA256SUM && !CHECK)); then
+  fail "The installed files changed while this run was starting. Nothing was modified. Run $RERUN again."
+fi
 
 step
 # backend.py runs some tools only from here: one found elsewhere on PATH would pass setup and fail at recording.
@@ -2657,9 +2665,6 @@ else info "No Wayland display in this shell (WAYLAND_DISPLAY is unset); Whisptas
 if [[ -n ${XDG_RUNTIME_DIR:-} && -S ${XDG_RUNTIME_DIR}/pipewire-0 ]]; then ok "PipeWire socket available"
 else info "PipeWire socket not detected in XDG_RUNTIME_DIR; recording needs a running PipeWire session"; fi
 
-# --check goes on when the file list cannot be read, and then runs none of the installed copy's own files.
-OWN_FILES_UNVERIFIED=0
-[[ $own_modules == trusted ]] || OWN_FILES_UNVERIFIED=1
 ((OWN_FILES_UNVERIFIED)) || mapfile -d '' -t BWRAP_PROBE_ARGS < <("${OWN_PYTHON[@]}" -I -c '
 import sys
 sys.path.insert(0, sys.argv[1])

@@ -1890,23 +1890,31 @@ class InstalledCopyWithBrokenFilesTests(unittest.TestCase):
 [[ ! -e '{late}' ]] || /usr/bin/mv -- '{late}' '{manifest}'
 exec /usr/bin/head "$@"
 """)
-        for name, code, status in (('backend.py', f'\nopen({str(ran)!r}, "w").close()\n', 1),  # its bytecode is outdated
+        python = f'import os\nopen({str(ran)!r}, "w").close()\n'
+        for name, code, status in (('backend.py', python, 1),  # its bytecode is outdated
+                                   ('opencheck.py', python, 1), ('hotkey.py', python, 1),
                                    ('right-ctrl-service', f"#!/usr/bin/bash\n: > '{ran}'\n", 0)):
             path = self.data / name
             intact = path.read_bytes()
-            changed = (intact if name == 'backend.py' else b'') + code.encode()
-            path.write_bytes(changed)
-            late.write_text(listed.replace(hashlib.sha256(intact).hexdigest(), hashlib.sha256(changed).hexdigest()),
-                            encoding='utf-8')
-            manifest.unlink()
-            with self.subTest(name=name):
-                said = self.said('--check', code=status)
-                self.assertFalse(late.exists())
-                self.assertFalse(ran.exists(), said)
-                self.assertIn('not checked: installed helpers could not be verified', said)
-            ran.unlink(missing_ok=True)
-            path.write_bytes(intact)
-            manifest.write_text(listed, encoding='utf-8')
+            changed = code.encode() + (intact if name.endswith('.py') else b'')
+            for args in (('--check',), ()):
+                path.write_bytes(changed)
+                late.write_text(listed.replace(hashlib.sha256(intact).hexdigest(),
+                                               hashlib.sha256(changed).hexdigest()), encoding='utf-8')
+                manifest.unlink()
+                with self.subTest(name=name, args=args):
+                    said = self.said(*args, code=status if args else 1)
+                    self.assertFalse(late.exists())
+                    self.assertFalse(ran.exists(), said)
+                    if args:
+                        self.assertIn('not checked: installed helpers could not be verified', said)
+                    else:
+                        self.assertIn('The installed files changed while this run was starting. Nothing was modified.',
+                                      said)
+                        self.assertEqual(path.read_bytes(), changed)
+                ran.unlink(missing_ok=True)
+                path.write_bytes(intact)
+                manifest.write_text(listed, encoding='utf-8')
 
     def test_changed_bytecode_never_runs_in_place_of_the_checked_source(self):
         """Python trusts bytecode that holds the hash of its source, so code hidden there ran with every file intact."""
@@ -4384,6 +4392,52 @@ class InstallerOpeningCheckTests(unittest.TestCase):
                 self.assertIn('is back in place', out)
                 self.assertEqual(res.stderr.splitlines()[-1], '1.99.0 was not installed.')
                 self.assertEqual(_home_state(self.sb.home), before)
+
+    def test_the_opening_check_never_runs_changed_bytecode_the_installer_has_to_keep(self):
+        """Source: a break attempt. The installer leaves a linked or read-only __pycache__ alone, and the window it opened
+        ran the code hidden there."""
+        data = self.sb.home / '.local/share/whisptastic'
+        cache = data / '__pycache__'
+        ran = self.sb.home / 'added-code-ran'
+        elsewhere = self.sb.root / 'elsewhere'
+
+        def linked_file(cached):
+            shutil.copy2(cached, elsewhere)
+            cached.unlink()
+            cached.symlink_to(elsewhere)
+
+        def linked_folder(_cached):
+            cache.rename(elsewhere)
+            cache.symlink_to(elsewhere)
+
+        def read_only_folder(_cached):
+            cache.chmod(0o500)
+
+        for name, keep, modes in (('backend', linked_file, (('--check',), ())), ('i18n', linked_file, (('--check',), ())),
+                                  ('backend', linked_folder, (('--check',), ())),
+                                  ('backend', read_only_folder, (('--check',),))):  # an install makes it writable again
+            source = data / f'{name}.py'
+            cached = Path(importlib.util.cache_from_source(str(source)))
+            intact = cached.read_bytes()
+            code = compile(source.read_bytes() + f'\nopen({str(ran)!r}, "w").close()\n'.encode(), str(source), 'exec',
+                           dont_inherit=True)
+            cached.write_bytes(intact[:16] + marshal.dumps(code))
+            keep(cached)
+            for args in modes:
+                with self.subTest(name=name, keep=keep.__name__, args=args):
+                    res = self.sb.run_install(*args, script=data / 'install.sh', extra_env=self.env)
+                    out = res.stdout + res.stderr
+                    self.assertFalse(ran.exists(), out)
+                    self.assertEqual(res.returncode, 0, out)
+                    self.assertIn('opened through the [Right Ctrl] path' if args else '  ok    8/8 Opens\n', out)
+                ran.unlink(missing_ok=True)
+            if cache.is_symlink():
+                cache.unlink()
+                elsewhere.rename(cache)
+            cache.chmod(0o700)
+            cached.unlink()
+            cached.write_bytes(intact)
+            elsewhere.unlink(missing_ok=True)
 
     def test_a_finished_update_removes_the_copies_of_a_killed_run(self):
         """Audit finding 16: kill -9 left previous.* copies for good."""
