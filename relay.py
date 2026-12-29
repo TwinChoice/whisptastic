@@ -824,8 +824,7 @@ class HerdrKeys:
         self.seen = RightCtrlSeen()
         self.gestures = []
         self.escapes = 0
-        self.paste = False
-        self.paste_allowed = False
+        self.held_since = 0.0
         self.focus = Focus()
 
     def hold_due(self):

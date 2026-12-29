@@ -636,8 +636,11 @@ window.voice-window .voice-no-titlebar {
   box-shadow: none;
   outline: none;
 }
+.voice-window button.voice-primary:hover,
+.voice-window button.voice-primary:focus,
 .voice-window switch:checked:hover,
-.voice-window switch:checked:focus {
+.voice-window switch:checked:focus,
+.voice-window button.voice-flat:hover {
   border-color: transparent;
 }
 .voice-window button.voice-test:checked {

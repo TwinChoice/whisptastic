@@ -5234,7 +5234,23 @@ class SettingsFileTests(unittest.TestCase):
             voice.save_settings(view='mini')
             before = path.read_bytes()
 
-            with patch.object(i18n.os, 'replace', side_effect=OSError(28, 'No space left on device')):
+            fdopen = os.fdopen
+
+            class PartialWrite:
+                def __init__(self, fd, mode):
+                    self.file = fdopen(fd, mode)
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    self.file.close()
+
+                def write(self, data):
+                    self.file.write(data[:len(data) // 2])
+                    raise OSError(28, 'No space left on device')
+
+            with patch.object(i18n.os, 'fdopen', side_effect=PartialWrite):
                 voice.save_settings(view='full')
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual([p.name for p in path.parent.iterdir()], ['settings.json'])  # no temporary file left

@@ -9,6 +9,10 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ## [Unreleased]
 
+### Fixed
+
+- Antigravity CLI 1.6.5 draft names are recognised when handing text to the editor.
+
 ### Added
 
 - **One command installs and updates Whisptastic.** `curl -fsSL .../get-whisptastic.sh | bash` fetches the latest
@@ -31,6 +35,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ### Changed
 
+- OpenCode 1.x starts without dictation and reports that version 2 or newer is needed.
+- Upgrades no longer remove the old VOX menu entry and icon or the 1.4.0 symbolic icons.
 - **Less waiting after a long recording.** With the Parakeet models, finished pieces are recognized while you still
   speak, so from about half a minute on only the last one is left after the stop. A piece still being recognized at the
   stop is finished instead of started again. The Whisper models do the same on the graphics card, until a piece fails or
