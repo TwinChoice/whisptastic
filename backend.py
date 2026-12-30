@@ -343,6 +343,10 @@ class SilentRecording(VoiceError):
     """Every sample is zero: there is nothing to keep or to try again."""
 
 
+class NoMicrophone(VoiceError):
+    """No capture source is known. A window that shows this takes it back once one is."""
+
+
 class AlreadyOpen(VoiceError):
     """Another Whisptastic window holds the runtime lock."""
 
@@ -633,7 +637,7 @@ def resolve_microphone(choice, inventory):
     A fixed choice that is not connected falls back to 'auto' with a note instead of failing.
     """
     if not inventory.microphones:
-        raise VoiceError(t('error.no_microphone'))
+        raise NoMicrophone(t('error.no_microphone'))
     note = None
     if choice != 'auto':
         chosen = inventory.find(choice)

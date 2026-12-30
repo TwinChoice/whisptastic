@@ -1112,6 +1112,7 @@ class KeyStateTests(unittest.TestCase):
         self.w.layered, self.w.margin, self.w.drag_offset = False, None, None
         self.w.shown_at = 0.0
         self.w.view, self.w.warned = 'studio', set()
+        self.w.devices = voice.DeviceStatus()
 
     def down(self, key):
         self.w.press(None, key, key, 0)
@@ -1911,7 +1912,7 @@ class UiTests(unittest.TestCase):
 
     def test_a_microphone_message_leaves_a_discard_question_readable(self):
         """Fault: picking a microphone painted over the question while one more press still discarded."""
-        self.w.inventory = self.w.mic_inventory = backend.AudioInventory()  # an answer that names no microphone
+        self.w.devices.inventory = self.w.mic_inventory = backend.AudioInventory()  # an answer that names no microphone
         self.w.mic_choices = ['auto']
         for state, said in ((voice.WindowState.RECORD, voice.t('detail.mic_locked')),
                             (voice.WindowState.PAUSE, voice.t('error.no_microphone'))):
@@ -2502,11 +2503,10 @@ class SettingsWindowTests(unittest.TestCase):
         self.w.present_state('x', '')
         self.w.state = voice.WindowState.PAUSE
         self.w.request_close()
-        with patch.object(self.w, 'microphone', side_effect=voice.VoiceError('kein Mikrofon')):
-            self.s.close(show_main=False)
+        self.s.close(show_main=False)  # the answer of setUp named no microphone
         self.assertEqual(self.w.detail.get_text(), 'Nochmal Esc oder × drücken')
         self.w.withdraw_question()
-        self.assertEqual(self.w.detail.get_text(), 'kein Mikrofon')
+        self.assertEqual(self.w.detail.get_text(), i18n.t('error.no_microphone'))
 
     def test_key_rows_fit_their_native_lines_on_first_paint(self):
         loop = GLib.MainLoop()
@@ -2630,7 +2630,7 @@ class SettingsWindowTests(unittest.TestCase):
     def test_a_changed_device_list_appears_and_keeps_a_choice_made_meanwhile(self):
         # The usage guide: Settings read the device list every 2 s.
         first, second = (backend.Microphone(f'mic{i}', f'Mic {i}', 'usb', 0) for i in (1, 2))
-        self.s.show_devices(backend.AudioInventory([first], 'mic1'))
+        self.s.show_devices(self.s.main.devices.number(), backend.AudioInventory([first], 'mic1'))
         answer, _started = slow_devices(self, backend.AudioInventory([second, first], 'mic2'))
         self.s.poll_devices()
         with patch('voice.save_settings'):
@@ -4498,7 +4498,7 @@ class SlowDeviceTests(unittest.TestCase):
         self.pointer_inside = patcher.start()
         self.addCleanup(patcher.stop)
         self.usb, self.both = self.devices('usb'), self.devices('usb', 'new')
-        self.w.inventory = self.usb
+        self.w.devices.inventory = self.usb
         self.opened = []
         real = self.sw = settings_window.SettingsWindow
         patcher = patch('settings_window.SettingsWindow',
@@ -4577,7 +4577,7 @@ class SlowDeviceTests(unittest.TestCase):
         for inventory, choices in ((backend.AudioInventory(answered=False), ['auto', 'usb']),
                                    (backend.AudioInventory(), ['auto'])):
             with self.subTest(answered=inventory.answered):
-                self.w.inventory = self.usb
+                self.w.devices.inventory = self.usb
                 self.w.detail.set_text('')
                 self.asked(inventory)
                 self.open_menu()
@@ -4586,9 +4586,9 @@ class SlowDeviceTests(unittest.TestCase):
                 self.assertEqual(self.w.mic_choices, choices)
                 self.assertEqual(self.w.detail.get_text(), '' if len(choices) == 2 else i18n.t('error.no_microphone'))
                 self.w.mic_popover.popdown()
-                self.w.inventory = self.usb
+                self.w.devices.inventory = self.usb
                 settings = self.sw(self.w)
-                settings.show_devices(inventory)
+                settings.show_devices(self.w.devices.number(), inventory)
                 self.assertEqual(settings.mic_choices, choices)
                 settings.close(show_main=False)
 
@@ -4603,7 +4603,7 @@ class SlowDeviceTests(unittest.TestCase):
     def test_before_the_first_answer_nothing_says_that_there_is_no_microphone(self):
         """Asked for: not knowing the devices yet is no reason to call the chosen one unplugged."""
         self.settings.update(microphone='usb', microphone_title='Headset')
-        self.w.inventory = voice.VoiceWindow.inventory
+        self.w.devices.inventory = backend.AudioInventory(answered=False)
         self.asked(self.usb)
         self.open_menu()
         self.assertEqual(self.titles(), ['Automatisch', 'Headset'])
@@ -4615,7 +4615,7 @@ class SlowDeviceTests(unittest.TestCase):
 
     def level_test(self, inventory, known):
         """A pressed level test whose devices come with self.answer()."""
-        self.w.inventory = known
+        self.w.devices.inventory = known
         self.recorder.start.reset_mock()
         self.asked(self.usb)
         self.w.open_settings()
@@ -4636,7 +4636,7 @@ class SlowDeviceTests(unittest.TestCase):
     def test_the_level_test_asks_afresh(self):
         """Bug: without an answer the level test took a remembered microphone, which came on with PipeWire."""
         none = i18n.t('error.no_microphone')
-        for known in (voice.VoiceWindow.inventory, self.usb):
+        for known in (backend.AudioInventory(answered=False), self.usb):
             for inventory, starts, says in ((self.devices('new'), [call('new')], i18n.t('test.speak')),
                                             (backend.AudioInventory(answered=False), [], none)):
                 with self.subTest(known=known.answered, answered=inventory.answered):
@@ -4683,7 +4683,7 @@ class SlowDeviceTests(unittest.TestCase):
                                (voice.WindowState.ERROR, ['auto', 'usb', 'new']),
                                (voice.WindowState.CLOSED, ['auto', 'usb'])):
             with self.subTest(state):
-                self.w.state, self.w.inventory = state, self.usb
+                self.w.state, self.w.devices.inventory = state, self.usb
                 with patch('voice.audio_inventory', return_value=self.both), patch('voice.MIC_WAIT', 5):
                     self.w.fill_mic_menu()
                 self.assertEqual(self.w.mic_choices, choices)
@@ -4693,7 +4693,7 @@ class SlowDeviceTests(unittest.TestCase):
         for inventory, says in ((backend.AudioInventory(answered=False), ''),
                                 (backend.AudioInventory(), i18n.t('error.no_microphone'))):
             with self.subTest(answered=inventory.answered):
-                self.w.inventory = voice.VoiceWindow.inventory
+                self.w.devices.inventory = backend.AudioInventory(answered=False)
                 self.w.detail.set_text('')
                 with patch('voice.audio_inventory', return_value=inventory), patch('voice.MIC_WAIT', 5):
                     self.w.fill_mic_menu()
@@ -4733,12 +4733,54 @@ class SlowDeviceTests(unittest.TestCase):
             self.w.fill_mic_menu()
             self.w.open_settings()
         self.assertEqual(self.w.detail.get_text(), none)
-        self.opened[-1].show_devices(self.usb)  # plugged in while the settings are open
+        self.opened[-1].show_devices(self.w.devices.number(), self.usb)  # plugged in while the settings are open
         self.assertEqual(self.w.detail.get_text(), '')
         self.opened[-1].close()
         self.w.detail.set_text(i18n.t('status.recording_kept'))
         menu(self.usb)
         self.assertEqual(self.w.detail.get_text(), i18n.t('status.recording_kept'))
+
+    def test_an_older_answer_never_overwrites_a_newer_one(self):
+        """Asked for (shared device status): a late answer to an earlier question changes nothing."""
+        self.asked(self.usb)
+        self.w.open_settings()
+        s = self.opened[0]
+        older = self.w.devices.number()  # the settings asked, their answer is still on its way
+        with patch('voice.audio_inventory', return_value=self.both), patch('voice.MIC_WAIT', 5):
+            self.w.ask_microphone()
+        s.show_devices(older, backend.AudioInventory())
+        self.assertEqual([mic.name for mic in self.w.devices.inventory.microphones], ['usb', 'new'])
+        self.assertEqual(s.mic_choices, ['auto', 'usb', 'new'])
+        self.assertEqual(self.w.detail.get_text(), '')
+
+    def test_the_settings_and_the_window_follow_an_answer_either_of_them_asked_for(self):
+        """Asked for (shared device status): menu, window and settings read the same last answer."""
+        self.asked(self.usb)
+        self.w.open_settings()
+        s = self.opened[0]
+        with patch('voice.audio_inventory', return_value=self.both), patch('voice.MIC_WAIT', 5):
+            self.w.ask_microphone()
+        self.assertEqual(s.mic_choices, ['auto', 'usb', 'new'])
+        s.show_devices(self.w.devices.number(), self.devices('new'))
+        self.assertEqual(self.w.mic_label.get_text(), self.devices('new').microphones[0].title)
+        self.recorder.start.assert_not_called()  # asked for: device data alone never records
+
+    def test_a_returning_microphone_takes_only_its_own_hint(self):
+        """Asked for (shared device status): a returning microphone removes the missing-microphone hint and nothing
+        else, also behind a "discard?" question."""
+        for reason, stays in ((backend.NoMicrophone(i18n.t('error.no_microphone')), False),
+                              (backend.VoiceError(i18n.t('error.no_signal')), True)):
+            with self.subTest(reason=type(reason).__name__):
+                self.w.state = voice.WindowState.RECORD
+                self.w.audio = Mock(segments=1, size=31 * voice.RATE * 2, keep=Mock(return_value=True))
+                with patch.object(self.w, 'play_error'):
+                    self.w.recover(reason)  # the recording is kept, the reason stands under it
+                self.w.request_reset()
+                question = self.w.detail.get_text()
+                self.w.devices.confirm(self.w.devices.number(), self.usb)
+                self.assertEqual(self.w.detail.get_text(), question)
+                self.w.withdraw_question()
+                self.assertEqual(self.w.detail.get_text(), str(reason) if stays else '')
 
     def test_an_answer_too_late_for_a_start_still_names_the_microphones(self):
         """Asked for: the menu shows the last answer of PipeWire, also one that comes too late to record from. The start
@@ -4752,14 +4794,14 @@ class SlowDeviceTests(unittest.TestCase):
             self.answer()
         failed.assert_not_called()
         self.w.audio.start.assert_not_called()
-        self.assertEqual([mic.name for mic in self.w.inventory.microphones], ['usb', 'new'])
+        self.assertEqual([mic.name for mic in self.w.devices.inventory.microphones], ['usb', 'new'])
 
     def test_a_late_microphone_joins_the_open_menu_but_moves_no_row_under_the_pointer(self):
         """Asked for: a click never picks another microphone than the one that was there."""
         for pointer in (False, True):
             with self.subTest(pointer=pointer):
                 self.pointer_inside.return_value = pointer
-                self.w.inventory = self.usb
+                self.w.devices.inventory = self.usb
                 self.asked(self.both)
                 self.open_menu()
                 self.wait_for_focus(self.w.mic_list.get_row_at_index(0))
@@ -4781,7 +4823,7 @@ class SlowDeviceTests(unittest.TestCase):
         self.settings['microphone'] = 'usb'
         for place in ('saved', 'other', 'button'):
             with self.subTest(place):
-                self.w.inventory = self.usb
+                self.w.devices.inventory = self.usb
                 self.asked(self.both)
                 self.open_menu()
                 self.wait_for_focus(self.w.mic_list.get_row_at_index(1))
@@ -4802,7 +4844,7 @@ class SlowDeviceTests(unittest.TestCase):
         for inventory, starts in ((self.devices('new'), [call('new')]), (backend.AudioInventory(answered=False), [])):
             with self.subTest(answered=inventory.answered):
                 self.w.state = voice.WindowState.PAUSE
-                self.w.inventory = self.usb
+                self.w.devices.inventory = self.usb
                 self.w.audio = Mock(segments=0, size=0)
                 self.asked(inventory)
                 self.w.window.present()
@@ -4817,17 +4859,17 @@ class SlowDeviceTests(unittest.TestCase):
         self.open_menu()
         self.w.finish(0)
         self.answer()
-        self.assertIs(self.w.inventory, self.usb)
+        self.assertIs(self.w.devices.inventory, self.usb)
         self.assertEqual(self.w.mic_choices, ['auto', 'usb'])
 
     def test_closing_the_settings_names_what_they_heard_last(self):
         self.asked(self.usb)
         self.w.open_settings()
-        self.opened[0].show_devices(self.devices('new'))
+        self.opened[0].show_devices(self.w.devices.number(), self.devices('new'))
         self.opened[0].close()
         self.assertIn('new', self.w.mic_label.get_text())
-        self.opened[0].show_devices(self.usb)  # an answer that comes after the closing
-        self.assertEqual(self.w.inventory.microphones[0].name, 'new')
+        self.opened[0].show_devices(self.w.devices.number(), self.usb)  # an answer that comes after the closing
+        self.assertEqual(self.w.devices.inventory.microphones[0].name, 'new')
 
 
 class LanguageTests(unittest.TestCase):

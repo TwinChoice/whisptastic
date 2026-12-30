@@ -28,8 +28,8 @@ from hotkey import RIGHT_CTRL_HOLD_MS, right_ctrl_dictation
 import i18n
 import keytest
 import sound
-from backend import (AlreadyOpen, Audio, AudioInventory, HOLD_SECONDS, NO_SIGNAL_SECONDS, RATE, SilentRecording,
-                     VoiceError, audio_inventory, engine_options, harden_process, is_wsl, lock_runtime,
+from backend import (AlreadyOpen, Audio, AudioInventory, HOLD_SECONDS, NO_SIGNAL_SECONDS, NoMicrophone, RATE,
+                     SilentRecording, VoiceError, audio_inventory, engine_options, harden_process, is_wsl, lock_runtime,
                      microphone_choices, resolve_microphone, runtime_dir)
 
 MAC = sys.platform == 'darwin'
@@ -668,6 +668,30 @@ class ConfirmGuard:
         return True
 
 
+class DeviceStatus:
+    """The one place for what the microphone menu, the dictation window and the settings know about the devices: the
+    last answer PipeWire confirmed, and whether the window's message line says that there is no microphone.
+    No answer (answered=False) confirms nothing, so it never stands for "no microphones"."""
+
+    def __init__(self):
+        self.inventory = AudioInventory(answered=False)
+        self.hint = False  # the message line says "no microphone found"; written by VoiceWindow.say()
+        self.watchers = []  # called after each confirmed answer, whichever window asked
+        self.asked = self.confirmed = 0
+
+    def number(self):
+        """Take it when the question goes out: answers are ordered by their questions, not by their arrival."""
+        self.asked += 1
+        return self.asked
+
+    def confirm(self, number, inventory):
+        if not inventory.answered or number < self.confirmed:
+            return
+        self.confirmed, self.inventory = number, inventory
+        for watch in tuple(self.watchers):
+            watch()
+
+
 class RightCtrlGesture:
     """Window-local Right Ctrl dictation state: tap (<250 ms) toggles hands-free; hold (>=250 ms) transcribes on release."""
 
@@ -737,14 +761,13 @@ def process_started():
 
 class VoiceWindow:
     again_offered = False  # the relay holds a last dictation that this window may ask for (key R)
-    asked = None  # (state line, detail) under a pending "discard?" question
+    asked = None  # (state line, detail, detail is the microphone hint) under a pending "discard?" question
     appkit = None  # macos.AppKit, only on a Mac
     right_ctrl_enabled = True
     start_gesture = None  # --start-right-ctrl until the window has shown and started recording
     asked_at = None  # time.monotonic() of the key that a spare window heard of; else the process starts with its key
     start_until = float('inf')  # time.monotonic() from which a start that still waits is given up
     recording_since = float('-inf')  # time.monotonic() of the last start, also of one that waits
-    inventory = AudioInventory(answered=False)  # last answer of PipeWire, for names and lists; a recording asks again
     mic_query = None  # thread that asked for the devices last, None before the first time
     before_waiting = None  # the state line's text while it says that a start waits for the microphone
     open_check = False  # --open-check: the installer's window, which closes after its first frame
@@ -770,6 +793,8 @@ class VoiceWindow:
         self.close_guard = ConfirmGuard()
         self.reset_guard = ConfirmGuard()
         self.right_ctrl = RightCtrlGesture()
+        self.devices = DeviceStatus()  # for names and lists; a recording asks again
+        self.devices.watchers.append(self.devices_changed)
         self.held = set()
         self.pending_action = None
         self.record_key = None
@@ -1360,7 +1385,7 @@ class VoiceWindow:
 
     # ---- state ----------------------------------------------------------------------------------
 
-    def present_state(self, title, detail, style=None, seconds=0):
+    def present_state(self, title, detail, style=None, seconds=0, hint=False):
         for widget in self.stateful:
             for name in ('recording', 'processing', 'finished', 'failed', 'alert'):
                 widget.remove_css_class(name)
@@ -1376,7 +1401,7 @@ class VoiceWindow:
         self.elapsed.set_text(clock(seconds))
         if not detail and self.ended_agent and self.state in RECORD_OR_PAUSE:
             detail = t('detail.agent_gone', agent=self.ended_agent)
-        self.detail.set_text(detail)
+        self.say(detail, hint)
         self.wave_stack.set_visible_child_name('progress' if style == 'processing' else 'wave')
         if style != 'processing':
             self.progress.set_fraction(0)  # ends the pulse, which GTK goes on drawing for a hidden bar
@@ -1474,15 +1499,21 @@ class VoiceWindow:
             else:
                 self.present_state(t('state.ready'), '')
 
-    def warn(self, text, kind):
+    def say(self, text, hint=False):
+        """The only writer of the message line. hint: it says that there is no microphone, which one that comes back
+        takes away again."""
+        self.detail.set_text(text)
+        self.devices.hint = hint
+
+    def warn(self, text, kind, hint=False):
         """Unusual situations need words: show them, and leave the pill once per kind and recording
         (confirmations always leave the pill so the question is visible)."""
         if text and kind in ('close', 'reset'):
             self.ask(text)
         elif self.asked is not None:  # the question keeps its instruction; this shows once it is withdrawn
-            self.asked = (self.asked[0], text)
+            self.asked = (self.asked[0], text, hint)
         else:
-            self.detail.set_text(text)
+            self.say(text, hint)
         if text and self.view == 'pill' and (kind in ('close', 'reset') or kind not in self.warned):
             if kind not in ('close', 'reset'):
                 self.warned.add(kind)
@@ -1492,17 +1523,17 @@ class VoiceWindow:
         """A "discard?" text: the question takes the state line, the keys that answer it stand beside the timer."""
         question, _, way = text.partition('? ')
         if self.asked is None:
-            self.asked = (self.kicker.get_text(), self.detail.get_text())
+            self.asked = (self.kicker.get_text(), self.detail.get_text(), self.devices.hint)
         self.kicker.set_text(f'{question}?'.upper())
         self.kicker.add_css_class('voice-ask')
-        self.detail.set_text(way)
+        self.say(way)
 
     def withdraw_question(self):
         """The second press did not come in time: the state line says the state again."""
-        (title, detail), self.asked = self.asked, None
+        (title, detail, hint), self.asked = self.asked, None
         self.kicker.remove_css_class('voice-ask')
         self.kicker.set_text(title)
-        self.detail.set_text(detail)
+        self.say(detail, hint)
 
     def set_space_mode(self, mode):
         """M or the settings window chose what Space does."""
@@ -1556,7 +1587,7 @@ class VoiceWindow:
         if self.quiet_ticks == MUTED_TICKS and not self.close_pending():
             self.warn(t('warn.muted'), 'muted')
         elif self.quiet_ticks == 0 and self.detail.get_text() == t('warn.muted'):
-            self.detail.set_text(self.recording_hint)
+            self.say(self.recording_hint)
 
     def close_audio(self):
         if self.audio is not None:
@@ -1718,7 +1749,7 @@ class VoiceWindow:
         self.state = WindowState.PAUSE
         self.play_error()
         self.present_state(t('status.recording_kept'), failure_reason(exc, 'error.recording'), 'failed',
-                           seconds=self.total_seconds())
+                           seconds=self.total_seconds(), hint=isinstance(exc, NoMicrophone))
 
     def request_reset(self):
         """Backspace: discard at once for short takes, ask for a second press once there is real work."""
@@ -1929,19 +1960,20 @@ class VoiceWindow:
         """Name the microphone from the last answer of PipeWire. No start waits any more."""
         self.right_ctrl.starting = None
         try:
-            self.microphone(self.inventory)
-        except VoiceError as exc:
-            if not self.inventory.answered:
+            self.microphone(self.devices.inventory)
+        except NoMicrophone as exc:
+            if not self.devices.inventory.answered:
                 return
             if picked:
-                self.warn(str(exc), 'microphone')
+                self.warn(str(exc), 'microphone', hint=True)
             elif self.asked is None:  # else the keys that answer the "discard?" question stand there
-                self.detail.set_text(str(exc))
+                self.say(str(exc), hint=True)
 
     def ask_microphone(self):
         """Ask for the devices, to record from them if a start waits, else only to show which microphone "auto" picks.
         In a thread, because pw-dump may take 3 s to give up; an answer within MIC_WAIT is taken here."""
         answer = []
+        number = self.devices.number()
 
         def ask():
             answer.append((audio_inventory(), time.monotonic()))
@@ -1957,7 +1989,7 @@ class VoiceWindow:
                     inventory, answered_at = answer[0]
                     if answered_at > self.start_until and inventory.microphones:
                         self.right_ctrl.starting = None  # too late to record, but there is a microphone: no error
-                    self.devices_known(inventory)
+                    self.devices_known(number, inventory)
                     self.renew_mic_menu()
                 except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
                     self.recover(exc)
@@ -1968,29 +2000,31 @@ class VoiceWindow:
         query.join(MIC_WAIT)
         if answer:
             self.mic_query = threading.current_thread()  # taken
-            self.devices_known(answer[0][0])
+            self.devices_known(number, answer[0][0])
 
-    def devices_known(self, inventory):
+    def devices_known(self, number, inventory):
         start, self.right_ctrl.starting = self.right_ctrl.starting, None
-        if inventory.answered and self.state != WindowState.CLOSED:
-            self.inventory = inventory
+        if self.state != WindowState.CLOSED:
+            self.devices.confirm(number, inventory)
         if self.state != WindowState.PAUSE:
             return
         if start is not None:
             self.record(inventory, *start)
         else:
             self.show_microphone()
-            if inventory.microphones:
-                self.withdraw_no_microphone()
 
-    def withdraw_no_microphone(self):
-        """There is a microphone again: "none was found" goes, on screen or behind a "discard?" question."""
-        none = t('error.no_microphone')
+    def devices_changed(self):
+        """A confirmed answer. With a microphone there, "none was found" goes, on screen or behind a "discard?"
+        question; every other message stays."""
+        if not self.devices.inventory.microphones:
+            return
         text = t('detail.agent_gone', agent=self.ended_agent) if self.ended_agent else ''
-        if self.asked is not None and self.asked[1] == none:
-            self.asked = (self.asked[0], text)
-        elif self.asked is None and self.detail.get_text() == none:
-            self.detail.set_text(text)
+        if self.asked is not None and self.asked[2]:
+            self.asked = (self.asked[0], text, False)
+        elif self.devices.hint:
+            self.say(text)
+        if self.state == WindowState.PAUSE:  # a running segment keeps the device it names
+            self.microphone(self.devices.inventory)
 
     def show_waiting(self):
         """The state line says that a start waits for the microphone, and after that what it said before."""
@@ -2012,7 +2046,7 @@ class VoiceWindow:
     def renew_mic_menu(self, *_):
         """A late answer changes the open menu only while the pointer is elsewhere: no row moves under a click."""
         if (self.menu_open() and not self.mic_pointer.contains_pointer()
-                and self.mic_inventory is not self.inventory):
+                and self.mic_inventory is not self.devices.inventory):
             self.show_mic_menu()
 
     def show_mic_menu(self, opening=False):
@@ -2022,7 +2056,7 @@ class VoiceWindow:
         # without a height it is the popover's own first focus, from before the saved choice got it
         focused = self.mic_choices[focus.get_index()] if in_list and focus.get_height() and not opening else None
         settings = load_settings()
-        self.mic_inventory = self.inventory  # reused when a row is picked
+        self.mic_inventory = self.devices.inventory  # reused when a row is picked
         choices, titles = microphone_choices(settings, self.mic_inventory)
         current = settings.get('microphone', 'auto')
         target = None  # the focus is on the button below the list
@@ -2207,7 +2241,7 @@ class VoiceWindow:
             self.progress.set_fraction(value / 100)
             # the bar shows the progress too; a warning or an ended agent is said only here
             if not (self.close_pending() or getattr(self, 'quiet_skipped', False) or self.ended_agent):
-                self.detail.set_text(t('detail.percent', value=value))
+                self.say(t('detail.percent', value=value))
 
     def parent_alive(self):
         if not self.args.host:
@@ -2484,7 +2518,7 @@ class VoiceWindow:
                 if not self.capture_live and self.audio.size_since_start:
                     self.capture_live = True  # first PCM arrived: speech is captured from now on
                     if not self.close_pending():
-                        self.detail.set_text(self.recording_hint)
+                        self.say(self.recording_hint)
                     self.set_dot('live')
                 if self.dot_mode == 'live':
                     for dot in self.dots:
@@ -2510,7 +2544,7 @@ class VoiceWindow:
                         # Do not return keyboard focus while Enter could repeat into the harness.
                         self.progress.set_fraction(1)
                         if not self.close_pending():
-                            self.detail.set_text(t('detail.release'))
+                            self.say(t('detail.release'))
                     elif self.args.host and getattr(self.args, 'relay', False):
                         if self.layered:
                             self.hand_over()
@@ -2548,7 +2582,7 @@ class VoiceWindow:
         self.present_state(t('status.ready'), '', 'finished', self.recorded)
         self.toggle_view('studio')
         self.wave_stack.set_visible(False)
-        self.detail.set_text(self.preview_note())
+        self.say(self.preview_note())
         scroll = Gtk.ScrolledWindow(min_content_height=160, max_content_height=260,
                                     propagate_natural_height=True, css_classes=['voice-preview'])
         scroll.set_size_request(440, -1)
@@ -2604,7 +2638,7 @@ class VoiceWindow:
         self.drop_question()
         self.drop_selection()
         self.preview.set_visible_child_name('cover')
-        self.detail.set_text(t('detail.text_kept'))
+        self.say(t('detail.text_kept'))
         self.deadline = None
         self.show_button.grab_focus()
 
@@ -2619,7 +2653,7 @@ class VoiceWindow:
         self.drop_question()
         self.preview.set_visible_child_name('text')
         if self.deadline is None:  # after copying the whole text the window still closes on time
-            self.detail.set_text(self.preview_note())
+            self.say(self.preview_note())
             self.deadline = time.monotonic() + PREVIEW_SECONDS
         self.preview_text.grab_focus()
 
@@ -2650,9 +2684,9 @@ class VoiceWindow:
             self.clip = clip
             self.copied_all = text == self.payload
             self.deadline = time.monotonic() + (COPIED_SECONDS if self.copied_all else PREVIEW_SECONDS)
-            self.detail.set_text(t('detail.copied_all', seconds=COPIED_SECONDS) if self.copied_all else t('detail.copied'))
+            self.say(t('detail.copied_all', seconds=COPIED_SECONDS) if self.copied_all else t('detail.copied'))
         else:
-            self.detail.set_text(t('detail.copy_failed'))
+            self.say(t('detail.copy_failed'))
 
     def clear_clipboard(self):
         """Take back our own copy; what another program put there since stays."""
