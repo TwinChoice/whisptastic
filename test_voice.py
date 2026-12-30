@@ -12337,6 +12337,8 @@ class KeptAudioTestCase(MockWindowTestCase):
                                  ('backend.model_ready', Mock(return_value=True)),
                                  ('backend.gpu_device', Mock(return_value=None)),
                                  ('voice.dictation_words', Mock(return_value=None)),
+                                 # The pressure probe waits for 50 ms that never pass on this clock.
+                                 ('backend.processors_busy', Mock(return_value=False)),
                                  ('backend.time.monotonic', Mock(side_effect=lambda: self.now))):
             patcher = patch(target, stand_in)
             patcher.start()
