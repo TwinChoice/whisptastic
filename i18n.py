@@ -10,6 +10,7 @@ import json
 import os
 import secrets
 import stat
+import sys
 from pathlib import Path
 
 LANGUAGES = ('en', 'de')
@@ -106,6 +107,9 @@ STRINGS = {
     'error.bad_microphone': {'en': 'Microphone not usable.', 'de': 'Mikrofon nicht nutzbar.'},
     'error.max_reached': {'en': '{minutes} minutes reached.', 'de': '{minutes} Minuten erreicht.'},
     'error.stalled': {'en': 'Microphone disconnected?', 'de': 'Mikrofon getrennt?'},
+    'error.mic_permission': {
+        'en': 'macOS blocks the microphone. Allow your terminal under Privacy & Security.',
+        'de': 'macOS sperrt das Mikrofon. Terminal unter Datenschutz & Sicherheit erlauben.'},
     'error.recorder_ended': {'en': 'Recording stopped. Check the microphone.',
                              'de': 'Aufnahme gestoppt. Mikrofon prüfen.'},
     'error.sandbox_userns': {
@@ -480,6 +484,36 @@ def parse_settings(path):
 def read_settings(path):
     """parse_settings with {} instead of None: a preference must never stop dictation or the terminal relay."""
     return parse_settings(path) or {}
+
+
+# A Mac keyboard names these keys differently, and it has no Wayland.
+MAC_WORDS = (('Ctrl+Alt+V', 'Control+Option+V'), ('Strg+Alt+V', 'Control+Option+V'),
+             ('Ctrl+Space', 'Control+Space'), ('Strg+Leertaste', 'Control+Leertaste'))
+MAC_STRINGS = {
+    'key.mod.ctrl': {'en': 'Control', 'de': 'Control'},
+    'key.mod.alt': {'en': 'Option', 'de': 'Option'},
+    'key.mod.super': {'en': 'Command', 'de': 'Command'},
+    'app.description': {'en': 'Whisptastic: local dictation', 'de': 'Whisptastic: lokales Diktat'},
+    'error.no_display': {'en': 'No desktop session found.', 'de': 'Keine Desktop-Sitzung gefunden.'},
+    'error.no_model': {'en': 'No speech model. Run install-macos.sh again.',
+                       'de': 'Kein Sprachmodell. install-macos.sh erneut ausführen.'},
+}
+
+
+def mac_strings(strings):
+    """The table with the words of a Mac."""
+    changed = {key: dict(value) for key, value in strings.items()}
+    for value in changed.values():
+        for language, text in value.items():
+            for old, new in MAC_WORDS:
+                text = text.replace(old, new)
+            value[language] = text
+    changed.update(MAC_STRINGS)
+    return changed
+
+
+if sys.platform == 'darwin':
+    STRINGS = mac_strings(STRINGS)
 
 
 def configured():

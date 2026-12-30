@@ -23,6 +23,10 @@ import unicodedata
 
 from i18n import STRINGS, t
 
+if sys.platform == 'darwin':
+    import macos
+    macos.patch_os()  # before anything below asks for the processors
+
 RATE = 16000
 HOLD_SECONDS = 15 * 60  # watchdog for both push-to-talk and hands-free recording
 MAX_AUDIO = RATE * 2 * HOLD_SECONDS
@@ -386,6 +390,16 @@ def folder_full(fd):
 def anonymous_file(path):
     # No named-file fallback: SIGKILL must not leave a recording behind.
     return os.fdopen(os.open(path, os.O_TMPFILE | os.O_RDWR | os.O_CLOEXEC, 0o600), 'w+b', buffering=0)
+
+
+def reopen(fd):
+    """A read-only view of a nameless file with its own offset."""
+    return os.open(f'/proc/self/fd/{fd}', os.O_RDONLY | os.O_CLOEXEC)
+
+
+def recorder_error(diagnostic):
+    """The i18n key of a recorder failure that has its own words, else None."""
+    return None
 
 
 def bwrap_userns_blocked(diagnostic):
@@ -815,8 +829,9 @@ def transcriber_command(language, options, gpu=None):
 class NamelessFile:
     """A command argument that spawn() passes through an open nameless file, never as command-line bytes."""
 
-    def __init__(self, data):
+    def __init__(self, data, prefix=''):
         self.data = data
+        self.prefix = prefix  # in front of the descriptor number that takes this argument's place
 
 
 def whisper_command(language, threads=4, model=None, gpu=None, prompt=None):
@@ -935,7 +950,7 @@ def spawn(args, *, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=s
                 if os.write(files[-1], arg.data) != len(arg.data):
                     raise OSError('Incomplete nameless file write')
                 os.lseek(files[-1], 0, os.SEEK_SET)
-                arg = str(files[-1])
+                arg = f'{arg.prefix}{files[-1]}'
             command.append(arg)
         return subprocess.Popen(command, stdin=stdin, stdout=stdout, stderr=stderr,
                                 cwd='/', env={}, start_new_session=True, pass_fds=files)
@@ -1280,7 +1295,8 @@ class Audio:
         if self.proc.poll() is not None:
             if bwrap_userns_blocked(self.diagnostics):
                 raise VoiceError(t('error.sandbox_userns'))
-            raise VoiceError(t('error.recorder_ended'))
+            self.diagnostics.seek(0)
+            raise VoiceError(t(recorder_error(self.diagnostics.read(16384)) or 'error.recorder_ended'))
         if time.monotonic() - self.started >= HOLD_SECONDS:
             raise VoiceError(t('error.safety_stop', minutes=HOLD_SECONDS // 60))
         if self.size > MAX_AUDIO:
@@ -1312,6 +1328,8 @@ class Audio:
             diagnostic = self.diagnostics.read(16384).lower()
             if bwrap_userns_blocked(diagnostic):
                 raise VoiceError(t('error.sandbox_userns'))
+            if own := recorder_error(diagnostic):
+                raise VoiceError(t(own))
             failed = any(s in diagnostic for s in (b'[e]', b'error', b'failed'))
             # before the first samples (a Bluetooth headset needs up to seconds) nothing was lost: too short, not broken
             if not failed and added == 0 and elapsed < NO_SIGNAL_SECONDS and code in (0, 1, 143):
@@ -1452,7 +1470,7 @@ class Audio:
             payload = wave_header(len(data)) + data
             if piece.write(payload) != len(payload):
                 raise OSError('Incomplete nameless file write')
-            recording = os.open(f'/proc/self/fd/{piece.fileno()}', os.O_RDONLY | os.O_CLOEXEC)
+            recording = reopen(piece.fileno())
         try:
             self.early_proc = spawn(limited(transcriber_command(language, options, gpu=gpu), ENGINE_FILE_LIMIT),
                                     stdin=recording, stdout=self.early_out)
@@ -1694,7 +1712,7 @@ class Audio:
                 data = wave_header(end - start) + os.pread(self.wav.fileno(), end - start, 44 + start)
                 if source.write(data) != len(data):  # unbuffered: a nearly full folder takes only a part
                     raise VoiceError(t('error.no_space'))
-            return os.open(f'/proc/self/fd/{source.fileno()}', os.O_RDONLY | os.O_CLOEXEC)
+            return reopen(source.fileno())
         finally:
             if source is not self.wav:
                 source.close()
@@ -1835,3 +1853,7 @@ def harden_process():
     os.umask(0o077)
     disable_core_dumps()
     os.chdir('/')
+
+
+if sys.platform == 'darwin':
+    macos.replace(sys.modules[__name__])

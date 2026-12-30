@@ -940,6 +940,10 @@ def notification(text):
             dict(env=env, cwd='/', stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
 
 
+if sys.platform == 'darwin':
+    from macos import notification  # noqa: F811
+
+
 def _notify(text):
     command, options = notification(text)
     try:
@@ -1018,6 +1022,10 @@ def children(pids):
     return found
 
 
+if sys.platform == 'darwin':
+    from macos import children  # noqa: F811 - there is no /proc
+
+
 def window_size(fd):
     try:
         return fcntl.ioctl(fd, termios.TIOCGWINSZ, b'\0' * 8)
@@ -1036,7 +1044,9 @@ def terminal_gone(fd=0):
 
 def errors_elsewhere():
     """The user sent error output to a file or another terminal, it stays there."""
-    if not os.path.exists('/proc/self/fd/2'):
+    try:
+        os.fstat(2)
+    except OSError:
         return False  # closed: the agent gets its terminal there
     if not os.isatty(2):
         return True

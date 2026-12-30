@@ -1,0 +1,19 @@
+# Becomes .github/workflows/mac.yml in the private repository push.sh sends a snapshot to; the public repository runs no
+# Mac jobs. The branch name picks the Mac and the steps: run/<arm or intel>-<steps joined by +>.
+name: macOS checks
+on:
+  push:
+    branches: ['run/**']
+permissions:
+  contents: write
+jobs:
+  mac:
+    runs-on: ${{ startsWith(github.ref_name, 'run/intel') && 'macos-26-intel' || 'macos-26' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          steps=${GITHUB_REF_NAME#run/*-}
+          tools/mac/run.sh "$RUNNER_TEMP/results" ${steps//+/ }
+      - if: always()
+        run: tools/mac/publish.sh "$RUNNER_TEMP/results" "${GITHUB_REF_NAME#run/}"

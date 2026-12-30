@@ -6,6 +6,7 @@ built from this fixed table, never from the settings text. pw-play reads nothing
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 from gi.repository import GLib
 
@@ -14,6 +15,11 @@ FILES = {'bell': 'bell-window-system.oga', 'error': 'dialog-error.oga', 'serious
 CHOICES = ('off', 'bell', 'error', 'serious')  # order of the drop-down in the settings
 DEFAULT = 'serious'
 PLAYER = '/usr/bin/pw-play'
+MAC_FILES = None
+if sys.platform == 'darwin':  # CoreAudio plays no Ogg Vorbis: the Mac's own alert sounds stand in
+    PLAYER = '/usr/bin/afplay'
+    MAC_FILES = {'bell': '/System/Library/Sounds/Tink.aiff', 'error': '/System/Library/Sounds/Basso.aiff',
+                 'serious': '/System/Library/Sounds/Sosumi.aiff'}
 
 
 def choice(settings):
@@ -25,11 +31,13 @@ def choice(settings):
 def path(name):
     """Bundled file of a choice, None for 'off' and anything unknown."""
     file = FILES.get(name) if isinstance(name, str) else None
+    if file and MAC_FILES:
+        return Path(MAC_FILES[name])
     return FOLDER / file if file else None
 
 
 class Player:
-    """Plays one sound at a time in the background; a missing pw-play or file stays silent."""
+    """Plays one sound at a time in the background; a missing player or file stays silent."""
 
     def __init__(self):
         self.child = None

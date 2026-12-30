@@ -32,7 +32,12 @@ from backend import (AlreadyOpen, Audio, AudioInventory, HOLD_SECONDS, NO_SIGNAL
                      VoiceError, audio_inventory, engine_options, harden_process, lock_runtime, microphone_choices,
                      resolve_microphone, runtime_dir)
 
-os.environ['GDK_BACKEND'] = 'wayland'
+MAC = sys.platform == 'darwin'
+os.environ['GDK_BACKEND'] = 'macos' if MAC else 'wayland'
+if MAC:
+    import macos
+    # GTK's GPU renderer showed the window only after about 24 s on a hosted Mac, cairo after 0.8 s.
+    os.environ['GSK_RENDERER'] = 'cairo'
 os.environ['GTK_IM_MODULE'] = 'simple'
 # The launcher preloads gtk4-layer-shell (it must be loaded before libwayland). Only then the floating
 # layer is used; the variable is dropped at once so no child process ever inherits it.
@@ -768,6 +773,7 @@ class VoiceWindow:
         self.lock = None
         self.clip = None
         self.copied_all = False  # the clipboard holds the whole text, not only a selected part
+        self.appkit = macos.window_hooks() if MAC else None
         self.payload = None
         self.last_progress = None
         self.last_pulse = 0.0
@@ -2032,6 +2038,8 @@ class VoiceWindow:
         self.right_ctrl.clear_press()
         from settings_window import SettingsWindow
         SettingsWindow(self).present()
+        if self.appkit:
+            self.appkit.float_windows()  # or the floating main window would cover the settings
         if self.layered:
             # The settings are a normal window; the overlay layer would cover it, so it steps aside.
             self.window.set_visible(False)
@@ -2200,7 +2208,7 @@ class VoiceWindow:
                         LayerShell.set_keyboard_mode(self.window, LayerShell.KeyboardMode.ON_DEMAND)
                         self.close_button.set_tooltip_text(t('tip.close'))
                     self.show_preview(self.payload)
-                    self.window.present()
+                    self.present_window()
                     return True
                 elif state in TERMINAL_KEYS:
                     if not self.handed:
@@ -2237,7 +2245,7 @@ class VoiceWindow:
             self.close_button.set_tooltip_text(t('tip.close'))
             self.show_preview(self.payload)
             if not self.layered:
-                self.window.present()
+                self.present_window()
             return
         if self.state in (WindowState.PAUSE, WindowState.ERROR) and not self.total_seconds():
             self.finish()
@@ -2326,6 +2334,8 @@ class VoiceWindow:
             if not any(fcntl.ioctl(self.out_fd, termios.FIONREAD, bytes(4))):  # the bytes still unread in the pipe
                 self.state = WindowState.HANDED
                 self.window.set_visible(False)  # also gives the keyboard back to the terminal
+                if self.appkit:  # hiding a window does not give a Mac's keyboard back
+                    self.appkit.hide()
             elif gone:
                 raise BrokenPipeError
         except OSError:  # its agent ended, or the relay itself
@@ -2571,6 +2581,9 @@ class VoiceWindow:
 
     def copy(self, text):
         self.drop_question()
+        if MAC:
+            self.copied(text, text, macos.copy_text(text))
+            return
         utf8 = text.encode('utf-8')
         # GTK offers a type without a slash but serves it empty, so Klipper, which reads the hint's content, stores the
         # text. Klipper of Plasma 6.2 and newer also skips every copy that offers its own sync marker, whatever is in
@@ -2580,8 +2593,11 @@ class VoiceWindow:
             ('application/x-kde-syncselection', b'1'))]
         provider = Gdk.ContentProvider.new_union(providers)
         clipboard = self.window.get_clipboard()
-        if clipboard.set_content(provider):
-            self.clip = provider
+        self.copied(text, provider, clipboard.set_content(provider))
+
+    def copied(self, text, clip, done):
+        if done:
+            self.clip = clip
             self.copied_all = text == self.payload
             self.deadline = time.monotonic() + (COPIED_SECONDS if self.copied_all else PREVIEW_SECONDS)
             self.detail.set_text(t('detail.copied_all', seconds=COPIED_SECONDS) if self.copied_all else t('detail.copied'))
@@ -2593,6 +2609,10 @@ class VoiceWindow:
         if self.clip is None:
             return
         clip, self.clip = self.clip, None
+        if MAC:
+            if macos.pasted_text() == clip:
+                macos.copy_text('')
+            return
         clipboard = self.window.get_clipboard()
         if clipboard.get_content() == clip:
             clipboard.set_content(None)
@@ -2600,7 +2620,7 @@ class VoiceWindow:
     def keep_copy(self):
         """Wayland drops a copy when the program that offers it ends. So stay, without window, microphone and lock,
         until another program puts something into the clipboard."""
-        if self.clip is None:
+        if self.clip is None or MAC:  # a Mac's pasteboard keeps the text by itself
             return
         clipboard = Gdk.Display.get_default().get_clipboard()
         clipboard.connect('changed', lambda *_: self.loop.quit())
@@ -2644,6 +2664,12 @@ class VoiceWindow:
             self.measure_free_height()
         return True
 
+    def present_window(self):
+        self.window.present()
+        if self.appkit:  # GTK cannot keep a window above the terminal on a Mac
+            self.appkit.float_windows()
+            self.appkit.activate()
+
     def run(self):
         GLib.timeout_add(50, self.tick)
         for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
@@ -2672,7 +2698,7 @@ class VoiceWindow:
                 self.fail(exc)
             if self.open_check:
                 GLib.timeout_add_seconds(opencheck.PAINT_SECONDS, self.open_check_timeout)
-            self.window.present()
+            self.present_window()
             if not self.layered:
                 self.show_now()
             if self.state != WindowState.CLOSED:

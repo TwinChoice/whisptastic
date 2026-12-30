@@ -1,0 +1,11 @@
+; The recorder keeps the system services CoreAudio needs, but has no network, writes no file and reads nothing in the
+; home folder except itself. Much weaker than the Linux sandbox, which starts from nothing.
+(version 1)
+(allow default)
+(deny network*)
+(deny file-write*)
+(allow file-write* (literal "/dev/null"))
+(deny file-read-data (subpath (param "HOME")))
+(allow file-read* (literal (param "RECORDER")))
+(deny process-exec)
+(allow process-exec (literal (param "RECORDER")))

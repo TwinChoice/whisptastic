@@ -1,0 +1,9 @@
+; Recognition may run its program, read itself and the model, and nothing else: no network, no reading in the home
+; folder beyond those, no writing, no other program. /dev/fd holds only what Whisptastic itself hands over.
+(version 1)
+(deny default)
+(import "system.sb")
+(allow process-exec (literal (param "PROGRAM")))
+(allow file-read* (literal (param "PROGRAM")) (subpath (param "ENGINE")) (literal (param "MODEL")) (subpath "/dev/fd"))
+(allow file-read-metadata)
+(allow sysctl-read)
