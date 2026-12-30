@@ -50,7 +50,8 @@ einem eigenen Ordner).
 
 ## Releases und Versionsnummern
 
-`VERSION` nennt das nächste Release mit `-dev` (`1.18.0-dev`). Das Pushen des Tags `v1.18.0` erzeugt das Release
+Während der Entwicklung endet `VERSION` auf `-dev`. Vor dem Taggen des Releases entfällt dieser Zusatz.
+Das Pushen des Tags `v1.18.0` erzeugt das Release
 ([release.yml](../../.github/workflows/release.yml)): die Unit-Tests auf den vier Distributionen, dann packt
 `tools/release/pack.sh` das Archiv (mit `VERSION` 1.18.0 und seinem `COMMIT`), dessen Prüfsummendatei und
 `get-whisptastic.sh`; `tools/release/ci-install.sh` installiert dieses gepackte Release auf jeder Distribution und
