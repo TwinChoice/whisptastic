@@ -587,7 +587,8 @@ class SettingsWindow:
         self.gpu.connect('notify::active', self.gpu_changed)
         self.hw = hw
         hardware_rows, self.hardware_sub = expander(rows, t('row.hardware'))
-        row(hardware_rows, t('row.gpu'), gpu_subtitle(hw), self.gpu)
+        if not voice.MAC:  # The Mac engine is CPU-only and does not probe graphics cards.
+            row(hardware_rows, t('row.gpu'), gpu_subtitle(hw), self.gpu)
         self.threads = Gtk.SpinButton.new_with_range(1, hw.max_threads, 1)
         self.threads.set_value(min(options['threads'], hw.max_threads))
         self.threads.set_tooltip_text(t('sub.cores', threads=hw.max_threads))
