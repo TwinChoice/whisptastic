@@ -50,9 +50,6 @@ installierte Fenster. Öffnet es sich nicht, kommt die vorige Version zurück.
 
 ### Release-Installer
 
-Diesen Download gibt es erst mit dem Release 1.18.0, er ist noch nicht veröffentlicht. Bis dahin installierst du wie
-oben aus dem Quellcode.
-
 ```sh
 curl -fsSL https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh | bash
 ```
