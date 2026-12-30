@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socketserver
 import subprocess
 import sys
 import threading
@@ -29,6 +30,12 @@ AGENTS = {
 }
 requests = []
 failures = []
+
+
+class Server(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        # the base class looks up the host's name, which makes macOS ask about local network access
+        socketserver.TCPServer.server_bind(self)
 
 
 class Api(http.server.BaseHTTPRequestHandler):
@@ -102,6 +109,9 @@ def dictate(agent):
     run('tmux', 'switch-client', '-t', 'check')
     run('open', '-a', 'Terminal')
     time.sleep(20)  # no input line looks like another agent's, so give each one the time of a cold start
+    if agent == 'omp':  # leave its first-run setup
+        run('tmux', 'send-keys', '-t', 'check', 'C-c')
+        time.sleep(5)
     note(f'--- {agent} before the key\n{pane().rstrip()}')
     if not check(agent, 'runs', 'agent ended' not in pane()):
         look(f'{agent}-start')
@@ -160,7 +170,7 @@ def configure(port):
 
 
 def main():
-    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Api)
+    server = Server(('127.0.0.1', 0), Api)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     configure(server.server_port)
     run('say', '-o', str(OUT / 'sentence.wav'), '--data-format=LEI16@16000', 'Please add a test for the login page.')

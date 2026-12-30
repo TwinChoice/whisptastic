@@ -91,7 +91,7 @@ def memfd_create(_name, _flags=0):
 
 def patch_os():
     ensure_runtime_dir()
-    for name, value in (('pipe2', pipe2), ('pidfd_open', pidfd_open), ('memfd_create', memfd_create),
+    for name, value in (('O_PATH', os.O_RDONLY), ('pipe2', pipe2), ('pidfd_open', pidfd_open), ('memfd_create', memfd_create),
                         ('sched_getaffinity', lambda _pid: set(range(os.cpu_count() or 1)))):
         if not hasattr(os, name):
             setattr(os, name, value)

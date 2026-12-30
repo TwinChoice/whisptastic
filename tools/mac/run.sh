@@ -45,6 +45,8 @@ export PATH="$PATH:$HOME/.bun/bin"
 
 step audio audio
 if [[ $wanted == *' install '* ]]; then
+  # Pi and OMP get the extension only where they have been used
+  mkdir -p "$HOME/.pi/agent" "$HOME/.omp/agent"
   step install installed
 fi
 if [[ $wanted == *' checks '* ]]; then
