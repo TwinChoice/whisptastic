@@ -257,7 +257,6 @@ class VoiceMeter:
     RISE = 0.7  # per 25 ms frame: reaches a syllable within ~50 ms
     FALL = 0.22  # per 25 ms frame: falls within ~200 ms, quick but no flicker between words
     HOLD_FRAMES = 32  # peak marker stays 0.8 s
-    NOISE_RISE = 0.05  # dB per 25 ms frame the room-noise estimate may climb
 
     def __init__(self):
         self.reset()
@@ -277,9 +276,9 @@ class VoiceMeter:
             self.noise = ordered[0]  # first 0.5 s: the quietest frame is the best room-noise guess
         else:
             quiet = ordered[len(ordered) // 10]
-            # Falls at once, rises only 2 dB/s: three seconds of speech without a pause must not turn into
+            # Falls at once, rises slowly: three seconds of speech without a pause must not turn into
             # "room noise" and empty the bar.
-            self.noise = quiet if quiet < self.noise else min(quiet, self.noise + self.NOISE_RISE)
+            self.noise = quiet if quiet < self.noise else min(quiet, self.noise + voice.NOISE_RISE)
         target = 0.0
         if voice_db >= max(self.noise + self.GATE_DB, self.FLOOR_DB):
             target = min(1.0, (voice_db - self.FLOOR_DB) / (self.TOP_DB - self.FLOOR_DB))

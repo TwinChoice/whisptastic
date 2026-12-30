@@ -1221,7 +1221,22 @@ class KeyStateTests(unittest.TestCase):
         self.assertTrue(self.w.tick())
         self.assertEqual(self.w.state, 'record')
         self.w.audio.stop.assert_not_called()
-        self.assertEqual(list(self.w.meter.history), [-20.0, -20.0])  # meter keeps sampling in the background
+        self.assertEqual(list(self.w.meter.history), [-26.0, -26.0])  # meter keeps sampling in the background
+
+    def test_wave_follows_the_voice_over_a_loud_hum(self):
+        """Reported: the wave is missing although the recording works. A 50 Hz hum at -24 dBFS keeps every
+        sample peak there, while the high-passed level still drops to the room between words."""
+        self.w.state = 'record'
+        self.w.audio.started = voice.time.monotonic()
+        self.w.audio.size_since_start = 3200
+        room, word = [(-24.0, -55.0)] * 4, [(-18.0, -22.0)] * 8
+        for frames in [room] * 6 + [word, room] * 12:
+            self.w.audio.frames.return_value = frames
+            self.w.pacer.clock -= len(frames) * voice.FramePacer.FRAME
+            self.w.tick()
+        shown = list(self.w.meter.levels)[-48:]  # the last four words and gaps
+        self.assertGreater(max(shown), 0.9)
+        self.assertLess(min(shown), 0.1)
 
     def test_focus_loss_drops_half_finished_key_action(self):
         self.w.pending_action = (65, 'start', voice.Gdk.KEY_space)
@@ -3653,6 +3668,38 @@ class LevelDisplayTests(unittest.TestCase):
         drained = sum(len(pacer.take(1.0 + i * 0.025)) for i in range(1, 12))
         self.assertEqual(drained, 6)
         self.assertEqual(pacer.take(2.0), [(-100.0, -100.0)])
+
+    def test_pacer_is_not_silent_before_the_first_audio(self):
+        """Reported: the wave only shows at the start. Silence made up while the recorder starts became the
+        room noise."""
+        pacer = voice.FramePacer()
+        self.assertEqual([pacer.take(100.0 + i * 0.05) for i in range(20)], [[]] * 20)
+
+    def test_wave_stays_through_speech_without_a_pause(self):
+        """Reported: the voice is only shown at the start of a recording."""
+        for name, lead in (('quiet first', [-62.0] * 20), ('speaking at once', [])):
+            with self.subTest(name):
+                meter = voice.LevelMeter()
+                for db in lead:
+                    meter.push(db)
+                levels = [meter.push((-26.0, -18.0, -22.0)[i // 4 % 3]) for i in range(1200)]  # 30 s
+                self.assertGreater(min(levels), 0.3)
+
+    def test_wave_keeps_room_noise_hidden_after_digital_silence(self):
+        """Reported: the wave must follow the voice. A stream that starts with digital silence must not make
+        the room noise after it look like speech."""
+        meter = voice.LevelMeter()
+        for _ in range(4):
+            meter.push(-100.0)
+        room = [meter.push(-55.0) for _ in range(120)]
+        self.assertLess(max(room), 0.1)
+
+    def test_wave_hides_room_noise_after_a_faint_first_frame(self):
+        """Reported: the wave must follow the voice. In the sandbox the first frame of a stream read -67 dBFS before
+        the room at -55: the room must not look like speech for the seconds after it."""
+        meter = voice.LevelMeter()
+        room = [meter.push(db) for db in [-67.0] + [-55.0] * 159]
+        self.assertLess(max(room[60:]), 0.1)
 
     def test_pacer_catches_up_after_a_stall(self):
         pacer = voice.FramePacer()

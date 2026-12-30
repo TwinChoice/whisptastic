@@ -106,7 +106,10 @@ DEFAULT_POSITION = 0.5  # horizontal centre of the layer as a share of the monit
 # the layer shows where it is, and the next enter-monitor event places it.
 HIDDEN_OPACITY = 0.01
 WAVE_BARS = 128  # 25 ms per point: the last ~3 s of speech
-WAVE_NOISE = -55.0  # dBFS start guess; typical USB condenser mics: about -50 (low gain) to -38 (high gain)
+WAVE_NOISE = -55.0  # dBFS start guess for the room noise
+WAVE_NOISE_MAX = -40.0  # dBFS; anything louder is someone speaking, so talking without a pause never empties the wave
+NOISE_RISE = 0.05  # dB per 25 ms frame a room noise estimate may climb; it falls at once
+NOISE_SETTLE = 40  # frames (1 s) before that limit: a stream's faint first frames must not hold the estimate down
 NOISE_WINDOW = 120  # 3 s of 25 ms frames; quietest 10 % = room noise, loudest 10 % = full height
 WAVE_GATE = 4.0  # dB above the tracked noise that still shows as flat
 MUTED_DB = -72.0  # a muted mic delivers about -84 dBFS; a real room is near -50
@@ -530,7 +533,8 @@ class FramePacer:
                 self.queue.clear()  # input stopped mid-buffer: drop the rest, the meter must fall, not freeze
             if len(self.queue) >= self.prebuffer():
                 self.primed, self.clock = True, now
-            elif not self.queue and now - self.last_in > self.SILENCE_AFTER and now - self.clock >= self.FRAME:
+            # bursts is empty until the recorder delivers: its start-up delay is not silence
+            elif self.bursts and not self.queue and now - self.last_in > self.SILENCE_AFTER and now - self.clock >= self.FRAME:
                 self.clock = now
                 return [(-100.0, -100.0)]
             return []
@@ -562,20 +566,23 @@ class LevelMeter:
         self.peak = WAVE_NOISE + WAVE_GATE + WAVE_MIN_SPAN
 
     def push(self, db):
-        """Add one 25 ms peak (dBFS) and return the displayed height 0..1."""
-        self.history.append(db)
-        ordered = sorted(self.history)
-        if len(ordered) >= 20:
-            # Quietest 10 % = room noise (gaps between words), loudest 10 % = a typical loud syllable.
-            # Using the 90th percentile instead of the maximum lets normal speech reach full height.
-            self.noise = ordered[len(ordered) // 10]
-            ceiling = ordered[len(ordered) * 9 // 10]
-        else:
-            # First 0.5 s: too short for percentiles; the quietest frame so far is the best noise guess.
-            self.noise = ordered[0]
-            ceiling = ordered[-1]
+        """Add one 25 ms voice level (RMS dBFS behind the 100 Hz high-pass) and return the displayed height 0..1."""
+        if db > -100.0:  # digital silence, as from a stream that is starting, says nothing about the room
+            self.history.append(db)
+            ordered = sorted(self.history)
+            if len(ordered) >= 20:
+                # Quietest 10 % = room noise (gaps between words), loudest 10 % = a typical loud syllable.
+                # Using the 90th percentile instead of the maximum lets normal speech reach full height.
+                quiet = min(ordered[len(ordered) // 10], WAVE_NOISE_MAX)
+                # Slow to rise: three seconds of speech without a pause must not turn into "room noise".
+                self.noise = quiet if len(self.history) <= NOISE_SETTLE else min(quiet, self.noise + NOISE_RISE)
+                ceiling = ordered[len(ordered) * 9 // 10]
+            else:
+                # First 0.5 s: too short for percentiles; the quietest frame so far is the best noise guess.
+                self.noise = min(ordered[0], WAVE_NOISE_MAX)
+                ceiling = ordered[-1]
+            self.peak = max(ceiling, self.noise + WAVE_GATE + WAVE_MIN_SPAN)
         low = self.noise + WAVE_GATE
-        self.peak = max(ceiling, low + WAVE_MIN_SPAN)
         value = max(0.0, min(1.0, (db - low) / (self.peak - low))) ** WAVE_CURVE
         previous = self.levels[-1]
         value = value if value >= previous else previous * 0.35 + value * 0.65  # quick, soft fall
@@ -2432,8 +2439,8 @@ class VoiceWindow:
                 if frames is not None:
                     now = time.monotonic()
                     self.pacer.add(frames, now)
-                    for peak, _voice in self.pacer.take(now):
-                        self.meter.push(peak)
+                    for peak, voice_db in self.pacer.take(now):
+                        self.meter.push(voice_db)  # not the peak: hum, rumble and a DC offset would count as room noise
                         self.check_muted(peak)
                     self.meter.queue_draw()
             elif self.state == 'transcribe':
