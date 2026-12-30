@@ -537,7 +537,7 @@ class SettingsWindow:
 
         rows = group(box, t('group.input'))
         main.ask_microphone()
-        self.inventory = main.inventory  # still the last answer while PipeWire is slow; poll_devices() asks on
+        self.inventory = main.devices.inventory  # what the rows show; poll_devices() asks on
         self.mic_choices = []
         self.mic_model = Gtk.StringList()
         self.mic = Gtk.DropDown(model=self.mic_model)
@@ -670,6 +670,7 @@ class SettingsWindow:
         self.timer = GLib.timeout_add(25, self.tick)  # one meter frame per tick
         self.device_timer = GLib.timeout_add(DEVICE_POLL_MS, self.poll_devices)
         self.device_query = None  # thread of the latest device query
+        main.devices.watchers.append(self.devices_changed)
 
     def present(self):
         self.window.present()
@@ -727,25 +728,26 @@ class SettingsWindow:
     def poll_devices(self):
         """Ask PipeWire in a thread: pw-dump may take 3 s to give up. One query at a time."""
         if self.device_query is None or not self.device_query.is_alive():
+            number = self.main.devices.number()
             self.device_query = threading.Thread(
-                target=lambda: GLib.idle_add(self.show_devices, audio_inventory()), daemon=True)
+                target=lambda: GLib.idle_add(self.show_devices, number, audio_inventory()), daemon=True)
             self.device_query.start()
         return True
 
-    def show_devices(self, inventory):
-        if not self.device_timer or not inventory.answered:  # closed while the query ran, or nothing new
-            return False
-        self.main.inventory = inventory
-        if inventory.microphones:
-            self.main.withdraw_no_microphone()
+    def show_devices(self, number, inventory):
+        if self.device_timer:  # else the settings closed while the query ran
+            self.main.devices.confirm(number, inventory)
+        return False
+
+    def devices_changed(self):
+        inventory = self.main.devices.inventory
         changed = (not self.inventory.answered or inventory.microphones != self.inventory.microphones
                    or inventory.default != self.inventory.default
                    or inventory.idle_headsets != self.inventory.idle_headsets)
-        if changed:
+        if changed:  # refilling otherwise would disturb an open list
             self.inventory = inventory
             self.fill_microphones()
             self.show_current_microphone()
-        return False
 
     def mic_changed(self, *_):
         if self.updating_mics:
@@ -825,21 +827,22 @@ class SettingsWindow:
         self.close_test_audio()  # never leave an earlier recorder running
         self.test_started = time.monotonic()
         answer = []
+        number = self.main.devices.number()
 
         def ask():
             answer.append(audio_inventory())
-            GLib.idle_add(self.test_devices, query, answer)
+            GLib.idle_add(self.test_devices, query, number, answer)
 
         query = self.test_query = threading.Thread(target=ask, daemon=True)
         query.start()
         query.join(voice.MIC_WAIT)
         if answer:
-            self.test_devices(query, answer)
+            self.test_devices(query, number, answer)
         else:
             self.test_button.set_label(t('test.stop'))
             set_sub(self.verdict, t('state.waiting_microphone'))
 
-    def test_devices(self, query, answer):
+    def test_devices(self, query, number, answer):
         if self.test_query is not query or self.main.state == 'closed':  # called off, given up or taken already
             return False
         self.test_query = None
@@ -847,7 +850,7 @@ class SettingsWindow:
         if not inventory.answered or time.monotonic() - self.test_started > voice.START_LIMIT:
             self.stop_test(t('error.no_microphone'))
             return False
-        self.show_devices(inventory)
+        self.main.devices.confirm(number, inventory)
         self.record_test()
         return False
 
@@ -1055,6 +1058,8 @@ class SettingsWindow:
         if self.animating is not None:  # the window goes away: no frame callback may outlive it
             self.bars.remove_tick_callback(self.animating)
             self.animating = None
+        if self.devices_changed in self.main.devices.watchers:
+            self.main.devices.watchers.remove(self.devices_changed)
         for attr in ('timer', 'device_timer'):
             if getattr(self, attr):
                 GLib.source_remove(getattr(self, attr))

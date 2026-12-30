@@ -9,6 +9,11 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The microphone menu, the dictation window and the settings show the same devices.** An answer from PipeWire that
+  arrives late no longer overwrites a newer one, and the settings also take over an answer the window asked for.
+
 ## [1.18.0] - 2026-12-30
 
 ### Added
