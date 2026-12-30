@@ -1295,8 +1295,11 @@ class Audio:
         if self.proc.poll() is not None:
             if bwrap_userns_blocked(self.diagnostics):
                 raise VoiceError(t('error.sandbox_userns'))
-            self.diagnostics.seek(0)
-            raise VoiceError(t(recorder_error(self.diagnostics.read(16384)) or 'error.recorder_ended'))
+            diagnostic = b''
+            if self.diagnostics:
+                self.diagnostics.seek(0)
+                diagnostic = self.diagnostics.read(16384)
+            raise VoiceError(t(recorder_error(diagnostic) or 'error.recorder_ended'))
         if time.monotonic() - self.started >= HOLD_SECONDS:
             raise VoiceError(t('error.safety_stop', minutes=HOLD_SECONDS // 60))
         if self.size > MAX_AUDIO:

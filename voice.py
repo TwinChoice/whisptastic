@@ -733,6 +733,7 @@ def process_started():
 class VoiceWindow:
     again_offered = False  # the relay holds a last dictation that this window may ask for (key R)
     asked = None  # (state line, detail) under a pending "discard?" question
+    appkit = None  # macos.AppKit, only on a Mac
     right_ctrl_enabled = True
     start_gesture = None  # --start-right-ctrl until the window has shown and started recording
     asked_at = None  # time.monotonic() of the key that a spare window heard of; else the process starts with its key
