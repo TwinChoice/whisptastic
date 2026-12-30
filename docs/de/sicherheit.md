@@ -47,7 +47,7 @@ nur lesbar.
 - `/dev` und jedes tmpfs in einer Sandbox sind schreibgeschützt oder größenbegrenzt, ein Helfer kann darüber nicht den
   gemeinsamen Speicher füllen. Sein eigener Arbeitsspeicher (auch namenlose Dateien im Speicher) zählt zu seinem
   Prozess und endet mit ihm, spätestens beim Watchdog.
-- Unter WSL2 laden beide Sandboxen zusätzlich einen seccomp-BPF-Filter, der `socket(AF_VSOCK, ...)` (und nicht-native ABIs) mit `EPERM` ablehnt und so den Hyper-V-vsock-Kanal zum Windows-Host schließt.
+- Unter WSL2 laden beide Sandboxen zusätzlich einen seccomp-BPF-Filter, der `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32-Syscalls (auf x86_64) und nicht-native ABIs mit `EPERM` ablehnt und damit diese Wege zum Hyper-V-vsock-Kanal blockiert.
 
 ## Was wo bleibt
 

@@ -420,6 +420,8 @@ def bwrap_userns_blocked(diagnostic):
 KERNEL_RELEASE = Path('/proc/sys/kernel/osrelease')
 # Linux kernel ABI constants for the WSL2 AF_VSOCK seccomp filter (x86_64 and aarch64).
 _SECCOMP_ARCH = {'x86_64': (0xc000003e, 41), 'aarch64': (0xc00000b7, 198)}  # (AUDIT_ARCH, SYS_socket)
+_SYS_IO_URING_SETUP = 425  # same syscall number on x86_64 and aarch64
+_X32_SYSCALL_BIT = 0x40000000
 _AF_VSOCK = 40
 
 
@@ -435,22 +437,39 @@ def is_wsl():
 
 
 def vsock_seccomp_filter(machine=None):
-    """BPF seccomp filter that refuses socket(AF_VSOCK, ...) and non-native ABIs with EPERM.
-    bwrap --unshare-all blocks IP networking on WSL2, but AF_VSOCK still reaches the Windows host."""
-    arch_info = _SECCOMP_ARCH.get(machine or platform.machine())
+    """BPF seccomp filter that refuses socket(AF_VSOCK, ...), io_uring_setup, x32 syscalls (x86_64),
+    and non-native ABIs with EPERM. bwrap --unshare-all blocks IP networking on WSL2, but AF_VSOCK
+    still reaches the Windows host."""
+    arch = machine or platform.machine()
+    arch_info = _SECCOMP_ARCH.get(arch)
     if arch_info is None:
-        raise VoiceError(f'Unsupported WSL2 architecture for sandbox seccomp filter: {machine or platform.machine()}')
+        raise VoiceError(f'Unsupported WSL2 architecture for sandbox seccomp filter: {arch}')
     audit_arch, sys_socket = arch_info
-    insns = (
-        (0x20, 0, 0, 4),             # LD seccomp_data.arch
-        (0x15, 0, 4, audit_arch),    # JEQ audit_arch -> next, else EPERM
-        (0x20, 0, 0, 0),             # LD seccomp_data.nr
-        (0x15, 0, 3, sys_socket),    # JEQ SYS_socket -> next, else ALLOW
-        (0x20, 0, 0, 16),            # LD seccomp_data.args[0] (domain, low 32 bits)
-        (0x15, 0, 1, _AF_VSOCK),     # JEQ AF_VSOCK -> EPERM, else ALLOW
-        (0x06, 0, 0, 0x00050001),    # RET SECCOMP_RET_ERRNO | EPERM
-        (0x06, 0, 0, 0x7fff0000),    # RET SECCOMP_RET_ALLOW
-    )
+    if arch == 'x86_64':
+        insns = (
+            (0x20, 0, 0, 4),                   # 0: LD seccomp_data.arch
+            (0x15, 0, 6, audit_arch),          # 1: JEQ audit_arch -> 2, else 8 (EPERM)
+            (0x20, 0, 0, 0),                   # 2: LD seccomp_data.nr
+            (0x35, 4, 0, _X32_SYSCALL_BIT),    # 3: JGE x32 bit -> 8 (EPERM), else 4
+            (0x15, 3, 0, _SYS_IO_URING_SETUP), # 4: JEQ io_uring_setup -> 8 (EPERM), else 5
+            (0x15, 0, 3, sys_socket),          # 5: JEQ SYS_socket -> 6, else 9 (ALLOW)
+            (0x20, 0, 0, 16),                  # 6: LD seccomp_data.args[0] (domain, low 32 bits)
+            (0x15, 0, 1, _AF_VSOCK),           # 7: JEQ AF_VSOCK -> 8 (EPERM), else 9 (ALLOW)
+            (0x06, 0, 0, 0x00050001),          # 8: RET SECCOMP_RET_ERRNO | EPERM
+            (0x06, 0, 0, 0x7fff0000),          # 9: RET SECCOMP_RET_ALLOW
+        )
+    else:
+        insns = (
+            (0x20, 0, 0, 4),                   # 0: LD seccomp_data.arch
+            (0x15, 0, 5, audit_arch),          # 1: JEQ audit_arch -> 2, else 7 (EPERM)
+            (0x20, 0, 0, 0),                   # 2: LD seccomp_data.nr
+            (0x15, 3, 0, _SYS_IO_URING_SETUP), # 3: JEQ io_uring_setup -> 7 (EPERM), else 4
+            (0x15, 0, 3, sys_socket),          # 4: JEQ SYS_socket -> 5, else 8 (ALLOW)
+            (0x20, 0, 0, 16),                  # 5: LD seccomp_data.args[0] (domain, low 32 bits)
+            (0x15, 0, 1, _AF_VSOCK),           # 6: JEQ AF_VSOCK -> 7 (EPERM), else 8 (ALLOW)
+            (0x06, 0, 0, 0x00050001),          # 7: RET SECCOMP_RET_ERRNO | EPERM
+            (0x06, 0, 0, 0x7fff0000),          # 8: RET SECCOMP_RET_ALLOW
+        )
     return b''.join(struct.pack('=HBBI', *insn) for insn in insns)
 
 

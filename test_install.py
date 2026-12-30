@@ -6868,7 +6868,7 @@ with open(sys.argv[-2], 'wb') as f:
 
 
 class InstallerWsl2Tests(unittest.TestCase):
-    """WHIS-88 (from WHIS-73): WSL2 detection, interactive PipeWire bridge config, microphone check, and terminal note."""
+    """WSL2 detection, interactive PipeWire bridge config, microphone check, and terminal version note."""
 
     def setUp(self):
         self.sb = InstallerSandbox()

@@ -16650,7 +16650,7 @@ class WhisptasticAgentUsageTests(unittest.TestCase):
 
 
 class Wsl2SupportTests(unittest.TestCase):
-    """WHIS-88 (from WHIS-73): WSL2 detection, AF_VSOCK seccomp sandbox filter, OMP_WAIT_POLICY, and hold polling."""
+    """WSL2 detection, AF_VSOCK/x32/io_uring seccomp sandbox filter, OMP_WAIT_POLICY, and hold polling."""
 
     def test_is_wsl_detects_kernel_release_and_env(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -16668,13 +16668,30 @@ class Wsl2SupportTests(unittest.TestCase):
     def test_wsl2_sandbox_seccomp_blocks_af_vsock(self):
         require_bubblewrap(self)
         probe = (
-            'import errno, socket\n'
+            'import ctypes, errno, os, platform, socket\n'
+            'libc = ctypes.CDLL("libc.so.6", use_errno=True)\n'
             'try:\n'
             '    s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)\n'
             '    s.close()\n'
             '    print("VSOCK:OK")\n'
             'except OSError as e:\n'
             '    print(f"VSOCK:{e.errno}")\n'
+            'if platform.machine() == "x86_64":\n'
+            '    ctypes.set_errno(0)\n'
+            '    r = libc.syscall(41 | 0x40000000, 40, 1, 0)\n'
+            '    if r >= 0:\n'
+            '        os.close(r)\n'
+            '        print("X32:OK")\n'
+            '    else:\n'
+            '        print(f"X32:{ctypes.get_errno()}")\n'
+            'buf = ctypes.create_string_buffer(120)\n'
+            'ctypes.set_errno(0)\n'
+            'r = libc.syscall(425, 1, buf)\n'
+            'if r >= 0:\n'
+            '    os.close(r)\n'
+            '    print("IOURING:OK")\n'
+            'else:\n'
+            '    print(f"IOURING:{ctypes.get_errno()}")\n'
             'u = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n'
             'u.close()\n'
             'print("UNIX:OK")\n'
@@ -16686,8 +16703,11 @@ class Wsl2SupportTests(unittest.TestCase):
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             out_plain, err_plain = p_plain.communicate(timeout=15)
         self.assertEqual(p_plain.returncode, 0, err_plain)
-        self.assertNotIn(f'VSOCK:{errno.EPERM}', out_plain.decode())
-        self.assertIn('UNIX:OK', out_plain.decode())
+        plain_text = out_plain.decode()
+        self.assertNotIn(f'VSOCK:{errno.EPERM}', plain_text)
+        self.assertNotIn(f'X32:{errno.EPERM}', plain_text)
+        self.assertNotIn(f'IOURING:{errno.EPERM}', plain_text)
+        self.assertIn('UNIX:OK', plain_text)
 
         with patch('backend.is_wsl', return_value=True):
             p_wsl = backend.spawn(backend.box() + backend.seccomp_args() + tail,
@@ -16696,10 +16716,16 @@ class Wsl2SupportTests(unittest.TestCase):
             eng_args, _ = backend.engine_base(())
             rec_args = backend.recorder_command(Path('/tmp'), 'wslg_microphone')
         self.assertEqual(p_wsl.returncode, 0, err_wsl)
-        self.assertIn(f'VSOCK:{errno.EPERM}', out_wsl.decode())
-        self.assertIn('UNIX:OK', out_wsl.decode())
+        wsl_text = out_wsl.decode()
+        self.assertIn(f'VSOCK:{errno.EPERM}', wsl_text)
+        if os.uname().machine == 'x86_64':
+            self.assertIn(f'X32:{errno.EPERM}', wsl_text)
+        self.assertIn(f'IOURING:{errno.EPERM}', wsl_text)
+        self.assertIn('UNIX:OK', wsl_text)
         self.assertIn('--seccomp', eng_args)
         self.assertIn('--seccomp', rec_args)
+        self.assertEqual(len(backend.vsock_seccomp_filter('x86_64')), 80)
+        self.assertEqual(len(backend.vsock_seccomp_filter('aarch64')), 72)
         with self.assertRaises(backend.VoiceError):
             backend.vsock_seccomp_filter('riscv64')
 

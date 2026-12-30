@@ -60,7 +60,7 @@ Führe `./install.sh` in deiner WSL2-Distribution aus. Der Installer erkennt WSL
 
 - **Nur Agenten innerhalb von WSL2** werden erreicht. Native Windows-Agenten außerhalb von WSL2 gehören nicht dazu.
 - **Geschwindigkeit und Darstellung:** Unter WSL2 setzt Whisptastic standardmäßig `GSK_RENDERER=cairo` und `OMP_WAIT_POLICY=passive`, um Software-GL- und Spin-Wait-Last zu verringern. Die Erkennung läuft auf dem Prozessor.
-- **Sandbox:** Zusätzlich zu den Bubblewrap-Namespaces laden die Sandboxen unter WSL2 einen seccomp-Filter, der `AF_VSOCK` blockiert, damit Aufnahme und Spracherkennung den Windows-Host nicht über Hyper-V-vsock erreichen können.
+- **Sandbox:** Zusätzlich zu den Bubblewrap-Namespaces laden die Sandboxen unter WSL2 einen seccomp-Filter, der `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32-Syscalls (auf x86_64) und nicht-native ABIs mit `EPERM` ablehnt, um den Hyper-V-vsock-Zugriff auf den Windows-Host zu blockieren.
 
 **Noch nicht auf einem echten Windows-PC getestet**
 

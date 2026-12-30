@@ -2652,7 +2652,6 @@ offer_wslg_microphone_bridge() {
   emit_wslg_microphone_conf > "$WSLG_PW_CONF" || return 1
   if command -v systemctl >/dev/null 2>&1; then
     systemctl --user daemon-reload >/dev/null 2>&1 || true
-    systemctl --user enable --now pipewire.socket pipewire.service wireplumber.service >/dev/null 2>&1 || true
     systemctl --user restart pipewire wireplumber >/dev/null 2>&1 || true
     for try in 1 2 3 4 5; do
       wsl_has_microphone && break
