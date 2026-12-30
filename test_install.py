@@ -337,6 +337,15 @@ exit 0
                      'gtk-update-icon-cache', 'kbuildsycoca6'):
             _write_exec(self.fakebin / tool, '#!/usr/bin/bash\nexit 0\n')
 
+    def programs_without_agents(self):
+        """/usr/bin for PATH, less the agents a package put there: the installer would name them beside the stand-ins."""
+        programs = self.root / 'programs'
+        programs.mkdir()
+        for program in Path('/usr/bin').iterdir():
+            if program.name not in ('claude', 'codex', 'opencode', 'aider', 'agy', 'pi', 'omp'):
+                (programs / program.name).symlink_to(program)
+        return programs
+
     def run_install(self, *args, extra_env=None, include_local_bin_in_path=True, script=None, cwd=None):
         path_parts = [str(self.fakebin), '/usr/bin', '/bin']
         if include_local_bin_in_path:
@@ -2953,7 +2962,7 @@ class InstallerStatusAndUxTests(unittest.TestCase):
 
         for name in ('pi', 'omp'):
             _write_exec(self.sb.fakebin / name, '#!/usr/bin/bash\nexit 0\n')
-        res = self.sb.run_install(include_local_bin_in_path=False)
+        res = self.sb.run_install(extra_env={'PATH': f'{self.sb.fakebin}:{self.sb.programs_without_agents()}'})
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         out = res.stdout
         header = out[:out.find('  ok    1/8 System')]
@@ -3557,7 +3566,8 @@ sys.exit(subprocess.Popen(['/usr/bin/sleep', '30']).wait())
     def test_the_start_line_names_an_agent_that_is_there(self):
         """The clean-interface plan's "Next" line must not name a command that cannot run here."""
         _write_exec(self.sb.fakebin / 'codex', '#!/usr/bin/bash\nexit 0\n')
-        res = self.sb.run_install()
+        programs = self.sb.programs_without_agents()
+        res = self.sb.run_install(extra_env={'PATH': f'{self.sb.fakebin}:{self.sb.home}/.local/bin:{programs}'})
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn('\nStart with: whisptastic, or codex-voice\n', res.stdout)
 
