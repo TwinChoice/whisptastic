@@ -1,12 +1,12 @@
 #!/bin/bash
 # Every macOS check, on a GitHub-hosted Mac only: it installs an audio driver with sudo, types into Terminal and
 # overwrites files in the home folder. Each step records its own failure and the next one still runs.
-# Usage: run.sh OUTDIR [STEP...]   with steps out of: install checks agents
+# Usage: run.sh OUTDIR [STEP...]   with steps out of: install checks agents uninstall
 set -uo pipefail
 [[ ${GITHUB_ACTIONS:-} == true ]] || { echo 'These checks run only on a hosted GitHub Mac.' >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd) repo=$(cd "$(dirname "$0")/../.." && pwd) out=${1:?}
 shift
-wanted=" ${*:-install checks agents} "
+wanted=" ${*:-install checks agents uninstall} "
 mkdir -p "$out"
 export PATH="$HOME/.local/bin:$PATH"
 failed=0
@@ -43,6 +43,19 @@ agent_tools() {
 }
 export PATH="$PATH:$HOME/.bun/bin"
 
+uninstalled() {
+  echo y | "$repo/install-macos.sh" && "$repo/install-macos.sh" --uninstall || return
+  local left=() name
+  for name in whisptastic whisptastic-agent codex-voice opencode-voice aider-voice agy-voice pi-voice; do
+    [[ ! -e $HOME/.local/bin/$name ]] || left+=("$HOME/.local/bin/$name")
+  done
+  for name in "$HOME/.local/share/whisptastic" "$HOME/.pi/agent/extensions/whisptastic.ts" \
+      "$HOME/.omp/agent/extensions/whisptastic.ts"; do
+    [[ ! -e $name ]] || left+=("$name")
+  done
+  ((${#left[@]} == 0)) || { printf 'left behind: %s\n' "${left[@]}"; return 1; }
+}
+
 step audio audio
 if [[ $wanted == *' install '* ]]; then
   # Pi and OMP get the extension only where they have been used
@@ -57,6 +70,9 @@ if [[ $wanted == *' agents '* ]]; then
   step tools agent_tools
   step windows swiftc -O "$here/windows.swift" -o "$HOME/.local/bin/windows"
   step agents python3 -B "$here/e2e.py" "$out"
+fi
+if [[ $wanted == *' uninstall '* ]]; then
+  step uninstall uninstalled
 fi
 cat "$out/summary.txt"
 exit "$failed"
