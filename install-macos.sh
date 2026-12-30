@@ -79,6 +79,13 @@ if [[ $MODE == uninstall ]]; then
   exit 0
 fi
 
+# Homebrew has no ready-made packages for Intel Macs. It compiles GTK 4, LLVM and Rust there, which was not done after
+# 30 minutes on a hosted Mac. In a terminal under Rosetta an Apple chip also answers x86_64, only sysctl tells them apart.
+# This stays below the uninstall branch, which has to work on every Mac.
+if [[ $(uname -m) == x86_64 && $(sysctl -n hw.optional.arm64 2>/dev/null) != 1 ]]; then
+  fail 'Whisptastic needs a Mac with an Apple chip (M1 or newer). Intel Macs are not supported. Nothing was changed.'
+fi
+
 missing=()
 command -v brew >/dev/null 2>&1 || fail 'Homebrew is needed, see https://brew.sh. Nothing was changed.'
 xcode-select -p >/dev/null 2>&1 || fail 'The Xcode command line tools are needed. Run: xcode-select --install'

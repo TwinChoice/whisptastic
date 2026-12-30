@@ -211,6 +211,45 @@ class InstallerTests(Folder):
         self.assertIn('./install.sh', result.stderr)
         self.assertEqual(os.listdir(self.folder), [])
 
+    def run_on_mac(self, *args, apple_chip):
+        """The installer on a stand-in Mac whose shell reports x86_64, as Intel Macs and Rosetta terminals do."""
+        tools, home = self.folder / 'tools', self.folder / 'home'
+        tools.mkdir()
+        home.mkdir(exist_ok=True)
+        programs = {'uname': '[ "$1" = -m ] && echo x86_64 || echo Darwin',
+                    'sysctl': 'echo 1' if apple_chip else 'exit 1',
+                    'brew': f'echo "$@" >>"{self.folder}/brew-calls"; exit 1',
+                    'xcode-select': 'exit 0'}
+        for name, body in programs.items():
+            (tools / name).write_text(f'#!/bin/sh\n{body}\n')
+            (tools / name).chmod(0o755)
+        return subprocess.run(['/bin/bash', str(HERE / 'install-macos.sh'), *args], stdin=subprocess.DEVNULL,
+                              env={'HOME': str(home), 'PATH': f'{tools}:/usr/bin:/bin'}, capture_output=True, text=True)
+
+    def assert_refused_as_intel(self, result):
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('Intel Macs are not supported', result.stderr)
+        self.assertEqual(os.listdir(self.folder / 'home'), [])
+        self.assertFalse((self.folder / 'brew-calls').exists())
+
+    def test_an_intel_mac_is_refused_before_homebrew_runs(self):
+        self.assert_refused_as_intel(self.run_on_mac(apple_chip=False))
+
+    def test_the_check_names_an_intel_mac_too(self):
+        self.assert_refused_as_intel(self.run_on_mac('--check', apple_chip=False))
+
+    def test_an_apple_chip_under_rosetta_is_not_taken_for_intel(self):
+        result = self.run_on_mac('--check', apple_chip=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('missing packages: python3', result.stdout)
+
+    def test_an_intel_mac_can_still_uninstall(self):
+        installed = self.folder / 'home/.local/share/whisptastic'
+        installed.mkdir(parents=True)
+        result = self.run_on_mac('--uninstall', apple_chip=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(installed.exists())
+
 
 if __name__ == '__main__':
     unittest.main()

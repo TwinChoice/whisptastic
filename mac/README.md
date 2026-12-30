@@ -1,8 +1,9 @@
 # Whisptastic on macOS
 
-Not released yet. It is checked on GitHub's hosted Macs (macOS 26) only, never on a person's Mac, and only on Apple
-chips. On an Intel Mac, Homebrew compiles the needed packages itself; on the hosted one that was not done after
-30 minutes, so the install has never been seen to finish there.
+Not released yet. It is checked on GitHub's hosted Macs (macOS 26) only, never on a person's Mac.
+
+It needs a Mac with an Apple chip (M1 or newer). The installer stops on Intel Macs, because Homebrew no longer has
+ready-made packages for them and would have to compile GTK 4 and its build tools.
 
 ## Install
 
