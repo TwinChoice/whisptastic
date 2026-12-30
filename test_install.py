@@ -6867,5 +6867,73 @@ with open(sys.argv[-2], 'wb') as f:
         self.assertNotIn('Is a directory', res.stderr)
 
 
+class InstallerWsl2Tests(unittest.TestCase):
+    """WHIS-88 (from WHIS-73): WSL2 detection, interactive PipeWire bridge config, microphone check, and terminal note."""
+
+    def setUp(self):
+        self.sb = InstallerSandbox()
+        self.addCleanup(self.sb.cleanup)
+        self.pulse_sock = self.sb.root / 'PulseServer'
+        self._pulse_srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._pulse_srv.bind(str(self.pulse_sock))
+        self._pulse_srv.listen(1)
+        self.addCleanup(self._pulse_srv.close)
+        self.pw_sock = self.sb.runtime / 'pipewire-0'
+        self._pw_srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._pw_srv.bind(str(self.pw_sock))
+        self._pw_srv.listen(1)
+        self.addCleanup(self._pw_srv.close)
+        self.bridge_conf = self.sb.home / '.config/pipewire/pipewire.conf.d/60-wslg-microphone.conf'
+        script = self.sb.src / 'install.sh'
+        text = script.read_text(encoding='utf-8')
+        shipped = 'WSLG_PULSE_SOCKET=/mnt/wslg/PulseServer'
+        self.assertEqual(text.count(shipped), 1)
+        script.write_text(text.replace(shipped, f'WSLG_PULSE_SOCKET={self.pulse_sock}'), encoding='utf-8')
+        _write_exec(self.sb.fakebin / 'pw-dump', f'''#!/usr/bin/bash
+if [[ -f "{self.bridge_conf}" ]]; then
+  printf '[{{"info": {{"props": {{"media.class": "Audio/Source", "node.name": "wslg_microphone"}}}}}}]\\n'
+else
+  printf '[{{"info": {{"props": {{"media.class": "Audio/Sink", "node.name": "auto_null"}}}}}}]\\n'
+fi
+''')
+        _write_exec(self.sb.fakebin / 'systemctl', '#!/usr/bin/bash\nexit 0\n')
+
+    def _env(self):
+        return {
+            'HOME': str(self.sb.home),
+            'PATH': f'{self.sb.fakebin}:/usr/bin:/bin',
+            'LANG': 'C.UTF-8',
+            'XDG_RUNTIME_DIR': str(self.sb.runtime),
+            'WSL_DISTRO_NAME': 'Ubuntu',
+        }
+
+    def test_wsl2_check_mode_reports_missing_bridge_and_terminal_version(self):
+        res = self.sb.run_install('--check', extra_env={'WSL_DISTRO_NAME': 'Ubuntu'})
+        self.assertIn('ok    WSL2 environment detected', res.stdout)
+        self.assertIn('Windows Terminal 1.25', res.stdout)
+        self.assertIn('TODO  No PipeWire microphone in WSL2', res.stdout)
+        self.assertFalse(self.bridge_conf.exists())
+
+    def test_wsl2_interactive_yes_writes_bridge_and_verifies_microphone(self):
+        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
+                             self._env(), [(b'Write it now? [y/N]', b'y\r')])
+        self.assertEqual(code, 0, shown)
+        self.assertTrue(self.bridge_conf.is_file())
+        content = self.bridge_conf.read_text(encoding='utf-8')
+        self.assertIn('libpipewire-module-pulse-tunnel', content)
+        self.assertIn('unix:/mnt/wslg/PulseServer', content)
+        self.assertIn('wslg_microphone', content)
+        self.assertNotIn('TODO  No PipeWire microphone in WSL2', shown)
+        chk = self.sb.run_install('--check', extra_env={'WSL_DISTRO_NAME': 'Ubuntu'})
+        self.assertIn('ok    WSL2 microphone arrives in PipeWire', chk.stdout)
+
+    def test_wsl2_interactive_no_leaves_config_untouched(self):
+        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
+                             self._env(), [(b'Write it now? [y/N]', b'n\r')])
+        self.assertEqual(code, 0, shown)
+        self.assertFalse(self.bridge_conf.exists())
+        self.assertIn('TODO  No PipeWire microphone in WSL2', shown)
+
+
 if __name__ == '__main__':
     unittest.main()

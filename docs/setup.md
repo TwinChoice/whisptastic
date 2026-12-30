@@ -9,6 +9,7 @@
 | **Architecture & stack** | Linux `x86_64`, system Python 3.12 or newer (Debian 12 and Ubuntu 22.04 are too old), Wayland session, PipeWire, GTK 4, private tmpfs `$XDG_RUNTIME_DIR`, unprivileged Bubblewrap. |
 | **Fedora 44 (KDE Plasma 6, PipeWire 1.6)** | Tested on a real desktop with a real microphone and an AMD GPU (Mesa RADV, Vulkan). |
 | **Debian 13, Ubuntu 24.04, Arch Linux** | Tested in containers: installer, unit tests, and CPU recognition. Not yet tested on a real desktop. |
+| **Windows (WSL2)** | Experimental, not yet tested on a real Windows PC (only verified in a virtualized Windows 11 + WSL2 trial). Not called supported until tested on a real PC. |
 | **Other `x86_64` distributions** | Untested. ARM and X11 are not supported. |
 | **Desktop overlay** | Floating overlay (`gtk4-layer-shell`) tested on **KDE Plasma 6**. On **GNOME** it opens as a normal window. **Sway** and **Hyprland** are untested. |
 | **GPU acceleration** | Optional. Only **AMD** GPUs (Mesa RADV, Vulkan) are used. All other hardware runs on the CPU. |
@@ -40,6 +41,33 @@ sudo pacman -S --needed vulkan-headers vulkan-icd-loader shaderc spirv-headers v
 ```
 
 Only for the integration tests: `espeak-ng` and `ffmpeg`.
+
+## Windows (WSL2)
+
+Whisptastic can run inside **WSL2** on Windows 11 using the Linux installer and Bubblewrap sandbox, but **Windows is not yet supported**: it has only been tried in a virtualized Windows 11 + WSL2 environment, never on a real Windows PC.
+
+**Requirements**
+
+- Windows 11 with WSL2 and WSLg up to date (`wsl --update`).
+- A WSL2 Linux distribution with Python 3.12 or newer (for example Ubuntu 24.04 or newer) and systemd enabled in `/etc/wsl.conf`.
+- **Windows Terminal 1.25 or later** for <kbd>Right Ctrl</kbd>. In older versions (including the built-in 1.18), <kbd>Right Ctrl</kbd> does nothing; use <kbd>Ctrl+Alt+V</kbd> instead.
+
+**Setup**
+
+Run `./install.sh` inside your WSL2 distribution. The installer detects WSL2, offers to create `~/.config/pipewire/pipewire.conf.d/60-wslg-microphone.conf` (bridging WSLg's `/mnt/wslg/PulseServer` into PipeWire as `wslg_microphone`), restarts PipeWire and WirePlumber after your confirmation, and checks that a microphone arrives in PipeWire.
+
+**Limits**
+
+- **Only agents running inside WSL2** are reached. Windows-native agents outside WSL2 are out of scope.
+- **Performance and rendering:** On WSL2, Whisptastic defaults to `GSK_RENDERER=cairo` and `OMP_WAIT_POLICY=passive` to avoid software-GL and spin-wait contention. Recognition runs on the CPU.
+- **Sandbox:** In addition to Bubblewrap namespaces, WSL2 sandboxes load a seccomp filter that blocks `AF_VSOCK` so the recorder and speech engine cannot reach the Windows host over Hyper-V vsock.
+
+**Not yet tested on a real Windows PC**
+
+- Real, USB and Bluetooth microphones, and Windows microphone permissions.
+- True recognition speed on bare metal and GPU acceleration.
+- Real keyboards, the German layout and <kbd>AltGr</kbd>.
+- Windows Home, managed/corporate PCs, multi-monitor setups, HiDPI scaling, sleep and closing the lid.
 
 Other distributions are untested. `install.sh` checks commands and files rather than package names, so installing the equivalent libraries may work.
 

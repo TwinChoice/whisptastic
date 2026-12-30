@@ -29,15 +29,19 @@ import i18n
 import keytest
 import sound
 from backend import (AlreadyOpen, Audio, AudioInventory, HOLD_SECONDS, NO_SIGNAL_SECONDS, RATE, SilentRecording,
-                     VoiceError, audio_inventory, engine_options, harden_process, lock_runtime, microphone_choices,
-                     resolve_microphone, runtime_dir)
+                     VoiceError, audio_inventory, engine_options, harden_process, is_wsl, lock_runtime,
+                     microphone_choices, resolve_microphone, runtime_dir)
 
 MAC = sys.platform == 'darwin'
+WSL = not MAC and is_wsl()
 os.environ['GDK_BACKEND'] = 'macos' if MAC else 'wayland'
 if MAC:
     import macos
     # GTK's GPU renderer showed the window only after about 24 s on a hosted Mac, cairo after 0.8 s.
     os.environ['GSK_RENDERER'] = 'cairo'
+elif WSL:
+    # WSLg's default renderer falls back to software GL and contends with speech recognition; cairo is lighter.
+    os.environ.setdefault('GSK_RENDERER', 'cairo')
 os.environ['GTK_IM_MODULE'] = 'simple'
 # The launcher preloads gtk4-layer-shell (it must be loaded before libwayland). Only then the floating
 # layer is used; the variable is dropped at once so no child process ever inherits it.
@@ -80,6 +84,7 @@ RESET = (Gdk.KEY_BackSpace,)
 ACTIVATION_GRACE = 0.4  # s after the window first gets focus in which keys are ignored
 RIGHT_CTRL_HOLD_SECONDS = RIGHT_CTRL_HOLD_MS / 1000.0
 TERMINAL_HOLD_CHECK_MS = 50  # after the window got the keyboard: the compositor's modifier state is in by then
+WSL_HOLD_GRACE_SECONDS = 1.0  # WSLg/RDP may lag in delivering wl_keyboard.modifiers after focus; poll until seen
 TERMINAL_HOLD = -1  # record_key of a hold that began in the terminal: no key code of this window, the release comes
                     # from the relay (rctrl_release) or as Control_R once the window has the keyboard
 RESET_CONFIRM_SECONDS = 30  # from this much audio on, Backspace must be pressed twice
@@ -744,6 +749,9 @@ class VoiceWindow:
     before_waiting = None  # the state line's text while it says that a start waits for the microphone
     open_check = False  # --open-check: the installer's window, which closes after its first frame
     ended_agent = None  # the name of the agent that ended while this window stays (agent_ended)
+    terminal_hold_confirmed = False
+    terminal_hold_deadline = None
+    terminal_hold_timer = None
     ended_during_record = False  # close on pause() only if the agent ended before this recording stopped
     recorded = 0.0  # length of the recording once its recorder is gone (handover, preview)
     handed = False  # --relay: the reply went to the relay, the window takes nothing more
@@ -1133,15 +1141,34 @@ class VoiceWindow:
         except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
             self.recover(exc)
             return
-        if gesture == 'hold' and self.window.is_active():
-            GLib.timeout_add(TERMINAL_HOLD_CHECK_MS, self.check_terminal_hold)  # it had the keyboard before it showed
+        if gesture == 'hold':
+            self.clear_terminal_hold_check()
+            if self.window.is_active():
+                self.schedule_terminal_hold_check()  # it had the keyboard before it showed
 
     def terminal_hold(self):
         """A hold that began in the terminal records or still waits for the devices."""
         return self.record_key == TERMINAL_HOLD or self.right_ctrl.start_waits(TERMINAL_HOLD)
 
+    def clear_terminal_hold_check(self):
+        self.terminal_hold_confirmed = False
+        self.terminal_hold_deadline = None
+        if self.terminal_hold_timer is not None:
+            GLib.source_remove(self.terminal_hold_timer)
+            self.terminal_hold_timer = None
+
+    def schedule_terminal_hold_check(self):
+        if not WSL:
+            GLib.timeout_add(TERMINAL_HOLD_CHECK_MS, self.check_terminal_hold)
+            return
+        if self.terminal_hold_confirmed or self.terminal_hold_timer is not None:
+            return
+        self.terminal_hold_deadline = time.monotonic() + WSL_HOLD_GRACE_SECONDS
+        self.terminal_hold_timer = GLib.timeout_add(TERMINAL_HOLD_CHECK_MS, self.check_terminal_hold)
+
     def end_terminal_hold(self, transcribe):
         """The hold that began in the terminal ended: transcribe once (let go) or only pause (another key, Esc, focus)."""
+        self.clear_terminal_hold_check()
         try:
             if self.right_ctrl.start_waits(TERMINAL_HOLD):
                 self.right_ctrl.starting = None
@@ -1183,12 +1210,31 @@ class VoiceWindow:
 
     def check_terminal_hold(self):
         """The window got the keyboard during a terminal hold: if Ctrl is no longer down, the release happened in
-        between and reached nobody. It counts as let go."""
-        if self.terminal_hold() and self.window.is_active():
-            seat = self.window.get_display().get_default_seat()
-            keyboard = seat.get_keyboard() if seat is not None else None
-            if keyboard is not None and not keyboard.get_modifier_state() & Gdk.ModifierType.CONTROL_MASK:
-                self.end_terminal_hold(transcribe=True)
+        between and reached nobody. It counts as let go. On WSL2, WSLg/RDP may deliver wl_keyboard.modifiers late,
+        so poll until Ctrl is seen, a Control_R press confirms the hold, or the grace window expires."""
+        if not self.terminal_hold() or not self.window.is_active():
+            self.terminal_hold_timer = None
+            return False
+        if WSL and self.terminal_hold_confirmed:
+            self.terminal_hold_timer = None
+            return False
+        seat = self.window.get_display().get_default_seat()
+        keyboard = seat.get_keyboard() if seat is not None else None
+        if keyboard is not None:
+            if keyboard.get_modifier_state() & Gdk.ModifierType.CONTROL_MASK:
+                if WSL:
+                    self.terminal_hold_confirmed = True
+                self.terminal_hold_timer = None
+                return False
+            if WSL:
+                if self.terminal_hold_deadline is None:
+                    self.terminal_hold_deadline = time.monotonic() + WSL_HOLD_GRACE_SECONDS
+                if time.monotonic() < self.terminal_hold_deadline:
+                    return True
+            self.terminal_hold_timer = None
+            self.end_terminal_hold(transcribe=True)
+            return False
+        self.terminal_hold_timer = None
         return False
 
     def double_click(self):
@@ -1589,10 +1635,11 @@ class VoiceWindow:
                 self.activated_at = time.monotonic()
             self.active_once = True
             if self.terminal_hold():
-                GLib.timeout_add(TERMINAL_HOLD_CHECK_MS, self.check_terminal_hold)
+                self.schedule_terminal_hold_check()
             return
         # Push-to-talk and Right Ctrl dictation stop on focus loss without auto-transcribing,
         # so the microphone never stays open unseen. Space tap/pause modes keep recording on purpose.
+        self.clear_terminal_hold_check()
         was_rctrl_tap = self.right_ctrl.tapped_recording
         self.right_ctrl.reset_all()
         try:
@@ -1739,6 +1786,8 @@ class VoiceWindow:
             if key in ENTER and self.window.get_focus() is getattr(self, 'show_button', None):
                 return False
             return code in self.held or key in ENTER  # selection and Ctrl+C stay available
+        if key == Gdk.KEY_Control_R and self.terminal_hold():
+            self.terminal_hold_confirmed = True
         if code in self.held:
             return True  # autorepeat never starts/stops another segment
         if time.monotonic() - self.activated_at < ACTIVATION_GRACE or not self.input_ready():
@@ -2150,7 +2199,7 @@ class VoiceWindow:
         value = self.audio.progress()
         now = time.monotonic()
         if value is None:
-            if now - self.last_pulse >= 0.17:
+            if now - self.last_pulse >= (0.5 if WSL else 0.17):
                 self.progress.pulse()
                 self.last_pulse = now
         elif value != self.last_progress:
