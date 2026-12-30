@@ -65,12 +65,14 @@ Führe den [einen Befehl](#ein-befehl) oder `./install.sh` aus einem Quellcode-K
 - **Nur Agenten innerhalb von WSL2** werden erreicht. Native Windows-Agenten außerhalb von WSL2 gehören nicht dazu.
 - **Geschwindigkeit und Darstellung:** Unter WSL2 setzt Whisptastic standardmäßig `GSK_RENDERER=cairo` und `OMP_WAIT_POLICY=passive`, um Software-GL- und Spin-Wait-Last zu verringern. Die Erkennung läuft auf dem Prozessor.
 - **Sandbox:** Zusätzlich zu den Bubblewrap-Namespaces laden die Sandboxen unter WSL2 einen seccomp-Filter, der `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32-Syscalls (auf x86_64) und nicht-native ABIs mit `EPERM` ablehnt, um den Hyper-V-vsock-Zugriff auf den Windows-Host zu blockieren.
+- **Erstes Halten nach Kaltstart:** In der virtualisierten WSL2-Probe öffnete das erste Halten von <kbd>Rechte Strg</kbd> nach einem Kaltstart das Fenster pausiert und nahm nichts auf; das nächste Halten funktionierte (zuvor auch mit der unveränderten App beobachtet, Ursache nicht geklärt).
 
 **Noch nicht auf einem echten Windows-PC getestet**
 
 - Echte Mikrofone (eingebaut, USB, Bluetooth) und die Windows-Mikrofonfreigabe.
 - Echte Erkennungsgeschwindigkeit auf echter Hardware und Grafikkarten-Beschleunigung.
 - Echte Tastaturen, deutsches Layout und <kbd>AltGr</kbd>.
+- Ob das erste Halten von <kbd>Rechte Strg</kbd> nach einem Kaltstart auch auf einem echten PC pausiert öffnet und nichts aufnimmt wie in der virtualisierten Probe (das nächste Halten funktionierte; Ursache nicht geklärt).
 - Windows Home, verwaltete Firmenrechner, mehrere Monitore, skalierte Bildschirme, Ruhezustand und Zuklappen.
 
 ## macOS

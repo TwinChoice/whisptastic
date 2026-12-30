@@ -64,12 +64,14 @@ Run the [one command](#one-command) or `./install.sh` from a source clone inside
 - **Only agents running inside WSL2** are reached. Windows-native agents outside WSL2 are out of scope.
 - **Performance and rendering:** On WSL2, Whisptastic defaults to `GSK_RENDERER=cairo` and `OMP_WAIT_POLICY=passive` to avoid software-GL and spin-wait contention. Recognition runs on the CPU.
 - **Sandbox:** In addition to Bubblewrap namespaces, WSL2 sandboxes load a seccomp filter that rejects `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32 syscalls (on x86_64), and non-native ABIs with `EPERM` to block Hyper-V vsock access to the Windows host.
+- **First cold-start hold:** In the virtualized WSL2 trial, the first <kbd>Right Ctrl</kbd> hold after a cold start opened the window paused and recorded nothing; the next hold worked (also seen before with the unmodified app; cause not shown).
 
 **Not yet tested on a real Windows PC**
 
 - Real, USB and Bluetooth microphones, and Windows microphone permissions.
 - True recognition speed on bare metal and GPU acceleration.
 - Real keyboards, the German layout and <kbd>AltGr</kbd>.
+- Whether the first <kbd>Right Ctrl</kbd> hold after a cold start opens paused and records nothing on a real PC as it did in the virtualized trial (the next hold worked; cause not shown).
 - Windows Home, managed/corporate PCs, multi-monitor setups, HiDPI scaling, sleep and closing the lid.
 
 ## macOS
