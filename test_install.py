@@ -6934,6 +6934,42 @@ fi
         self.assertFalse(self.bridge_conf.exists())
         self.assertIn('TODO  No PipeWire microphone in WSL2', shown)
 
+    def test_wsl2_run_without_a_terminal_installs_and_only_names_the_missing_microphone(self):
+        res = self.sb.run_install(extra_env={'WSL_DISTRO_NAME': 'Ubuntu'})
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertTrue((self.sb.home / '.local/bin/whisptastic').is_file())
+        self.assertIn('TODO  No PipeWire microphone in WSL2', res.stdout)
+        self.assertFalse(self.bridge_conf.exists())
+
+    def test_wsl2_never_replaces_a_bridge_file_that_is_already_there(self):
+        """The user may have changed it, or keep it as a link into a folder of their own."""
+        _write_exec(self.sb.fakebin / 'pw-dump', '#!/usr/bin/bash\necho "[]"\n')
+        self.bridge_conf.parent.mkdir(parents=True)
+        for kind in ('file', 'link to nowhere'):
+            with self.subTest(kind):
+                self.bridge_conf.unlink(missing_ok=True)
+                if kind == 'file':
+                    self.bridge_conf.write_text('# mine\n', encoding='utf-8')
+                else:
+                    self.bridge_conf.symlink_to('gone')
+                code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')], self._env(), [])
+                self.assertEqual(code, 0, shown)
+                self.assertNotIn('Write it now?', shown)
+                self.assertIn('TODO  No PipeWire microphone in WSL2', shown)
+                if kind == 'file':
+                    self.assertEqual(self.bridge_conf.read_text(encoding='utf-8'), '# mine\n')
+                else:
+                    self.assertEqual(os.readlink(self.bridge_conf), 'gone')
+                    self.assertFalse(self.bridge_conf.exists())
+
+    def test_wsl2_without_the_windows_sound_server_says_how_to_get_it(self):
+        self.pulse_sock.unlink()
+        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')], self._env(), [])
+        self.assertEqual(code, 0, shown)
+        self.assertIn('wsl --update', shown)
+        self.assertNotIn('Write it now?', shown)
+        self.assertFalse(self.bridge_conf.exists())
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -50,9 +50,10 @@ more than a hundred times. While you work, run what the change can break. The fi
 | --- | --- |
 | `relay.py`, `bridge.py` | `test_voice`, `test_relay_late_retry` and `test_relay_start`; if the relay starts differently, also `test_install.InstallerOpeningCheckTests` |
 | `voice.py`, `settings_window.py`, `dictionary.py`, `sound.py`, `voice.css`, `harness.mjs` | `test_voice`; if the window starts differently, also `test_install.InstallerOpeningCheckTests` |
+| `install-macos.sh`, `macos.py`, `mac_launch.py`, `mac/` | `test_macos`; for the parts it cannot reach, `tools/mac/` on a hosted Mac |
 | `README.md`, `README.de.md` | `test_install.ReleaseWorkflowTests`, which runs their download commands |
 | Only `docs/`, `CONTRIBUTING.md`, `.claude/` or the issue templates | none |
-| Anything else, such as `install.sh`, a Python file it runs (`backend.py`, `hotkey.py`, `keytest.py`, `opencheck.py`) or an installed Markdown file (`CHANGELOG.md`, `SECURITY.md`, `THIRD_PARTY.md`) | both files |
+| Anything else, such as `install.sh`, a Python file it runs (`backend.py`, `hotkey.py`, `keytest.py`, `opencheck.py`) or an installed Markdown file (`CHANGELOG.md`, `SECURITY.md`, `THIRD_PARTY.md`) | `test_voice`, `test_install` and `test_macos` |
 
 Run the whole suite once on the final commit, and again only if that commit changes. Someone who checks the same commit
 reads its log and repeats only what they doubt.

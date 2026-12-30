@@ -174,6 +174,7 @@ def replace(backend):
         size = os.fstat(fd).st_size
         folder = os.environ['XDG_RUNTIME_DIR']
         out, name = tempfile.mkstemp(dir=folder)
+        view_fd = None
         try:
             # both descriptors first, then no name: a killed window leaves no copy of the recording behind
             try:
@@ -191,7 +192,8 @@ def replace(backend):
                     view = view[os.write(out, view):]
             return view_fd
         except BaseException:
-            os.close(view_fd)
+            if view_fd is not None:
+                os.close(view_fd)
             raise
         finally:
             os.close(out)

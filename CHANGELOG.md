@@ -13,6 +13,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 - **The microphone menu, the dictation window and the settings show the same devices.** An answer from PipeWire that
   arrives late no longer overwrites a newer one, and the settings also take over an answer the window asked for.
+- **macOS: a dictation goes on when no more files can be opened.** Early recognition is then skipped; before, the error
+  could end the dictation.
 
 ## [1.18.0] - 2026-12-30
 
