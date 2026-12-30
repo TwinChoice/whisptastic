@@ -12337,6 +12337,8 @@ class KeptAudioTestCase(MockWindowTestCase):
                                  ('backend.model_ready', Mock(return_value=True)),
                                  ('backend.gpu_device', Mock(return_value=None)),
                                  ('voice.dictation_words', Mock(return_value=None)),
+                                 # The pressure probe waits for 50 ms that never pass on this clock.
+                                 ('backend.processors_busy', Mock(return_value=False)),
                                  ('backend.time.monotonic', Mock(side_effect=lambda: self.now))):
             patcher = patch(target, stand_in)
             patcher.start()
@@ -13634,8 +13636,9 @@ class WarmEngineTests(unittest.TestCase):
         # The child announces readiness, like bubblewrap's sandbox process, so kill() always sees one child.
         self.script = f'exec 3<&0; ({self.READY}exec wc -c <&3 >/dev/null) & wait'
         audio = self.record()
-        # what a process in an uninterruptible wait looks like: killed, but its pidfd stays silent
-        with patch('backend.os.pidfd_open', return_value=release):
+        # Only the killed engine gets the silent pipe. Python 3.15's subprocess.wait closes its own pidfd.
+        with patch('backend.os', wraps=os) as engine_os:
+            engine_os.pidfd_open.return_value = release
             audio.close()
         self.addCleanup(backend.still_ending)
         self.addCleanup(os.write, stuck, b'.')
