@@ -28,6 +28,7 @@ def mac_backend():
     """A backend of its own with the Mac functions put in, so the one the other tests use stays untouched."""
     spec = importlib.util.spec_from_file_location('backend_for_mac', HERE / 'backend.py')
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # on a Mac backend.py looks itself up there while it loads
     spec.loader.exec_module(module)
     macos.replace(module)
     return module
