@@ -7,7 +7,7 @@
 ```sh
 /usr/bin/python3 -B -m unittest -v                      # Unit-Tests, ohne Mikro, ohne Modell
 VOICE_INTEGRATION=1 /usr/bin/python3 -B -m unittest -v  # plus echte Erkennung mit eSpeak (Whisper, Parakeet CPU und GPU)
-tools/run_tests.py                                      # Unit-Tests in mehreren privaten Sandboxes zugleich (braucht KWin)
+scripts/check.sh                                        # lokales Gesamt-Gate: startet tools/run_tests.py in privaten Sandboxes (braucht KWin)
 ./install.sh --check                                    # Installation prüfen
 ./install.sh --self-test                                # dieselben Unit-Tests über den Installer
 ```
@@ -72,6 +72,7 @@ Release `VERSION` auf die nächste Nummer mit `-dev` setzen.
 | `hotkey.py` | Namen der Diktiertasten, ihre Terminal-Kodierungen, abgelehnte Tasten, Desktop-Prüfung |
 | `keytest.py` | `whisptastic --key-test`: misst, ob die Zusatztaste und die rechte Strg allein in diesem Terminal bei Programmen ankommen, und der einmalige Hinweis des Relays |
 | `dictionary.py` | persönliches Wörterbuch: Dateiformat, Whisper-Hinweis, Ersetzungen |
+| `sound.py` | Wiedergabe der Fehlertöne (`pw-play` unter Linux, `afplay` unter macOS) |
 | `agent-editor`, `bin/whisptastic-agent` | Adapter und Starter für Claude Code |
 | `codex-editor`, `bin/codex-voice` | Adapter und Starter für Codex |
 | `draft-editor`, `bin/agent-voice`, `bin/opencode-voice`, `bin/aider-voice`, `bin/agy-voice`, `bin/pi-voice` | Adapter und Starter für Agenten, die ihren Entwurf in `$TMPDIR` schreiben (OpenCode, Aider, Antigravity CLI, Pi) |
@@ -80,17 +81,19 @@ Release `VERSION` auf die nächste Nummer mit `-dev` setzen.
 | `harness.mjs` | Adapter für Pi und OMP (`registerVoice`) |
 | `bin/whisptastic` | Starter, lädt `gtk4-layer-shell` vor |
 | `start_voice.py`, `start_relay.py` | was die Starter ausführen: Python speichert für das Hauptskript keinen Bytecode, deshalb importieren diese `voice.py` und `relay.py`, die dann den von `install.sh` übersetzten Bytecode laden |
+| `macos.py`, `mac_launch.py`, `mac/`, `install-macos.sh` | experimentelles macOS-Backend, Starter, Swift-CoreAudio-Rekorder, `sandbox-exec`-Profile und Installer (Apple Silicon) |
 | `models.json` | Modellkatalog |
 | `voice.css`, `whisptastic.svg`, `whisptastic-mark.svg`, `icons/` | Aussehen (hell und dunkel), App-Icon, Zeichen, symbolische Icons |
-| `install.sh` | Einrichtung und Prüfung |
+| `install.sh` | Einrichtung und Prüfung für Linux und WSL2 |
 | `opencheck.py` | die letzte Stufe des Installers: öffnet das Fenster über den Menüeintrag und über das Relay |
-| `tools/sandbox.sh` | führt einen Befehl auf eigenem virtuellen Bildschirm, Session-Bus und Tonserver aus, um eine Änderung abseits des Desktops zu testen |
-| `tools/run_tests.py` | führt die Unit-Tests in mehreren dieser Sandboxes zugleich aus |
+| `scripts/check.sh`, `tools/sandbox.sh`, `tools/run_tests.py` | lokales Test-Gate sowie Sandboxes mit eigenem virtuellen Bildschirm, Session-Bus und Tonserver |
+| `tools/mac/` | Prüfungen und Workflow für Tests des macOS-Builds auf einem gehosteten Mac |
 | `tools/release/` | das Ein-Befehl-Skript und was ein Release packt und ausprobiert |
 | `test_voice.py` | Unit- und Integrationstests |
 | `test_relay_late_retry.py` | Prüfungen für Relay-Wiederholungen und wartende Dateien |
 | `test_relay_start.py` | Retry-Einstellung beim Relay-Start |
 | `test_install.py` | Installer-Datensicherheit, Manifest, Engine- und Lebenszyklustests |
+| `test_macos.py` | Unit-Tests für macOS-Backend, Starter und Installer |
 
 Im Code heißt die Standard-Ansicht `studio` und Mini `pill`. Das sind auch die Werte in `settings.json`.
 
@@ -114,5 +117,7 @@ Bei Antigravity CLI 1.6.5 wurde der Dateiname des Entwurfs geprüft; ein vollst�
 Agenten: Claude Code 2.1.341 (zuvor 2.1.328), codex-cli 0.177.3 (zuvor 0.165.0), Pi 1.8.0 (zuvor 1.6.0),
 OMP 19.1.1 (zuvor 19.0.1), OpenCode 2.4.0 (früherer Test), aider 0.86.2 (früherer Test), Herdr 0.9.5,
 whisper.cpp v1.9.5. Desktop: Fedora 44, KDE Plasma 6, PipeWire 1.6. Im Container: Fedora 44, Debian 13, Ubuntu 24.04,
-Arch Linux (Installer, Unit-Tests unter Headless-Weston und Vollinstallationsprüfungen). Andere Distributionen sind
+Arch Linux (Installer, Unit-Tests unter Headless-Weston und Vollinstallationsprüfungen). Experimentelle Proben (noch
+nicht auf einem echten persönlichen Rechner getestet): GitHubs gehostete Apple-Silicon-Macs (macOS 26) sowie eine
+virtualisierte Windows-11-WSL2-WSLg-Umgebung mit Windows Terminal 1.25. Andere Distributionen und Plattformen sind
 ungetestet.

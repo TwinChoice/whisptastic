@@ -47,6 +47,10 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   latest at the watchdog.
 - On WSL2, both sandboxes also load a seccomp-BPF filter that rejects `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32 syscalls (on x86_64), and non-native ABIs with `EPERM`, blocking those paths to WSL2's Hyper-V vsock channel.
 
+**macOS (experimental)**
+
+- macOS has no Bubblewrap or tmpfs runtime folder. `install-macos.sh` compiles a small Swift recorder (`mac/recorder.swift`) and runs it and `whisper.cpp` under `sandbox-exec` (`mac/engine.sb` deny-by-default, `mac/recorder.sb` allow-by-default denying network, file writes and reads in `$HOME`). Recordings, pending texts and agent drafts live in your private temporary folder on disk (`CS_DARWIN_USER_TEMP_DIR`, mode 0700), and standalone copies use plain `pbcopy` without a secret marker. Process memory is protected against attachment with `PT_DENY_ATTACH`. See [mac/README.md](../mac/README.md) for the exact comparison with Linux.
+
 ## What stays where
 
 - **Network and isolation.** `install.sh` downloads whisper.cpp from GitHub and models from Hugging Face. Like any
@@ -101,8 +105,9 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   waits with its key until that editor is closed, so the key never lands in nano or vim. For Aider it also waits while
   Aider answers (its terminal is in line mode), runs a program (`/run`, `/test`, a lint) or asks a yes/no question (the
   last line it printed contains `(Y)es/(N)o`), so the key never lands in that program or in the answer. The editor only
-  fills a file whose name matches the agent's draft (`<13 digits>.md` for OpenCode, `tmpXXXXXXXX.md` for Aider) in the
-  session's private folder. Any other file it opens in your normal editor, unchanged. A paste start marker only
+  fills a file whose name matches the agent's draft (`<13 digits>.md` for OpenCode, `tmpXXXXXXXX.md` for Aider,
+  `antigravity-prompt-<digits>.txt` or `jetski-prompt-<digits>.txt` for Antigravity CLI, `pi-editor-XXXXXX/prompt.md`
+  for Pi) in the session's private folder. Any other file it opens in your normal editor, unchanged. A paste start marker only
   counts while the agent has bracketed paste on, so pasted text cannot switch the key filter off. One limit stays: over
   SSH or in tmux, <kbd>Esc</kbd> followed at once by <kbd>Ctrl+V</kbd> can arrive as the same bytes as <kbd>Ctrl+Alt+V</kbd> and open Whisptastic.
 - **Key notice** (`~/.local/state/whisptastic/key-notice`, `0600`, folder 0700, not following a symbolic link): one line
@@ -132,7 +137,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
 - **Window state** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice, agy-voice, pi-voice): the relay tells the window when a last
   dictation is available (`{"state":"again"}`), forwards terminal <kbd>Right Ctrl</kbd> and <kbd>Esc</kbd> events before handover
   (`rctrl_tap`, `rctrl_release`, `rctrl_pause`) and, after the text line, reports how the handover goes, as JSON lines on the
-  window's stdin (`{"state":"late"}`). When the agent ends, the relay says so (`{"state":"agent_gone"}`). The window takes only eleven known states and two reasons, at most 256 bytes per
+  window's stdin (`{"state":"late"}`). When the agent ends, the relay says so (`{"state":"agent_gone"}`). The window takes only twelve known states and two reasons, at most 256 bytes per
   line and 4 KiB per read; anything else is dropped, terminal key lines are ignored after handover and handover states
   before it. The agent's
   name it shows comes from its own `--host`, never from these lines. The relay writes without blocking: a window that
@@ -150,9 +155,11 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   it without sending the line. If the desktop language changed, it ends by itself without an answer. In both cases, and if no answer comes
   within 0.2 s, it is gone before the relay starts a fresh window. It serves one dictation, and ends with the relay (also
   when that is killed) or after 10 minutes.
-- **Error sound:** `/usr/bin/pw-play` plays one of three bundled `.oga` files, outside bubblewrap. It gets a fixed path
+- **Error sound:** On Linux, `/usr/bin/pw-play` plays one of three bundled `.oga` files, outside bubblewrap. It gets a fixed path
   built only from the three known choices (never from text in `settings.json`), no shell, `/` as working folder,
   only `XDG_RUNTIME_DIR` and `PIPEWIRE_RUNTIME_DIR` from the environment, and no user data. It is not network-sandboxed.
+  On macOS, `/usr/bin/afplay` plays macOS's built-in alert sounds (`Tink.aiff`, `Basso.aiff`, `Sosumi.aiff`) with the
+  same fixed table.
 - **Hand-over** to the agent goes through a private pipe as JSON `{"version":1,"text":"…"}` (or `{"version":1,"again":true}`
   to repeat the relay's last dictation). Pi and OMP insert it with
   `ctx.ui.setEditorText()`. The terminal agents read it from their external editor file. Sending is always your key.

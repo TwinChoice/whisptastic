@@ -31,8 +31,8 @@ from the Ocean sound theme of KDE Plasma (ocean-sound-theme 6.8.3, https://inven
 © 2023 Guilherme Marçal Silva, licensed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 Whisptastic ships them unchanged.
 
-Whisptastic is an independent project and is not affiliated with or endorsed by Anthropic, OpenAI, NVIDIA, Google, KDE,
-Fedora, Hugging Face, or the makers of Claude Code, Codex, OpenCode, Aider, Ollama, Pi, OMP, Cursor, or Herdr. Their
+Whisptastic is an independent project and is not affiliated with or endorsed by Anthropic, OpenAI, NVIDIA, Google, Apple,
+Microsoft, KDE, Fedora, Hugging Face, or the makers of Claude Code, Codex, OpenCode, Aider, Ollama, Pi, OMP, or Herdr. Their
 names are only used to describe what Whisptastic works with.
 
 ---
@@ -68,6 +68,6 @@ aus dem Ocean-Klangthema von KDE Plasma (ocean-sound-theme 6.8.3, https://invent
 © 2023 Guilherme Marçal Silva, lizenziert unter [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 Whisptastic liefert sie unverändert mit.
 
-Whisptastic ist ein unabhängiges Projekt und nicht mit Anthropic, OpenAI, NVIDIA, Google, KDE, Fedora, Hugging Face
-oder den Machern von Claude Code, Codex, OpenCode, Aider, Ollama, Pi, OMP, Cursor oder Herdr verbunden oder von ihnen
+Whisptastic ist ein unabhängiges Projekt und nicht mit Anthropic, OpenAI, NVIDIA, Google, Apple, Microsoft, KDE, Fedora, Hugging Face
+oder den Machern von Claude Code, Codex, OpenCode, Aider, Ollama, Pi, OMP oder Herdr verbunden oder von ihnen
 unterstützt. Ihre Namen dienen nur dazu zu beschreiben, womit Whisptastic zusammenarbeitet.

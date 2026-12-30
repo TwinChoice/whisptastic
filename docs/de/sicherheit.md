@@ -49,6 +49,10 @@ nur lesbar.
   Prozess und endet mit ihm, spätestens beim Watchdog.
 - Unter WSL2 laden beide Sandboxen zusätzlich einen seccomp-BPF-Filter, der `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32-Syscalls (auf x86_64) und nicht-native ABIs mit `EPERM` ablehnt und damit diese Wege zum Hyper-V-vsock-Kanal blockiert.
 
+**macOS (experimentell)**
+
+- macOS hat kein Bubblewrap und keinen tmpfs-Laufzeitordner. `install-macos.sh` kompiliert einen kleinen Swift-Rekorder (`mac/recorder.swift`) und startet ihn sowie `whisper.cpp` unter `sandbox-exec` (`mac/engine.sb` nach dem Prinzip „standardmäßig verbieten“, `mac/recorder.sb` nach „standardmäßig erlauben“ mit Verbot von Netzwerk, Schreiben und Lesen im Home-Ordner). Aufnahmen, wartende Texte und Agenten-Entwürfe liegen im privaten temporären Ordner auf der Festplatte (`CS_DARWIN_USER_TEMP_DIR`, Rechte 0700), und eigenständige Kopien nutzen einfaches `pbcopy` ohne Geheimnis-Markierung. Der Prozessspeicher schützt sich mit `PT_DENY_ATTACH`. Der genaue Vergleich mit Linux steht in [mac/README.md](../../mac/README.md) (englisch).
+
 ## Was wo bleibt
 
 - **Netzwerk und Abschottung.** `install.sh` lädt whisper.cpp von GitHub und Modelle von Hugging Face. Wie bei
@@ -108,7 +112,9 @@ nur lesbar.
   Zeilenmodus), ein Programm ausführt (`/run`, `/test`, ein Lint) oder eine Ja/Nein-Frage stellt (die zuletzt
   ausgegebene Zeile enthält `(Y)es/(N)o`). So landet die Taste nie in diesem Programm oder in der Antwort. Der Editor
   füllt nur eine Datei, deren Name zum Entwurf des Agenten passt (`<13 Ziffern>.md` bei OpenCode, `tmpXXXXXXXX.md` bei
-  Aider), im privaten Ordner der Sitzung. Jede andere Datei öffnet er unverändert in deinem normalen Editor. Eine Einfüge-Startmarke zählt nur, solange der Agent Bracketed Paste eingeschaltet hat,
+  Aider, `antigravity-prompt-<Ziffern>.txt` oder `jetski-prompt-<Ziffern>.txt` bei Antigravity CLI,
+  `pi-editor-XXXXXX/prompt.md` bei Pi), im privaten Ordner der Sitzung. Jede andere Datei öffnet er unverändert in
+  deinem normalen Editor. Eine Einfüge-Startmarke zählt nur, solange der Agent Bracketed Paste eingeschaltet hat,
   eingefügter Text kann den Tastenfilter also nicht abschalten. Eine Grenze bleibt: Über SSH oder in tmux kann <kbd>Esc</kbd> mit
   sofort folgendem <kbd>Strg+V</kbd> dieselben Bytes ergeben wie <kbd>Strg+Alt+V</kbd> und Whisptastic öffnen.
 - **Tastenhinweis** (`~/.local/state/whisptastic/key-notice`, `0600`, Ordner 0700, folgt keinem symbolischen Link): eine
@@ -138,7 +144,7 @@ nur lesbar.
 - **Fensterzustand** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice, agy-voice, pi-voice): Das Relay meldet dem Fenster, wenn ein
   letztes Diktat bereitliegt (`{"state":"again"}`), reicht vor der Übergabe Terminal-Ereignisse für die rechte <kbd>Strg</kbd> und
   <kbd>Esc</kbd> weiter (`rctrl_tap`, `rctrl_release`, `rctrl_pause`) und meldet nach der Textzeile, wie die Übergabe läuft, als JSON-Zeilen auf
-  dessen stdin (`{"state":"late"}`). Endet der Agent, meldet das Relay das (`{"state":"agent_gone"}`). Das Fenster nimmt nur elf bekannte Zustände und zwei Gründe an, höchstens
+  dessen stdin (`{"state":"late"}`). Endet der Agent, meldet das Relay das (`{"state":"agent_gone"}`). Das Fenster nimmt nur zwölf bekannte Zustände und zwei Gründe an, höchstens
   256 Byte pro Zeile und 4 KiB pro Lesen; alles andere wird verworfen, Terminal-Tastenzeilen werden nach der Übergabe
   und Übergabezustände davor ignoriert.
   Den Agentennamen, den es zeigt, kennt es aus seinem eigenen `--host`, nie aus diesen Zeilen. Das Relay schreibt, ohne
@@ -159,10 +165,11 @@ nur lesbar.
   schicken. Hat sich die Sprache des Desktops geändert, endet er von selbst ohne Antwort. In beiden Fällen, und wenn innerhalb von 0,2 s keine Antwort kommt,
   ist er weg, bevor das Relay ein neues Fenster startet. Er dient einem Diktat und endet mit dem Relay (auch wenn dieses
   hart beendet wird) oder nach 10 Minuten.
-- **Fehlerton:** `/usr/bin/pw-play` spielt eine von drei mitgelieferten `.oga`-Dateien, außerhalb von bubblewrap. Es
+- **Fehlerton:** Unter Linux spielt `/usr/bin/pw-play` eine von drei mitgelieferten `.oga`-Dateien, außerhalb von bubblewrap. Es
   bekommt einen festen Pfad, gebildet nur aus den drei bekannten Auswahlen (nie aus Text in `settings.json`), keine
   Shell, `/` als Arbeitsordner, aus der Umgebung nur `XDG_RUNTIME_DIR` und `PIPEWIRE_RUNTIME_DIR` und keine
-  Nutzerdaten. Der Prozess ist nicht vom Netzwerk abgeschottet.
+  Nutzerdaten. Der Prozess ist nicht vom Netzwerk abgeschottet. Unter macOS spielt `/usr/bin/afplay` über dieselbe feste
+  Tabelle die Systemtöne von macOS (`Tink.aiff`, `Basso.aiff`, `Sosumi.aiff`).
 - **Übergabe** an den Agenten über eine private Pipe als JSON `{"version":1,"text":"…"}` (oder
   `{"version":1,"again":true}`, um das letzte Diktat des Relays erneut anzufordern). Pi und OMP fügen sie mit
   `ctx.ui.setEditorText()` ein. Die Terminal-Agenten lesen sie aus ihrer Datei für den externen Editor. Abschicken ist
