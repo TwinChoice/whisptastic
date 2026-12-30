@@ -66,6 +66,7 @@ done
 EXTENSIONS=("pi:$HOME/.pi/agent" "omp:$HOME/.omp/agent")
 
 if [[ $MODE == uninstall ]]; then
+  [[ ! -L $TARGET ]] || fail "$TARGET is a link. Nothing was changed."
   for name in "${COMMANDS[@]}"; do
     ! ours "$BIN/$name" || { rm -f -- "$BIN/$name"; printf 'removed %s\n' "$BIN/$name"; }
   done
@@ -73,7 +74,6 @@ if [[ $MODE == uninstall ]]; then
     file="${entry#*:}/extensions/whisptastic.ts"
     if [[ -f $file ]] && grep -qF "$TARGET/harness.mjs" "$file"; then rm -f -- "$file"; printf 'removed %s\n' "$file"; fi
   done
-  if [[ -L $TARGET ]]; then fail "$TARGET is a link, not removed."; fi
   rm -rf -- "$TARGET"
   printf 'Whisptastic is removed. Your settings in ~/.config/whisptastic stay.\n'
   exit 0

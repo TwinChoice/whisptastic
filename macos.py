@@ -175,6 +175,11 @@ def replace(backend):
         folder = os.environ['XDG_RUNTIME_DIR']
         out, name = tempfile.mkstemp(dir=folder)
         try:
+            # both descriptors first, then no name: a killed window leaves no copy of the recording behind
+            try:
+                view_fd = os.open(name, os.O_RDONLY | os.O_CLOEXEC)
+            finally:
+                os.unlink(name)
             at = 0
             while at < size:
                 part = os.pread(fd, min(1 << 20, size - at), at)
@@ -184,10 +189,12 @@ def replace(backend):
                 view = memoryview(part)
                 while view:
                     view = view[os.write(out, view):]
-            return os.open(name, os.O_RDONLY | os.O_CLOEXEC)
+            return view_fd
+        except BaseException:
+            os.close(view_fd)
+            raise
         finally:
             os.close(out)
-            os.unlink(name)
 
     def disable_core_dumps():
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -202,7 +209,7 @@ def replace(backend):
 
     def recorder_command(_path, target):
         return sandbox('recorder.sb', RECORDER, ['record', mic_uid(target), str(backend.HOLD_SECONDS + 2)],
-                       (('HOME', Path.home()), ('RECORDER', RECORDER)))
+                       (('HOME', Path.home().resolve()), ('RECORDER', RECORDER)))
 
     def recorder_error(diagnostic):
         return 'error.mic_permission' if PERMISSION_MARK in diagnostic else None

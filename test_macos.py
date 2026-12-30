@@ -171,6 +171,30 @@ class LauncherTests(Folder):
         self.assertEqual(seen['args'], ['--agent', 'claude', '--', str(self.folder / 'bin/claude'), '--continue'])
         self.assertFalse(work.exists())
 
+    def test_the_agent_keeps_the_users_umask(self):
+        """What the agent writes for a user with umask 077 stays unreadable to others, as on Linux."""
+        self.program(self.folder / 'bin', 'claude')
+        seen = []
+
+        def relay(args, lock):
+            seen.append(os.umask(0o077))
+
+        self.addCleanup(os.umask, os.umask(0o077))
+        env = {'PATH': str(self.folder / 'bin'), 'XDG_RUNTIME_DIR': str(self.folder)}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(mac_launch, 'relay', relay):
+            mac_launch.main(['claude'])
+        self.assertEqual(seen, [0o077])
+
+    def test_a_leftover_that_cannot_be_changed_does_not_stop_the_next_start(self):
+        work, lock = mac_launch.draft_folder(self.folder, 'aider')
+        (work / 'made-by-root').mkdir()
+        os.close(lock)
+        # what chmod answers for a folder another user owns, which a test cannot create
+        with mock.patch.object(os, 'chmod', side_effect=PermissionError(1, 'Operation not permitted')):
+            fresh, held = mac_launch.draft_folder(self.folder, 'aider')
+        os.close(held)
+        self.assertTrue(fresh.is_dir())
+
     def test_opencode_keeps_the_users_keys_and_gets_the_editor_key(self):
         env = {'OPENCODE_CLI_CONFIG_CONTENT': json.dumps({'theme': 'x', 'keybinds': {'prompt.editor': 'ctrl+e'}})}
         mac_launch.opencode_config(env)

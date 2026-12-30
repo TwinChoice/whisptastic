@@ -27,7 +27,8 @@ as Meta key".
 | --- | --- | --- |
 | Bubblewrap around the engine | `sandbox-exec`, deny by default | file names and sizes stay readable; Apple marks `sandbox-exec` deprecated |
 | Bubblewrap around the recorder | `sandbox-exec`, allow by default | only the network, writing files and reading the home folder are denied |
-| recordings and texts in memory | unlinked files in your private temporary folder | they touch the disk |
+| recordings and texts in memory | files in your private temporary folder | they touch the disk; undelivered texts and agent drafts stay there until the next dictation or start |
+| the clipboard marks a copy as secret | plain `pbcopy` | clipboard managers and Universal Clipboard may keep or pass on a copied text |
 | Right Ctrl alone | not available | Terminal reports no single modifier key |
 | shell integration | not available | start agents with `whisptastic-agent claude`, `codex-voice`, `opencode-voice` and so on |
 

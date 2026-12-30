@@ -8,6 +8,7 @@ commands of the same names, which run this file.
   mac_launch.py opencode|aider|agy|pi|claude [ARGS...]  the agent behind the terminal relay
   mac_launch.py herdr|codex [ARGS...]
 """
+import contextlib
 import fcntl
 import json
 import os
@@ -90,7 +91,8 @@ def remove_unused(folder, pending=None):
             for name in folders:  # a tool may leave a folder without write permission behind
                 inner = os.path.join(root, name)
                 if not os.path.islink(inner):
-                    os.chmod(inner, 0o700)
+                    with contextlib.suppress(OSError):  # another user's folder stays, the launch goes on
+                        os.chmod(inner, 0o700)
         shutil.rmtree(folder, ignore_errors=True)
         if pending is not None:
             shutil.rmtree(pending, ignore_errors=True)
@@ -194,7 +196,6 @@ def start_draft_agent(name, args):
             # its background service would outlive the session and keep this environment
             if not any(a in ('--server', '--standalone') or a.startswith('--server=') for a in args):
                 args = ['--standalone', *args]
-        os.umask(0o022)
         return relay(['--agent', name, '--', program, *args], lock)
     finally:
         os.close(lock)
@@ -202,7 +203,7 @@ def start_draft_agent(name, args):
 
 
 def without_relay(name, program, args, reason):
-    print(f'whisptastic: {reason}, so {name} starts without dictation. `command {name}` or WHISPTASTIC_NO_RELAY=1 '
+    print(f'whisptastic: {reason}, so {name} starts without dictation. `command {name}` '
           'skips Whisptastic.', file=sys.stderr)
     os.environ['WHISPTASTIC_AGENT_VOICE'] = f'{os.environ.get("WHISPTASTIC_AGENT_VOICE", "")} {name}'
     os.environ['WHISPTASTIC_NO_RELAY'] = '1'
