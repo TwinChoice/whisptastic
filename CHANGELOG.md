@@ -13,7 +13,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 - Antigravity CLI 1.6.5 draft names are recognised when handing text to the editor.
 - The waveform in the dictation window follows the voice for the whole recording. It no longer goes flat after
-  speaking without a pause, or with a microphone that carries hum, rumble or a DC offset.
+  speaking without a pause, or with a microphone that carries hum, rumble or a DC offset, and hum or room noise
+  alone no longer shows as a voice.
 
 ### Added
 

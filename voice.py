@@ -106,11 +106,9 @@ DEFAULT_POSITION = 0.5  # horizontal centre of the layer as a share of the monit
 # the layer shows where it is, and the next enter-monitor event places it.
 HIDDEN_OPACITY = 0.01
 WAVE_BARS = 128  # 25 ms per point: the last ~3 s of speech
-WAVE_NOISE = -55.0  # dBFS start guess for the room noise
-WAVE_NOISE_MAX = -40.0  # dBFS; anything louder is someone speaking, so talking without a pause never empties the wave
-NOISE_RISE = 0.05  # dB per 25 ms frame a room noise estimate may climb; it falls at once
-NOISE_SETTLE = 40  # frames (1 s) before that limit: a stream's faint first frames must not hold the estimate down
 NOISE_WINDOW = 120  # 3 s of 25 ms frames; quietest 10 % = room noise, loudest 10 % = full height
+WAVE_SPEECH_SPREAD = 8.0  # dB between the two: speech swings further, room noise and hum stay within this
+WAVE_SPEECH_DEPTH = 12.0  # dB below the loudest 10 % that always show while someone speaks
 WAVE_GATE = 4.0  # dB above the tracked noise that still shows as flat
 MUTED_DB = -72.0  # a muted mic delivers about -84 dBFS; a real room is near -50
 MUTED_TICKS = 80  # 2 s of 25 ms frames
@@ -561,29 +559,24 @@ class LevelMeter:
 
     def reset(self):
         self.levels.extend([0.0] * WAVE_BARS)
-        self.noise = WAVE_NOISE
         self.history = deque(maxlen=NOISE_WINDOW)
-        self.peak = WAVE_NOISE + WAVE_GATE + WAVE_MIN_SPAN
 
     def push(self, db):
         """Add one 25 ms voice level (RMS dBFS behind the 100 Hz high-pass) and return the displayed height 0..1."""
-        if db > -100.0:  # digital silence, as from a stream that is starting, says nothing about the room
+        if db >= MUTED_DB:  # a muted or starting stream says nothing about the room
             self.history.append(db)
+        value = 0.0
+        if self.history:
             ordered = sorted(self.history)
-            if len(ordered) >= 20:
-                # Quietest 10 % = room noise (gaps between words), loudest 10 % = a typical loud syllable.
-                # Using the 90th percentile instead of the maximum lets normal speech reach full height.
-                quiet = min(ordered[len(ordered) // 10], WAVE_NOISE_MAX)
-                # Slow to rise: three seconds of speech without a pause must not turn into "room noise".
-                self.noise = quiet if len(self.history) <= NOISE_SETTLE else min(quiet, self.noise + NOISE_RISE)
-                ceiling = ordered[len(ordered) * 9 // 10]
-            else:
-                # First 0.5 s: too short for percentiles; the quietest frame so far is the best noise guess.
-                self.noise = min(ordered[0], WAVE_NOISE_MAX)
-                ceiling = ordered[-1]
-            self.peak = max(ceiling, self.noise + WAVE_GATE + WAVE_MIN_SPAN)
-        low = self.noise + WAVE_GATE
-        value = max(0.0, min(1.0, (db - low) / (self.peak - low))) ** WAVE_CURVE
+            count = len(ordered)
+            # Never the single quietest frame: the first one of a stream can be faint.
+            quiet = ordered[min(count - 1, max(1, count // 10))]
+            loud = ordered[count * 9 // 10]
+            low = quiet + WAVE_GATE
+            if loud - quiet >= WAVE_SPEECH_SPREAD:
+                low = min(low, loud - WAVE_SPEECH_DEPTH)  # without a pause the quietest frames are speech, not room
+            peak = max(loud, low + WAVE_MIN_SPAN)
+            value = max(0.0, min(1.0, (db - low) / (peak - low))) ** WAVE_CURVE
         previous = self.levels[-1]
         value = value if value >= previous else previous * 0.35 + value * 0.65  # quick, soft fall
         self.levels.append(value)

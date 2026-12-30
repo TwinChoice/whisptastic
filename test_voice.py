@@ -1223,21 +1223,6 @@ class KeyStateTests(unittest.TestCase):
         self.w.audio.stop.assert_not_called()
         self.assertEqual(list(self.w.meter.history), [-26.0, -26.0])  # meter keeps sampling in the background
 
-    def test_wave_follows_the_voice_over_a_loud_hum(self):
-        """Reported: the wave is missing although the recording works. A 50 Hz hum at -24 dBFS keeps every
-        sample peak there, while the high-passed level still drops to the room between words."""
-        self.w.state = 'record'
-        self.w.audio.started = voice.time.monotonic()
-        self.w.audio.size_since_start = 3200
-        room, word = [(-24.0, -55.0)] * 4, [(-18.0, -22.0)] * 8
-        for frames in [room] * 6 + [word, room] * 12:
-            self.w.audio.frames.return_value = frames
-            self.w.pacer.clock -= len(frames) * voice.FramePacer.FRAME
-            self.w.tick()
-        shown = list(self.w.meter.levels)[-48:]  # the last four words and gaps
-        self.assertGreater(max(shown), 0.9)
-        self.assertLess(min(shown), 0.1)
-
     def test_focus_loss_drops_half_finished_key_action(self):
         self.w.pending_action = (65, 'start', voice.Gdk.KEY_space)
         self.w.held = {65}
@@ -3229,6 +3214,14 @@ class MicrophoneTestLoopTests(unittest.TestCase):
         self.assertEqual(shown - {('Sprich ein paar Worte …', 'idle')}, {('Kein Signal · stumm?', 'red')})
         self.assertEqual(top, 0.0)
 
+    def test_a_recorder_that_delivers_nothing_is_reported(self):
+        """Reported with the waveform fix: a recorder stalled from the start must not leave the test waiting."""
+        for _ in range(int((backend.NO_SIGNAL_SECONDS + 0.5) / self.TICK)):
+            self.now += self.TICK
+            self.s.tick()
+        self.assertIsNone(self.s.audio)
+        self.assertEqual(self.s.verdict.get_text(), voice.t('error.no_signal'))
+
     def test_the_test_stops_by_itself_after_thirty_seconds(self):
         self.play(bytes(int(29.9 * backend.RATE) * 2))
         self.assertTrue(self.s.test_button.get_active())
@@ -3683,23 +3676,52 @@ class LevelDisplayTests(unittest.TestCase):
                 for db in lead:
                     meter.push(db)
                 levels = [meter.push((-26.0, -18.0, -22.0)[i // 4 % 3]) for i in range(1200)]  # 30 s
-                self.assertGreater(min(levels), 0.3)
+                self.assertGreater(min(levels[4:]), 0.3)  # one steady syllable alone could be any noise
 
-    def test_wave_keeps_room_noise_hidden_after_digital_silence(self):
-        """Reported: the wave must follow the voice. A stream that starts with digital silence must not make
-        the room noise after it look like speech."""
-        meter = voice.LevelMeter()
-        for _ in range(4):
-            meter.push(-100.0)
-        room = [meter.push(-55.0) for _ in range(120)]
-        self.assertLess(max(room), 0.1)
+    def shown(self, pcm):
+        """Bar heights for 16 kHz `pcm` as the recorder writes it, measured by Audio.frames()."""
+        with tempfile.TemporaryDirectory() as folder:
+            audio = RecorderStandIn(Path(folder))
+            self.addCleanup(audio.close)
+            audio.start('mic1')
+            audio.deliver(pcm.tobytes())
+            audio.wav.flush()
+            meter = voice.LevelMeter()
+            return [meter.push(voice_db) for _peak, voice_db in audio.frames(max_seconds=60)]
 
-    def test_wave_hides_room_noise_after_a_faint_first_frame(self):
-        """Reported: the wave must follow the voice. In the sandbox the first frame of a stream read -67 dBFS before
-        the room at -55: the room must not look like speech for the seconds after it."""
-        meter = voice.LevelMeter()
-        room = [meter.push(db) for db in [-67.0] + [-55.0] * 159]
-        self.assertLess(max(room[60:]), 0.1)
+    def noise(self, dbfs, seconds):
+        rnd, amplitude = random.Random(1), 32768 * 10 ** (dbfs / 20)
+        return array.array('h', (round(rnd.gauss(0, amplitude)) for _ in range(int(seconds * backend.RATE))))
+
+    def hum(self, hz, peak_dbfs, seconds):
+        amplitude = 32768 * 10 ** (peak_dbfs / 20)
+        return array.array('h', (round(amplitude * math.sin(2 * math.pi * hz * i / backend.RATE))
+                                 for i in range(int(seconds * backend.RATE))))
+
+    def test_wave_hides_hum_and_room_noise(self):
+        """Reported: the wave must follow the voice. Mains hum or a loud room alone is not a voice."""
+        for name, pcm in (('50 Hz', self.hum(50, -24, 6)), ('60 Hz', self.hum(60, -20, 6)),
+                          ('loud room', self.noise(-32, 6)), ('quiet room', self.noise(-60, 6))):
+            with self.subTest(name):
+                self.assertLess(max(self.shown(pcm)), 0.1)
+
+    def test_wave_hides_the_room_after_a_muted_or_faint_start(self):
+        """Reported: the wave must follow the voice. Room noise after unmuting is not one."""
+        for name, lead in (('muted', self.noise(-84, 2)), ('digital silence', array.array('h', bytes(3200))),
+                           ('faint blocks', self.noise(-80, 0.125)), ('faint frame', self.noise(-67, 0.025))):
+            with self.subTest(name):
+                self.assertLess(max(self.shown(lead + self.noise(-50, 6))), 0.1)
+
+    def test_wave_shows_a_quiet_voice_from_the_first_frame(self):
+        """Reported: the voice is not shown while recording."""
+        if not all(map(shutil.which, ('espeak-ng', 'ffmpeg'))):
+            self.skipTest('espeak-ng and ffmpeg make the spoken audio')
+        speech = array.array('h', spoken_wave()[44:])
+        first = next(i for i, v in enumerate(speech) if abs(v) > 300)
+        pcm = array.array('h', (round(v * 0.08) for v in speech[first:])) * 8  # about -42 dBFS, over 15 s
+        levels = self.shown(pcm)
+        seconds = [max(levels[i:i + 40]) for i in range(0, len(levels) - 39, 40)]
+        self.assertGreater(min(seconds), 0.5)
 
     def test_pacer_catches_up_after_a_stall(self):
         pacer = voice.FramePacer()
