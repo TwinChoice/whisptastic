@@ -172,7 +172,7 @@ def configure(port):
 def main():
     server = Server(('127.0.0.1', 0), Api)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    configure(server.server_port)
+    configure(server.server_address[1])
     run('say', '-o', str(OUT / 'sentence.wav'), '--data-format=LEI16@16000', 'Please add a test for the login page.')
     # the Terminal window that shows whichever agent is checked
     run('tmux', 'new-session', '-d', '-s', 'home', '-x', '110', '-y', '32', 'sleep 3600')
