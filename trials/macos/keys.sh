@@ -1,5 +1,6 @@
 #!/bin/bash
 # Which bytes Terminal.app delivers for candidate dictation keys, typed by System Events. Usage: keys.sh OUTDIR
+[[ ${GITHUB_ACTIONS:-} == true ]] || { echo 'This trial runs only on a hosted GitHub Mac.' >&2; exit 1; }
 out=${1:?} here=$(cd "$(dirname "$0")" && pwd)
 printf '#!/bin/bash\n"%s" "%s/keys.py" "%s/keys.txt"\n' "$(command -v python3)" "$here" "$out" > "$out/../keys.command"
 chmod +x "$out/../keys.command"

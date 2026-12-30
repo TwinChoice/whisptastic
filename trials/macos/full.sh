@@ -2,6 +2,7 @@
 # The whole trial on one hosted Mac. TRIAL_SCOPE=engine stops after build, recognition and protections.
 # Each step records its own failure and the next one still runs. Usage: full.sh OUTDIR
 set -uo pipefail
+[[ ${GITHUB_ACTIONS:-} == true ]] || { echo 'This trial runs only on a hosted GitHub Mac.' >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd) out=${1:?}
 mkdir -p "$out" "$HOME/bin"
 step() {

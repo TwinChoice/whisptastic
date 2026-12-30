@@ -1,4 +1,4 @@
-# Copyright (C) 2026 LabHali
+# Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 """macOS trial: the unchanged dictation window (voice.py) on GTK's macOS backend.
 

@@ -17,6 +17,8 @@ HOME = Path.home()
 OUT = Path(sys.argv[1]).resolve()
 KEY = 'sk-ant-trial-000000000000000000000000'
 requests = []
+if os.environ.get('GITHUB_ACTIONS') != 'true':
+    raise SystemExit('This trial runs only on a hosted GitHub Mac.')
 
 
 class Api(http.server.BaseHTTPRequestHandler):

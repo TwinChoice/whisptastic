@@ -7,6 +7,9 @@ import sys
 
 import mac
 
+if os.environ.get('GITHUB_ACTIONS') != 'true':
+    raise SystemExit('This trial runs only on a hosted GitHub Mac.')
+
 backend = mac.apply()
 HOME = Path.home()
 canary = HOME / 'canary.txt'

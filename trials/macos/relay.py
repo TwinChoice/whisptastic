@@ -1,4 +1,4 @@
-# Copyright (C) 2026 LabHali
+# Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 """macOS trial: the unchanged terminal relay behind the stand-ins of mac.py. Usage as relay.py."""
 import runpy

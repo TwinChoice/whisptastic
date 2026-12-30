@@ -7,10 +7,13 @@ Mac, with stand-ins (`mac.py`) for the calls that only Linux has. Nothing here i
 
 It runs only on GitHub's hosted Macs, from a private repository: `assemble.sh DIR` puts the published source and this
 trial into a checkout of it. A push to `run/mic-*`, `run/full-*` or `run/intel-*` starts one job; results return on a
-`results/…` branch. macOS minutes count against the account's included minutes. `audio_setup.sh` installs an audio
-driver, so do not run it on a Mac you use.
+`results/…` branch. macOS minutes count against the account's included minutes. Do not run the trial on a Mac you use:
+it installs an audio driver with `sudo`, changes Terminal's settings and overwrites files in the home folder. The
+scripts that do this stop outside GitHub Actions.
 
 ## What the trial found (hosted macOS 26.7)
+
+These results hold for the published 1.16.0 source the runs used; the stand-ins do not fit later sources yet.
 
 - Feasible. One spoken sentence reached Claude Code 2.1.341's input line unsent, through the relay, in a terminal.
 - whisper.cpp v1.9.5 at the pinned commit builds on Apple chips (about 30 s) and Intel (about 75 s, without Metal).

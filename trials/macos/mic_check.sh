@@ -2,6 +2,7 @@
 # First question of the trial: can a hosted Mac record from a virtual microphone, without a permission window?
 # Once from the job's own shell, once from a command inside Terminal.app. Usage: mic_check.sh OUTDIR
 set -uo pipefail
+[[ ${GITHUB_ACTIONS:-} == true ]] || { echo 'This trial runs only on a hosted GitHub Mac.' >&2; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd) out=$1
 mkdir -p "$out"
 { sw_vers; uname -m; python3 --version; } > "$out/system.txt" 2>&1

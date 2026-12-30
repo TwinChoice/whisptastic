@@ -1,4 +1,4 @@
-# Copyright (C) 2026 LabHali
+# Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 """macOS trial: stands in for the Linux-only calls so the unchanged relay, editor adapter and window run on a Mac.
 

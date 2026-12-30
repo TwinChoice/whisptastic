@@ -1,4 +1,4 @@
-// Copyright (C) 2026 LabHali
+// Copyright (C) 2026 TwinChoice
 // SPDX-License-Identifier: GPL-3.0-or-later
 // macOS trial: stands in for pw-record. Raw 16 kHz mono s16 from the default input to stdout until stdin closes.
 import AVFoundation
