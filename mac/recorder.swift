@@ -112,9 +112,11 @@ func record(_ uid: String, _ seconds: Double) {
         say("error: could not open the input")
         exit(4)
     }
-    var name = device as CFString
+    // the property is a CFStringRef: passed unmanaged, so Swift hands over the pointer and not its own storage
+    let id = device as CFString
+    var name = Unmanaged.passUnretained(id)
     guard AudioQueueSetProperty(input, kAudioQueueProperty_CurrentDevice, &name,
-                                UInt32(MemoryLayout<CFString>.size)) == noErr else {
+                                UInt32(MemoryLayout<Unmanaged<CFString>>.size)) == noErr else {
         say("error: could not select the input device")
         exit(4)
     }
