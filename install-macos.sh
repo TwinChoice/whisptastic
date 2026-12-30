@@ -58,7 +58,11 @@ command_of() {
 ours() { [[ -f $1 && ! -L $1 ]] && head -c 256 "$1" | grep -qF "$MARK"; }
 
 # The Pi and OMP extension texts, taken from install.sh.
-eval "$(sed -n '/^emit_pi_extension() {$/,/^}$/p; /^emit_omp_extension() {$/,/^}$/p' "$HERE/install.sh")"
+# A function there ends at the "}" after its here-document: the extension inside has braces of its own.
+for agent in pi omp; do
+  eval "$(sed -n "/^emit_${agent}_extension() {\$/,/^EOF\$/p" "$HERE/install.sh")
+}"
+done
 EXTENSIONS=("pi:$HOME/.pi/agent" "omp:$HOME/.omp/agent")
 
 if [[ $MODE == uninstall ]]; then
