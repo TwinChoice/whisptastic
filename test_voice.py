@@ -2663,6 +2663,18 @@ class SettingsWindowTests(unittest.TestCase):
             s.threads.set_value(3)
         self.assertEqual(s.hardware_sub.get_text(), i18n.t('sub.hardware_cpu', threads=3))
 
+    def test_mac_hardware_offers_threads_without_claiming_a_missing_card(self):
+        """Mac settings regression: the CPU-only engine does not inventory graphics cards."""
+        from test_macos import mac_backend
+        with patch.object(voice, 'MAC', True), patch.object(self.sw, 'detect_hardware', mac_backend().detect_hardware):
+            settings = self.sw.SettingsWindow(self.w)
+        self.addCleanup(settings.close, show_main=False)
+        hardware = settings.threads.get_ancestor(voice.Gtk.Revealer)
+        labels = [w.get_text() for w in self.widgets(hardware) if isinstance(w, voice.Gtk.Label)]
+        self.assertIn(i18n.t('row.cpu'), labels)
+        self.assertNotIn(i18n.t('sub.gpu_none'), labels)
+        self.assertNotIn(i18n.t('row.gpu'), labels)
+
     def test_threads_spinner_caps_saved_high_value_without_rewriting_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
             settings_path = Path(tmp) / 'settings.json'
