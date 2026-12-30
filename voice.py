@@ -569,8 +569,9 @@ class LevelMeter:
         if self.history:
             ordered = sorted(self.history)
             count = len(ordered)
-            # Never the single quietest frame: the first one of a stream can be faint.
-            quiet = ordered[min(count - 1, max(1, count // 10))]
+            # From the fifth frame on never the single quietest one: the first of a stream can be faint. Before that
+            # it may be the only room sound ahead of the first word.
+            quiet = ordered[count // 10 if count < 5 else max(1, count // 10)]
             loud = ordered[count * 9 // 10]
             low = quiet + WAVE_GATE
             if loud - quiet >= WAVE_SPEECH_SPREAD:

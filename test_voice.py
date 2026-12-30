@@ -3710,7 +3710,7 @@ class LevelDisplayTests(unittest.TestCase):
         for name, lead in (('muted', self.noise(-84, 2)), ('digital silence', array.array('h', bytes(3200))),
                            ('faint blocks', self.noise(-80, 0.125)), ('faint frame', self.noise(-67, 0.025))):
             with self.subTest(name):
-                self.assertLess(max(self.shown(lead + self.noise(-50, 6))), 0.1)
+                self.assertLess(max(self.shown(lead + self.noise(-50, 6))[10:]), 0.1)  # past the first 250 ms
 
     def test_wave_shows_a_quiet_voice_from_the_first_frame(self):
         """Reported: the voice is not shown while recording."""
