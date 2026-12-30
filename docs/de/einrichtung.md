@@ -46,6 +46,10 @@ Nur für die Integrationstests: `espeak-ng` und `ffmpeg`.
 Andere Distributionen sind ungetestet. `install.sh` prüft Befehle und Dateien statt Paketnamen, daher können
 entsprechende Bibliotheken dort funktionieren.
 
+**Datenschutz:** Whisptastic nimmt lokal auf und sendet den Entwurf nicht ab. Das Zielprogramm kann ihn speichern oder
+verarbeiten. Details dazu, was im Speicher bleibt, was auf Platte landet und was die Zielprogramme behalten, stehen in
+[Sicherheit und Datenschutz](sicherheit.md).
+
 ## Windows (WSL2)
 
 Whisptastic lässt sich in **WSL2** unter Windows 11 mit dem Linux-Installer und der Bubblewrap-Sandbox betreiben, gilt aber **noch nicht als für Windows unterstützt**: Es wurde bislang nur in einer virtualisierten Windows-11-WSL2-Umgebung erprobt, noch nie auf einem echten Windows-PC.
@@ -65,7 +69,7 @@ Führe den [einen Befehl](#ein-befehl) oder `./install.sh` aus einem Quellcode-K
 - **Nur Agenten innerhalb von WSL2** werden erreicht. Native Windows-Agenten außerhalb von WSL2 gehören nicht dazu.
 - **Geschwindigkeit und Darstellung:** Unter WSL2 setzt Whisptastic standardmäßig `GSK_RENDERER=cairo` und `OMP_WAIT_POLICY=passive`, um Software-GL- und Spin-Wait-Last zu verringern. Die Erkennung läuft auf dem Prozessor.
 - **Sandbox:** Zusätzlich zu den Bubblewrap-Namespaces laden die Sandboxen unter WSL2 einen seccomp-Filter, der `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32-Syscalls (auf x86_64) und nicht-native ABIs mit `EPERM` ablehnt, um den Hyper-V-vsock-Zugriff auf den Windows-Host zu blockieren.
-- **Erstes Halten nach Kaltstart:** In der virtualisierten WSL2-Probe öffnete das erste Halten von <kbd>Rechte Strg</kbd> nach einem Kaltstart das Fenster pausiert und nahm nichts auf; das nächste Halten funktionierte (zuvor auch mit der unveränderten App beobachtet, Ursache nicht geklärt).
+- **Erstes Halten nach Kaltstart:** In der virtualisierten WSL2-Probe öffnete das erste Halten von <kbd>Rechte Strg</kbd> nach einem Kaltstart das Fenster pausiert bei 00:00 und nahm nichts auf; das nächste Halten funktionierte (zuvor auch mit der unveränderten App beobachtet, Ursache nicht geklärt).
 
 **Noch nicht auf einem echten Windows-PC getestet**
 
@@ -90,10 +94,6 @@ cd whisptastic &&
 `./install-macos.sh --check` meldet, was fehlt, ohne etwas zu ändern; `./install-macos.sh --uninstall` entfernt Programmdateien, Starter, Erweiterungen, Engine und Modelle (die Einstellungen in `~/.config/whisptastic` bleiben liegen).
 
 Bei der ersten Aufnahme fragt macOS, ob dein Terminal das Mikrofon nutzen darf. Die Diktiertaste ist <kbd>Control</kbd>+<kbd>Option</kbd>+<kbd>V</kbd> (in Terminal unter Einstellungen › Profile › Tastatur „Wahltaste als Meta-Taste verwenden“ einschalten). Die Erkennung läuft ohne Metal auf dem Prozessor, und Sandbox, temporäre Ablage sowie Zwischenablage (`sandbox-exec`, privater temporärer Ordner auf Platte, einfaches `pbcopy`) sind schwächer als unter Linux; rechte <kbd>Strg</kbd> allein und Shell-Integration gibt es dort nicht. Alle Details stehen in [mac/README.md](../../mac/README.md) (englisch).
-
-**Datenschutz:** Whisptastic nimmt lokal auf und sendet den Entwurf nicht ab. Das Zielprogramm kann ihn speichern oder
-verarbeiten. Details dazu, was im Speicher bleibt, was auf Platte landet und was die Zielprogramme behalten, stehen in
-[Sicherheit und Datenschutz](sicherheit.md).
 
 ## Ein Befehl
 

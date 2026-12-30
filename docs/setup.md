@@ -45,6 +45,9 @@ Only for the integration tests: `espeak-ng` and `ffmpeg`.
 
 Other distributions are untested. `install.sh` checks commands and files rather than package names, so installing the equivalent libraries may work.
 
+**Privacy:** Whisptastic records locally and does not submit the draft. The target program may store or process it. See
+[Security and privacy](security.md) for what stays in memory, what touches disk and what the target tools keep.
+
 ## Windows (WSL2)
 
 Whisptastic can run inside **WSL2** on Windows 11 using the Linux installer and Bubblewrap sandbox, but **Windows is not yet supported**: it has only been tried in a virtualized Windows 11 + WSL2 environment, never on a real Windows PC.
@@ -64,7 +67,7 @@ Run the [one command](#one-command) or `./install.sh` from a source clone inside
 - **Only agents running inside WSL2** are reached. Windows-native agents outside WSL2 are out of scope.
 - **Performance and rendering:** On WSL2, Whisptastic defaults to `GSK_RENDERER=cairo` and `OMP_WAIT_POLICY=passive` to avoid software-GL and spin-wait contention. Recognition runs on the CPU.
 - **Sandbox:** In addition to Bubblewrap namespaces, WSL2 sandboxes load a seccomp filter that rejects `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32 syscalls (on x86_64), and non-native ABIs with `EPERM` to block Hyper-V vsock access to the Windows host.
-- **First cold-start hold:** In the virtualized WSL2 trial, the first <kbd>Right Ctrl</kbd> hold after a cold start opened the window paused and recorded nothing; the next hold worked (also seen before with the unmodified app; cause not shown).
+- **First cold-start hold:** In the virtualized WSL2 trial, the first <kbd>Right Ctrl</kbd> hold after a cold start opened the window paused at 00:00 and recorded nothing; the next hold worked (also seen before with the unmodified app; cause not shown).
 
 **Not yet tested on a real Windows PC**
 
@@ -89,9 +92,6 @@ cd whisptastic &&
 `./install-macos.sh --check` reports what is missing without changing anything; `./install-macos.sh --uninstall` removes the installed files, launchers, extensions, engine and models (settings in `~/.config/whisptastic` stay).
 
 On the first recording macOS asks whether your terminal may use the microphone. The dictation key is <kbd>Control</kbd>+<kbd>Option</kbd>+<kbd>V</kbd> (in Terminal, turn on Settings > Profiles > Keyboard > "Use Option as Meta key"). Recognition runs on the CPU without Metal, and the macOS sandbox, temporary storage and clipboard (`sandbox-exec`, private temp folder on disk, plain `pbcopy`) are weaker than on Linux; single-key Right Ctrl and shell integration are not available. Full details: [mac/README.md](../mac/README.md).
-
-**Privacy:** Whisptastic records locally and does not submit the draft. The target program may store or process it. See
-[Security and privacy](security.md) for what stays in memory, what touches disk and what the target tools keep.
 
 ## One command
 

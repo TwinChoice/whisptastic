@@ -131,8 +131,9 @@ weaker and audio and drafts touch your private temporary folder on disk ([mac/RE
 
 **Text:** This isolation does not cover the target program. It can store or send the prompt as soon as it is inserted,
 before you press <kbd>Enter</kbd>. Codex writes its draft file to disk in `<project>/.codex/editor/` (0.177.x) or
-`~/.codex/editor/` (0.165.x), Aider keeps history files, and clipboard managers (such as Plasma before 6.2, or `pbcopy`
-and Universal Clipboard on macOS) can keep copies.
+`~/.codex/editor/` (0.165.x), Aider keeps history files, and clipboard managers (such as Plasma before 6.2) can keep
+copies; on macOS, plain `pbcopy` sets no secret marker, so clipboard managers and Universal Clipboard may keep or pass
+on a copied text.
 
 [Set up OpenCode or Aider with Ollama](docs/setup.md#local-models). For a fully local setup, every service the client
 uses has to run locally too.

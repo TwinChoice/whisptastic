@@ -135,7 +135,9 @@ auf der Festplatte ([mac/README.md](mac/README.md)).
 **Text:** Die Isolation gilt nicht für das Zielprogramm. Es kann den Prompt bereits beim Einfügen speichern oder
 übertragen, also noch vor deinem <kbd>Enter</kbd>. Codex schreibt seine Entwurfsdatei auf die Festplatte, nach
 `<Projekt>/.codex/editor/` (0.177.x) oder `~/.codex/editor/` (0.165.x), Aider führt Verlaufsdateien, und
-Zwischenablage-Manager (wie Plasma vor 6.2 oder `pbcopy` und Universal Clipboard unter macOS) können Kopien behalten.
+Zwischenablage-Manager (wie Plasma vor 6.2) können Kopien behalten; unter macOS setzt einfaches `pbcopy` keine
+Geheimnis-Markierung, sodass Zwischenablage-Manager und Universal Clipboard kopierten Text behalten oder weitergeben
+können.
 
 [OpenCode oder Aider mit Ollama einrichten](docs/de/einrichtung.md#lokale-modelle). Für einen vollständig lokalen
 Betrieb müssen auch alle vom Client genutzten Dienste lokal laufen.

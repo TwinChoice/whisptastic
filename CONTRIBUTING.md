@@ -13,7 +13,7 @@ What helps a lot, in plain words:
 - **Test reports** from systems, distributions, desktops, GPUs and agents other than the tested ones.
 
 Use the issue forms. Please do not paste code, patches, scripts or long logs. Short error messages and the output of
-`~/.local/share/whisptastic/install.sh --check` are fine.
+`~/.local/share/whisptastic/install.sh --check` (on macOS, `./install-macos.sh --check` from the clone) are fine.
 
 Before you post, remove anything private: user names, paths in your home folder, device names, serial numbers,
 Bluetooth addresses, recordings, transcripts, and other personal raw data. Share only the shortest relevant error excerpt; do not paste full logs.
@@ -41,7 +41,8 @@ Sehr willkommen, in eigenen Worten:
 Bitte die Issue-Formulare nutzen und keinen Code, keine Patches, Skripte oder langen Logs einfügen. Nur den kürzesten
 relevanten Fehlerauszug teilen, keine vollständigen Logs, Aufnahmen, Transkripte oder sonstigen persönlichen Rohdaten.
 Vorher Privates entfernen: Benutzernamen, Pfade im Home-Ordner, Gerätenamen, Seriennummern und Bluetooth-Adressen.
-Kurze Fehlermeldungen und die Ausgabe von `~/.local/share/whisptastic/install.sh --check` sind in Ordnung.
+Kurze Fehlermeldungen und die Ausgabe von `~/.local/share/whisptastic/install.sh --check` (unter macOS
+`./install-macos.sh --check` aus dem Klon) sind in Ordnung.
 
 Sicherheitslücken nur privat über **Security › Report a vulnerability** melden, siehe [SECURITY.md](SECURITY.md).
 

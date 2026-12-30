@@ -2,9 +2,10 @@
 
 [README](../README.md) · [Setup](setup.md) · [Usage](usage.md) · [Models](models.md) · [Security](security.md) · **Troubleshooting** · [Development](development.md)
 
-First step for almost everything: `~/.local/share/whisptastic/install.sh --check`. It lists what is missing and changes
-nothing. If the install itself did not finish, there is no copy yet: run the [one command](setup.md#one-command) with
-`-s -- --check` after `bash`.
+First step for almost everything: `~/.local/share/whisptastic/install.sh --check` on Linux and WSL2 (on macOS,
+`./install-macos.sh --check` from your clone). It lists what is missing and changes nothing. If a Linux or WSL2
+install itself did not finish, there is no copy yet: run the [one command](setup.md#one-command) with `-s -- --check`
+after `bash`.
 
 | Problem | Cause and fix |
 | --- | --- |
@@ -33,6 +34,6 @@ nothing. If the install itself did not finish, there is no copy yet: run the [on
 | Pi asks to save the existing draft first | old extension still loaded, type `/reload` in Pi |
 | Pi or OMP says "Shortcut already taken" | another extension uses <kbd>Ctrl+Space</kbd>, <kbd>Ctrl+Alt+V</kbd> or your extra key. Use `/voice` or `/voice-local`. After updating from before 1.7.0, run `~/.local/share/whisptastic/install.sh` once, it removes the old `herdr-voice.ts` |
 | "Whisptastic is already open." | only one Whisptastic records at a time; a second one says so in a notification and leaves the recording alone. Finish or close the other window. A preview with a finished text does not count |
-| WSL2: no microphone in PipeWire, or <kbd>Right Ctrl</kbd> does nothing | re-run `~/.local/share/whisptastic/install.sh` so it can create `~/.config/pipewire/pipewire.conf.d/60-wslg-microphone.conf` and restart PipeWire and WirePlumber (requires systemd enabled in `/etc/wsl.conf` and up-to-date WSLg via `wsl --update`). <kbd>Right Ctrl</kbd> needs **Windows Terminal 1.25 or later**; in older versions (including 1.18), use <kbd>Ctrl+Alt+V</kbd>. See [setup.md](setup.md#windows-wsl2) |
+| WSL2: no microphone in PipeWire, or <kbd>Right Ctrl</kbd> does nothing / opens paused on first hold | re-run `~/.local/share/whisptastic/install.sh` so it can create `~/.config/pipewire/pipewire.conf.d/60-wslg-microphone.conf` and restart PipeWire and WirePlumber (requires systemd enabled in `/etc/wsl.conf` and up-to-date WSLg via `wsl --update`). <kbd>Right Ctrl</kbd> needs **Windows Terminal 1.25 or later**; in older versions (including 1.18), use <kbd>Ctrl+Alt+V</kbd>. In the virtualized WSL2 trial, the first <kbd>Right Ctrl</kbd> hold after a cold start opened the window paused at 00:00 and recorded nothing, while the next hold worked (cause not shown). See [setup.md](setup.md#windows-wsl2) |
 | macOS: dictation key does nothing or recording is silent | turn on **Use Option as Meta key** under Terminal › Settings › Profiles › Keyboard, then press <kbd>Control+Option+V</kbd>. On the first recording allow microphone access for your terminal in macOS System Settings › Privacy & Security › Microphone. See [mac/README.md](../mac/README.md) |
 | `PyGIDeprecationWarning: GLib.unix_signal_add_full is deprecated` | known upstream bug in PyGObject 3.56.3 (triggered inside `gi/overrides/GLib.py` on any `GLib` import, not in Whisptastic — Whisptastic already calls `GLibUnix.signal_add`). Reproduce without Whisptastic: `python3 -W error::DeprecationWarning -c "from gi.repository import GLib"`. Harmless; no warning filter is added so real warnings stay visible |
