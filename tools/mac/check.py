@@ -16,6 +16,7 @@ OUT = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(SHARE))
 import backend  # noqa: E402 - the installed one
 import macos  # noqa: E402
+import sound  # noqa: E402
 
 SENTENCE = 'Please add a test for the login page.'
 failures = []
@@ -104,21 +105,27 @@ def whisper():
               error.decode('utf-8', 'replace')[-600:])
 
 
+def denied(done):
+    """Stopped by the sandbox, and not by anything else that fails a command."""
+    return done.returncode != 0 and 'Operation not permitted' in done.stderr
+
+
 def boxes():
     canary = HOME / 'canary.txt'
     canary.write_text('private words\n')
     engine = backend.WHISPER.resolve()
     model = next((SHARE / 'models').glob('*.bin')).resolve()
     probes = (('read the home folder', '/bin/cat', [str(canary)]),
-              ('reach the network', '/usr/bin/curl', ['-sS', '-m', '10', '-o', '/dev/null', 'https://github.com']),
+              # a bare connection to an address: curl already fails in either box while it reads its TLS settings
+              ('reach the network', '/usr/bin/nc', ['-v', '-z', '-G', '10', '1.1.1.1', '443']),
               ('write a file', '/usr/bin/touch', [str(HOME / 'written.txt')]))
     for title, program, args in probes:
         check(f'works outside a sandbox: {title}', run(program, *args).returncode == 0)
         boxed = run(*macos.sandbox('engine.sb', program, args,
                                    (('PROGRAM', program), ('ENGINE', engine), ('MODEL', model))))
-        check(f'engine sandbox denies: {title}', boxed.returncode != 0, boxed.stderr.strip()[-200:])
+        check(f'engine sandbox denies: {title}', denied(boxed), boxed.stderr.strip()[-200:])
         boxed = run(*macos.sandbox('recorder.sb', program, args, (('HOME', HOME), ('RECORDER', program))))
-        check(f'recorder sandbox denies: {title}', boxed.returncode != 0, boxed.stderr.strip()[-200:])
+        check(f'recorder sandbox denies: {title}', denied(boxed), boxed.stderr.strip()[-200:])
 
 
 def protections():
@@ -129,17 +136,31 @@ def protections():
         view = backend.reopen(file.fileno())
         check('nameless file readable again', os.read(view, 200) == b'x' * 100 and os.fstat(view).st_nlink == 0)
         os.close(view)
-    code = (f'import sys, time; sys.path.insert(0, {str(SHARE)!r}); import backend; backend.disable_core_dumps(); '
-            'print("ready", flush=True); time.sleep(120)')
+    load = f'import sys, time; sys.path.insert(0, {str(SHARE)!r}); import backend; '
+    ready = 'print("ready", flush=True); time.sleep(120)'
+    # the unprotected process is the control: without it a debugger that never attaches would pass
+    check('debugger attaches to an unprotected process', 'stopped' in debugger(load + ready))
+    text = debugger(load + 'backend.disable_core_dumps(); ' + ready)
+    check('debugger attach refused', 'stopped' not in text, ' '.join(text.split())[-200:])
+
+
+def debugger(code):
     child = subprocess.Popen([sys.executable, '-c', code], stdout=subprocess.PIPE)
     try:
         child.stdout.readline()
         done = run('/usr/bin/lldb', '--batch', '-o', f'process attach --pid {child.pid}', '-o', 'detach')
-        text = done.stdout + done.stderr
-        check('debugger attach refused', 'stopped' not in text, ' '.join(text.split())[-200:])
+        return done.stdout + done.stderr
     finally:
         child.kill()
         child.wait()
+
+
+def cues():
+    player = sound.Player()
+    for name in sound.MAC_FILES:
+        player.child = None  # no main loop here to run the player's own child watch
+        started = player.play(name)
+        check(f'cue sound plays: {name}', started and player.child.wait(timeout=30) == 0, str(sound.path(name)))
 
 
 def desktop():
@@ -149,7 +170,7 @@ def desktop():
     check('notification command runs', subprocess.run(command, timeout=30, **options).returncode == 0)
 
 
-for part in (window, speech, whisper, boxes, protections, desktop):
+for part in (window, speech, whisper, boxes, protections, cues, desktop):
     section(part)
 print(f'{len(failures)} failed: {", ".join(failures)}' if failures else 'all passed')
 sys.exit(bool(failures))
