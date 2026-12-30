@@ -10,7 +10,7 @@ What helps a lot, in plain words:
 - **Bug reports.** What you did, what you expected, what happened.
 - **Ideas and requests.** Describe the problem and the behaviour you would like. A good idea may be built, in the
   maintainer's own way and time, with no promise that it will be.
-- **Test reports** from distributions, desktops, GPUs and agents other than the tested ones.
+- **Test reports** from systems, distributions, desktops, GPUs and agents other than the tested ones.
 
 Use the issue forms. Please do not paste code, patches, scripts or long logs. Short error messages and the output of
 `~/.local/share/whisptastic/install.sh --check` are fine.
@@ -36,7 +36,7 @@ Sehr willkommen, in eigenen Worten:
 - **Fehlerberichte.** Was du gemacht hast, was du erwartet hast, was passiert ist.
 - **Ideen und Wünsche.** Beschreib das Problem und das gewünschte Verhalten. Eine gute Idee wird vielleicht umgesetzt,
   auf eigene Art und im eigenen Tempo, ohne Zusage.
-- **Testberichte** von Distributionen, Desktops, Grafikkarten und Agenten, die noch nicht getestet sind.
+- **Testberichte** von Systemen, Distributionen, Desktops, Grafikkarten und Agenten, die noch nicht getestet sind.
 
 Bitte die Issue-Formulare nutzen und keinen Code, keine Patches, Skripte oder langen Logs einfügen. Nur den kürzesten
 relevanten Fehlerauszug teilen, keine vollständigen Logs, Aufnahmen, Transkripte oder sonstigen persönlichen Rohdaten.

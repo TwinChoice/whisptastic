@@ -7,7 +7,7 @@
 ```sh
 /usr/bin/python3 -B -m unittest -v                      # unit tests, no mic, no model needed
 VOICE_INTEGRATION=1 /usr/bin/python3 -B -m unittest -v  # plus real recognition with eSpeak (Whisper, Parakeet CPU and GPU)
-tools/run_tests.py                                      # unit tests in several private sandboxes at once (needs KWin)
+scripts/check.sh                                        # full local gate: runs tools/run_tests.py in private sandboxes (needs KWin)
 ./install.sh --check                                    # check the installation
 ./install.sh --self-test                                # the same unit tests, through the installer
 ```
@@ -69,6 +69,7 @@ number with `-dev`.
 | `hotkey.py` | dictation key names, their terminal encodings, which keys are refused, desktop check |
 | `keytest.py` | `whisptastic --key-test`: measures whether the extra key and Right Ctrl alone reach programs in this terminal, and the relay's one-time notice |
 | `dictionary.py` | personal dictionary: file format, Whisper hint, replacements |
+| `sound.py` | error sound playback (`pw-play` on Linux, `afplay` on macOS) |
 | `agent-editor`, `bin/whisptastic-agent` | Claude Code adapter and launcher |
 | `codex-editor`, `bin/codex-voice` | Codex adapter and launcher |
 | `draft-editor`, `bin/agent-voice`, `bin/opencode-voice`, `bin/aider-voice`, `bin/agy-voice`, `bin/pi-voice` | adapter and launchers for agents that write their draft into `$TMPDIR` (OpenCode, Aider, Antigravity CLI, Pi) |
@@ -77,17 +78,19 @@ number with `-dev`.
 | `harness.mjs` | Pi and OMP adapter (`registerVoice`) |
 | `bin/whisptastic` | launcher, preloads `gtk4-layer-shell` |
 | `start_voice.py`, `start_relay.py` | what the launchers run: Python caches no main script, so these import `voice.py` and `relay.py`, which then load the bytecode `install.sh` compiled |
+| `macos.py`, `mac_launch.py`, `mac/`, `install-macos.sh` | experimental macOS backend, launchers, Swift CoreAudio recorder, `sandbox-exec` profiles and installer (Apple silicon) |
 | `models.json` | model catalog |
 | `voice.css`, `whisptastic.svg`, `whisptastic-mark.svg`, `icons/` | look (light and dark), app icon, mark, symbolic icons |
-| `install.sh` | setup and checks |
+| `install.sh` | Linux and WSL2 setup and checks |
 | `opencheck.py` | the installer's last stage: opens the window from the menu entry and through the relay |
-| `tools/sandbox.sh` | runs a command on a private virtual screen, session bus and sound server, for trying a change away from your desktop |
-| `tools/run_tests.py` | runs the unit tests in several of these sandboxes at once |
+| `scripts/check.sh`, `tools/sandbox.sh`, `tools/run_tests.py` | local test gate and private virtual screen, session bus and sound server sandboxes |
+| `tools/mac/` | checks and workflow for testing the macOS build on a hosted Mac |
 | `tools/release/` | the one-command script and what packs and tries a release |
 | `test_voice.py` | unit and integration tests |
 | `test_relay_late_retry.py` | relay retry timing and pending-file checks |
 | `test_relay_start.py` | relay startup retry configuration |
 | `test_install.py` | installer data-safety, manifest, engine and lifecycle tests |
+| `test_macos.py` | unit tests for the macOS backend, launchers and installer |
 
 The code says `studio` for the standard view and `pill` for mini. Those are also the values in `settings.json`.
 
@@ -111,4 +114,6 @@ Antigravity CLI 1.6.5 was checked for its draft file name; a full agent test rem
 Agents: Claude Code 2.1.341 (previously 2.1.328), codex-cli 0.177.3 (previously 0.165.0), Pi 1.8.0 (previously 1.6.0),
 OMP 19.1.1 (previously 19.0.1), OpenCode 2.4.0 (previous test), aider 0.86.2 (previous test), Herdr 0.9.5,
 whisper.cpp v1.9.5. Desktop: Fedora 44, KDE Plasma 6, PipeWire 1.6. In containers: Fedora 44, Debian 13, Ubuntu 24.04,
-Arch Linux (installer, unit tests under headless Weston and full install checks). Other distributions are untested.
+Arch Linux (installer, unit tests under headless Weston and full install checks). Experimental trials (not yet tested
+on a real personal machine): GitHub's hosted Apple silicon Macs (macOS 26) and a virtualized Windows 11 + WSL2 + WSLg
+probe with Windows Terminal 1.25. Other distributions and platforms are untested.

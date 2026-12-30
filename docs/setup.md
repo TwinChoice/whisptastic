@@ -10,7 +10,8 @@
 | **Fedora 44 (KDE Plasma 6, PipeWire 1.6)** | Tested on a real desktop with a real microphone and an AMD GPU (Mesa RADV, Vulkan). |
 | **Debian 13, Ubuntu 24.04, Arch Linux** | Tested in containers: installer, unit tests, and CPU recognition. Not yet tested on a real desktop. |
 | **Windows (WSL2)** | Experimental, not yet tested on a real Windows PC (only verified in a virtualized Windows 11 + WSL2 trial). Not called supported until tested on a real PC. |
-| **Other `x86_64` distributions** | Untested. ARM and X11 are not supported. |
+| **macOS (Apple silicon)** | Experimental (M1 or newer; Intel Macs are not supported). Checked only on GitHub's hosted Macs (macOS 26), never on a real Mac. See [macOS](#macos) and [mac/README.md](../mac/README.md). |
+| **Other `x86_64` distributions** | Untested. Linux ARM and X11 are not supported. |
 | **Desktop overlay** | Floating overlay (`gtk4-layer-shell`) tested on **KDE Plasma 6**. On **GNOME** it opens as a normal window. **Sway** and **Hyprland** are untested. |
 | **GPU acceleration** | Optional. Only **AMD** GPUs (Mesa RADV, Vulkan) are used. All other hardware runs on the CPU. |
 
@@ -42,6 +43,8 @@ sudo pacman -S --needed vulkan-headers vulkan-icd-loader shaderc spirv-headers v
 
 Only for the integration tests: `espeak-ng` and `ffmpeg`.
 
+Other distributions are untested. `install.sh` checks commands and files rather than package names, so installing the equivalent libraries may work.
+
 ## Windows (WSL2)
 
 Whisptastic can run inside **WSL2** on Windows 11 using the Linux installer and Bubblewrap sandbox, but **Windows is not yet supported**: it has only been tried in a virtualized Windows 11 + WSL2 environment, never on a real Windows PC.
@@ -54,7 +57,7 @@ Whisptastic can run inside **WSL2** on Windows 11 using the Linux installer and 
 
 **Setup**
 
-Run `./install.sh` inside your WSL2 distribution. The installer detects WSL2, offers to create `~/.config/pipewire/pipewire.conf.d/60-wslg-microphone.conf` (bridging WSLg's `/mnt/wslg/PulseServer` into PipeWire as `wslg_microphone`), restarts PipeWire and WirePlumber after your confirmation, and checks that a microphone arrives in PipeWire.
+Run the [one command](#one-command) or `./install.sh` from a source clone inside your WSL2 distribution. The installer detects WSL2, offers to create `~/.config/pipewire/pipewire.conf.d/60-wslg-microphone.conf` (bridging WSLg's `/mnt/wslg/PulseServer` into PipeWire as `wslg_microphone`), restarts PipeWire and WirePlumber after your confirmation, and checks that a microphone arrives in PipeWire.
 
 **Limits**
 
@@ -69,12 +72,28 @@ Run `./install.sh` inside your WSL2 distribution. The installer detects WSL2, of
 - Real keyboards, the German layout and <kbd>AltGr</kbd>.
 - Windows Home, managed/corporate PCs, multi-monitor setups, HiDPI scaling, sleep and closing the lid.
 
-Other distributions are untested. `install.sh` checks commands and files rather than package names, so installing the equivalent libraries may work.
+## macOS
+
+Whisptastic has an experimental macOS installer for **Apple silicon Macs (M1 or newer)**, checked only on GitHub's hosted Macs (macOS 26) and never on a real Mac. Intel Macs are not supported (`install-macos.sh` stops before running Homebrew because Homebrew no longer ships prebuilt GTK 4 packages for Intel).
+
+Requires [Homebrew](https://brew.sh) and the Xcode command line tools (`xcode-select --install`). Install from a clone of the repository:
+
+```sh
+git clone https://github.com/TwinChoice/whisptastic.git &&
+cd whisptastic &&
+./install-macos.sh
+```
+
+`./install-macos.sh --check` reports what is missing without changing anything; `./install-macos.sh --uninstall` removes the installed files, launchers, extensions, engine and models (settings in `~/.config/whisptastic` stay).
+
+On the first recording macOS asks whether your terminal may use the microphone. The dictation key is <kbd>Control</kbd>+<kbd>Option</kbd>+<kbd>V</kbd> (in Terminal, turn on Settings > Profiles > Keyboard > "Use Option as Meta key"). Recognition runs on the CPU without Metal, and the macOS sandbox, temporary storage and clipboard (`sandbox-exec`, private temp folder on disk, plain `pbcopy`) are weaker than on Linux; single-key Right Ctrl and shell integration are not available. Full details: [mac/README.md](../mac/README.md).
 
 **Privacy:** Whisptastic records locally and does not submit the draft. The target program may store or process it. See
 [Security and privacy](security.md) for what stays in memory, what touches disk and what the target tools keep.
 
 ## One command
+
+For Linux and WSL2 (on macOS, use [`./install-macos.sh`](#macos)):
 
 ```sh
 curl -fsSL https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh | bash
@@ -82,11 +101,13 @@ curl -fsSL https://github.com/TwinChoice/whisptastic/releases/latest/download/ge
 
 `get-whisptastic.sh` belongs to one release: it names that release's version, size and SHA-256, refuses root and a
 newer installed version, unpacks into a private folder under `~/.cache/whisptastic` that it removes afterwards, never
-looks at the folder you typed the command in, and runs `install.sh`. A download cut off halfway runs nothing. To read
-it first:
+looks at the folder you typed the command in, and runs `install.sh`. A download cut off halfway runs nothing. Options of
+`install.sh` pass after `bash -s --`, for example `... | bash -s -- --shell-integration`. To check provenance and read
+it first (the provenance check needs the GitHub CLI `gh`):
 
 ```sh
 curl -fsSLO https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh &&
+gh attestation verify get-whisptastic.sh --repo TwinChoice/whisptastic &&
 less get-whisptastic.sh &&
 bash get-whisptastic.sh
 ```
@@ -168,7 +189,7 @@ you that running agents keep the old version until you quit them, open a new ter
 `exec bash` in an old bash one) and start them again.
 
 Without a coding tool, start `whisptastic` (or `~/.local/bin/whisptastic` if `~/.local/bin` is not on `PATH`) or open
-**Whisptastic** from the app menu, dictate, and click **Copy**.
+**Whisptastic** from the app menu, dictate, and click **Copy all**.
 
 It never edits your agent or terminal config, and your shell's startup files only when you ask for it with
 `--shell-integration`. The only exception: it removes the Herdr key binding that versions before 1.10.0 added, with a
@@ -221,7 +242,7 @@ and `. _ / + - @ : ,` are fine. `codex-voice` only checks that `$XDG_RUNTIME_DIR
 OpenCode 1.x is also started without dictation with a short notice that version 2 is needed.
 
 Plain `herdr` becomes a function too: a call that shows Herdr in this terminal (no arguments, `--session`, `--remote`,
-`session attach`) starts as `whisptastic-agent herdr`, so [<kbd>Right Ctrl</kbd>](#right-ctrl-in-the-terminal) reaches its panes.
+`--remote-keybindings`, `--handoff`, `session attach`) starts as `whisptastic-agent herdr`, so [<kbd>Right Ctrl</kbd>](#right-ctrl-in-the-terminal) reaches its panes.
 Its other commands go straight to Herdr, and so does every call with `WHISPTASTIC_NO_RELAY=1`.
 
 Herdr still recognizes the agent in its pane, and `herdr agent start` works: the function names the agent for Herdr
@@ -534,6 +555,11 @@ list installed on your machine):
    ship their own file at that path. If the installer also installed the package `apparmor-profiles` (it showed that
    command), the package added further profile files to `/etc/apparmor.d/`; `sudo apt purge apparmor-profiles` removes
    them, if nothing else needs the package.
-7. `/reload` in Pi, restart OMP and the agents you started with a `*-voice` launcher.
+7. WSL2, only if the installer created the PipeWire bridge file:
+   `rm ~/.config/pipewire/pipewire.conf.d/60-wslg-microphone.conf && systemctl --user restart pipewire wireplumber`.
+8. `/reload` in Pi, restart OMP and the agents you started with a `*-voice` launcher.
+
+On macOS, run `./install-macos.sh --uninstall` from your clone (and remove `~/.config/whisptastic/` if you want to
+delete your settings too).
 
 Messages you already sent stay in the agents' normal session history.

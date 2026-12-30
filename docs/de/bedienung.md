@@ -5,8 +5,8 @@
 ## Ansichten
 
 Whisptastic schwebt als Overlay-Ebene über dem Chat (`gtk4-layer-shell`, getestet unter KDE Plasma, andere Layer-Shell-Desktops
-wie Sway oder Hyprland ungetestet), ohne Eintrag in der Taskleiste. Sonst, zum Beispiel unter GNOME, öffnet sich ein normales
-Fenster mit derselben Oberfläche.
+wie Sway oder Hyprland ungetestet), ohne Eintrag in der Taskleiste. Sonst – etwa unter GNOME, unter WSL2 (WSLg,
+standardmäßig mit `GSK_RENDERER=cairo`) und unter macOS – öffnet sich ein normales Fenster mit derselben Oberfläche.
 
 - **Standard**: großer Timer, Live-Punkt, Welle, eine Zustandszeile, Fußzeile mit nur den Tasten, die gerade wirken, Aufnahme/Pause- und Fertig-Knopf.
 - **Mini**: eine kompakte Leiste mit Timer, Welle, Aufnahme/Pause und Fertig.

@@ -1,13 +1,24 @@
 # Whisptastic on macOS
 
-Not released yet. It is checked on GitHub's hosted Macs (macOS 26) only, never on a person's Mac.
+[README](../README.md) · [Setup](../docs/setup.md) · [Usage](../docs/usage.md) · [Security](../docs/security.md)
+
+Experimental. Checked on GitHub's hosted Macs (macOS 26) only, never on a real Mac.
 
 It needs a Mac with an Apple chip (M1 or newer). The installer stops on Intel Macs, because Homebrew no longer has
 ready-made packages for them and would have to compile GTK 4 and its build tools.
 
 ## Install
 
-Needs [Homebrew](https://brew.sh) and the Xcode command line tools. From this folder:
+Needs [Homebrew](https://brew.sh) and the Xcode command line tools. The Linux one-command script (`get-whisptastic.sh`)
+runs `install.sh`, so on macOS install from a clone of the repository:
+
+```sh
+git clone https://github.com/TwinChoice/whisptastic.git &&
+cd whisptastic &&
+./install-macos.sh
+```
+
+Other options:
 
 ```sh
 ./install-macos.sh --check       # what is missing, changes nothing
@@ -33,7 +44,8 @@ as Meta key".
 | Right Ctrl alone | not available | Terminal reports no single modifier key |
 | shell integration | not available | start agents with `whisptastic-agent claude`, `codex-voice`, `opencode-voice` and so on |
 
-Recognition runs on the processor, without Metal.
+Recognition runs on the processor, without Metal. Error cues play macOS's built-in alert sounds (`Tink`, `Basso`,
+`Sosumi`) via `/usr/bin/afplay` instead of the bundled KDE `.oga` files.
 
 ## Checking a change
 

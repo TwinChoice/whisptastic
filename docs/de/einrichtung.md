@@ -10,7 +10,8 @@
 | **Fedora 44 (KDE Plasma 6, PipeWire 1.6)** | Auf echtem Desktop getestet, mit echtem Mikrofon und AMD-Grafikkarte (Mesa RADV, Vulkan). |
 | **Debian 13, Ubuntu 24.04, Arch Linux** | Im Container getestet: Installer, Unit-Tests und Spracherkennung auf der CPU. Noch nicht auf echtem Desktop geprüft. |
 | **Windows (WSL2)** | Experimentell, noch nicht auf einem echten Windows-PC getestet (nur in einer virtualisierten Windows-11-WSL2-Probe geprüft). Erst nach einem Test auf echter Hardware als unterstützt bezeichnet. |
-| **Andere `x86_64`-Distributionen** | Ungetestet. ARM und X11 werden nicht unterstützt. |
+| **macOS (Apple Silicon)** | Experimentell (M1 oder neuer; Intel-Macs werden nicht unterstützt). Nur auf GitHubs gehosteten Macs (macOS 26) geprüft, noch nie auf einem echten Mac. Siehe [macOS](#macos) und [mac/README.md](../../mac/README.md) (englisch). |
+| **Andere `x86_64`-Distributionen** | Ungetestet. Linux auf ARM und X11 werden nicht unterstützt. |
 | **Desktop-Overlay** | Schwebende Ebene (`gtk4-layer-shell`) auf **KDE Plasma 6** getestet. Unter **GNOME** öffnet es als normales Fenster. **Sway** und **Hyprland** sind ungetestet. |
 | **GPU-Beschleunigung** | Optional. Genutzt werden nur **AMD**-Karten (Mesa RADV, Vulkan). Alles andere rechnet auf dem Prozessor. |
 
@@ -42,6 +43,9 @@ sudo pacman -S --needed vulkan-headers vulkan-icd-loader shaderc spirv-headers v
 
 Nur für die Integrationstests: `espeak-ng` und `ffmpeg`.
 
+Andere Distributionen sind ungetestet. `install.sh` prüft Befehle und Dateien statt Paketnamen, daher können
+entsprechende Bibliotheken dort funktionieren.
+
 ## Windows (WSL2)
 
 Whisptastic lässt sich in **WSL2** unter Windows 11 mit dem Linux-Installer und der Bubblewrap-Sandbox betreiben, gilt aber **noch nicht als für Windows unterstützt**: Es wurde bislang nur in einer virtualisierten Windows-11-WSL2-Umgebung erprobt, noch nie auf einem echten Windows-PC.
@@ -54,7 +58,7 @@ Whisptastic lässt sich in **WSL2** unter Windows 11 mit dem Linux-Installer und
 
 **Einrichtung**
 
-Führe `./install.sh` in deiner WSL2-Distribution aus. Der Installer erkennt WSL2, bietet nach deiner Bestätigung an, `~/.config/pipewire/pipewire.conf.d/60-wslg-microphone.conf` anzulegen (verbindet WSLgs `/mnt/wslg/PulseServer` als `wslg_microphone` mit PipeWire), startet PipeWire und WirePlumber neu und prüft, ob ein Mikrofon in PipeWire ankommt.
+Führe den [einen Befehl](#ein-befehl) oder `./install.sh` aus einem Quellcode-Klon in deiner WSL2-Distribution aus. Der Installer erkennt WSL2, bietet nach deiner Bestätigung an, `~/.config/pipewire/pipewire.conf.d/60-wslg-microphone.conf` anzulegen (verbindet WSLgs `/mnt/wslg/PulseServer` als `wslg_microphone` mit PipeWire), startet PipeWire und WirePlumber neu und prüft, ob ein Mikrofon in PipeWire ankommt.
 
 **Grenzen**
 
@@ -69,14 +73,29 @@ Führe `./install.sh` in deiner WSL2-Distribution aus. Der Installer erkennt WSL
 - Echte Tastaturen, deutsches Layout und <kbd>AltGr</kbd>.
 - Windows Home, verwaltete Firmenrechner, mehrere Monitore, skalierte Bildschirme, Ruhezustand und Zuklappen.
 
-Andere Distributionen sind ungetestet. `install.sh` prüft Befehle und Dateien statt Paketnamen, daher können
-entsprechende Bibliotheken dort funktionieren.
+## macOS
+
+Für **Apple-Silicon-Macs (M1 oder neuer)** gibt es einen experimentellen macOS-Installer, der bislang nur auf GitHubs gehosteten Macs (macOS 26) geprüft wurde und noch nie auf einem echten Mac. Intel-Macs werden nicht unterstützt (`install-macos.sh` bricht vor Homebrew ab, weil Homebrew für Intel keine vorgefertigten GTK-4-Pakete mehr anbietet).
+
+Voraussetzungen sind [Homebrew](https://brew.sh) und die Xcode Command Line Tools (`xcode-select --install`). Installation aus einem Klon des Repositories:
+
+```sh
+git clone https://github.com/TwinChoice/whisptastic.git &&
+cd whisptastic &&
+./install-macos.sh
+```
+
+`./install-macos.sh --check` meldet, was fehlt, ohne etwas zu ändern; `./install-macos.sh --uninstall` entfernt Programmdateien, Starter, Erweiterungen, Engine und Modelle (die Einstellungen in `~/.config/whisptastic` bleiben liegen).
+
+Bei der ersten Aufnahme fragt macOS, ob dein Terminal das Mikrofon nutzen darf. Die Diktiertaste ist <kbd>Control</kbd>+<kbd>Option</kbd>+<kbd>V</kbd> (in Terminal unter Einstellungen › Profile › Tastatur „Wahltaste als Meta-Taste verwenden“ einschalten). Die Erkennung läuft ohne Metal auf dem Prozessor, und Sandbox, temporäre Ablage sowie Zwischenablage (`sandbox-exec`, privater temporärer Ordner auf Platte, einfaches `pbcopy`) sind schwächer als unter Linux; rechte <kbd>Strg</kbd> allein und Shell-Integration gibt es dort nicht. Alle Details stehen in [mac/README.md](../../mac/README.md) (englisch).
 
 **Datenschutz:** Whisptastic nimmt lokal auf und sendet den Entwurf nicht ab. Das Zielprogramm kann ihn speichern oder
 verarbeiten. Details dazu, was im Speicher bleibt, was auf Platte landet und was die Zielprogramme behalten, stehen in
 [Sicherheit und Datenschutz](sicherheit.md).
 
 ## Ein Befehl
+
+Für Linux und WSL2 (unter macOS [`./install-macos.sh`](#macos) nutzen):
 
 ```sh
 curl -fsSL https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh | bash
@@ -85,10 +104,12 @@ curl -fsSL https://github.com/TwinChoice/whisptastic/releases/latest/download/ge
 `get-whisptastic.sh` gehört zu einem Release: Es nennt dessen Version, Größe und SHA-256, verweigert root und eine
 neuere installierte Version, entpackt in einen privaten Ordner unter `~/.cache/whisptastic`, den es danach entfernt,
 schaut nie in den Ordner, in dem du den Befehl getippt hast, und startet `install.sh`. Ein halb abgebrochener Download
-führt nichts aus. Vorher lesen:
+führt nichts aus. Optionen von `install.sh` gibst du hinter `bash -s --` an, zum Beispiel
+`... | bash -s -- --shell-integration`. Herkunft prüfen und vorher lesen (die Prüfung braucht die GitHub-CLI `gh`):
 
 ```sh
 curl -fsSLO https://github.com/TwinChoice/whisptastic/releases/latest/download/get-whisptastic.sh &&
+gh attestation verify get-whisptastic.sh --repo TwinChoice/whisptastic &&
 less get-whisptastic.sh &&
 bash get-whisptastic.sh
 ```
@@ -176,7 +197,7 @@ erinnern daran: Laufende Agenten behalten die alte Version, bis du sie beendest,
 Herdr-Bereich öffnest (oder in einer alten bash `exec bash` tippst) und sie neu startest.
 
 Ohne Coding-Tool: `whisptastic` (oder `~/.local/bin/whisptastic`, falls `~/.local/bin` nicht im `PATH` steht) bzw.
-**Whisptastic** im Anwendungsmenü starten, diktieren und auf **Kopieren** klicken.
+**Whisptastic** im Anwendungsmenü starten, diktieren und auf **Alles kopieren** klicken.
 
 Die Konfiguration deines Agenten oder Terminals ändert es nie, die Startdateien deiner Shell nur, wenn du es mit
 `--shell-integration` verlangst. Einzige Ausnahme: Es entfernt die Herdr-Tastenbelegung, die Versionen vor 1.10.0
@@ -233,7 +254,7 @@ nur, ob in `$XDG_RUNTIME_DIR` ein absoluter Pfad steht. Bei `opencode` startet O
 mit dem kurzen Hinweis, dass Version 2 nötig ist.
 
 Auch einfaches `herdr` wird zur Funktion: Ein Aufruf, der Herdr in diesem Terminal zeigt (ohne Argumente, `--session`,
-`--remote`, `session attach`), startet wie `whisptastic-agent herdr`, damit die
+`--remote`, `--remote-keybindings`, `--handoff`, `session attach`), startet wie `whisptastic-agent herdr`, damit die
 [rechte <kbd>Strg</kbd>](#rechte-strg-im-terminal) seine Bereiche erreicht. Die übrigen Befehle gehen direkt an Herdr, mit
 `WHISPTASTIC_NO_RELAY=1` jeder Aufruf.
 
@@ -560,6 +581,11 @@ in `~/.local/share/whisptastic/.install-manifest.sha256`):
    Installer auch das Paket `apparmor-profiles` installiert (er hat den Befehl dann angezeigt), liegen dadurch weitere
    Profildateien in `/etc/apparmor.d/`. `sudo apt purge apparmor-profiles` entfernt sie, wenn nichts anderes das Paket
    braucht.
-7. In Pi `/reload`, OMP und die mit einem `*-voice`-Starter gestarteten Agenten neu starten.
+7. WSL2, nur wenn der Installer die PipeWire-Brücke angelegt hat:
+   `rm ~/.config/pipewire/pipewire.conf.d/60-wslg-microphone.conf && systemctl --user restart pipewire wireplumber`.
+8. In Pi `/reload`, OMP und die mit einem `*-voice`-Starter gestarteten Agenten neu starten.
+
+Unter macOS `./install-macos.sh --uninstall` aus dem Klon ausführen (und bei Bedarf `~/.config/whisptastic/`
+ebenfalls löschen).
 
 Schon gesendete Nachrichten bleiben im normalen Verlauf der Agenten.

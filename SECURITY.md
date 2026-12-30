@@ -6,7 +6,7 @@ Whisptastic records sound and writes text into chat applications. Please do **no
 issue. Report them privately via GitHub: **Security › Report a vulnerability** in this repository. That option appears
 once private vulnerability reporting is switched on for the repository.
 
-Helpful: affected version (`VERSION`), steps to reproduce, expected and actual behaviour. Reports usually get an answer
+Helpful: affected version (`whisptastic --version` or `VERSION`), steps to reproduce, expected and actual behaviour. Reports usually get an answer
 within a week. Only the latest version is supported.
 
 How Whisptastic is sandboxed and which residual risks are accepted on purpose: [online security documentation](https://github.com/TwinChoice/whisptastic/blob/main/docs/security.md). The installer does not copy the detailed pages.
@@ -37,7 +37,7 @@ Whisptastic nimmt Ton auf und schreibt Text in Chat-Programme. Sicherheitslücke
 melden, sondern privat über GitHub: Reiter **Security › Report a vulnerability** in diesem Repository. Diese Option
 erscheint, sobald die private Sicherheitsmeldung für das Repository eingeschaltet ist.
 
-Hilfreich sind: betroffene Version (`VERSION`), Schritte zum Nachstellen, erwartetes und tatsächliches Verhalten. Meldungen
+Hilfreich sind: betroffene Version (`whisptastic --version` oder `VERSION`), Schritte zum Nachstellen, erwartetes und tatsächliches Verhalten. Meldungen
 werden in der Regel innerhalb einer Woche beantwortet. Unterstützt wird jeweils nur die neueste Version.
 
 Wie Whisptastic abgeschottet ist und welche Restrisiken bewusst akzeptiert sind: [Online-Sicherheitsdokumentation](https://github.com/TwinChoice/whisptastic/blob/main/docs/de/sicherheit.md). Der Installer kopiert die ausführlichen Seiten nicht mit.
