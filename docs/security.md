@@ -45,6 +45,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
 - `/dev` and every tmpfs inside a sandbox are read-only or size-limited, so a helper cannot fill shared memory through
   them. Its own working memory (anonymous in-memory files included) belongs to its process and ends with it, at the
   latest at the watchdog.
+- On WSL2, both sandboxes also load a seccomp-BPF filter that rejects `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32 syscalls (on x86_64), and non-native ABIs with `EPERM`, blocking those paths to WSL2's Hyper-V vsock channel.
 
 ## What stays where
 

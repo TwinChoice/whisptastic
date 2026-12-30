@@ -16649,5 +16649,129 @@ class WhisptasticAgentUsageTests(unittest.TestCase):
             self.assertIn('Usage: whisptastic-agent claude', result.stderr)
 
 
+class Wsl2SupportTests(unittest.TestCase):
+    """WSL2 detection, AF_VSOCK/x32/io_uring seccomp sandbox filter, OMP_WAIT_POLICY, and hold polling."""
+
+    def test_is_wsl_detects_kernel_release_and_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rel = Path(tmp) / 'osrelease'
+            rel.write_text('6.18.58.1-microsoft-standard-WSL2\n', encoding='utf-8')
+            with patch.object(backend, 'KERNEL_RELEASE', rel), patch.dict(os.environ, {}, clear=True):
+                self.assertTrue(backend.is_wsl())
+            rel.write_text('6.14.0-300.fc44.x86_64\n', encoding='utf-8')
+            with patch.object(backend, 'KERNEL_RELEASE', rel), patch.dict(os.environ, {}, clear=True):
+                self.assertFalse(backend.is_wsl())
+            with patch.object(backend, 'KERNEL_RELEASE', rel), \
+                    patch.dict(os.environ, {'WSL_DISTRO_NAME': 'Ubuntu'}, clear=True):
+                self.assertTrue(backend.is_wsl())
+
+    def test_wsl2_sandbox_seccomp_blocks_af_vsock(self):
+        require_bubblewrap(self)
+        probe = (
+            'import ctypes, errno, os, platform, socket\n'
+            'libc = ctypes.CDLL("libc.so.6", use_errno=True)\n'
+            'try:\n'
+            '    s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)\n'
+            '    s.close()\n'
+            '    print("VSOCK:OK")\n'
+            'except OSError as e:\n'
+            '    print(f"VSOCK:{e.errno}")\n'
+            'if platform.machine() == "x86_64":\n'
+            '    ctypes.set_errno(0)\n'
+            '    r = libc.syscall(41 | 0x40000000, 40, 1, 0)\n'
+            '    if r >= 0:\n'
+            '        os.close(r)\n'
+            '        print("X32:OK")\n'
+            '    else:\n'
+            '        print(f"X32:{ctypes.get_errno()}")\n'
+            'buf = ctypes.create_string_buffer(120)\n'
+            'ctypes.set_errno(0)\n'
+            'r = libc.syscall(425, 1, buf)\n'
+            'if r >= 0:\n'
+            '    os.close(r)\n'
+            '    print("IOURING:OK")\n'
+            'else:\n'
+            '    print(f"IOURING:{ctypes.get_errno()}")\n'
+            'u = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n'
+            'u.close()\n'
+            'print("UNIX:OK")\n'
+        )
+        tail = [*backend.readonly('/usr', '/usr'), '--symlink', 'usr/lib64', '/lib64', '--symlink', 'usr/lib', '/lib',
+                '--', '/usr/bin/python3', '-I', '-c', probe]
+        with patch('backend.is_wsl', return_value=False):
+            p_plain = backend.spawn(backend.box() + backend.seccomp_args() + tail,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            out_plain, err_plain = p_plain.communicate(timeout=15)
+        self.assertEqual(p_plain.returncode, 0, err_plain)
+        plain_text = out_plain.decode()
+        self.assertNotIn(f'VSOCK:{errno.EPERM}', plain_text)
+        self.assertNotIn(f'X32:{errno.EPERM}', plain_text)
+        self.assertNotIn(f'IOURING:{errno.EPERM}', plain_text)
+        self.assertIn('UNIX:OK', plain_text)
+
+        with patch('backend.is_wsl', return_value=True):
+            p_wsl = backend.spawn(backend.box() + backend.seccomp_args() + tail,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            out_wsl, err_wsl = p_wsl.communicate(timeout=15)
+            eng_args, _ = backend.engine_base(())
+            rec_args = backend.recorder_command(Path('/tmp'), 'wslg_microphone')
+        self.assertEqual(p_wsl.returncode, 0, err_wsl)
+        wsl_text = out_wsl.decode()
+        self.assertIn(f'VSOCK:{errno.EPERM}', wsl_text)
+        if os.uname().machine == 'x86_64':
+            self.assertIn(f'X32:{errno.EPERM}', wsl_text)
+        self.assertIn(f'IOURING:{errno.EPERM}', wsl_text)
+        self.assertIn('UNIX:OK', wsl_text)
+        self.assertIn('--seccomp', eng_args)
+        self.assertIn('--seccomp', rec_args)
+        self.assertEqual(len(backend.vsock_seccomp_filter('x86_64')), 80)
+        self.assertEqual(len(backend.vsock_seccomp_filter('aarch64')), 72)
+        with self.assertRaises(backend.VoiceError):
+            backend.vsock_seccomp_filter('riscv64')
+
+    def test_wsl2_engine_sets_omp_wait_policy_passive(self):
+        with patch('backend.is_wsl', return_value=True), patch('backend.processors_busy', return_value=False):
+            args, _ = backend.engine_base(())
+        self.assertIn('OMP_WAIT_POLICY', args)
+        idx = args.index('OMP_WAIT_POLICY')
+        self.assertEqual(args[idx + 1], 'passive')
+
+    def test_wsl2_terminal_hold_polls_until_ctrl_or_deadline(self):
+        win = voice.VoiceWindow.__new__(voice.VoiceWindow)
+        win.right_ctrl = voice.RightCtrlGesture()
+        win.record_key = voice.TERMINAL_HOLD
+        win.terminal_hold_confirmed = False
+        win.terminal_hold_deadline = None
+        win.terminal_hold_timer = 1
+        ended = []
+        win.end_terminal_hold = lambda transcribe: ended.append(transcribe)
+
+        mods = [0]
+        keyboard = SimpleNamespace(get_modifier_state=lambda: mods[0])
+        seat = SimpleNamespace(get_keyboard=lambda: keyboard)
+        display = SimpleNamespace(get_default_seat=lambda: seat)
+        win.window = SimpleNamespace(is_active=lambda: True, get_display=lambda: display)
+
+        now = [100.0]
+        with patch('voice.WSL', True), patch('voice.time.monotonic', side_effect=lambda: now[0]):
+            # Before grace deadline with CONTROL_MASK unset: keep polling, do not end hold.
+            self.assertTrue(win.check_terminal_hold())
+            self.assertEqual(ended, [])
+            # When CONTROL_MASK arrives: confirm hold and stop polling without ending.
+            mods[0] = voice.Gdk.ModifierType.CONTROL_MASK
+            self.assertFalse(win.check_terminal_hold())
+            self.assertTrue(win.terminal_hold_confirmed)
+            self.assertEqual(ended, [])
+
+            # Reset and let the grace deadline expire with CONTROL_MASK still 0: ends hold and transcribes.
+            win.terminal_hold_confirmed = False
+            win.terminal_hold_deadline = None
+            mods[0] = 0
+            self.assertTrue(win.check_terminal_hold())
+            now[0] = 100.0 + voice.WSL_HOLD_GRACE_SECONDS + 0.1
+            self.assertFalse(win.check_terminal_hold())
+            self.assertEqual(ended, [True])
+
+
 if __name__ == '__main__':
     unittest.main()

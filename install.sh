@@ -2587,6 +2587,98 @@ else info "No Wayland display in this shell (WAYLAND_DISPLAY is unset); Whisptas
 if [[ -n ${XDG_RUNTIME_DIR:-} && -S ${XDG_RUNTIME_DIR}/pipewire-0 ]]; then ok "PipeWire socket available"
 else info "PipeWire socket not detected in XDG_RUNTIME_DIR; recording needs a running PipeWire session"; fi
 
+WSL_OSRELEASE=/proc/sys/kernel/osrelease
+WSLG_PULSE_SOCKET=/mnt/wslg/PulseServer
+WSLG_PW_CONF="$HOME/.config/pipewire/pipewire.conf.d/60-wslg-microphone.conf"
+
+is_wsl() {
+  [[ -n ${WSL_DISTRO_NAME:-} || -n ${WSL_INTEROP:-} ]] && return 0
+  [[ -r $WSL_OSRELEASE ]] || return 1
+  local rel
+  rel=$(< "$WSL_OSRELEASE")
+  [[ ${rel,,} == *microsoft* || ${rel,,} == *wsl* ]]
+}
+
+wsl_has_microphone() {
+  [[ -n ${XDG_RUNTIME_DIR:-} && -S ${XDG_RUNTIME_DIR}/pipewire-0 ]] || return 1
+  /usr/bin/python3 -I -B -c '
+import json, subprocess, sys
+try:
+    out = subprocess.check_output([sys.argv[1]], timeout=5)
+    objs = json.loads(out)
+except Exception:
+    sys.exit(1)
+for obj in objs:
+    props = (obj.get("info") or {}).get("props") or {}
+    if props.get("media.class") == "Audio/Source":
+        sys.exit(0)
+sys.exit(1)
+' "$SYSTEM_BIN/pw-dump" 2>/dev/null
+}
+
+emit_wslg_microphone_conf() {
+  cat <<'WSLG_CONF'
+context.modules = [
+  { name = libpipewire-module-pulse-tunnel
+    args = {
+      tunnel.mode = source
+      pulse.server.address = "unix:/mnt/wslg/PulseServer"
+      reconnect.interval.ms = 2000
+      stream.props = { node.name = "wslg_microphone" node.description = "Windows microphone (WSLg)" media.class = "Audio/Source" priority.session = 2000 }
+    } }
+]
+WSLG_CONF
+}
+
+offer_wslg_microphone_bridge() {
+  local answer= try
+  if ((CHECK)) || [[ ! -t 0 || ! -t 1 ]]; then return 1; fi
+  if [[ -L $WSLG_PW_CONF ]]; then
+    info "$(disp "$WSLG_PW_CONF") is a symlink; leaving it untouched."
+    return 1
+  fi
+  if [[ -e $WSLG_PW_CONF ]]; then return 1; fi
+  printf '\nWSL2 needs a PipeWire bridge file to reach the Windows microphone through WSLg:\n'
+  printf '  %s\n' "$(disp "$WSLG_PW_CONF")"
+  printf 'This writes that file and restarts your user PipeWire session (pipewire and wireplumber).\n'
+  printf 'Undo later: rm %s && systemctl --user restart pipewire wireplumber\n' "$(disp "$WSLG_PW_CONF")"
+  read -r -p 'Write it now? [y/N] ' answer || return 1
+  [[ $answer == [Yy] || $answer == [Yy][Ee][Ss] ]] || return 1
+  mkdir -p "${WSLG_PW_CONF%/*}" || return 1
+  if [[ -e $WSLG_PW_CONF || -L $WSLG_PW_CONF ]]; then
+    printf '%s already exists; leaving it untouched.\n' "$(disp "$WSLG_PW_CONF")" >&2
+    return 1
+  fi
+  emit_wslg_microphone_conf > "$WSLG_PW_CONF" || return 1
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+    systemctl --user restart pipewire wireplumber >/dev/null 2>&1 || true
+    for try in 1 2 3 4 5; do
+      wsl_has_microphone && break
+      sleep 0.5
+    done
+  fi
+}
+
+if is_wsl; then
+  ok "WSL2 environment detected"
+  info "WSL2: Right Ctrl requires Windows Terminal 1.25 or later (Ctrl+Alt+V works in older versions). Only agents running inside WSL2 are reached."
+  if [[ ! -S $WSLG_PULSE_SOCKET ]]; then
+    todo "WSLg audio socket ($WSLG_PULSE_SOCKET) not found; update WSL2 (wsl --update) and check Windows microphone permissions"
+  elif wsl_has_microphone; then
+    ok "WSL2 microphone arrives in PipeWire"
+  else
+    offer_wslg_microphone_bridge || true
+    if wsl_has_microphone; then
+      ok "WSL2 microphone arrives in PipeWire"
+    elif [[ ! -e $WSLG_PW_CONF ]]; then
+      todo "No PipeWire microphone in WSL2; add $(disp "$WSLG_PW_CONF") (or run $APPLY_RERUN interactively to create it)"
+    else
+      todo "No PipeWire microphone in WSL2 yet; restart PipeWire (systemctl --user restart pipewire wireplumber) and check Windows microphone permissions"
+    fi
+  fi
+fi
+
 ((OWN_FILES_UNVERIFIED)) || mapfile -d '' -t BWRAP_PROBE_ARGS < <("${OWN_PYTHON[@]}" -I -c '
 import sys
 sys.path.insert(0, sys.argv[1])

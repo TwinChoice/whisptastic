@@ -10,6 +10,7 @@ import math
 import fcntl
 import os
 from pathlib import Path
+import platform
 import re
 import resource
 import select
@@ -416,6 +417,69 @@ def bwrap_userns_blocked(diagnostic):
     )
 
 
+KERNEL_RELEASE = Path('/proc/sys/kernel/osrelease')
+# Linux kernel ABI constants for the WSL2 AF_VSOCK seccomp filter (x86_64 and aarch64).
+_SECCOMP_ARCH = {'x86_64': (0xc000003e, 41), 'aarch64': (0xc00000b7, 198)}  # (AUDIT_ARCH, SYS_socket)
+_SYS_IO_URING_SETUP = 425  # same syscall number on x86_64 and aarch64
+_X32_SYSCALL_BIT = 0x40000000
+_AF_VSOCK = 40
+
+
+def is_wsl():
+    """True when running inside Windows Subsystem for Linux (WSL2)."""
+    try:
+        release = KERNEL_RELEASE.read_text(encoding='utf-8', errors='replace').lower()
+        if 'microsoft' in release or 'wsl' in release:
+            return True
+    except OSError:
+        pass
+    return bool(os.environ.get('WSL_DISTRO_NAME') or os.environ.get('WSL_INTEROP'))
+
+
+def vsock_seccomp_filter(machine=None):
+    """BPF seccomp filter that refuses socket(AF_VSOCK, ...), io_uring_setup, x32 syscalls (x86_64),
+    and non-native ABIs with EPERM. bwrap --unshare-all blocks IP networking on WSL2, but AF_VSOCK
+    still reaches the Windows host."""
+    arch = machine or platform.machine()
+    arch_info = _SECCOMP_ARCH.get(arch)
+    if arch_info is None:
+        raise VoiceError(f'Unsupported WSL2 architecture for sandbox seccomp filter: {arch}')
+    audit_arch, sys_socket = arch_info
+    if arch == 'x86_64':
+        insns = (
+            (0x20, 0, 0, 4),                   # 0: LD seccomp_data.arch
+            (0x15, 0, 6, audit_arch),          # 1: JEQ audit_arch -> 2, else 8 (EPERM)
+            (0x20, 0, 0, 0),                   # 2: LD seccomp_data.nr
+            (0x35, 4, 0, _X32_SYSCALL_BIT),    # 3: JGE x32 bit -> 8 (EPERM), else 4
+            (0x15, 3, 0, _SYS_IO_URING_SETUP), # 4: JEQ io_uring_setup -> 8 (EPERM), else 5
+            (0x15, 0, 3, sys_socket),          # 5: JEQ SYS_socket -> 6, else 9 (ALLOW)
+            (0x20, 0, 0, 16),                  # 6: LD seccomp_data.args[0] (domain, low 32 bits)
+            (0x15, 0, 1, _AF_VSOCK),           # 7: JEQ AF_VSOCK -> 8 (EPERM), else 9 (ALLOW)
+            (0x06, 0, 0, 0x00050001),          # 8: RET SECCOMP_RET_ERRNO | EPERM
+            (0x06, 0, 0, 0x7fff0000),          # 9: RET SECCOMP_RET_ALLOW
+        )
+    else:
+        insns = (
+            (0x20, 0, 0, 4),                   # 0: LD seccomp_data.arch
+            (0x15, 0, 5, audit_arch),          # 1: JEQ audit_arch -> 2, else 7 (EPERM)
+            (0x20, 0, 0, 0),                   # 2: LD seccomp_data.nr
+            (0x15, 3, 0, _SYS_IO_URING_SETUP), # 3: JEQ io_uring_setup -> 7 (EPERM), else 4
+            (0x15, 0, 3, sys_socket),          # 4: JEQ SYS_socket -> 5, else 8 (ALLOW)
+            (0x20, 0, 0, 16),                  # 5: LD seccomp_data.args[0] (domain, low 32 bits)
+            (0x15, 0, 1, _AF_VSOCK),           # 6: JEQ AF_VSOCK -> 7 (EPERM), else 8 (ALLOW)
+            (0x06, 0, 0, 0x00050001),          # 7: RET SECCOMP_RET_ERRNO | EPERM
+            (0x06, 0, 0, 0x7fff0000),          # 8: RET SECCOMP_RET_ALLOW
+        )
+    return b''.join(struct.pack('=HBBI', *insn) for insn in insns)
+
+
+def seccomp_args():
+    """Sandbox seccomp arguments: on WSL2, block AF_VSOCK so the sandbox cannot reach the Windows host."""
+    if not is_wsl():
+        return []
+    return ['--seccomp', NamelessFile(vsock_seccomp_filter())]
+
+
 def box():
     return [BWRAP, '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent',
             '--new-session', '--clearenv', '--dev', '/dev', '--chdir', '/', '--setenv', 'LC_ALL', 'C']
@@ -762,7 +826,7 @@ def processors_busy():
 
 def engine_base(libs, gpu=None):
     """gpu: None for CPU, or the (render node, sysfs dir) pair from gpu_device()."""
-    args = box()
+    args = box() + seccomp_args()
     if gpu:
         # Vulkan needs Mesa's RADV driver and its system libraries. Only the render node is passed
         # in: no display node (card*), no other devices, still no network, home or sockets.
@@ -786,7 +850,9 @@ def engine_base(libs, gpu=None):
         args += ['--setenv', 'LD_LIBRARY_PATH', '/lib64']
         # A waiting OpenMP thread spins. Beside a build it spins away the time the thread it waits for needs, and a
         # sentence takes many times longer. On a free computer sleeping at once would cost about a tenth, so not there.
-        if processors_busy():
+        # Under WSL2, hypervisor scheduling and WSLg software rendering contend with spin-waiting threads even when
+        # /proc/pressure/cpu is absent or low.
+        if is_wsl() or processors_busy():
             args += ['--setenv', 'OMP_WAIT_POLICY', 'passive']
     build = GPU_BUILD if gpu else BUILD
     for lib in libs + (('libggml-vulkan.so.0',) if gpu else ()):
@@ -909,7 +975,7 @@ def pw_record_flags():
 def recorder_command(path, target):
     # A broader read-only system library mount here keeps PipeWire plugin loading stable.
     # No home, DBus, display, system /etc, physical devices or other Runtime sockets.
-    return box() + [*system_libs(),
+    return box() + seccomp_args() + [*system_libs(),
                     *readonly('/usr/share/pipewire', '/usr/share/pipewire'),
                     *readonly('/usr/bin/pw-record', '/usr/bin/pw-record'),
                     *(readonly(STDBUF_LIB, STDBUF_LIB) if STDBUF_LIB.is_file() else []),
