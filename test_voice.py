@@ -493,6 +493,7 @@ class BackendTests(unittest.TestCase):
         """What an engine finds in its environment when /proc/pressure/cpu says this, or cannot be read (None), and a
         thread gets this share of a processor. Outside WSL2: there the threads sleep whatever these two say, which
         Wsl2SupportTests owns."""
+        require_bubblewrap(self)
         now = itertools.count()
         clock = SimpleNamespace(monotonic=lambda: next(now) / 1000, thread_time=lambda: next(now) / 1000 * share)
         file = Path(backend.runtime_dir()) / f'whisptastic-pressuretest-{os.getpid()}'

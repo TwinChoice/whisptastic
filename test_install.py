@@ -5782,6 +5782,7 @@ os.execv({str(self.sb.fakebin / 'cmake-real')!r}, sys.argv)
                               env=env, start_new_session=True)
         p1.stdin.write(script)
         p1.stdin.close()
+        p1.stdin = None  # Python 3.12 and 3.13: communicate() with a timeout flushes a closed stdin and raises
         deadline = time.monotonic() + 10
         while not started.exists() and time.monotonic() < deadline:
             self.assertIsNone(p1.poll())
