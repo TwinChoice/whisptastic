@@ -5073,6 +5073,90 @@ class PendingTests(unittest.TestCase):
             os.environ.pop('WHISPTASTIC_RELAY')
             self.assertIsNone(self.bridge.take_pending())
 
+class DaemonTests(unittest.TestCase):
+    """One local daemon owns the computer's dictation: one at a time, whoever asks, and nothing left over from a client
+    that is gone (WHIS-62: "owns a single dictation state machine ... and conflict diagnostics")."""
+
+    def setUp(self):
+        import ipc
+        self.ipc = ipc
+        self.runtime = private_runtime(self)
+        self.env = private_env(self, self.runtime)
+        self.env['XDG_RUNTIME_DIR'] = str(self.runtime)
+
+    def client(self, code):
+        """A client of its own process: it says one line, then waits."""
+        proc = subprocess.Popen([sys.executable, '-B', '-c', code + '; import time; time.sleep(60)'], env=self.env,
+                                stdout=subprocess.PIPE, text=True, cwd=Path(__file__).resolve().parent)
+        self.addCleanup(proc.stdout.close)
+        self.addCleanup(proc.wait)
+        self.addCleanup(proc.kill)
+        return proc, proc.stdout.readline().strip()
+
+    def wait_state(self, state):
+        deadline = time.monotonic() + 10
+        while self.ipc.status()['state'] != state:
+            self.assertLess(time.monotonic(), deadline, self.ipc.status())
+            time.sleep(0.01)
+
+    def test_a_second_dictation_is_refused_and_told_who_holds_the_first(self):
+        start_daemon(self, self.runtime)
+        self.assertEqual(self.ipc.status()['state'], 'idle')
+        first = self.ipc.RemoteAudio('Claude Code')
+        self.addCleanup(first.close)
+        self.assertEqual((self.ipc.status()['state'], self.ipc.status()['host']), ('listening', 'Claude Code'))
+        with self.assertRaises(backend.AlreadyOpen) as refused:
+            self.ipc.RemoteAudio('Codex')
+        self.assertIn('Claude Code', str(refused.exception))
+        first.close()
+        self.wait_state('idle')
+        self.ipc.RemoteAudio('Codex').close()
+
+    def test_a_killed_client_frees_the_dictation(self):
+        start_daemon(self, self.runtime)
+        proc, _ = self.client('import ipc; a = ipc.RemoteAudio("Pi"); print("held", flush=True)')
+        self.wait_state('listening')
+        proc.kill()
+        self.wait_state('idle')
+
+    def test_a_text_not_yet_confirmed_counts_as_delivering(self):
+        start_daemon(self, self.runtime)
+        box = self.ipc.Mailbox('relay-0123456789abcdef')
+        self.addCleanup(box.close)
+        box.put(b'Hallo')
+        self.assertEqual(self.ipc.status()['state'], 'delivering')
+        box.drop()
+        self.assertEqual(self.ipc.status()['state'], 'idle')
+
+    def test_the_first_client_starts_the_daemon_and_an_unused_one_ends(self):
+        self.env['WHISPTASTIC_DAEMON_IDLE'] = '0.3'
+        code = ('import ipc; link = ipc.connect("status"); print(link.call({"call": "status"})["state"], flush=True); '
+                'link.close()')
+        _, state = self.client(code)
+        self.assertEqual(state, 'idle')
+        deadline = time.monotonic() + 10
+        while (self.runtime / self.ipc.SOCKET_NAME).exists():
+            self.assertLess(time.monotonic(), deadline, 'the unused daemon did not end')
+            time.sleep(0.01)
+
+    def test_an_idle_daemon_of_an_older_version_makes_room(self):
+        """An update replaces the program files under a running daemon."""
+        old = start_daemon(self, self.runtime)
+        old.stamp = 'files of the version before'
+        proc, state = self.client('import ipc; a = ipc.RemoteAudio("Pi"); print(ipc.status()["state"], flush=True)')
+        self.assertEqual(state, 'listening')
+        self.assertTrue(old.stopping)
+        self.assertIsNone(old.slot)  # the new one serves the dictation
+
+    def test_the_daemon_writes_no_text_to_disk(self):
+        start_daemon(self, self.runtime)
+        box = self.ipc.Mailbox('relay-0123456789abcdef')
+        self.addCleanup(box.close)
+        box.put(b'Geheimer Satz')
+        stored = [p for p in self.runtime.rglob('*') if p.is_file() and b'Geheimer' in p.read_bytes()]
+        self.assertEqual(stored, [])
+
+
 class UserEditorTests(unittest.TestCase):
     """The user's own Ctrl+G opens the editor they had before whisptastic-agent claude/codex-voice."""
 
