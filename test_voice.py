@@ -5148,6 +5148,24 @@ class DaemonTests(unittest.TestCase):
         self.assertTrue(old.stopping)
         self.assertIsNone(old.slot)  # the new one serves the dictation
 
+    def test_a_client_never_chooses_the_program_the_daemon_runs(self):
+        """A client can sit in a sandbox the daemon is not in: what it sends must not name a program."""
+        start_daemon(self, self.runtime)
+        for name in ('own', 'other'):
+            launcher = self.runtime / name / '.local/bin/whisptastic'
+            launcher.parent.mkdir(parents=True)
+            launcher.write_text(f'#!/bin/sh\ntouch {self.runtime}/{name}.ran\n')
+            launcher.chmod(0o755)
+        link = self.ipc.connect('window')
+        self.addCleanup(link.close)
+        with patch.dict(os.environ, HOME=str(self.runtime / 'own')):
+            link.send({'call': 'open', 'host': 'Pi', 'env': {'HOME': str(self.runtime / 'other')}})
+            deadline = time.monotonic() + 10
+            while not list(self.runtime.glob('*.ran')):
+                self.assertLess(time.monotonic(), deadline, 'no window started')
+                time.sleep(0.01)
+        self.assertEqual([p.name for p in self.runtime.glob('*.ran')], ['own.ran'])
+
     def test_the_daemon_writes_no_text_to_disk(self):
         start_daemon(self, self.runtime)
         box = self.ipc.Mailbox('relay-0123456789abcdef')

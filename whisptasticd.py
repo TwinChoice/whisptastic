@@ -451,7 +451,11 @@ def client_env(request):
     env = request.get('env')
     if not isinstance(env, dict):
         return {}
-    return {k: v for k, v in env.items() if k in ipc.WINDOW_ENV and isinstance(v, str)}
+    wanted = {k: v for k, v in env.items() if k in ipc.WINDOW_ENV and isinstance(v, str)}
+    if '/' in wanted.get('WAYLAND_DISPLAY', ''):  # a socket of the desktop by name, never one a client put somewhere
+        del wanted['WAYLAND_DISPLAY']
+    own = {k: os.environ[k] for k in ('XDG_RUNTIME_DIR', 'WAYLAND_DISPLAY') if k in os.environ}
+    return {**own, **wanted}
 
 
 def words():

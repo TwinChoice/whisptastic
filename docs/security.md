@@ -60,19 +60,25 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   are in nameless in-memory files and in the memory of Whisptastic too. Like any memory, it can end up in swap if your system swaps to disk. They are gone when the process ends at the latest. No logs with transcripts. Aider keeps its own input and chat
   history in the project folder (`.aider.input.history`, `.aider.chat.history.md`), dictated text included, as with
   typed text. Aider's `--input-history-file` and `--chat-history-file` set where they go.
+- **Dictation daemon.** `whisptasticd.py` owns the computer's one dictation: it records and recognizes, runs the windows
+  for the relay launchers and holds each finished text until its receiver confirms it. The first dictation or relay text
+  starts it, and it ends ten minutes after nothing uses it any more. It listens on `$XDG_RUNTIME_DIR/whisptastic.sock`,
+  in the folder only your user can enter (on Linux it also checks who connected) and writes no text or audio to disk.
+  Like the files and devices of your session, the socket is open to any program that runs as you: such a program can
+  start a dictation, as it could record the microphone itself. The daemon takes no program or folder from a client.
 - For the six relay launchers (Claude Code, Codex, OpenCode, Aider, Antigravity and `pi-voice`): between the end of a dictation and the
-  agent's editor call, the finished text waits as a `0600` file in `$XDG_RUNTIME_DIR/whisptastic-pending/` (folder 0700,
-  written atomically). The editor takes it only while the relay delivers it, at most 8 s after the relay's first editor
-  key (Ctrl+G, in OpenCode Ctrl+Alt+G, in Aider Ctrl+X Ctrl+E), excluding time paused. Codex can receive retries within this window. An
-  editor start from a retry that is no longer needed leaves the draft as it is, up to 30 s after the editor run before it.
-  The relay notes each Ctrl+G you type, so your own key is not taken for a retry.
-  After the delivery window your own editor key opens your normal editor, and only the next dictation key offers the text again, for up to 10 minutes; this limits re-offering, not storage. It is deleted when it is
-  delivered and when the relay ends. The text of a relay that was killed goes at the next dictation key in a relay
-  terminal or at the next relay start.
+  agent's editor call, the finished text waits in the memory of the daemon. The editor takes it only while the relay
+  delivers it, at most 8 s after the relay's first editor key (Ctrl+G, in OpenCode Ctrl+Alt+G, in Aider Ctrl+X Ctrl+E),
+  excluding time paused. Codex can receive retries within this window. An editor start from a retry that is no longer
+  needed leaves the draft as it is, up to 30 s after the editor run before it. The relay notes each Ctrl+G you type, so
+  your own key is not taken for a retry. After the delivery window your own editor key opens your normal editor, and only
+  the next dictation key offers the text again, for up to 10 minutes; this limits re-offering, not storage. It is dropped
+  when the editor confirmed that the draft holds it, and as soon as the relay ends or is killed. It is lost if the daemon
+  is killed; the window then keeps the copy.
 - **Pi and OMP.** Their extension keeps a text it could not insert in the agent's memory until the next use of dictation.
   Like other process memory it can end up in swap or a hibernation image.
-- **Last dictation again.** Besides that file, the relay keeps the last finished text in its own process memory so the
-  window can offer it once more (key R). When offered again, it is written to the hand-over file as for a new dictation; it is not logged, included in a notification or sent in a state line to the window. It is dropped when the relay ends. Like
+- **Last dictation again.** Besides the daemon, the relay keeps the last finished text in its own process memory so the
+  window can offer it once more (key R). When offered again, it goes to the daemon as for a new dictation; it is not logged, included in a notification or sent in a state line to the window. It is dropped when the relay ends. Like
   any process memory it can end up in swap if your system swaps to disk. The window only learns that a text exists, not
   what it says.
 - **Key bridge around Herdr.** `whisptastic-agent herdr` (plain `herdr` with the shell integration) runs Herdr on a
@@ -101,7 +107,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   `DISPLAY` is set outside SSH, the relay asks that X server whether it is XWayland and, if so, which window has the
   keyboard, and nothing else. The only key it creates itself is the agent's editor key, and only after a finished
   dictation.
-  While your own editor from that key is open, it holds a lock (`whisptastic-pending/relay-<id>.editor`), and the relay
+  While your own editor from that key is open, it tells the dictation daemon, and the relay
   waits with its key until that editor is closed, so the key never lands in nano or vim. For Aider it also waits while
   Aider answers (its terminal is in line mode), runs a program (`/run`, `/test`, a lint) or asks a yes/no question (the
   last line it printed contains `(Y)es/(N)o`), so the key never lands in that program or in the answer. The editor only

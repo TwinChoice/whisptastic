@@ -25,8 +25,9 @@ PROTOCOL = 1
 MAX_LINE = 2 * MAX_TEXT + 4096
 START_SECONDS = 5  # a daemon that just started answers within this
 ANSWER_SECONDS = 10  # no request may block a terminal or a window for longer
-# What a window needs from the desktop of the client that asks for it, not from whoever started the daemon.
-WINDOW_ENV = ('HOME', 'XDG_RUNTIME_DIR', 'WAYLAND_DISPLAY', 'XDG_ACTIVATION_TOKEN')
+# What a window needs from the desktop of the client that asks for it, not from whoever started the daemon. Never HOME:
+# the daemon would run the launcher found there, for a client that may sit in a sandbox the daemon is not in.
+WINDOW_ENV = ('WAYLAND_DISPLAY', 'XDG_ACTIVATION_TOKEN')
 ERRORS = {cls.__name__: cls for cls in (AlreadyOpen, NoMicrophone, SilentRecording, VoiceError)}
 
 
@@ -114,7 +115,7 @@ class Link:
 
 
 def start_daemon():
-    env = {k: os.environ[k] for k in (*WINDOW_ENV, 'PATH', 'LANG', 'DBUS_SESSION_BUS_ADDRESS',
+    env = {k: os.environ[k] for k in (*WINDOW_ENV, 'HOME', 'XDG_RUNTIME_DIR', 'PATH', 'LANG', 'DBUS_SESSION_BUS_ADDRESS',
                                       'WHISPTASTIC_DAEMON_IDLE', 'WSL_DISTRO_NAME') if k in os.environ}
     env.setdefault('PATH', '/usr/bin:/bin')
     program = Path(__file__).resolve().with_name('whisptasticd.py')

@@ -126,9 +126,9 @@ ALERT_STATES = frozenset({RelayState.NOT_TAKEN, RelayState.FAILED})
 
 
 def launch_window(*args, stderr=subprocess.DEVNULL, env=None):
-    """env: of the client the window is for, when the daemon starts it (ipc.WINDOW_ENV); else this process'."""
-    env = dict(os.environ if env is None else env)
-    home = Path(env['HOME']) if env.get('HOME') else Path.home()
+    """env: the desktop of the client the window is for, when the daemon starts it; else this process'."""
+    env = os.environ if env is None else env
+    home = Path.home()
     env = {k: env[k] for k in ('XDG_RUNTIME_DIR', 'WAYLAND_DISPLAY', 'XDG_ACTIVATION_TOKEN') if k in env}
     env.update(HOME=str(home), PATH='/usr/bin', LANG='C.UTF-8')
     child = subprocess.Popen([str(home / '.local/bin/whisptastic'), *args], env=env, cwd='/', stdin=subprocess.PIPE,
@@ -137,9 +137,9 @@ def launch_window(*args, stderr=subprocess.DEVNULL, env=None):
     return child
 
 
-def window_files(home=None):
+def window_files():
     """State of every file a window reads while it is built: the program, the settings and the user's GTK style."""
-    home, app = Path(home) if home else Path.home(), Path(__file__).parent
+    home, app = Path.home(), Path(__file__).parent
     if app.parent.name == 'releases':  # an update moves `current`: only the links of the program folder then change
         app = app.parent.parent
     paths = [SETTINGS, home / '.local/bin/whisptastic']
@@ -169,8 +169,7 @@ class Spare:
     def __init__(self, host, env=None):
         self.lock = threading.Lock()
         self.cancelled = False
-        self.home = env.get('HOME') if env else None
-        self.files = window_files(self.home)  # before the start: a file replaced while the window loads counts as changed
+        self.files = window_files()  # before the start: a file replaced while the window loads counts as changed
         self.child = launch_window('--host', host, '--relay', '--spare', env=env)
 
     def cancel(self):
@@ -184,7 +183,7 @@ class Spare:
         """The process, now the window of this key press, or None: then it has been ended and a fresh one is needed."""
         out = self.child.stdout
         try:
-            same = self.files == window_files(self.home)
+            same = self.files == window_files()
             with self.lock:
                 ok = same and not self.cancelled
                 if ok:

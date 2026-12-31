@@ -165,7 +165,7 @@ exec(sys.argv[1])' "${{@: -1}}"
     def _populate_src(self, test_passes=True):
         # Copy all files install.sh installs from the real worktree.
         copy_files = [
-            'backend.py', 'bridge.py', 'relay.py', 'hotkey.py', 'keytest.py',
+            'backend.py', 'ipc.py', 'bridge.py', 'whisptasticd.py', 'relay.py', 'hotkey.py', 'keytest.py',
             'dictionary.py', 'i18n.py', 'voice.py', 'settings_window.py', 'sound.py', 'opencheck.py', 'start_voice.py', 'start_relay.py',
             'voice.css', 'harness.mjs', 'agent-editor', 'codex-editor', 'draft-editor', 'find-program.sh',
             'keyservice.py', 'right-ctrl-service', 'whisptastic-keys.service',

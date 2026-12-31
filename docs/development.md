@@ -66,7 +66,9 @@ number with `-dev`.
 | `settings_window.py` | settings window, mic test, key recorder, dictionary editor |
 | `backend.py` | recording, sandboxes, device list, model choice, GPU |
 | `i18n.py` | all visible texts in English and German, language choice |
-| `bridge.py` | shared part of the external-editor adapters: table of terminal agents (`AGENTS`), start Whisptastic, pending text, append to the draft |
+| `whisptasticd.py` | the dictation daemon: one dictation of the computer, its recorder and recognition, the relay launchers' windows, each finished text until the editor confirms it; started by its first client, ends when unused |
+| `ipc.py` | the daemon's clients (window, relay, editor adapters): JSON lines over a Unix socket in `$XDG_RUNTIME_DIR`. On macOS the window records itself (`voice.RECORDS_IN_WINDOW`) |
+| `bridge.py` | shared part of the external-editor adapters: table of terminal agents (`AGENTS`), start Whisptastic, take the text, append to the draft |
 | `relay.py` | terminal relay of the `*-voice` launchers: takes the dictation keys out, presses the agent's editor key after a dictation, waits while the agent is busy; keeps one unseen window ready for the next dictation; follows the agent's kitty keyboard flags, widens them for Right Ctrl alone and translates other keys back, or listens to the Right Ctrl service where the terminal does not report the key; `--herdr` only passes Right Ctrl alone on to Herdr as F25. What one terminal or multiplexer does unlike the protocol is one `Adapter` each (`Terminal`); the key logic sees clean press, repeat, release and focus events. `tests/fixtures/terminals` holds what each terminal sent in real runs, which `test_voice.TerminalRecordingTests` replays |
 | `keyservice.py`, `whisptastic-keys.service`, `right-ctrl-service` | optional system service that reads Right Ctrl from the keyboards for terminals that never report it: the service and the relay's side of its socket, its systemd unit, and the script that installs, checks and removes it |
 | `hotkey.py` | dictation key names, their terminal encodings, which keys are refused, desktop check |
@@ -91,7 +93,7 @@ number with `-dev`.
 | `tools/mac/` | checks and workflow for testing the macOS build on a hosted Mac |
 | `tools/release/` | the one-command script and what packs and tries a release |
 | `test_voice.py` | unit and integration tests |
-| `test_relay_late_retry.py` | relay retry timing and pending-file checks |
+| `test_relay_late_retry.py` | relay retry timing |
 | `test_relay_start.py` | relay startup retry configuration |
 | `test_install.py` | installer data-safety, manifest, engine and lifecycle tests |
 | `test_macos.py` | unit tests for the macOS backend, launchers and installer |

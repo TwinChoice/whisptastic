@@ -15,6 +15,11 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   `~/.local/share/whisptastic/releases/` and becomes active only when it is complete; the earlier one is kept. The paths
   you know keep working, and settings stay in `~/.config/whisptastic/`. The first update from an earlier layout is
   not yet one step: if it is killed or loses power, run the installer again from a fresh copy to finish it.
+- **One background service owns dictation.** `whisptasticd` starts with the first dictation and ends when unused. A
+  second dictation now names the agent that holds the first. A finished text stays in memory until the agent's draft
+  holds it, instead of waiting in a file, and is dropped as soon as its terminal session ends.
+- After the update, restart agent sessions that are already running: the old relay and the new editor adapters do not
+  pass texts to each other.
 
 ## [1.18.0] - 2026-12-31
 
