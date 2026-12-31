@@ -790,6 +790,7 @@ class VoiceWindow:
     before_waiting = None  # the state line's text while it says that a start waits for the microphone
     open_check = False  # --open-check: the installer's window, which closes after its first frame
     ended_agent = None  # the name of the agent that ended while this window stays (agent_ended)
+    service_disconnected = False
     terminal_hold_confirmed = False
     terminal_hold_deadline = None
     terminal_hold_timer = None
@@ -2326,9 +2327,9 @@ class VoiceWindow:
         return True
 
     def relay_lost(self):
-        """The relay's pipe ended without a word (a crash, kill -9, out of memory): that counts as an ended agent.
-        False once that leaves the window closed."""
+        """A service-owned pipe can end while the agent is still running. Only AGENT_GONE confirms its exit."""
         if self.state != WindowState.CLOSED:
+            self.service_disconnected = os.environ.get('WHISPTASTIC_SERVICE_PARENT') == '1'
             self.agent_ended()
         return self.state != WindowState.CLOSED
 
@@ -2345,7 +2346,7 @@ class VoiceWindow:
             if self.state != WindowState.HANDED or self.payload is None:  # None: only the last text was asked for
                 self.finish()
                 return
-            self.ended_agent, self.handed = host, False
+            self.ended_agent, self.handed = None if self.service_disconnected else host, False
             if self.layered:
                 LayerShell.set_keyboard_mode(self.window, LayerShell.KeyboardMode.ON_DEMAND)
             self.close_button.set_tooltip_text(t('tip.close'))
@@ -2639,6 +2640,8 @@ class VoiceWindow:
 
     def preview_note(self):
         """What the preview says beside the timer while nothing was copied."""
+        if self.service_disconnected:
+            return t('detail.service_stopped')
         if getattr(self, 'quiet_skipped', False):
             return t('warn.quiet_piece')
         return t('detail.agent_gone_text', agent=self.ended_agent) if self.ended_agent else ''

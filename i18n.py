@@ -417,6 +417,7 @@ STRINGS = {
     'detail.agent_gone': {'en': '{agent} ended · Enter copies', 'de': '{agent} ist beendet · Enter kopiert'},
     'detail.agent_gone_text': {'en': '{agent} ended · not inserted',
                                'de': '{agent} ist beendet · nicht eingefügt'},
+    'detail.service_stopped': {'en': 'Dictation service disconnected', 'de': 'Diktierdienst getrennt'},
     'window.late': {'en': '{agent} is slow to take the text …', 'de': '{agent} hat noch keinen Text …'},
     'window.waiting': {'en': 'Waiting for {agent}', 'de': 'Wartet auf {agent}'},
     'window.waiting.busy': {'en': 'Text still comes if you press ×', 'de': 'Der Text kommt auch, wenn du × drückst'},

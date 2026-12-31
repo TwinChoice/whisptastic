@@ -10644,6 +10644,29 @@ class RelayWindowTests(unittest.TestCase):
         self.assertEqual((self.w.state, self.preview_text()), ('preview', 'Hallo Welt'))
         self.assertEqual(self.w.detail.get_text(), 'OpenCode ist beendet · nicht eingefügt')
 
+    def test_service_pipe_closes_while_text_waits(self):
+        """Fault: losing the dictation service blamed the agent even though it was still running."""
+        self.w.tick()
+        self.send({'state': 'waiting', 'reason': 'editor'})
+        self.w.tick()
+        with patch.dict(os.environ, WHISPTASTIC_SERVICE_PARENT='1'):
+            self.relay_dies()
+            self.assertTrue(self.w.tick())
+        self.assertEqual(self.w.detail.get_text(), 'Diktierdienst getrennt')
+        self.assertEqual(self.preview_text(), 'Hallo Welt')
+        with patch.object(self.w, 'copy') as copy:
+            self.w.box.get_last_child().emit('clicked')
+            copy.assert_called_once_with('Hallo Welt')
+
+    def test_service_reports_an_actual_agent_exit(self):
+        """A service crash and an explicit agent exit need different messages."""
+        self.w.tick()
+        with patch.dict(os.environ, WHISPTASTIC_SERVICE_PARENT='1'):
+            self.send({'state': 'agent_gone'})
+            self.relay_dies()
+            self.assertTrue(self.w.tick())
+        self.assertEqual(self.w.detail.get_text(), 'OpenCode ist beendet · nicht eingefügt')
+
     def test_a_text_the_dead_relay_cannot_take_is_offered_to_copy(self):
         """Asked for: the write to a dead relay fails, the finished text stays to copy, long ones behind a second press."""
         read, self.w.out_fd = os.pipe()
