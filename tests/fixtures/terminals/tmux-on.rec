@@ -1,0 +1,22 @@
+# tmux 3.8 in foot on sway, focus-events on.
+# Stand-in agent, window and keyboard in a closed container; every byte and time is as logged.
+0.000 start TERM=tmux-256color WAYLAND_DISPLAY=wayland-1 TMUX=/tmp/tmux-0/default,74,0 TERM_PROGRAM=tmux
+0.150 app b'\x1b[?2004h\x1b[?1004h\x1b[c\x1b[?u\x1b[c\x1b[<u\x1b[>5uStand-in agent ready.\r\n> '
+0.150 term b'\x1b[?1;2;4c\x1b[?1;2;4c'
+0.152 term b'\x1b[?1004;1$y'
+5.938 term b'a'
+6.945 svc tap 1
+6.999 open tap
+7.024 term b'\x1b[O'
+9.023 term b'\x1b[I'
+9.055 closed
+11.447 svc press 1
+11.700 open hold
+11.717 term b'\x1b[O'
+12.948 svc release 1
+12.948 window rctrl_release
+13.718 term b'\x1b[I'
+13.750 closed
+16.952 term b'\x1b[O'
+17.955 svc tap 0
+- got b'\x1b[?1;2;4c\x1b[?1;2;4ca\x1b[O\x1b[I\x1b[O\x1b[I\x1b[O'

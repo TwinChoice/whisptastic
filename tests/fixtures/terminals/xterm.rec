@@ -1,0 +1,79 @@
+# xterm 411 on XWayland under sway: after a loss of focus it may report one it does not have.
+# 'x' says whether the X server had a window with the keyboard (XWayland has none while a Wayland window has).
+# Stand-in agent, window and keyboard in a closed container; every byte and time is as logged.
+0.000 start TERM=xterm XTERM_VERSION=XTerm(411) DISPLAY=:0 WAYLAND_DISPLAY=wayland-1
+0.119 app b'\x1b[?2004h\x1b[?1004h\x1b[c\x1b[?u\x1b[c\x1b[<u\x1b[>5uStand-in agent ready.\r\n> '
+0.119 term b'\x1b[?64;1;2;6;9;15;17;18;21;22;28c\x1b[?64;1;2;6;9;15;17;18;21;22;28c'
+0.120 term b'\x1b[?1004;1$y'
+4.632 term b'\x1b[O\x1b[I'
+5.237 term b'\x1b[O'
+5.237 term b'\x1b[I'
+6.348 term b'h'
+6.388 term b'e'
+6.428 term b'l'
+6.469 term b'l'
+6.509 term b'o'
+6.550 term b' '
+6.590 term b'w'
+6.631 term b'o'
+6.672 term b'r'
+6.712 term b'l'
+6.752 term b'd'
+7.093 term b'\x00'
+7.219 open open
+7.219 x elsewhere
+7.248 term b'\x1b[O\x1b[I'
+9.240 closed
+9.240 x here
+9.273 term b'\x1b[O\x1b[I'
+10.545 term b'\x1b\x16'
+10.547 open open
+10.547 x elsewhere
+10.572 term b'\x1b[O\x1b[I'
+12.565 closed
+12.565 x here
+12.612 term b'\x1b[O\x1b[I'
+13.880 svc tap 1
+13.944 open tap
+13.944 x elsewhere
+13.979 term b'\x1b[O'
+13.979 term b'\x1b[I'
+15.969 closed
+15.969 x here
+16.000 term b'\x1b[O\x1b[I'
+17.288 svc press 1
+17.540 open hold
+17.540 x elsewhere
+17.568 term b'\x1b[O\x1b[I'
+18.788 svc release 1
+18.789 window rctrl_release
+19.561 closed
+19.561 x here
+19.599 term b'\x1b[O\x1b[I'
+21.699 x elsewhere
+21.699 term b'\x1b[O'
+22.953 svc count 0
+23.160 svc tap 0
+23.968 svc press 0
+24.768 svc release 0
+26.215 svc count 0
+26.420 svc tap 0
+29.026 svc press 0
+29.826 svc release 0
+33.493 svc count 0
+33.698 svc tap 0
+36.303 term b'\x1b[O'
+36.303 term b'\x1b[I'
+37.210 term b'\x1b[O\x1b[I'
+38.236 svc count 0
+38.444 svc tap 0
+40.848 x here
+40.848 term b'\x1b[O\x1b[I'
+41.453 svc tap 1
+41.515 open tap
+41.515 x elsewhere
+41.544 term b'\x1b[O\x1b[I'
+43.538 closed
+43.538 x here
+43.578 term b'\x1b[O\x1b[I'
+- got b'\x1b[?64;1;2;6;9;15;17;18;21;22;28c\x1b[?64;1;2;6;9;15;17;18;21;22;28c\x1b[O\x1b[I\x1b[O\x1b[Ihello world\x1b[O\x1b[I\x1b[O\x1b[I\x1b[O\x1b[I\x1b[O\x1b[I\x1b[O\x1b[I\x1b[O\x1b[I\x1b[O\x1b[I\x1b[O\x1b[I\x1b[O\x1b[O\x1b[I\x1b[O\x1b[I\x1b[O\x1b[I\x1b[O\x1b[I\x1b[O\x1b[I'

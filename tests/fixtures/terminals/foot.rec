@@ -1,0 +1,37 @@
+# foot 1.29.0 on sway: a terminal that follows the protocol.
+# Stand-in agent, window and keyboard in a closed container; every byte and time is as logged.
+0.000 start TERM=foot WAYLAND_DISPLAY=wayland-1
+0.264 app b'\x1b[?2004h\x1b[?1004h\x1b[c\x1b[?u\x1b[c\x1b[<u\x1b[>5uStand-in agent ready.\r\n> '
+0.265 term b'\x1b[I\x1b[?62;4;22;28;52c\x1b[?0u\x1b[?62;4;22;28;52c'
+0.267 term b'\x1b[?31u'
+5.948 term b'\x1b[57448;5:1u'
+6.259 open hold
+6.295 term b'\x1b[O'
+9.786 term b'\x1b[I'
+9.822 closed
+12.955 term b'\x1b[57448;1:1u'
+13.208 open hold
+13.245 term b'\x1b[O'
+16.737 term b'\x1b[I'
+16.771 closed
+19.965 term b'\x1b[57448;1:1u'
+20.058 term b'\x1b[57448;5:3u'
+20.114 open tap
+20.171 term b'\x1b[O'
+23.664 term b'\x1b[I'
+23.682 closed
+24.570 term b'\x1b[104;1:1;104u'
+24.571 term b'\x1b[104;1:3u'
+24.573 term b'\x1b[105;1:1;105u'
+24.575 term b'\x1b[105;1:3u'
+25.588 term b'\x1b[99;5:1u'
+25.590 term b'\x1b[99;5:3u'
+26.606 term b'\x1b[57448;5:1u'
+26.753 term b'\x1b[O'
+28.563 term b'\x1b[I'
+31.569 term b'\x1b[57448;1:1u'
+31.822 open hold
+31.862 term b'\x1b[O'
+35.355 term b'\x1b[I'
+35.384 closed
+- got b'\x1b[I\x1b[?62;4;22;28;52c\x1b[?0u\x1b[?62;4;22;28;52c\x1b[O\x1b[I\x1b[O\x1b[I\x1b[O\x1b[Ihi\x1b[99;5u\x1b[O\x1b[I\x1b[O\x1b[I'

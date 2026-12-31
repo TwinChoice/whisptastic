@@ -1,0 +1,11 @@
+# GNU screen 5.0.4 in foot on sway: no answer about focus reports.
+# Stand-in agent, window and keyboard in a closed container; every byte and time is as logged.
+0.000 start TERM=screen WAYLAND_DISPLAY=wayland-1 STY=73.pts-1.4e060c5e2c84
+0.266 app b'\x1b[?2004h\x1b[?1004h\x1b[c\x1b[?u\x1b[c\x1b[<u\x1b[>5uStand-in agent ready.\r\n> '
+0.266 term b'\x1b[?1;2c\x1b[?1;2c'
+5.942 term b'a'
+6.949 svc tap 0
+11.452 svc press 0
+12.952 svc release 0
+17.960 svc tap 0
+- got b'\x1b[?1;2c\x1b[?1;2ca'

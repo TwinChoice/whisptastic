@@ -1,0 +1,12 @@
+# tmux 3.8 in foot on sway, focus-events off: it claims focus reports and sends none.
+# Stand-in agent, window and keyboard in a closed container; every byte and time is as logged.
+0.000 start TERM=tmux-256color WAYLAND_DISPLAY=wayland-1 TMUX=/tmp/tmux-0/default,74,0 TERM_PROGRAM=tmux
+0.174 app b'\x1b[?2004h\x1b[?1004h\x1b[c\x1b[?u\x1b[c\x1b[<u\x1b[>5uStand-in agent ready.\r\n> '
+0.175 term b'\x1b[?1;2;4c\x1b[?1;2;4c'
+0.177 term b'\x1b[?1004;1$y'
+5.912 term b'a'
+6.919 svc tap 0
+11.421 svc press 0
+12.921 svc release 0
+17.928 svc tap 0
+- got b'\x1b[?1;2;4c\x1b[?1;2;4ca'

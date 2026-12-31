@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """No microphone, terminal injection, clipboard, or model network calls in these tests."""
 import array
+import ast
 import contextlib
 import errno
 import fcntl
@@ -16122,6 +16123,178 @@ RIGHT_CTRL_KEY, C_KEY, LEFT_CTRL_KEY = 97, 46, 29  # Linux key codes
 VTE_ANSWERS = b'\x1b[?65;1;9c\x1b[?65;1;9c'  # GNOME Terminal 3.60 to both DA1 questions, nothing to the protocol's
 
 
+class TerminalRecordingTests(unittest.TestCase):
+    """Asked for: behaviour stays the same in every terminal, and a broken adapter fails only its own recording. Each
+    file of tests/fixtures/terminals is what one terminal sent in a real run, with its times, and what came of it; the
+    replay runs it through the whole relay. Lines: seconds, then
+    start ENV (the relay starts), app BYTES (its program writes), term BYTES (the terminal sends), svc EVENT CLIENTS
+    (the Right Ctrl service's keyboard), x here|elsewhere (does the X server see a focused window), open tap|hold|open,
+    window STATE, closed (what the relay did to the dictation window). '- got BYTES' is all the program got."""
+
+    FIXTURES = Path(__file__).resolve().parent / 'tests/fixtures/terminals'
+    # what each adapter is there for; foot.rec follows the protocol and needs only the default
+    OWN = {'KittyAdapter': {'kitty', 'herdr-bridge'},  # 49645c6, d271d01, 389c26a; Herdr inside kitty gets the repeats too
+           'GhosttyAdapter': {'ghostty'},  # 10c3478, 3d0d2de
+           'HerdrAdapter': {'herdr'},  # a2ba1f9
+           'ZellijAdapter': {'zellij'},  # 10c3478
+           'XtermAdapter': {'xterm'},  # 10c3478
+           'TmuxAdapter': {'tmux-off'}}
+
+    def setUp(self):
+        self.stand_in = ServiceStandIn(self)
+        self.service = self.stand_in.run(self)
+        RelayRightCtrlTests.setUp(self)
+        self.x_elsewhere = False
+        for name, value in (('xwayland_focus_elsewhere', lambda: self.x_elsewhere),
+                            # tmux's own option is asked of the tmux of the recording, which is gone
+                            ('tmux_reports_focus', lambda: self.tmux_option)):
+            p = patch.object(self.relay, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    make_pty, agent, opened, close_dictation = (RelayRightCtrlTests.make, RelayRightCtrlTests.agent, RelayRightCtrlTests.opened,
+                                              RelayRightCtrlTests.close_dictation)
+    key_events = ((RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 0))
+
+    def make(self):
+        return self.make_pty()
+
+    def start(self, env, bridge):
+        for name in ('TERM', 'TERM_PROGRAM', 'KITTY_WINDOW_ID', 'WAYLAND_DISPLAY', 'DISPLAY', 'XTERM_VERSION', 'ZELLIJ',
+                     'TMUX', 'STY', 'HERDR_ENV'):
+            os.environ.pop(name, None)
+        os.environ.update(env)
+        r = self.make()
+        if bridge:
+            r.__class__, r.keys, r.host = self.relay.KeyBridge, self.relay.HerdrKeys(), 'Herdr'
+        self.addCleanup(r.service.close)
+        return r
+
+    def tick(self):
+        """One round of Relay.loop without the reads."""
+        r = self.r
+        r.follow_service()
+        self.stand_in.settle()
+        if r.service.sock is not None:
+            r.from_service()
+        r.gestures()
+        r.check_hold()
+        r.check_escapes()
+
+    def advance(self, to):
+        """Time passes: whatever the relay waits for comes due on the way."""
+        while True:
+            r = self.r
+            due = min((d for d in (r.keys.deadline(), r.rctrl_due()) if d is not None and d <= to), default=None)
+            if due is None:
+                break
+            self.now = max(self.now, due)
+            if r.keys.deadline() is not None and self.now >= r.keys.deadline():
+                r.to_agent += r.keys.flush()
+            self.tick()
+        self.now = to
+
+    def replay(self, name):
+        """(what the run did, what the relay did now): two lists to compare."""
+        bridge = name == 'herdr-bridge'
+        lines = (self.FIXTURES / f'{name}.rec').read_text().splitlines()
+        lines = [line for line in lines if not line.startswith('#')]
+        self.tmux_option = name == 'tmux-on'
+        self.x_elsewhere = False
+        self.thread.reset_mock()
+        base, self.r, expected, did, got, sent = self.now + 100, None, [], [], None, bytearray()
+        opened, told = 0, 0
+
+        def observe():
+            nonlocal opened, told
+            for mode in self.opened()[opened:]:
+                did.append(f'open {mode or "open"}')
+                opened += 1
+            if self.r.dictation is not None:
+                for state, _ in self.r.dictation.early[told:]:
+                    did.append(f'window {state}')
+                    told += 1
+            sent.extend(self.r.to_agent)
+            self.r.to_agent.clear()
+
+        for line in lines:
+            if line.startswith('- got '):
+                got = ast.literal_eval(line[6:])
+                continue
+            seconds, kind, value = (line.split(' ', 2) + [''])[:3]
+            if kind == 'start':
+                if self.r is not None:
+                    self.r.service.close()
+                    self.stand_in.settle()
+                self.r = self.start(dict(pair.split('=', 1) for pair in value.split(' ')), bridge)
+                continue
+            self.advance(base + float(seconds))
+            observe()
+            if kind == 'app':
+                self.agent(ast.literal_eval(value))
+                self.r.follow_right_ctrl()
+            elif kind == 'term':
+                self.r.user_input(ast.literal_eval(value))
+            elif kind == 'x':
+                self.x_elsewhere = value == 'elsewhere'
+            elif kind == 'svc':
+                self.tick()
+                what, clients = value.split(' ')
+                expected.append(f'svc {what} {clients}')
+                did.append(f'svc {what} {len(self.service.clients)}')
+                if what != 'count':
+                    self.stand_in.key(*self.key_events[{'tap': slice(None), 'press': slice(1),
+                                                        'release': slice(1, None)}[what]])
+                    self.stand_in.settle()
+            elif kind == 'closed':
+                if self.r.dictation is not None:
+                    self.close_dictation()
+                    told = 0
+                expected.append('closed')
+                did.append('closed')
+                continue
+            else:
+                expected.append(f'{kind} {value}')
+                continue
+            self.tick()
+            observe()
+        self.advance(self.now + 1)
+        observe()
+        self.r.service.close()  # the next recording's service counts only its own relay
+        self.stand_in.settle()
+        if got is not None:
+            expected.append(got)
+            did.append(bytes(sent))
+        # the two are written down in the order of the run; a window that started a moment later in the run than in
+        # the replay is the same behaviour
+        def split(entries):
+            return ([e for e in entries if isinstance(e, str) and e.startswith(('open', 'window'))],
+                    [e for e in entries if isinstance(e, str) and e.startswith('svc')],
+                    [e for e in entries if isinstance(e, bytes)])
+        if bridge:  # around Herdr no window opens: only what Herdr gets counts
+            return expected[-1:], did[-1:]
+        return split(expected), split(did)
+
+    def test_every_recording_replays_as_it_ran(self):
+        names = sorted(path.stem for path in self.FIXTURES.glob('*.rec'))
+        self.assertEqual(names, ['foot', 'ghostty', 'herdr', 'herdr-bridge', 'kitty', 'screen', 'tmux-off', 'tmux-on',
+                                 'xterm', 'zellij'])
+        for name in names:
+            with self.subTest(name):
+                self.assertEqual(*reversed(self.replay(name)))
+
+    def test_a_broken_adapter_fails_only_its_own_recordings(self):
+        names = sorted(path.stem for path in self.FIXTURES.glob('*.rec'))
+        for adapter, own in self.OWN.items():
+            with self.subTest(adapter), patch.object(self.relay, adapter, self.relay.Adapter):
+                failed = set()
+                for name in names:
+                    was, now = self.replay(name)
+                    if was != now:
+                        failed.add(name)
+                self.assertEqual(failed, own)
+
+
 class ServiceStandIn:
     """The real Right Ctrl service on a socket of its own, with one keyboard that is a pipe: no test ever opens the
     user's keyboard."""
@@ -16493,8 +16666,8 @@ class RelayServiceTests(unittest.TestCase):
 
     def test_tmux_is_believed_only_with_its_focus_option_on(self):
         for option, known in ((b'on\n', True), (b'off\n', False)):
-            self.relay.multiplexer_reports_focus.cache_clear()
-            self.addCleanup(self.relay.multiplexer_reports_focus.cache_clear)
+            self.relay.tmux_reports_focus.cache_clear()
+            self.addCleanup(self.relay.tmux_reports_focus.cache_clear)
             self.r = self.make()
             answer = SimpleNamespace(stdout=option)
             with patch.dict(os.environ, {'TMUX': '/tmp/tmux,1,0'}), \

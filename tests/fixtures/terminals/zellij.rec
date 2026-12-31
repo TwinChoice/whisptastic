@@ -1,0 +1,56 @@
+# zellij 0.46.2 in foot on sway: a gain of focus reported right after every loss.
+# Stand-in agent, window and keyboard in a closed container; every byte and time is as logged.
+0.000 start TERM=foot ZELLIJ=0 WAYLAND_DISPLAY=wayland-1
+0.260 app b'\x1b[?2004h\x1b[?1004h\x1b[c\x1b[?u\x1b[c\x1b[<u\x1b[>5uStand-in agent ready.\r\n> '
+0.262 term b'\x1b[?62;4;52c'
+0.263 term b'\x1b[?0u'
+0.263 term b'\x1b[?62;4;52c'
+0.265 term b'\x1b[?1u'
+4.828 term b'\x1b[O'
+5.435 term b'\x1b[I'
+6.249 term b'h'
+6.290 term b'e'
+6.330 term b'l'
+6.372 term b'l'
+6.416 term b'o'
+6.454 term b' '
+6.495 term b'w'
+6.536 term b'o'
+6.578 term b'r'
+6.624 term b'l'
+6.660 term b'd'
+7.005 term b'\x1b[32;5u'
+7.242 open open
+7.291 term b'\x1b[O'
+9.279 closed
+9.335 term b'\x1b[I'
+10.463 term b'\x1b[118;7u'
+10.465 open open
+10.499 term b'\x1b[O'
+12.489 closed
+12.539 term b'\x1b[I'
+16.727 svc tap 0
+17.736 svc press 0
+18.538 svc release 0
+18.942 term b'\x1b[O'
+19.949 svc tap 0
+20.759 svc press 0
+21.560 svc release 0
+21.968 term b'\x1b[I'
+22.604 term b'\x1b[O'
+22.604 term b'\x1b[O\x1b[I'
+23.585 svc tap 0
+24.392 term b'\x1b[I'
+24.392 term b'\x1b[O\x1b[I'
+25.644 term b'\x1b[32;5u'
+25.646 open open
+25.682 term b'\x1b[O'
+27.672 closed
+27.707 term b'\x1b[I'
+29.100 term b'\x1b[118;7u'
+29.102 open open
+29.142 term b'\x1b[O'
+31.131 closed
+31.166 term b'\x1b[I'
+31.828 term b'\x1b[O'
+- got b'\x1b[?62;4;52c\x1b[?0u\x1b[?62;4;52c\x1b[O\x1b[Ihello world\x1b[O\x1b[I\x1b[O\x1b[I\x1b[O\x1b[I\x1b[O\x1b[O\x1b[I\x1b[I\x1b[O\x1b[I\x1b[O\x1b[I\x1b[O\x1b[I\x1b[O'

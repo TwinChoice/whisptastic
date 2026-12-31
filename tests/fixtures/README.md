@@ -7,3 +7,10 @@ The two SVG files in `v1.4.0/` are the unmodified symbolic icons installed by th
 
 `v1.13.2/claude-editor` is the unmodified Claude editor adapter that release installed into the program folder, before
 it was renamed to `agent-editor`.
+
+# Terminal recordings
+
+`terminals/*.rec` is what each terminal or multiplexer sent the relay in a real run in a closed container, with times,
+and what came of it. The format is described in `test_voice.TerminalRecordingTests`. Do not edit the bytes or write
+new files by hand: record a new run. `herdr-bridge.rec` is the relay around Herdr; it ends after the tap, since each
+later gain of focus repeats tens of kilobytes of colour queries.

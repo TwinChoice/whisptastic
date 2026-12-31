@@ -15,7 +15,8 @@ When the text is ready, the relay stores it as a private pending file and presse
 types text and never presses Enter. While the agent does not read keys one by one (its terminal is in line mode, Aider
 while it answers), the key would only be echoed and wait in the line: the text waits instead.
 
-Around Herdr the relay only passes Right Ctrl on to the panes (HerdrKeys).
+Around Herdr the relay only passes Right Ctrl on to the panes (HerdrKeys). What one terminal or multiplexer does unlike
+the protocol is kept in its adapter (Terminal).
 
 Usage: relay.py --agent NAME -- PROGRAM [ARGS...]   (NAME from bridge.AGENTS, e.g. claude)
        relay.py --herdr -- PROGRAM [ARGS...]        (whisptastic-agent herdr)
@@ -178,9 +179,9 @@ SERVICE_AFTER = 3.0  # s for the agent to ask its terminal for the kitty keyboar
 KEY, BLUR = 'key', 'blur'  # KeyFilter.gestures besides Right Ctrl's PRESS, REPEAT and RELEASE
 CHORD = 'chord'  # Right Ctrl pressed or repeated while Shift, Alt or Super is down
 HELD = 'held'  # HerdrKeys measured a hold already; a terminal's own REPEAT comes as early as the user's repeat delay
-# A release the terminal reported (RELEASE is the service's, read from the keyboard). Ghostty and Herdr report every key
-# still down as let go right before they report the lost focus, whether the dictation window a hold opens took it or the
-# user went elsewhere with the key down. Both may come in separate reads.
+CANCEL = 'cancel'  # the press that waits to become a tap or a hold was none
+# A release that may only mean the focus is going (RELEASE is one that happened). Terminal holds it back for BLUR_WAIT:
+# the lost focus, which may come in a later read, drops it.
 LET_GO = 'let go'
 BLUR_WAIT = 0.05  # s to wait for that focus report
 # s. XWayland under sway reports the lost focus and then at once a focus that is not there (xterm with the pointer over
@@ -338,12 +339,206 @@ class AgentFlags:
         return self.mark(True) if wide else match.group(0)
 
 
+def chord(event):
+    """A key event with a modifier besides Ctrl and the lock keys."""
+    return bool((event.mods - 1) & ~(CTRL | LOCKS))
+
+
+# What one terminal program or multiplexer does unlike the protocol, one adapter each (Terminal). The shared key logic
+# (Relay.gestures) sees only the events that come out of them and names no terminal.
+#
+# The environment cannot name the terminal: its variables are inherited by terminals started from another one and lost
+# over ssh and in multiplexers. So the adapters of terminals are always active and each changes only a stream that shows
+# its oddity; only those of multiplexers depend on the environment.
+class Adapter:
+    """One terminal's part: a subclass changes only what its terminal does unlike the protocol."""
+
+    def right_ctrl(self, event):
+        """The gesture a key event in CSI u form stands for where this terminal reports Right Ctrl its own way, else
+        None."""
+
+    def swallows(self, sequence):
+        """True for bytes of this terminal that the agent must not get."""
+        return False
+
+    def follow(self, gesture, pending, idle):
+        """gesture, or what this terminal meant by it. pending: a press waits to become a tap or a hold. idle: no
+        dictation runs."""
+        return gesture
+
+    def reset(self):
+        """The terminal stopped reporting Right Ctrl."""
+
+    def trusts_focus(self, bounced):
+        """Is a reported gain of focus true? bounced: it came right after a loss (BOUNCE_WAIT)."""
+        return True
+
+    def trusts_typing(self):
+        """Does a key typed here prove the focus, because a loss of it would be reported?"""
+        return True
+
+
+class DefaultAdapter(Adapter):
+    """A terminal that follows the protocol: what every other adapter leaves unclaimed."""
+
+    def right_ctrl(self, event):
+        if event.code != RIGHT_CTRL:
+            return None
+        return CHORD if event.event != RELEASE and chord(event) else event.event
+
+
+class HerdrAdapter(Adapter):
+    """Herdr: Right Ctrl arrives as F25 (HerdrKeys). Its repeat is a hold measured already, and a lost focus is
+    reported after a release of every key still down."""
+
+    def right_ctrl(self, event):
+        if event.code != HERDR_RIGHT_CTRL:
+            return None
+        if event.event == RELEASE:
+            return LET_GO
+        if chord(event):
+            return CHORD
+        return HELD if event.event == REPEAT else event.event
+
+    def swallows(self, sequence):
+        return bool(HERDR_LEGACY.fullmatch(sequence))
+
+
+class GhosttyAdapter(Adapter):
+    """Ghostty reports every key still down as let go right before it reports the lost focus, whether the dictation
+    window a hold opens took it or the user went elsewhere with the key down."""
+
+    def right_ctrl(self, event):
+        if event.code == RIGHT_CTRL and event.event == RELEASE:
+            return LET_GO
+
+
+class KittyAdapter(Adapter):
+    """kitty 0.47.1 keeps a key listed as down when the dictation window took the focus before it was let go, and
+    reports the next press as a repeat. It keeps one list for all its tabs and splits, so that repeat can reach a relay
+    that never saw the first press. This tells such a repeat from one of a held key."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.guessed = False  # the last press was such a repeat
+        self.repeating = False  # held, seen by its repeats or a combination: no repeat is a press while this stays
+
+    def follow(self, gesture, pending, idle):
+        """CANCEL: the repeat that was taken for a press was one of a key held all along."""
+        if gesture in (PRESS, RELEASE, LET_GO):
+            self.guessed = self.repeating = False
+        elif gesture == CHORD:
+            self.repeating = True  # the modifier may be let go first, and Right Ctrl then repeats on its own
+        elif gesture == KEY and pending:
+            self.repeating = True  # only while pending: a release seen elsewhere must not make later typing count
+        elif gesture == BLUR:
+            self.repeating = False  # the release may go to whatever took the focus
+        elif gesture == REPEAT and pending and self.guessed:
+            self.repeating = True  # a second repeat: nothing was pressed anew
+            return CANCEL
+        elif gesture == REPEAT and not pending and idle and not self.repeating:
+            self.guessed = True
+            return PRESS
+        return gesture
+
+
+class ZellijAdapter(Adapter):
+    """zellij 0.46.1 says a pane got the focus right after it lost it, and nothing when it really gets it."""
+
+    def trusts_focus(self, bounced):
+        return 'zellij' not in keytest.detect()[1]
+
+    def trusts_typing(self):
+        return 'zellij' not in keytest.detect()[1]
+
+
+class XtermAdapter(Adapter):
+    """xterm on XWayland under sway reports the lost focus and then at once a focus that is not there, with the pointer
+    over it."""
+
+    def trusts_focus(self, bounced):
+        return not (bounced and xwayland_focus_elsewhere())
+
+
+class TmuxAdapter(Adapter):
+    """tmux claims to know focus reports even while its option focus-events keeps them away."""
+
+    def trusts_typing(self):
+        return 'tmux' not in keytest.detect()[1] or tmux_reports_focus()
+
+
+class ScreenAdapter(Adapter):
+    """Of screen nobody knows whether it reports the focus."""
+
+    def trusts_typing(self):
+        return 'screen' not in keytest.detect()[1]
+
+
+class Terminal:
+    """The adapters together: what the terminal's bytes mean, as press, repeat, release and focus."""
+
+    def __init__(self):
+        # in the order asked, the default last: in zellij no X server is asked, and tmux inside screen or zellij is not
+        # asked either
+        self.adapters = (HerdrAdapter(), GhosttyAdapter(), KittyAdapter(), ZellijAdapter(), XtermAdapter(),
+                         ScreenAdapter(), TmuxAdapter(), DefaultAdapter())
+        self.release_due = None  # when a LET_GO counts as a RELEASE, unless the focus is lost first
+
+    def right_ctrl(self, event):
+        """The gesture of a key event in CSI u form, None when it is not Right Ctrl."""
+        for adapter in self.adapters:
+            gesture = adapter.right_ctrl(event)
+            if gesture is not None:
+                return gesture
+        return None
+
+    def swallows(self, sequence):
+        return any(adapter.swallows(sequence) for adapter in self.adapters)
+
+    def follow(self, gesture, pending, idle):
+        for adapter in self.adapters:
+            gesture = adapter.follow(gesture, pending, idle)
+        return KEY if gesture == CHORD else gesture  # a combination is a key like any other
+
+    def events(self, gesture, state):
+        """The clean events gesture stands for, in order: PRESS, REPEAT, HELD, RELEASE, KEY, BLUR or CANCEL.
+        state() gives (pending, idle) for follow, asked once the events before took effect."""
+        if self.release_due is not None:
+            self.release_due = None
+            if gesture != BLUR:  # else no release: a hold goes on, and the window that took the focus sees its release
+                yield RELEASE
+        meant = self.follow(gesture, *state())
+        if gesture == LET_GO:
+            self.release_due = time.monotonic() + BLUR_WAIT
+        else:
+            yield meant
+
+    def flush(self):
+        """The release that was held back: the focus stayed."""
+        self.release_due = None
+        return RELEASE
+
+    def reset(self):
+        self.release_due = None
+        for adapter in self.adapters:
+            adapter.reset()
+
+    def trusts_focus(self, bounced):
+        return all(adapter.trusts_focus(bounced) for adapter in self.adapters)
+
+    def trusts_typing(self):
+        return all(adapter.trusts_typing() for adapter in self.adapters)
+
+
 class Focus:
     """Does the user's terminal have the focus? Asked while the relay listens for Right Ctrl: the Right Ctrl service
     knows keys but no windows, and a terminal's own release may come from losing the focus (LET_GO). The agent sees the
     reports only when it asked for them itself."""
 
-    def __init__(self):
+    def __init__(self, terminal):
+        self.terminal = terminal
         self.wanted = False  # by the relay
         self.agent = False  # by the agent
         self.on = False  # what the terminal was told last
@@ -388,8 +583,7 @@ class Focus:
             self.lost_at, self.here = now, False
         else:
             bounced = self.lost_at is not None and now - self.lost_at < BOUNCE_WAIT
-            # zellij 0.46.1 says a pane got the focus right after it lost it, and nothing when it really gets it
-            self.here = 'zellij' not in keytest.detect()[1] and not (bounced and xwayland_focus_elsewhere())
+            self.here = self.terminal.trusts_focus(bounced)
         return b'' if self.on and not self.agent else sequence
 
     def answer(self, state):
@@ -404,7 +598,7 @@ class Focus:
         """One read from the terminal. A key typed there proves the focus as long as nothing was reported yet; longer
         reads and escape sequences may be answers of the terminal."""
         if (self.here is None and self.reports and len(data) <= 4 and b'\x1b' not in data
-                and multiplexer_reports_focus()):
+                and self.terminal.trusts_typing()):
             self.here = True
 
 
@@ -439,13 +633,9 @@ def xwayland_focus_elsewhere():
 
 
 @functools.lru_cache(maxsize=None)
-def multiplexer_reports_focus():
-    """tmux claims to know focus reports even while its option focus-events, off by default, keeps them away: taken for
-    focused once, its pane would hear Right Ctrl pressed in every other window. zellij 0.46.1 reports them wrongly
-    (Focus.report), and of screen nobody knows."""
-    multiplexers = set(keytest.detect()[1]) - {'herdr'}
-    if multiplexers != {'tmux'}:
-        return not multiplexers
+def tmux_reports_focus():
+    """Is tmux's option focus-events on? It is off by default, and a pane taken for focused once would then hear Right
+    Ctrl pressed in every other window."""
     try:
         answer = subprocess.run(['tmux', 'show-options', '-gv', 'focus-events'], stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1, check=False)
@@ -585,10 +775,11 @@ class KeyFilter:
         self.block_enter = False  # while Whisptastic is open: Enter must not send the agent's draft
         self.escapes = 0  # plain Esc presses passed to the agent, counted for the relay (Relay.escaped)
         self.flags = None  # the relay's AgentFlags: while wide, keys go to the agent through narrow()
-        self.gestures = []  # while wide, in order: Right Ctrl, KEY (any other key), CHORD, BLUR
+        self.gestures = []  # while wide, in order: Right Ctrl, KEY (any other key), CHORD, BLUR; see Terminal.events
         # Right Ctrl is PRESS, REPEAT or LET_GO from the terminal, PRESS, REPEAT or RELEASE from the service
         self.checked = []  # the terminal's answers to the relay's own CSI ? u (AgentFlags.widen)
-        self.focus = Focus()
+        self.terminal = Terminal()
+        self.focus = Focus(self.terminal)
 
     def deadline(self):
         """When held bytes have to go out, or None."""
@@ -639,15 +830,10 @@ class KeyFilter:
         event = key_event(match.group(1), final) if final in KEY_FINALS else None
         if event is None:
             return False
-        if event.code in RIGHT_CTRL_CODES and final == b'u':
-            held = event.code == HERDR_RIGHT_CTRL and event.event == REPEAT
+        gesture = self.terminal.right_ctrl(event) if final == b'u' else None
+        if gesture is not None:
             event = event._replace(code=RIGHT_CTRL, keys=b'%d' % RIGHT_CTRL, number=RIGHT_CTRL)
-            if event.event == RELEASE:
-                self.gestures.append(LET_GO)
-            elif (event.mods - 1) & ~(CTRL | LOCKS):
-                self.gestures.append(CHORD)
-            else:
-                self.gestures.append(HELD if held else event.event)
+            self.gestures.append(gesture)
             if not self.flags.flags & 8:
                 return True  # only an agent that asked for every key gets a bare modifier
         elif event.event != RELEASE:
@@ -751,7 +937,7 @@ class KeyFilter:
                 out += self.focus.report(match.group(0))
                 if match.group(0) == FOCUS_OUT:
                     self.gestures.append(BLUR)
-            elif HERDR_LEGACY.fullmatch(match.group(0)):
+            elif self.terminal.swallows(match.group(0)):
                 pass
             elif kind is None:
                 if self.wide() and self.narrowed(out, match):
@@ -777,36 +963,6 @@ class KeyFilter:
         return held
 
 
-class RightCtrlSeen:
-    """Tells a repeat of Right Ctrl that stands for a press from one of a held key. kitty 0.47.1 keeps the key listed as
-    down when the dictation window took the focus before it was let go, and reports the next press as a repeat. It keeps
-    one list for all its tabs and splits, so that repeat can reach a relay that never saw the first press."""
-
-    def __init__(self):
-        self.guessed = False  # the last press was such a repeat
-        self.repeating = False  # held, seen by its repeats or a combination: no repeat is a press while this stays
-
-    def follow(self, gesture, pending, idle):
-        """What gesture stands for. pending: a press waits to become a tap or a hold. idle: no dictation runs. None: the
-        repeat that was taken for a press was one of a key held all along."""
-        if gesture in (PRESS, RELEASE, LET_GO):
-            self.guessed = self.repeating = False
-        elif gesture == CHORD:
-            self.repeating = True  # the modifier may be let go first, and Right Ctrl then repeats on its own
-            return KEY
-        elif gesture == KEY and pending:
-            self.repeating = True  # only while pending: a release seen elsewhere must not make later typing count
-        elif gesture == BLUR:
-            self.repeating = False  # the release may go to whatever took the focus
-        elif gesture == REPEAT and pending and self.guessed:
-            self.repeating = True  # a second repeat: nothing was pressed anew
-            return None
-        elif gesture == REPEAT and not pending and idle and not self.repeating:
-            self.guessed = True
-            return PRESS
-        return gesture
-
-
 class HerdrKeys:
     """What the terminal sends on its way to Herdr: every byte as it is, but Right Ctrl alone as F25. Stands in for
     KeyFilter in Relay.loop.
@@ -821,11 +977,11 @@ class HerdrKeys:
         self.pressed_at = None  # Right Ctrl is down alone, nothing passed on yet
         self.holding = False  # passed on as a hold, its release is still to come
         self.watched = False  # the focus has not left since that hold went out
-        self.seen = RightCtrlSeen()
         self.gestures = []
         self.escapes = 0
         self.held_since = 0.0
-        self.focus = Focus()
+        self.terminal = Terminal()
+        self.focus = Focus(self.terminal)
 
     def hold_due(self):
         return self.pressed_at + hotkey.RIGHT_CTRL_HOLD_MS / 1000 if self.pressed_at is not None else None
@@ -852,7 +1008,7 @@ class HerdrKeys:
                 if alone:
                     self.follow(event.event)
                 else:
-                    self.seen.follow(CHORD, False, True)  # the modifier proves a chord even without a pending press
+                    self.terminal.follow(CHORD, False, True)  # the modifier proves a chord even without a pending press
             done = match.end()
         return bytes(out + self.others(data[done:]))
 
@@ -865,7 +1021,8 @@ class HerdrKeys:
             nonlocal ctrl
             if match.group(0) == FOCUS_OUT:
                 self.pressed_at = None
-                self.watched = self.seen.repeating = False  # the release may go to whatever took the focus
+                self.watched = False  # the release may go to whatever took the focus
+                self.terminal.follow(BLUR, False, True)
             event = key_event(match.group(1), match.group(2)) if match.group(2) in KEY_FINALS else None
             if event is None or event.event == RELEASE:
                 return b''
@@ -886,12 +1043,12 @@ class HerdrKeys:
         return out + data
 
     def follow(self, event):
-        """Lets a repeat that stands for a press start one (RightCtrlSeen)."""
+        """Lets a repeat that stands for a press start one."""
         # no idle check: only the relay in the pane knows of a dictation, and a tap during one is meant for its window
-        gesture = self.seen.follow(event, self.pressed_at is not None, True)
+        gesture = self.terminal.follow(event, self.pressed_at is not None, True)
         if event == REPEAT and gesture == PRESS:
             self.pressed_at = time.monotonic()  # holding stays: a held key that repeats still owes Herdr its release
-        elif gesture is None:
+        elif gesture == CANCEL:
             self.pressed_at = None
 
     def right_ctrl(self, event, with_ctrl=True):
@@ -904,7 +1061,7 @@ class HerdrKeys:
             # A release seen elsewhere leaves holding set while the user types, and kitty may send no focus report
             # then. So a hold counts only for what Ctrl can have sent, where focus reports are on and none came.
             down = self.pressed_at is not None or with_ctrl and self.holding and self.watched and self.focus.on
-            self.seen.follow(event, down, True)
+            self.terminal.follow(event, down, True)
         tap, self.pressed_at = self.pressed_at is not None, None
         hold, self.holding = self.holding, False
         if event == RELEASE:
@@ -1227,8 +1384,6 @@ class Relay:
         self.service_at = time.monotonic() + SERVICE_AFTER
         self.rctrl_at = None  # when a Right Ctrl press alone began (a tap or a hold), None without one
         self.rctrl_hold = False  # a hold opened the window and its release is still to come
-        self.rctrl_seen = RightCtrlSeen()
-        self.let_go_at = None  # when a LET_GO counts, as a tap or the end of a hold, unless the focus is lost first
         self.keys.paste_allowed = False  # until the agent turns bracketed paste on
         self.modes_tail = b''
         self.to_agent = AgentInput()
@@ -1678,8 +1833,8 @@ class Relay:
 
     def forget_right_ctrl(self):
         """The terminal stops reporting Right Ctrl: a release can go unseen."""
-        self.rctrl_at, self.rctrl_hold, self.let_go_at = None, False, None
-        self.rctrl_seen = RightCtrlSeen()
+        self.rctrl_at, self.rctrl_hold = None, False
+        self.keys.terminal.reset()
 
     def check_wide(self):
         """The terminal's answer to the relay's question after widen(): a terminal (or a multiplexer in between) that
@@ -1742,30 +1897,21 @@ class Relay:
         self.write_out(self.keys.focus.request(False, now=True))
 
     def rctrl_due(self):
-        if self.let_go_at is not None:
-            return self.let_go_at
+        if self.keys.terminal.release_due is not None:
+            return self.keys.terminal.release_due
         return self.rctrl_at + hotkey.RIGHT_CTRL_HOLD_MS / 1000 if self.rctrl_at is not None else None
 
     def check_hold(self):
-        """Right Ctrl still down alone after RIGHT_CTRL_HOLD_MS: a hold. Let go in the terminal and the focus still here
-        after BLUR_WAIT: a tap, or the end of a hold."""
+        """Right Ctrl still down alone after RIGHT_CTRL_HOLD_MS: a hold. Or a release held back is due: a tap, or the end
+        of a hold."""
         due = self.rctrl_due()
         if due is None or time.monotonic() < due:
             return
-        if self.let_go_at is not None:
-            self.let_go()
+        if self.keys.terminal.release_due is not None:
+            self.clean_event(self.keys.terminal.flush())
         else:
             self.rctrl_at = None
             self.right_ctrl(hold=True)
-
-    def let_go(self):
-        self.let_go_at = None
-        if self.rctrl_at is not None:
-            self.rctrl_at = None
-            self.right_ctrl(hold=False)
-        else:
-            self.rctrl_hold = False
-            self.tell_window(RelayState.RCTRL_RELEASE)
 
     def gestures(self):
         """Right Ctrl alone: a tap opens Whisptastic recording hands-free, a hold records until it is let go (see
@@ -1773,31 +1919,31 @@ class Relay:
         agent as such."""
         gestures, self.keys.gestures = self.keys.gestures, []
         for gesture in gestures:
-            if self.let_go_at is not None and gesture == BLUR:
-                self.let_go_at = None  # no tap; a hold goes on, and the window that took the focus sees its release
-            elif self.let_go_at is not None:
-                self.let_go()
-            # after let_go, which ends the pending press the repeat would otherwise belong to
-            gesture = self.rctrl_seen.follow(gesture, self.rctrl_at is not None, self.dictation is None)
-            if gesture is None:
-                self.rctrl_at = None
-            elif gesture == PRESS:
-                self.rctrl_hold = False  # a fresh press means any earlier hold ended out of sight (e.g. in the window)
-                if self.rctrl_at is None:
-                    self.rctrl_at = time.monotonic()
-            elif gesture == HELD and self.rctrl_at is not None:
-                self.rctrl_at = None
-                self.right_ctrl(hold=True)
-            elif gesture in (RELEASE, LET_GO) and (self.rctrl_at is not None or self.rctrl_hold):
-                if gesture == LET_GO:
-                    self.let_go_at = time.monotonic() + BLUR_WAIT
-                else:
-                    self.let_go()
-            elif gesture in (KEY, BLUR):
-                self.rctrl_at = None
-                if self.rctrl_hold and gesture == KEY:
-                    self.rctrl_hold = False  # a combination while holding: pause, as Right Ctrl+key in the window
-                    self.tell_window(RelayState.RCTRL_PAUSE)
+            for event in self.keys.terminal.events(gesture, lambda: (self.rctrl_at is not None, self.dictation is None)):
+                self.clean_event(event)
+
+    def clean_event(self, event):
+        """One event out of Terminal."""
+        if event == CANCEL:
+            self.rctrl_at = None
+        elif event == PRESS:
+            self.rctrl_hold = False  # a fresh press means any earlier hold ended out of sight (e.g. in the window)
+            if self.rctrl_at is None:
+                self.rctrl_at = time.monotonic()
+        elif event == HELD and self.rctrl_at is not None:
+            self.rctrl_at = None
+            self.right_ctrl(hold=True)
+        elif event == RELEASE and self.rctrl_at is not None:
+            self.rctrl_at = None
+            self.right_ctrl(hold=False)
+        elif event == RELEASE and self.rctrl_hold:
+            self.rctrl_hold = False
+            self.tell_window(RelayState.RCTRL_RELEASE)
+        elif event in (KEY, BLUR):
+            self.rctrl_at = None
+            if self.rctrl_hold and event == KEY:
+                self.rctrl_hold = False  # a combination while holding: pause, as Right Ctrl+key in the window
+                self.tell_window(RelayState.RCTRL_PAUSE)
 
     def right_ctrl(self, hold):
         if self.dictation is not None:
@@ -2357,10 +2503,6 @@ class KeyBridge(Relay):
 
     def rctrl_down(self):
         return self.keys.pressed_at is not None or self.keys.holding
-
-    def forget_right_ctrl(self):
-        super().forget_right_ctrl()
-        self.keys.seen = RightCtrlSeen()
 
 
 def main(argv):

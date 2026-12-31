@@ -1,0 +1,56 @@
+# kitty 0.51.1 on sway. A hold reported as a repeat, and repeats as the first press after the agent
+# was restarted in the same window.
+# Stand-in agent, window and keyboard in a closed container; every byte and time is as logged.
+0.000 start TERM=xterm-kitty KITTY_WINDOW_ID=1 WAYLAND_DISPLAY=wayland-1
+0.172 app b'\x1b[?2004h\x1b[?1004h\x1b[c\x1b[?u\x1b[c\x1b[<u\x1b[>5uStand-in agent ready.\r\n> '
+0.239 term b'\x1b[?62;52;c\x1b[?0u\x1b[?62;52;c'
+0.254 term b'\x1b[?31u\x1b[?1004;1$y'
+4.129 term b'\x1b[57442;5u'
+4.169 term b'\x1b[32;5u'
+4.229 term b'\x1b[32;5:3u'
+4.269 term b'\x1b[57442;1:3u'
+4.305 open open
+6.323 closed
+6.358 term b'\x1b[I'
+6.938 term b'\x1b[57448;5u'
+7.191 open hold
+7.230 term b'\x1b[O'
+9.219 closed
+9.244 term b'\x1b[I'
+10.855 term b'\x1b[57448;5:2u'
+11.106 open hold
+11.131 term b'\x1b[O'
+13.126 closed
+13.161 term b'\x1b[I'
+14.776 term b'\x1b[57448;5:2u'
+15.030 open hold
+15.067 term b'\x1b[O'
+17.060 closed
+17.094 term b'\x1b[I'
+18.708 term b'\x1b[57448;5:2u'
+18.792 term b'\x1b[57448;1:3u'
+18.845 open tap
+18.875 term b'\x1b[O'
+20.869 closed
+20.902 term b'\x1b[I'
+21.610 term b'\x1b[57448;5u'
+21.862 open hold
+21.906 term b'\x1b[O'
+23.897 closed
+23.942 term b'\x1b[I'
+25.596 start TERM=xterm-kitty KITTY_WINDOW_ID=1 WAYLAND_DISPLAY=wayland-1
+25.777 app b'\x1b[?2004h\x1b[?1004h\x1b[c\x1b[?u\x1b[c\x1b[<u\x1b[>5uStand-in agent ready.\r\n> '
+25.777 term b'\x1b[?62;52;c\x1b[?0u\x1b[?62;52;c'
+25.801 term b'\x1b[?31u\x1b[?1004;1$y'
+28.051 term b'\x1b[57448;5:2u'
+28.470 open hold
+28.503 term b'\x1b[O'
+30.493 closed
+30.527 term b'\x1b[I'
+31.973 term b'\x1b[57448;5:2u'
+32.228 open hold
+32.261 term b'\x1b[O'
+34.253 closed
+34.294 term b'\x1b[I'
+35.903 term b'\x1b[O'
+- got b'\x1b[?62;52;c\x1b[?0u\x1b[?62;52;c\x1b[I\x1b[O\x1b[I\x1b[O\x1b[I\x1b[O\x1b[I\x1b[O\x1b[I\x1b[O\x1b[I\x1b[?62;52;c\x1b[?0u\x1b[?62;52;c\x1b[O\x1b[I\x1b[O\x1b[I\x1b[O'
