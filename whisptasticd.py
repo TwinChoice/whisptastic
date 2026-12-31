@@ -134,8 +134,7 @@ class Daemon:
         failed = None  # a fault of step_early(), raised with the next request
         try:
             try:
-                if hello.get('purpose') == 'dictation':
-                    slot = self.claim(hello.get('host'))
+                slot = self.claim(hello.get('host'))
                 audio = Audio(runtime_dir())
             except (VoiceError, OSError) as exc:
                 if link.receive() is not None:
@@ -158,8 +157,7 @@ class Daemon:
                     except (VoiceError, OSError) as exc:
                         link.send(problem(exc))
                         continue
-                    if slot:
-                        slot.state = 'listening'
+                    slot.state = 'listening'
                     link.send({'values': values(audio)})
                     continue
                 try:
@@ -191,11 +189,10 @@ class Daemon:
             audio.start_early(request.get('language'), request.get('options'), words())
         elif name == 'transcribe':
             audio.transcribe(request.get('language'), request.get('options'), words())
-            if slot:
-                slot.state = 'transcribing'
+            slot.state = 'transcribing'
         elif name in ('stop', 'keep', 'check_capture', 'frames', 'progress', 'transcript', 'close'):
             result = getattr(audio, name)()
-            if name == 'keep' and slot:
+            if name == 'keep':
                 slot.state = 'listening'
             return result
         else:

@@ -4987,78 +4987,48 @@ class LanguageTests(unittest.TestCase):
             self.assertEqual(json.loads(out), [{}, {}, {'dictation_key': 'ctrl+space'}])
 
 class PendingTests(unittest.TestCase):
-    """Hand-over from the relay to the agent's editor through a private pending file."""
+    """Hand-over from the relay to the agent's editor through the dictation daemon."""
 
     def setUp(self):
         import bridge
+        import ipc
         self.bridge = bridge
-        self.runtime = Path(tempfile.mkdtemp())
-        self.runtime.chmod(0o700)
-        self.addCleanup(shutil.rmtree, self.runtime)
-        p = patch.object(bridge, 'runtime_dir', return_value=self.runtime)
-        p.start()
-        self.addCleanup(p.stop)
+        self.runtime = private_runtime(self)
+        self.daemon = start_daemon(self, self.runtime)
         self.relay_id = 'relay-0123456789abcdef'
-        self.addCleanup(bridge._release)  # claims this process took, as if the editor ended
+        self.mailbox = ipc.Mailbox(self.relay_id)  # the relay's side
+        self.addCleanup(self.mailbox.close)
         env = patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.relay_id})
         env.start()
         self.addCleanup(env.stop)
 
-    def pending(self, text='Hallo Claude', mode=0o600, age=0):
-        path = self.bridge.pending_path(self.relay_id, create=True)
-        self.bridge.write_pending(path, text.encode())
-        path.chmod(mode)
-        if age:
-            now = time.time()
-            os.utime(path, (now - age, now - age))
-        return path
+    def pending(self, text='Hallo Claude', age=0):
+        self.mailbox.put(text.encode())
+        self.daemon.boxes[self.relay_id].touched -= age
+
+    def held(self):
+        return self.mailbox.look()[0]
 
     def test_pending_text_is_taken_once(self):
-        path = self.pending()
+        self.pending()
         self.assertEqual(self.bridge.take_pending(), b'Hallo Claude')
-        self.assertFalse(path.exists())
         self.assertIsNone(self.bridge.take_pending())
-        claim = self.bridge.taking_path(path)
-        self.assertTrue(claim.exists())  # claimed until the draft is written: the relay does not report done yet
+        self.assertEqual(self.held(), 'taking')  # until the draft is written: the relay does not report done yet
         self.bridge.taken()
-        self.assertEqual(list(path.parent.iterdir()), [])
-
-    def test_file_replaced_between_open_and_claim_is_left_alone(self):
-        path = self.pending()
-        real_rename = os.rename
-
-        def swap_then_rename(src, dst):
-            if str(dst).endswith(self.bridge.TAKING):  # another writer replaces the file just before the claim
-                self.bridge.write_pending(path, b'Neu')
-                os.utime(path)
-            return real_rename(src, dst)
-        with patch.object(self.bridge.os, 'rename', side_effect=swap_then_rename):
-            self.assertIsNone(self.bridge.take_pending())
-        self.assertEqual(json.loads(path.read_bytes())['text'], 'Neu')  # not consumed, not deleted
-        self.assertFalse(self.bridge.taking_path(path).exists())
+        self.assertEqual(self.held(), 'taken')
 
     def test_text_that_could_not_be_written_is_given_back_unclaimed(self):
-        path = self.pending()
-        text = self.bridge.take_pending()
-        self.bridge.give_back(text)
-        self.assertFalse(self.bridge.taking_path(path).exists())
-        self.assertEqual(json.loads(path.read_bytes())['text'], 'Hallo Claude')
-
-    def test_folder_and_file_are_private_and_written_atomically(self):
-        path = self.pending()
-        self.assertEqual(oct(path.parent.stat().st_mode & 0o777), '0o700')
-        self.assertEqual(oct(path.stat().st_mode & 0o777), '0o600')
-        self.assertEqual(sorted(p.name for p in path.parent.iterdir()), [path.name])  # no temp file left
+        self.pending()
+        self.assertEqual(self.bridge.take_pending(), b'Hallo Claude')
+        self.bridge.give_back()
+        self.assertEqual(self.held(), 'held')
+        self.mailbox.offer()
+        self.assertEqual(self.bridge.take_pending(), b'Hallo Claude')
 
     def test_text_not_requested_just_now_is_left_alone(self):
-        path = self.pending(age=self.bridge.TAKE_SECONDS + 5)
+        self.pending(age=self.bridge.TAKE_SECONDS + 5)
         self.assertIsNone(self.bridge.take_pending())  # the user's own Ctrl+G: normal editor
-        self.assertTrue(path.exists())  # the relay offers it again on the next Ctrl+Alt+V
-
-    def test_exposed_pending_text_is_dropped(self):
-        path = self.pending(mode=0o644)
-        self.assertIsNone(self.bridge.take_pending())
-        self.assertEqual(list(path.parent.iterdir()), [])  # neither the text nor a claim stays behind
+        self.assertEqual(self.held(), 'held')  # the relay offers it again on the next Ctrl+Alt+V
 
     def test_pending_text_is_cleaned_like_a_dictation(self):
         self.pending('/clear alles')
@@ -5085,36 +5055,21 @@ class PendingTests(unittest.TestCase):
 
     def test_relay_ids_are_validated(self):
         for bad in ('', '../x', 'relay-0123', 'relay-0123456789abcdeg', 'relay-0123456789abcdef/../y'):
-            with self.assertRaises(backend.VoiceError, msg=bad):
-                self.bridge.pending_path(bad)
             with patch.dict(os.environ, {'WHISPTASTIC_RELAY': bad}):
-                self.assertIsNone(self.bridge.take_pending())
+                self.assertIsNone(self.bridge.take_pending(), bad)
 
     def test_given_back_text_waits_for_the_next_key_not_for_ctrl_g(self):
-        self.bridge.give_back(b'Hallo')
-        path = self.bridge.pending_path(self.relay_id)
-        self.assertTrue(path.exists())
+        self.pending('Hallo')
+        self.assertEqual(self.bridge.take_pending(), b'Hallo')
+        self.bridge.give_back()
         self.assertIsNone(self.bridge.take_pending())  # outside the delivery window
-        self.assertTrue(path.exists())
-
-    def test_future_timestamps_are_not_accepted(self):
-        path = self.pending()
-        now = time.time()
-        os.utime(path, (now + 60, now + 60))
-        self.assertIsNone(self.bridge.take_pending())
-
-    def test_tests_never_write_into_a_real_session(self):
-        with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop('WHISPTASTIC_RELAY')
-            self.bridge.give_back(b'Hallo')  # without a relay id nothing can be stored
-        self.assertEqual(list(self.runtime.iterdir()), [])
+        self.assertEqual(self.held(), 'held')
 
     def test_without_a_relay_nothing_is_taken(self):
         self.pending()
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop('WHISPTASTIC_RELAY')
             self.assertIsNone(self.bridge.take_pending())
-
 
 class UserEditorTests(unittest.TestCase):
     """The user's own Ctrl+G opens the editor they had before whisptastic-agent claude/codex-voice."""
@@ -5263,6 +5218,35 @@ def private_runtime(test):
     runtime.chmod(0o700)
     test.addCleanup(shutil.rmtree, runtime)
     return runtime
+
+
+def start_daemon(test, runtime):
+    """The real dictation daemon, serving this test's private runtime folder from a thread of this process."""
+    import bridge
+    import ipc
+    import whisptasticd
+    # tests that replace threading.Thread watch the relay's own threads, not the daemon's
+    own = SimpleNamespace(Thread=threading.Thread, RLock=threading.RLock)
+    real = SimpleNamespace(select=select.select)  # likewise for a relay loop driven by a fake select
+    for patcher in (patch.object(ipc, 'runtime_dir', return_value=runtime),
+                    patch.object(ipc, 'select', real), patch.object(whisptasticd, 'select', real),
+                    patch.object(whisptasticd, 'threading', own)):
+        patcher.start()
+        test.addCleanup(patcher.stop)
+    daemon = whisptasticd.Daemon()
+    server = own.Thread(target=daemon.run, daemon=True)
+    server.start()
+
+    def stop():
+        daemon.stopping = True
+        server.join()
+    test.addCleanup(stop)
+    test.addCleanup(bridge._release)  # an editor link this process opened, as if the editor ended
+    deadline = time.monotonic() + 10
+    while not ipc.socket_path().exists():
+        assert time.monotonic() < deadline and server.is_alive(), 'the daemon did not start'
+        time.sleep(0.001)
+    return daemon
 
 
 def private_env(test, base):
@@ -6404,15 +6388,29 @@ class RelayGuardTests(unittest.TestCase):
         p = patch.object(bridge, 'runtime_dir', return_value=self.runtime)
         p.start()
         self.addCleanup(p.stop)
+        self.daemon = start_daemon(self, self.runtime)
         self.r = self.relay.Relay('Test', ['/bin/true'])
         os.environ['WHISPTASTIC_RELAY'] = self.r.relay_id
         self.addCleanup(os.environ.pop, 'WHISPTASTIC_RELAY', None)
 
-    def test_approved_extra_key_passes_to_own_editor_but_fixed_key_opens_dictation(self):
+    def open_own_editor(self):
+        """What the user's editor tells the daemon (bridge.register_editor)."""
         import bridge
-        fd = os.open(bridge.editor_lock(self.r.relay_id), os.O_RDWR | os.O_CREAT, 0o600)
-        self.addCleanup(os.close, fd)
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        self.assertTrue(bridge.register_editor())
+        link = bridge._editing.pop()
+        self.addCleanup(link.close)
+        return link
+
+    def close_own_editor(self, link):
+        link.close()
+        for _ in range(10000):
+            if not self.daemon.boxes.get(self.r.relay_id) or not self.daemon.boxes[self.r.relay_id].editing:
+                return
+            time.sleep(0.001)
+        self.fail('the daemon did not notice the editor closing')
+
+    def test_approved_extra_key_passes_to_own_editor_but_fixed_key_opens_dictation(self):
+        self.open_own_editor()
         with patch.object(self.r.watcher, 'check', return_value=hotkey.keys({})), \
              patch.object(self.r, 'pressed') as pressed:
             self.r.user_input(b'\x00')
@@ -6423,51 +6421,36 @@ class RelayGuardTests(unittest.TestCase):
             self.assertEqual(bytes(self.r.to_agent), b'\x00')
 
     def test_text_waits_while_the_users_editor_is_open(self):
-        import bridge
-        path = bridge.pending_path(self.r.relay_id, create=True)
-        bridge.write_pending(path, b'Hallo')
-        fd = os.open(bridge.editor_lock(self.r.relay_id), os.O_RDWR | os.O_CREAT, 0o600)
-        fcntl.flock(fd, fcntl.LOCK_EX)  # what hold_editor_lock leaves to the user's editor
+        self.r.box.put(b'Hallo')
+        link = self.open_own_editor()
         with patch.object(self.relay, 'notify') as notify:
-            self.r.deliver(path)
+            self.r.deliver()
             self.assertEqual(bytes(self.r.to_agent), b'')  # no Ctrl+G into nano
-            self.assertEqual(self.r.waiting, path)
+            self.assertTrue(self.r.waiting)
             notify.assert_called_once()
             self.r.check_delivery()
             self.assertEqual(bytes(self.r.to_agent), b'')
-            os.close(fd)  # the editor closed
+            self.close_own_editor(link)
             self.r.check_delivery()
         self.assertEqual(bytes(self.r.to_agent), b'\x07')
         self.assertIsNone(self.r.waiting)
 
-    def test_leftover_temporary_file_of_a_crashed_write_does_not_block_the_next(self):
-        import bridge
-        path = bridge.pending_path(self.r.relay_id, create=True)
-        leftover = path.with_name(f'.{path.name}.{os.getpid()}')  # the name before 1.12.0, PIDs are reused
-        leftover.write_bytes(b'{')
-        bridge.write_pending(path, b'Hallo')
-        self.assertEqual(json.loads(path.read_bytes())['text'], 'Hallo')
-        self.assertEqual(sorted(p.name for p in path.parent.iterdir()), sorted([path.name, leftover.name]))
-
     def test_editor_that_never_lets_go_gives_up_and_keeps_the_text(self):
-        import bridge
-        path = bridge.pending_path(self.r.relay_id, create=True)
-        bridge.write_pending(path, b'Hallo')
-        fd = os.open(bridge.editor_lock(self.r.relay_id), os.O_RDWR | os.O_CREAT, 0o600)
-        self.addCleanup(os.close, fd)
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        self.r.box.put(b'Hallo')
+        self.open_own_editor()
         with patch.object(self.relay, 'notify') as notify:
-            self.r.deliver(path)
+            self.r.deliver()
             self.r.waiting_until = time.monotonic() - 1
             self.r.check_delivery()
         self.assertIsNone(self.r.waiting)
-        self.assertTrue(path.exists())  # offered again on the next key
-        self.assertLess(time.time() - path.stat().st_mtime, self.relay.KEEP_SECONDS)  # and still fresh for that
+        state, age = self.r.box.look()
+        self.assertEqual(state, 'held')  # offered again on the next key
+        self.assertLess(age, self.relay.KEEP_SECONDS)  # and still fresh for that
         self.assertEqual(notify.call_count, 2)
 
     def test_user_editor_runs_as_a_child_that_holds_the_lock(self):
-        """The real thing: the editor (a shell script here) runs, the lock is held exactly while it runs, and a
-        daemon the editor leaves behind does not inherit it."""
+        """The real thing: the editor (a shell script here) runs, the daemon knows of it exactly while it runs, and a
+        daemon the editor leaves behind does not inherit the connection."""
         flag = self.runtime / 'editor-running'
         script = self.runtime / 'ed.sh'
         daemon = self.runtime / 'daemon.pid'
@@ -6475,11 +6458,8 @@ class RelayGuardTests(unittest.TestCase):
         script.write_text(f'#!/bin/sh\nsleep 30 </dev/null >/dev/null 2>&1 &\necho $! > {daemon}\ntouch {flag}\n'
                           f'for _ in $(seq 500); do [ -e {release} ] && break; sleep 0.01; done\nexit 3\n')
         script.chmod(0o700)
-        env = dict(os.environ, WHISPTASTIC_USER_EDITOR=str(script))
-        code = ('from pathlib import Path; import sys, bridge; '
-                'bridge.runtime_dir = lambda: Path(sys.argv[1]); '
-                'bridge.user_editor(["x"], ())')
-        proc = subprocess.Popen([sys.executable, '-B', '-c', code, str(self.runtime)],
+        env = dict(os.environ, WHISPTASTIC_USER_EDITOR=str(script), XDG_RUNTIME_DIR=str(self.runtime))
+        proc = subprocess.Popen([sys.executable, '-B', '-c', 'import bridge; bridge.user_editor(["x"], ())'],
                                 cwd=Path(__file__).resolve().parent, env=env)
         end = time.monotonic() + 3
         while not flag.exists() and time.monotonic() < end:
@@ -6487,85 +6467,33 @@ class RelayGuardTests(unittest.TestCase):
         self.assertTrue(self.r.editor_open())
         release.touch()
         self.assertEqual(proc.wait(), 3)  # the editor's exit status passes through
-        self.assertFalse(self.r.editor_open())  # the left-behind sleep has no copy of the lock
+        end = time.monotonic() + 3
+        while self.r.editor_open() and time.monotonic() < end:
+            time.sleep(0.02)
+        self.assertFalse(self.r.editor_open())  # the left-behind sleep has no copy of the connection
         os.kill(int(daemon.read_text()), signal.SIGTERM)  # only the daemon this test started
 
     def test_the_text_of_a_killed_relay_goes_with_the_next_cleanup(self):
-        """docs/security.md: the waiting text of a killed relay is deleted at the next dictation key in a relay
-        terminal or at the next relay start."""
-        code = ('from pathlib import Path; import sys, time, bridge, relay; '
-                'bridge.runtime_dir = lambda: Path(sys.argv[1]); '
-                'r = relay.Relay("Test", ["/bin/true"]); r.deliver = lambda path: None; '
+        """docs/security.md: the waiting text of a killed relay is deleted as soon as the relay is gone."""
+        code = ('import time, relay; '
+                'r = relay.Relay("Test", ["/bin/true"]); r.deliver = lambda: None; '
                 'r.results.put((b"The purple elephant.", None, type("W", (), {"child": None})())); '
                 'r.handle_results(); print(r.relay_id, flush=True); time.sleep(60)')
-        proc = subprocess.Popen([sys.executable, '-B', '-c', code, str(self.runtime)], stdout=subprocess.PIPE,
-                                text=True, cwd=Path(__file__).resolve().parent)
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(self.runtime))
+        proc = subprocess.Popen([sys.executable, '-B', '-c', code], stdout=subprocess.PIPE, text=True, env=env,
+                                cwd=Path(__file__).resolve().parent)
         self.addCleanup(proc.stdout.close)
         self.addCleanup(proc.wait)
         self.addCleanup(proc.kill)
-        path = self.runtime / 'whisptastic-pending' / proc.stdout.readline().strip()
-        self.relay.remove_stale()
-        self.assertIn('purple elephant', path.read_text())  # its relay lives: it may still deliver it
+        relay_id = proc.stdout.readline().strip()
+        self.assertEqual(self.daemon.boxes[relay_id].text, 'The purple elephant.')  # it may still deliver it
         proc.kill()
         proc.wait()
-        with patch.object(self.relay.threading, 'Thread'):
-            self.r.pressed()  # a dictation key in another relay terminal
-        self.assertEqual(list(path.parent.iterdir()), [])
-
-    def test_unopenable_live_lock_keeps_its_pending_text(self):
-        """A resource error must not mark a living relay dead or delete its waiting text."""
-        import bridge
-        path = bridge.pending_path(self.r.relay_id, create=True)
-        bridge.write_pending(path, b'Hallo Welt')
-        live = path.with_name(path.name + '.live')
-        live.touch(mode=0o600)
-        pending = path.read_bytes()
-        real_open = os.open
-
-        def open_with_full_descriptors(file, *args, **kwargs):
-            if os.fspath(file) == str(live):
-                raise OSError(errno.EMFILE, 'too many files')
-            return real_open(file, *args, **kwargs)
-
-        with patch.object(self.relay.os, 'open', side_effect=open_with_full_descriptors):
-            self.relay.remove_stale()
-        self.assertTrue(path.exists(), 'Pending text was deleted after the live lock could not be opened')
-        self.assertEqual(path.read_bytes(), pending)
-        self.assertTrue(live.exists())
-        missing = self.runtime / 'missing'
-        self.assertFalse(self.relay.locked(missing))
-        self.assertTrue(self.relay.locked(missing, error_is_locked=True))
-
-    def test_live_lock_probe_failure_defers_pending_cleanup(self):
-        """Running out of kernel locks is not evidence that the relay died."""
-        import bridge
-        path = bridge.pending_path(self.r.relay_id, create=True)
-        bridge.write_pending(path, b'Please update the release notes.')
-        live = bridge.live_lock(self.r.relay_id)
-        live.touch(mode=0o600)
-        pending = path.read_bytes()
-        with patch.object(self.relay.fcntl, 'flock', side_effect=OSError(errno.ENOLCK, os.strerror(errno.ENOLCK))):
-            self.relay.remove_stale()
-        self.assertTrue(path.exists(), 'Cleanup deleted pending text when flock failed')
-        self.assertEqual(path.read_bytes(), pending)
-        self.assertTrue(live.exists())
-        self.relay.remove_stale()
-        self.assertFalse(path.exists())
-        self.assertFalse(live.exists())
-
-    def test_stale_cleanup_keeps_a_held_lock(self):
-        import bridge
-        lock = bridge.editor_lock(self.r.relay_id)
-        fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
-        self.addCleanup(os.close, fd)
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        old = time.time() - 2 * self.relay.KEEP_SECONDS
-        os.utime(lock, (old, old))
-        self.relay.remove_stale()
-        self.assertTrue(lock.exists())
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        self.relay.remove_stale()
-        self.assertFalse(lock.exists())
+        for _ in range(10000):
+            if relay_id not in self.daemon.boxes:
+                break
+            time.sleep(0.001)
+        self.assertNotIn(relay_id, self.daemon.boxes)
 
     def test_paste_marker_counts_only_with_bracketed_paste_on(self):
         keys = self.r.keys
@@ -6586,19 +6514,6 @@ class RelayGuardTests(unittest.TestCase):
         out, _ = keys.feed(b'\x1bO')
         out2, _ = keys.feed(b'M')
         self.assertEqual(out + out2, b'')
-
-    def test_a_clock_set_back_keeps_the_waiting_text_of_a_living_relay(self):
-        """Audit finding 9: another relay's clean-up removed it and the first relay reported it as delivered."""
-        import bridge
-        path = bridge.pending_path(self.r.relay_id, create=True)
-        self.r.hold_live_lock()
-        self.addCleanup(self.r.drop_pending)
-        bridge.write_pending(path, b'Please update the release notes.')
-        now = time.time() - 120
-        with patch.object(self.relay.time, 'time', return_value=now):
-            self.relay.remove_stale()
-        self.assertTrue(path.exists())
-
 
 class RelayEndToEndTests(unittest.TestCase):
     """The real relay on a pseudo terminal: key taken, Whisptastic (fake) asked, Ctrl+G sent, text handed over."""
@@ -8339,14 +8254,20 @@ class RelayHandoverTests(unittest.TestCase):
 
     def setUp(self):
         import bridge
+        import ipc
         self.bridge = bridge
+        self.ipc = ipc
         self.relay = relay
         self.runtime = private_runtime(self)
         p = patch.object(bridge, 'runtime_dir', return_value=self.runtime)
         p.start()
         self.addCleanup(p.stop)
+        self.daemon = start_daemon(self, self.runtime)
         self.r = self.relay.Relay('OpenCode', ['/bin/true'], bridge.AGENTS['opencode'].key)
         self.window = self.r.window = self.fake_window()
+        env = patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id})  # what the agent's editor sees
+        env.start()
+        self.addCleanup(env.stop)
         notify = patch.object(self.relay, 'notify')
         self.notify = notify.start()
         self.addCleanup(notify.stop)
@@ -8367,9 +8288,36 @@ class RelayHandoverTests(unittest.TestCase):
         return [c.args if len(c.args) > 1 and c.args[1] else c.args[0] for c in (window or self.window).send.call_args_list]
 
     def pending(self):
-        path = self.bridge.pending_path(self.r.relay_id, create=True)
-        self.bridge.write_pending(path, b'Hallo')
-        return path
+        self.r.box.put(b'Hallo')
+
+    def held(self):
+        """What the daemon holds of the relay's text."""
+        return self.r.text_state()[0]
+
+    @property
+    def box(self):
+        return self.daemon.boxes[self.r.relay_id]
+
+    def draft_written(self):
+        """The agent's editor takes the text and confirms it."""
+        self.assertEqual(self.bridge.take_pending(), b'Hallo')
+        self.bridge.taken()
+
+    def editor_ended(self):
+        """Without a word: the daemon notices its closed connection."""
+        self.bridge._release()
+        for _ in range(10000):
+            if self.box.owner is None:
+                return
+            time.sleep(0.001)
+        self.fail('the daemon did not notice the editor ending')
+
+    def test_a_daemon_that_cannot_be_reached_returns_the_floating_copy(self):
+        with patch.object(self.ipc, 'connect', side_effect=self.ipc.Gone('gone')):
+            self.r.results.put((b'Hallo', False, self.window))
+            self.r.handle_results()
+        self.assert_returned()
+        self.notify.assert_not_called()
 
     def finished_reply(self):
         self.addCleanup(self.r.drop_pending)
@@ -8384,167 +8332,47 @@ class RelayHandoverTests(unittest.TestCase):
         self.assertFalse(self.r.keys.block_enter)
         self.assertIsNone(self.r.window)
 
-    def test_failed_pending_rename_returns_the_copy_without_an_editor_key(self):
-        path = self.bridge.pending_path(self.r.relay_id, create=True)
-        path.mkdir()
-        self.finished_reply()
-        self.assert_returned()
-        self.assertFalse(self.r.to_agent)
-        self.assertFalse(list(path.parent.glob('.*')))
-
-    def test_unsafe_storage_returns_the_floating_copy(self):
-        self.bridge.pending_dir(create=True).chmod(0o755)
-        self.r.results.put((b'Hallo', False, self.window))
-        self.r.handle_results()
-        self.assert_returned()
-        self.notify.assert_not_called()
-
     def test_lost_waiting_reply_returns_the_copy(self):
         with patch.object(self.r, 'blocked', return_value='editor'):
             self.finished_reply()
-            self.r.waiting.unlink()
+            self.r.box.drop()
             self.r.check_delivery()
         self.assert_returned()
         self.assertFalse(self.r.to_agent)
 
     def test_failed_offer_does_not_retry_a_returned_copy(self):
-        with patch.object(os, 'utime', side_effect=PermissionError):
+        with patch.object(self.r.box, 'offer', side_effect=self.ipc.Gone('gone')):
             self.finished_reply()
         self.assert_returned()
-        self.assertFalse(self.bridge.pending_path(self.r.relay_id).exists())
+        self.assertEqual(self.held(), 'none')
         with patch.object(self.relay.threading, 'Thread'):
             self.assertTrue(self.r.pressed())
         self.assertFalse(self.r.to_agent)
 
     def test_missing_after_editor_key_is_not_confirmation(self):
         self.finished_reply()
-        self.r.delivery[0].unlink()
+        self.r.box.drop()
         self.r.check_delivery()
         self.assert_returned()
 
     def test_missing_at_exit_still_returns_the_copy(self):
         self.finished_reply()
-        self.r.delivery[0].unlink()
+        self.r.box.drop()
         self.r.status = 0
         self.r.end_delivery()
         self.assert_returned()
 
-    def test_unsearchable_pending_folder_on_reoffer_returns_the_copy(self):
-        self.finished_reply()
-        path, deadline, _ = self.r.delivery
-        with patch.object(self.relay.time, 'monotonic', return_value=deadline + 1):
-            self.r.check_delivery()
-        path.parent.chmod(0o400)
-        self.addCleanup(path.parent.chmod, 0o700)
-        self.assertFalse(self.r.pressed())
-        self.assert_returned()
-
-    def test_failed_claim_restore_returns_the_copy(self):
-        self.finished_reply()
-        path, deadline, _ = self.r.delivery
-        path.rename(self.bridge.taking_path(path))
-        with patch.object(self.relay.time, 'monotonic', return_value=deadline + 1), \
-                patch.object(os, 'rename', side_effect=PermissionError):
-            self.r.check_delivery()
-        self.assert_returned()
-
-    def stale_claim(self, confirmed):
-        self.finished_reply()
-        path, deadline, _ = self.r.delivery
-        claim = self.bridge.taking_path(path)
-        self.addCleanup(path.parent.chmod, 0o700)
-        self.addCleanup(self.bridge._release)
-        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id}):
-            self.assertEqual(self.bridge.take_pending(), b'Hallo')
-            path.parent.chmod(0o500)
-            if confirmed:
-                self.bridge.taken()
-            else:
-                self.bridge._release()
-        with patch.object(self.relay.time, 'monotonic', return_value=deadline + 1):
-            self.r.check_delivery()
-        self.assertTrue(claim.exists())
-        if confirmed:
-            self.assertIn('done', self.sent())
-        else:
-            self.assert_returned()
-        return path
-
-    def lose_second_offer(self, confirmed):
-        path = self.stale_claim(confirmed)
-        path.parent.chmod(0o700)
-        with patch.object(self.relay.threading, 'Thread'):
-            self.assertTrue(self.r.pressed())
-        self.window = self.fake_window()
-        self.window.hides = True
-        self.r.results.put((b'Second', False, self.window))
-        self.r.handle_results()
-        self.assertEqual(json.loads(path.read_bytes())['text'], 'Second')
-        path.unlink()
-        with patch.object(self.relay.time, 'monotonic', return_value=self.r.delivery[1] + 1):
-            self.r.check_delivery()
-        self.assert_returned()
-        self.assertFalse(path.exists())
-        self.assertFalse(self.bridge.taking_path(path).exists())
-
-    def test_failed_confirmed_unlink_cannot_replace_the_next_reply(self):
-        self.lose_second_offer(confirmed=True)
-
-    def test_failed_restore_cannot_replace_the_next_reply(self):
-        self.lose_second_offer(confirmed=False)
-
-    def test_retry_waits_for_stale_claim_cleanup_then_sends_the_editor_key(self):
-        path = self.stale_claim(confirmed=True)
-        with patch.object(self.relay.threading, 'Thread'):
-            self.assertFalse(self.r.pressed())
-            path.parent.chmod(0o700)
-            self.assertTrue(self.r.pressed())
-        self.r.retry_key = True
-        self.r.results.put((b'Second', False, self.fake_window()))
-        self.r.handle_results()
-        self.r.to_agent.clear()
-        with patch.object(self.relay.time, 'monotonic', return_value=self.r.delivery[2] + 2.1):
-            self.r.check_delivery()
-        self.assertEqual(self.r.to_agent, self.r.editor_key)
-
     def test_a_locked_claim_blocks_publication_without_losing_the_new_reply(self):
-        path = self.pending()
-        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id}):
-            self.addCleanup(self.bridge._release)
-            self.assertEqual(self.bridge.take_pending(), b'Hallo')
-            self.finished_reply()
-            self.assert_returned()
-            self.assertTrue(self.bridge.taking_path(path).exists())
-            self.assertFalse(path.exists())
-            self.assertFalse(self.r.to_agent)
-
-    def test_dead_editor_claim_must_match_the_offered_inode(self):
+        self.pending()
+        self.assertEqual(self.bridge.take_pending(), b'Hallo')  # the editor still writes it
         self.finished_reply()
-        path, deadline, _ = self.r.delivery
-        path.unlink()
-        self.bridge.write_pending(self.bridge.taking_path(path), b'Unrelated')
-        with patch.object(self.relay.time, 'monotonic', return_value=deadline + 1):
-            self.r.check_delivery()
         self.assert_returned()
-        self.assertFalse(path.exists())
-
-    def test_confirmed_claim_is_removed_when_permissions_recover_before_deadline(self):
-        self.finished_reply()
-        path, deadline, _ = self.r.delivery
-        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id}):
-            self.assertEqual(self.bridge.take_pending(), b'Hallo')
-            with patch.object(os, 'unlink', side_effect=PermissionError):
-                self.bridge.taken()
-        with patch.object(self.relay.time, 'monotonic', return_value=deadline + 1):
-            self.r.check_delivery()
-        self.assertIn('done', self.sent())
-        self.assertFalse(self.bridge.taking_path(path).exists())
+        self.assertEqual(self.held(), 'taking')
+        self.assertFalse(self.r.to_agent)
 
     def test_confirmed_reply_closes_without_a_copy(self):
         self.finished_reply()
-        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id}):
-            self.assertEqual(self.bridge.take_pending(), b'Hallo')
-            self.bridge.taken()
+        self.draft_written()
         self.r.check_delivery()
         self.assertEqual(self.sent(), ['delivering', 'done'])
         self.window.release_text.assert_not_called()
@@ -8574,11 +8402,11 @@ class RelayHandoverTests(unittest.TestCase):
     def test_cancelling_replacement_does_not_reoffer_the_old_text(self):
         self.window.hides = True
         self.window.release_text.return_value = True
-        path = self.pending()
+        self.pending()
         self.r.offered_again = True
         with patch.object(self.relay.threading, 'Thread'):
             self.assertTrue(self.r.pressed())
-            self.assertFalse(path.exists())
+            self.assertEqual(self.held(), 'none')
             window = self.r.dictation
             self.r.results.put((None, False, window))
             self.r.handle_results()
@@ -8587,80 +8415,17 @@ class RelayHandoverTests(unittest.TestCase):
         self.assertIsNone(self.r.delivery)
 
     def test_cancelling_replacement_without_hidden_copy_keeps_old_text_available(self):
-        path = self.pending()
+        self.pending()
         self.r.offered_again = True
         with patch.object(self.relay.threading, 'Thread'):
             self.assertTrue(self.r.pressed())
-            self.assertTrue(path.exists())
+            self.assertEqual(self.held(), 'held')
             window = self.r.dictation
             self.r.results.put((None, False, window))
             self.r.handle_results()
             self.assertFalse(self.r.pressed())
         self.assertIsNone(self.r.dictation)
         self.assertIsNotNone(self.r.delivery)
-
-    def test_replacement_waits_when_the_old_pending_file_cannot_be_removed(self):
-        self.window.hides = True
-        self.window.release_text.return_value = True
-        self.window.released = True
-        self.window.poll.return_value = False
-        self.window.child.poll.return_value = None
-        path = self.pending()
-        self.r.offered_again = True
-        path.parent.chmod(0o500)
-        self.addCleanup(path.parent.chmod, 0o700)
-        with patch.object(self.relay.threading, 'Thread'):
-            self.assertFalse(self.r.pressed())
-            self.assertTrue(path.exists())
-            self.assertIsNone(self.r.dictation)
-            self.r.tend_windows()
-            self.assertIs(self.r.window, self.window)
-            path.parent.chmod(0o700)
-            self.assertTrue(self.r.pressed())
-            self.assertFalse(path.exists())
-        self.assertIsNone(self.r.delivery)
-
-    def test_returned_copy_is_not_reoffered_if_its_preview_closes_before_cleanup(self):
-        self.window.hides = True
-        self.window.release_text.return_value = True
-        self.window.released = True
-        path = self.pending()
-        self.r.offered_again = True
-        path.parent.chmod(0o500)
-        self.addCleanup(path.parent.chmod, 0o700)
-        with patch.object(self.relay.threading, 'Thread'):
-            self.assertFalse(self.r.pressed())
-            self.window.child.poll.return_value = 0
-            self.window.poll.return_value = False
-            self.r.tend_windows()
-            self.assertIsNone(self.r.window)
-            path.parent.chmod(0o700)
-            self.assertTrue(self.r.pressed())
-            self.assertFalse(path.exists())
-            self.r.results.put((None, False, self.r.dictation))
-            self.r.handle_results()
-            self.assertTrue(self.r.pressed())
-        self.assertIsNone(self.r.delivery)
-
-    def test_returned_copy_waits_when_pending_folder_cannot_be_searched(self):
-        self.window.hides = True
-        self.window.release_text.return_value = True
-        self.window.released = True
-        path = self.pending()
-        self.r.offered_again = True
-        path.parent.chmod(0o500)
-        self.addCleanup(path.parent.chmod, 0o700)
-        with patch.object(self.relay.threading, 'Thread'):
-            self.assertFalse(self.r.pressed())
-            self.window.child.poll.return_value = 0
-            self.window.poll.return_value = False
-            self.r.tend_windows()
-            path.parent.chmod(0o400)
-            self.assertFalse(self.r.pressed())
-            self.assertIsNone(self.r.dictation)
-            path.parent.chmod(0o700)
-            self.assertTrue(self.r.pressed())
-            self.assertFalse(path.exists())
 
     def test_foreground_agent_that_survives_a_signal_keeps_its_input_and_dictation(self):
         for sig in (signal.SIGHUP, signal.SIGTERM):
@@ -8686,23 +8451,23 @@ class RelayHandoverTests(unittest.TestCase):
         for sig in (signal.SIGHUP, signal.SIGTERM):
             with self.subTest(signal=sig):
                 self.setUp()
-                key, path = self.r.editor_key, self.pending()
+                key = self.r.editor_key
+                self.pending()
                 self.r.to_agent += b'a' + key + b'b'
-                self.r.deliver(path)
+                self.r.deliver()
                 self.r.to_agent += b'c' + key + b'\r'
                 self.signalled(sig)
                 self.assertEqual(bytes(self.r.to_agent), b'a' + key + b'b' + b'c' + key + b'\r')
-                self.assertEqual(self.r.waiting, path)
+                self.assertTrue(self.r.waiting)
                 self.assertFalse(self.r.keys.block_enter)
                 self.r.check_delivery()
-                with patch.dict(os.environ, WHISPTASTIC_RELAY=self.r.relay_id):
-                    self.assertIsNone(self.bridge.take_pending())  # not for the user's own key either
+                self.assertIsNone(self.bridge.take_pending())  # not for the user's own key either
 
     def test_an_agent_that_survives_a_signal_gets_the_editor_key_once_later(self):
         now = [100.0]
         with patch.object(self.relay.time, 'monotonic', side_effect=lambda: now[0]):
-            path = self.pending()
-            self.r.deliver(path)
+            self.pending()
+            self.r.deliver()
             self.signalled()
             now[0] += self.relay.ENDING_SECONDS - 0.1
             self.r.check_delivery()
@@ -8711,16 +8476,14 @@ class RelayHandoverTests(unittest.TestCase):
             self.r.check_delivery()
             self.r.check_delivery()
             self.assertEqual(bytes(self.r.to_agent), self.r.editor_key)
-            with patch.dict(os.environ, WHISPTASTIC_RELAY=self.r.relay_id):
-                self.assertEqual(self.bridge.take_pending(), b'Hallo')
-                self.bridge.taken()
+            self.draft_written()
             self.r.check_delivery()
         self.assertEqual(self.sent()[-1], 'done')
 
     def test_a_text_finished_after_the_signal_waits_too_and_returns_when_the_agent_ends(self):
         self.signalled()
-        path = self.pending()
-        self.r.deliver(path)
+        self.pending()
+        self.r.deliver()
         self.assertEqual(bytes(self.r.to_agent), b'')
         self.r.status = 143
         self.r.release_windows()
@@ -8728,19 +8491,20 @@ class RelayHandoverTests(unittest.TestCase):
 
     def test_waiting_for_an_ending_agent_sends_no_notification(self):
         self.window.hides = True
-        self.r.deliver(self.pending())
+        self.pending()
+        self.r.deliver()
         self.signalled()
         self.notify.assert_not_called()
 
     def test_a_key_the_agent_already_has_keeps_its_delivery(self):
         """Taking the text back now would open the user's own editor on that key. Only a queued retry goes."""
-        path = self.pending()
-        self.r.deliver(path)
+        self.pending()
+        self.r.deliver()
         self.r.key_sent = self.r.to_agent.sent(len(self.r.editor_key))
         self.r.to_agent.press(self.r.editor_key)
         self.signalled()
         self.assertEqual(bytes(self.r.to_agent), b'')
-        self.assertEqual(self.r.delivery[0], path)
+        self.assertIsNotNone(self.r.delivery)
         self.assertIsNone(self.r.waiting)
 
     def test_a_partly_written_queue_still_knows_its_editor_key(self):
@@ -8772,42 +8536,39 @@ class RelayHandoverTests(unittest.TestCase):
         self.assertIsNone(self.r.delivery)
 
     def test_a_delivery_cannot_start_after_the_agent_is_ending(self):
-        path = self.pending()
+        self.pending()
         for state, value in (('behind', True), ('hung_up', True), ('status', 0), ('ending', True)):
             with self.subTest(state=state):
                 self.r.behind, self.r.hung_up, self.r.status, self.r.ending = False, False, None, False
                 self.r.to_agent.clear()
                 self.r.delivery = None
                 setattr(self.r, state, value)
-                self.r.deliver(path)
+                self.r.deliver()
                 self.assertFalse(self.r.to_agent)
                 self.assertIsNone(self.r.delivery)
-                self.assertTrue(path.exists())
+                self.assertEqual(self.held(), 'held')
 
     def test_new_dictation_waits_if_the_hidden_copy_cannot_be_released(self):
         self.window.hides = True
         self.window.release_text.return_value = False
-        path = self.pending()
+        self.pending()
         self.r.offered_again = True
         with patch.object(self.relay.threading, 'Thread') as thread:
             self.assertFalse(self.r.pressed())
         self.assertIs(self.r.window, self.window)
-        self.assertTrue(path.exists())
+        self.assertEqual(self.held(), 'held')
         self.assertIsNone(self.r.dictation)
         thread.assert_not_called()
 
     def test_new_dictation_keeps_an_expired_hidden_copy_before_removing_the_pending_file(self):
         self.window.hides = True
         self.window.release_text.return_value = True
-        path = self.pending()
-        self.r.hold_live_lock()
-        self.addCleanup(self.r.drop_pending)
-        old = time.time() - self.bridge.KEEP_SECONDS - 1
-        os.utime(path, (old, old))
+        self.pending()
+        self.box.touched -= self.bridge.KEEP_SECONDS + 1
         with patch.object(self.relay.threading, 'Thread'):
             self.assertTrue(self.r.pressed())
         self.window.close.assert_not_called()
-        self.assertFalse(path.exists())
+        self.assertEqual(self.held(), 'none')
         self.assertIsNotNone(self.r.dictation)
 
     def test_new_dictation_closes_a_hidden_window_after_the_text_was_taken(self):
@@ -8851,19 +8612,19 @@ class RelayHandoverTests(unittest.TestCase):
         self.assertEqual(self.notify.call_args_list[1:], [unittest.mock.call(i18n.t('relay.editor_open'))])
 
     def test_slow_handover_turns_late_then_not_taken_then_done(self):
-        path = self.pending()
-        self.r.deliver(path)
+        self.pending()
+        self.r.deliver()
         self.assertEqual(bytes(self.r.to_agent), b'\x1b\x07')
         self.assertEqual(self.sent(), ['delivering'])
         self.assertEqual((self.relay.LATE_SECONDS, self.relay.FAIL_SECONDS), (2, 6))
         self.assertLess(self.relay.FAIL_SECONDS, self.relay.TAKE_SECONDS)
-        start = self.r.delivery[2]
+        start = self.r.delivery[1]
         for elapsed, expected in ((1, []), (2.1, ['late']), (3, []), (6.1, ['not_taken']), (7, [])):
             with patch.object(self.relay.time, 'monotonic', return_value=start + elapsed):
                 self.window.send.reset_mock()
                 self.r.check_delivery()
                 self.assertEqual(self.sent(), expected, elapsed)
-        path.unlink()  # the agent took it after all, before TAKE_SECONDS
+        self.draft_written()  # the agent took it after all, before TAKE_SECONDS
         with patch.object(self.relay.time, 'monotonic', return_value=start + 7.5):
             self.r.check_delivery()
         self.assertEqual(self.sent(), ['done'])
@@ -8874,11 +8635,11 @@ class RelayHandoverTests(unittest.TestCase):
         """Asked for: the text lands. Esc and Ctrl+G read together are Alt+Ctrl+G, which opens no editor."""
         self.r = self.relay.Relay('Claude Code', ['/bin/true'], self.bridge.AGENTS['claude'].key)
         self.r.window = self.window
-        path = self.pending()
+        self.pending()
         start = time.monotonic()
         with patch.object(self.relay.time, 'monotonic', side_effect=lambda: start):
             self.r.keys.feed(b'\x1b')
-            self.r.deliver(path)  # the Esc is still held back: it may start a key sequence
+            self.r.deliver()  # the Esc is still held back: it may start a key sequence
             self.assertEqual(bytes(self.r.to_agent), b'')
             self.r.keys.flush()
             self.r.escape_at = start  # what the loop notes when it hands the Esc to the agent
@@ -8893,10 +8654,10 @@ class RelayHandoverTests(unittest.TestCase):
         """Asked for: Enter does not pass before the editor key during the Esc delay. A busy agent still gets it."""
         self.r = self.relay.Relay('Claude Code', ['/bin/true'], self.bridge.AGENTS['claude'].key)
         self.r.window = self.window
-        path = self.pending()
+        self.pending()
         with patch.object(self.relay.time, 'monotonic', return_value=100.0):
             self.r.escape_at = 100.0
-            self.r.deliver(path)
+            self.r.deliver()
             self.assertEqual(self.r.keys.feed(b'\r'), (b'', 0))
             with patch.object(self.r, 'blocked', return_value='busy'):
                 self.r.check_delivery()
@@ -8910,137 +8671,75 @@ class RelayHandoverTests(unittest.TestCase):
 
     def test_a_waiting_text_that_is_gone_is_reported_at_once(self):
         """Asked for: a dictation never ends in silence."""
-        path = self.pending()
+        self.pending()
         with patch.object(self.r, 'blocked', return_value='editor'):
-            self.r.deliver(path)
-            path.unlink()
+            self.r.deliver()
+            self.r.box.drop()
             self.r.check_delivery()
         self.assertEqual(self.sent(), [('waiting', 'editor'), 'failed'])
         self.assertFalse(self.r.keys.block_enter)  # the user can send again
 
-    def test_a_give_back_between_the_file_looks_is_not_reported_done(self):
-        path = self.pending()
-        self.r.deliver(path)
-        self.addCleanup(self.bridge._release)
-        exists = os.path.lexists
-        returned = []
-
-        def give_back_after_missing(name):
-            present = exists(name)
-            if name == path and not present and not returned:
-                returned.append(True)
-                self.bridge.give_back(b'Hallo')
-            return present
-
-        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id}):
-            self.assertEqual(self.bridge.take_pending(), b'Hallo')
-            with patch.object(self.relay.os.path, 'lexists', side_effect=give_back_after_missing):
-                self.r.check_delivery()
-        self.assertTrue(returned)
-        self.assertTrue(path.exists())
-        self.assertIsNotNone(self.r.delivery)
-        self.assertNotIn('done', self.sent())
-
-    def test_a_give_back_before_deadline_rename_is_not_reported_done(self):
-        path = self.pending()
-        self.r.deliver(path)
-        claim = self.bridge.taking_path(path)
-        self.addCleanup(self.bridge._release)
-        rename = os.rename
-        returned = []
-
-        def give_back_before_rename(source, target):
-            if source == claim:
-                returned.append(True)
-                self.bridge.give_back(b'Hallo')
-                raise FileNotFoundError(source)
-            return rename(source, target)
-
-        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id}):
-            self.assertEqual(self.bridge.take_pending(), b'Hallo')
-            self.bridge._release()
-            late = self.r.delivery[2] + self.relay.TAKE_SECONDS + 1
-            with patch.object(self.relay.time, 'monotonic', return_value=late), \
-                    patch.object(self.relay.os, 'rename', side_effect=give_back_before_rename):
-                self.r.check_delivery()
-        self.assertTrue(returned)
-        self.assertTrue(path.exists())
-        self.assertNotIn('done', self.sent())
-        self.assertIn('not_taken', self.sent())
+    def test_a_given_back_text_is_not_reported_done(self):
+        """Asked for: a finished text is dropped only after its receiver confirms it (WHIS-62)."""
+        self.pending()
+        self.r.deliver()
+        self.assertEqual(self.bridge.take_pending(), b'Hallo')
+        self.bridge.give_back()  # the draft could not take it
+        start = self.r.delivery[1]
+        with patch.object(self.relay.time, 'monotonic', return_value=start + self.relay.TAKE_SECONDS + 1):
+            self.r.check_delivery()
+        self.assertEqual(self.sent(), ['delivering', 'not_taken'])
+        self.assertEqual(self.box.text, 'Hallo')
 
     def test_enter_passes_again_when_the_text_is_gone_after_the_escape_gap(self):
         """Review finding: a failed handover left Enter swallowed until the next dictation."""
-        path = self.pending()
+        self.pending()
         with patch.object(self.relay.time, 'monotonic', return_value=100.0):
             self.r.escape_at = 100.0
-            self.r.deliver(path)
-        path.unlink()
+            self.r.deliver()
+        self.r.box.drop()
         with patch.object(self.relay.time, 'monotonic', return_value=100.2):
             self.r.check_delivery()
         self.assertEqual(self.sent(), ['failed'])
         self.assertEqual(self.r.keys.feed(b'\r'), (b'\r', 0))
 
     def test_a_text_taken_right_at_the_deadline_is_done(self):
-        """Asked for: the window tells the truth. The editor confirms between the relay's two looks at the file."""
-        path = self.pending()
-        self.r.deliver(path)
-        claim = self.bridge.taking_path(path)
-        os.rename(path, claim)
-        rename = os.rename
-
-        def confirmed_first(source, target):
-            claim.unlink()
-            rename(source, target)
-        late = self.r.delivery[2] + self.relay.TAKE_SECONDS + 1
-        with patch.object(self.relay.time, 'monotonic', return_value=late), \
-                patch.object(self.relay.os, 'rename', side_effect=confirmed_first):
+        """Asked for: the window tells the truth. The editor confirmed just before the relay looked."""
+        self.pending()
+        self.r.deliver()
+        self.draft_written()
+        late = self.r.delivery[1] + self.relay.TAKE_SECONDS + 1
+        with patch.object(self.relay.time, 'monotonic', return_value=late):
             self.r.check_delivery()
         self.assertEqual(self.sent(), ['delivering', 'done'])
 
     def test_time_spent_stopped_does_not_count_for_the_handover(self):
         """Asked for: Ctrl+Z and fg in the middle of a handover lose nothing. The agent reads its editor key after fg."""
-        path = self.pending()
-        self.r.deliver(path)
-        start = self.r.delivery[2]
-        minute_ago = time.time() - 60
-        os.utime(path, (minute_ago, minute_ago))
+        self.pending()
+        self.r.deliver()
+        start = self.r.delivery[1]
+        self.box.touched -= 60
         self.r.resume_delivery(60)
         with patch.object(self.relay.time, 'monotonic', return_value=start + 61):
             self.r.check_delivery()
         self.assertEqual(self.sent(), ['delivering'])
-        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id}):
-            self.addCleanup(self.bridge._release)
-            self.assertEqual(self.bridge.take_pending(), b'Hallo')
-
-    def test_a_clock_set_back_a_little_keeps_the_text(self):
-        """Asked for: a dictation is never lost. NTP sets the clock back a second after the text was stored."""
-        path = self.pending()
-        ahead = time.time() + 1
-        os.utime(path, (ahead, ahead))
-        self.relay.remove_stale()  # another terminal starts a dictation
-        self.assertTrue(path.exists())
-        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id}):
-            self.addCleanup(self.bridge._release)
-            self.assertEqual(self.bridge.take_pending(), b'Hallo')
+        self.assertEqual(self.bridge.take_pending(), b'Hallo')
 
     def test_deadline_reports_not_taken_once(self):
-        path = self.pending()
-        self.r.deliver(path)
-        start = self.r.delivery[2]
+        self.pending()
+        self.r.deliver()
+        start = self.r.delivery[1]
         with patch.object(self.relay.time, 'monotonic', return_value=start + 9):
             self.r.check_delivery()  # straight past the deadline (the relay was stopped meanwhile)
         self.assertEqual(self.sent(), ['delivering', 'not_taken'])
-        self.assertTrue(path.exists())  # offered again by the next key
-        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id}):
-            self.assertIsNone(self.bridge.take_pending())  # but never to the user's own editor key
-        self.assertTrue(path.exists())
+        self.assertEqual(self.held(), 'held')  # offered again by the next key
+        self.box.touched -= self.relay.TAKE_SECONDS + 1
+        self.assertIsNone(self.bridge.take_pending())  # but never to the user's own editor key
+        self.assertEqual(self.held(), 'held')
 
     def test_done_only_after_the_editor_wrote_the_draft(self):
-        env = patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id})  # what the agent's editor sees
-        env.start()
-        self.addCleanup(env.stop)
-        path = self.pending()
-        self.r.deliver(path)
+        self.pending()
+        self.r.deliver()
         self.assertEqual(self.bridge.take_pending(), b'Hallo')
         self.r.check_delivery()
         self.assertEqual(self.sent(), ['delivering'])  # taken but not yet written: a failed write must not say done
@@ -9049,42 +8748,36 @@ class RelayHandoverTests(unittest.TestCase):
         self.assertEqual(self.sent(), ['delivering', 'done'])
 
     def test_editor_that_died_after_taking_gives_the_text_back(self):
-        env = patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id})  # what the agent's editor sees
-        env.start()
-        self.addCleanup(env.stop)
-        path = self.pending()
-        self.r.deliver(path)
+        self.pending()
+        self.r.deliver()
         self.assertEqual(self.bridge.take_pending(), b'Hallo')
-        self.addCleanup(self.bridge._release)
-        late = self.r.delivery[2] + self.relay.TAKE_SECONDS + 1
+        late = self.r.delivery[1] + self.relay.TAKE_SECONDS + 1
         with patch.object(self.relay.time, 'monotonic', return_value=late):
             self.r.check_delivery()
-        self.assertFalse(path.exists())  # the editor still holds it (slow machine): never offered twice
+        self.assertEqual(self.held(), 'taking')  # the editor still holds it (slow machine): never offered twice
         self.assertIsNotNone(self.r.delivery)
-        self.bridge._release()  # the editor ended without confirming
+        self.editor_ended()  # without confirming
         with patch.object(self.relay.time, 'monotonic', return_value=late):
             self.r.check_delivery()
         self.assertEqual(self.sent(), ['delivering', 'not_taken'])
-        self.assertEqual(json.loads(path.read_bytes())['text'], 'Hallo')  # the next key offers it again
-        self.assertFalse(self.bridge.taking_path(path).exists())
+        self.assertEqual((self.box.state, self.box.text), ('held', 'Hallo'))  # the next key offers it again
 
     def not_taken(self):
-        """A delivery the agent did not take (a dialog was open): its pending path."""
-        path = self.pending()
-        self.r.deliver(path)
-        with patch.object(self.relay.time, 'monotonic', return_value=self.r.delivery[2] + self.relay.TAKE_SECONDS + 1):
+        """A delivery the agent did not take (a dialog was open)."""
+        self.pending()
+        self.r.deliver()
+        with patch.object(self.relay.time, 'monotonic', return_value=self.r.delivery[1] + self.relay.TAKE_SECONDS + 1):
             self.r.check_delivery()
         self.assertEqual(self.sent(), ['delivering', 'not_taken'])
         self.r.to_agent.clear()
-        return path
 
     def test_escape_closes_the_error_window_and_inserts_nothing(self):
-        path = self.not_taken()
+        self.not_taken()
         self.r.escaped()  # Esc went to the agent (closes its dialog) and closes the window too
         self.window.close.assert_called_once()
         self.assertIsNone(self.r.window)
         self.assertEqual(bytes(self.r.to_agent), b'')  # nothing typed, no editor key
-        self.assertTrue(path.exists())  # kept for the next dictation key
+        self.assertEqual(self.held(), 'held')  # kept for the next dictation key
         self.r.check_delivery()
         self.assertEqual(bytes(self.r.to_agent), b'')
         self.notify.assert_not_called()
@@ -9096,8 +8789,8 @@ class RelayHandoverTests(unittest.TestCase):
 
     def test_escape_without_an_error_leaves_the_window(self):
         self.r.escaped()  # the agent's own Esc (Claude: interrupt) with nothing shown
-        path = self.pending()
-        self.r.deliver(path)
+        self.pending()
+        self.r.deliver()
         self.r.escaped()  # while it is inserted
         self.r.report('waiting', 'busy')
         self.r.escaped()  # while it waits: × closes it, the text still comes
@@ -9117,9 +8810,9 @@ class RelayHandoverTests(unittest.TestCase):
         new.close.assert_not_called()
 
     def test_waiting_expires_in_the_window(self):
-        path = self.pending()
+        self.pending()
         with patch.object(self.r, 'blocked', return_value='busy'):
-            self.r.deliver(path)
+            self.r.deliver()
             self.r.waiting_until = time.monotonic() - 1
             self.r.check_delivery()
         self.assertEqual(self.sent(), [('waiting', 'busy'), 'not_taken'])
@@ -9148,9 +8841,8 @@ class RelayHandoverTests(unittest.TestCase):
         self.notify.assert_called_once_with('Diktat fehlgeschlagen\nNichts eingefügt. Neu diktieren.')
 
     def test_new_dictation_closes_an_error_window_and_offers_again_into_it(self):
-        path = self.pending()
-        old = time.time() - self.bridge.TAKE_SECONDS - 1
-        os.utime(path, (old, old))  # not taken
+        self.pending()
+        self.box.touched -= self.bridge.TAKE_SECONDS + 1  # not taken
         with patch.object(self.relay.threading, 'Thread') as thread:
             self.r.pressed()  # first key: the same text again, shown in the open window
             thread.assert_not_called()
@@ -9163,16 +8855,16 @@ class RelayHandoverTests(unittest.TestCase):
         self.assertIs(thread.call_args.kwargs['args'][0], self.r.dictation)
 
     def test_text_that_vanished_before_the_key_is_reported(self):
-        path = self.pending()
-        path.unlink()
-        self.r.deliver(path)
+        self.pending()
+        self.r.box.drop()
+        self.r.deliver()
         self.assertEqual(self.sent(), ['failed'])  # never an endless "Inserting"
         self.assertIsNone(self.r.delivery)
 
     def test_a_new_reason_to_wait_is_shown(self):
-        path = self.pending()
+        self.pending()
         with patch.object(self.r, 'blocked', return_value='editor'):
-            self.r.deliver(path)
+            self.r.deliver()
             self.r.check_delivery()
         with patch.object(self.r, 'blocked', return_value='busy'):
             self.r.check_delivery()
@@ -9310,9 +9002,9 @@ class RelayHandoverTests(unittest.TestCase):
     def test_handover_polls_during_initial_service_timer_and_keeps_idle_and_esc_waits(self):
         now = [100.5]
         self.r.service_at = 100.0 + self.relay.SERVICE_AFTER
-        path = self.pending()
+        self.pending()
         with patch.object(self.relay.time, 'monotonic', side_effect=lambda: now[0]):
-            self.r.deliver(path)
+            self.r.deliver()
         self.r.to_agent.clear()
         done_at = []
 
@@ -9325,8 +9017,8 @@ class RelayHandoverTests(unittest.TestCase):
                 self.r.status = 0
                 return [], [], []
             self.assertIsNotNone(timeout)
-            if path.exists() and now[0] + timeout >= 100.55:
-                path.unlink()  # draft written 50 ms after delivery began
+            if self.held() == 'held' and now[0] + timeout >= 100.55:
+                self.draft_written()  # 50 ms after delivery began
             now[0] += timeout
             if len(seen) >= 20:
                 self.r.status = 0
@@ -9342,9 +9034,9 @@ class RelayHandoverTests(unittest.TestCase):
             now[0] = 100.5
             self.r.service_at = 103.0
             if busy:
-                esc_path = self.pending()
+                self.pending()
                 with patch.object(self.relay.time, 'monotonic', side_effect=lambda: now[0]):
-                    self.r.deliver(esc_path)
+                    self.r.deliver()
                 self.r.to_agent.clear()
             with patch.object(self.relay.time, 'monotonic', side_effect=lambda: now[0]):
                 self.r.keys.feed(b'\x1b')
@@ -9366,9 +9058,9 @@ class RelayHandoverTests(unittest.TestCase):
         self.r.service.wait = self.relay.keyservice.RETRY_MAX
         with patch.object(self.relay.keyservice.time, 'monotonic', side_effect=lambda: now[0]):
             self.r.service.refused()
-        path = self.pending()
+        self.pending()
         with patch.object(self.relay.time, 'monotonic', side_effect=lambda: now[0]):
-            self.r.deliver(path)
+            self.r.deliver()
         self.r.to_agent.clear()
         done_at = []
 
@@ -9377,8 +9069,8 @@ class RelayHandoverTests(unittest.TestCase):
                 done_at.append(now[0])
                 self.r.status = 0
                 return [], [], []
-            if path.exists() and now[0] + timeout >= 200.05:
-                path.unlink()
+            if self.held() == 'held' and now[0] + timeout >= 200.05:
+                self.draft_written()
             now[0] += timeout
             if len(seen) >= 20:
                 self.r.status = 0
@@ -9399,7 +9091,7 @@ class RelayHandoverTests(unittest.TestCase):
                 self.r.service.wait = retry_wait
                 with patch.object(self.relay.keyservice.time, 'monotonic', side_effect=lambda: now[0]):
                     self.r.service.refused()
-                pending = self.pending()
+                self.pending()
                 events = {}
                 orig_send = self.window.send
 
@@ -9410,7 +9102,7 @@ class RelayHandoverTests(unittest.TestCase):
                 self.window.send = record
                 try:
                     with patch.object(self.relay.time, 'monotonic', side_effect=lambda: now[0]):
-                        self.r.deliver(pending)
+                        self.r.deliver()
                     self.r.to_agent.clear()
 
                     def on_unresponsive(timeout, seen):
@@ -9435,11 +9127,11 @@ class RelayHandoverTests(unittest.TestCase):
         self.r.service.wait = 16.0
         with patch.object(self.relay.keyservice.time, 'monotonic', side_effect=lambda: now[0]):
             self.r.service.refused()
-        path = self.pending()
+        self.pending()
         delivered_at = []
         with patch.object(self.r, 'blocked', side_effect=lambda: 'editor' if now[0] < 400.3 else None):
             with patch.object(self.relay.time, 'monotonic', side_effect=lambda: now[0]):
-                self.r.deliver(path)
+                self.r.deliver()
             self.assertIsNotNone(self.r.waiting)
 
             def on_wait(timeout, seen):

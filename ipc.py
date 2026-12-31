@@ -177,11 +177,11 @@ def status():
 
 
 class RemoteAudio:
-    """backend.Audio in the daemon, with the same interface. The connection holds the one dictation of the computer
-    (purpose 'dictation') or a microphone test beside it ('test'); closing it closes the recorder."""
+    """backend.Audio in the daemon, with the same interface. The connection holds the one dictation of the computer;
+    closing it closes the recorder."""
 
-    def __init__(self, purpose='dictation', host=None):
-        self.link = connect('audio', purpose=purpose, host=host)
+    def __init__(self, host=None):
+        self.link = connect('audio', host=host)
         self.values = {'segments': 0, 'size': 0, 'size_since_start': 0, 'started': 0.0, 'early_on': False,
                        'quiet_skipped': False}
         try:
@@ -292,6 +292,11 @@ class Mailbox:
 
     def editor_open(self):
         """The user's own editor, opened with the editor key, is still running."""
+        if self.link is None:  # an editor can be open before the relay stored any text
+            try:
+                self.link = connect('relay', start=False, relay=self.relay_id)
+            except Gone:
+                return False  # no daemon runs, so no editor told one that it is open
         return bool(self._call('editor_open').get('open'))
 
     def mark_retry(self):

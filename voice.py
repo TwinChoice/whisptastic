@@ -203,12 +203,7 @@ def open_dictation(runtime, host):
         except BaseException:
             os.close(lock)
             raise
-    return None, ipc.RemoteAudio('dictation', host)
-
-
-def open_test_audio(runtime):
-    """A recorder for the microphone test of the settings, beside the window's own dictation."""
-    return Audio(runtime) if MAC else ipc.RemoteAudio('test')
+    return None, ipc.RemoteAudio(host)
 
 
 def dictation_words():
