@@ -107,13 +107,14 @@ class Daemon:
                 if restart:
                     self.stopping = True
             if restart:
-                link.send({'restart': True})
+                answer(link, hello, {'restart': True})
                 return
-            link.send({'ok': True})
+            answer(link, hello, {'ok': True})
             role = hello.get('hello')
             if role == 'status':
-                if link.receive() is not None:
-                    link.send(self.status())
+                request = link.receive()
+                if request is not None:
+                    answer(link, request, self.status())
             elif role == 'audio':
                 self.serve_audio(link, hello)
             elif role == 'window':
@@ -136,8 +137,9 @@ class Daemon:
                 slot = self.claim(hello.get('host'))
                 audio = Audio(runtime_dir())
             except (VoiceError, OSError) as exc:
-                if link.receive() is not None:
-                    link.send(problem(exc))
+                request = link.receive()
+                if request is not None:
+                    answer(link, request, problem(exc))
                 return
             while True:
                 stepping = audio.early_on and failed is None
@@ -154,10 +156,10 @@ class Daemon:
                         audio.close()
                         audio, failed = Audio(runtime_dir()), None
                     except (VoiceError, OSError) as exc:
-                        link.send(problem(exc))
+                        answer(link, request, problem(exc))
                         continue
                     slot.state = 'listening'
-                    link.send({'values': values(audio)})
+                    answer(link, request, {'values': values(audio)})
                     continue
                 try:
                     if failed is not None and name not in ('keep', 'close', 'state'):
@@ -165,9 +167,9 @@ class Daemon:
                         raise exc
                     value = self.audio_call(audio, slot, name, request)
                 except Exception as exc:  # noqa: BLE001 - every fault goes back to the window, which recovers
-                    link.send({**problem(exc), 'values': values(audio)})
+                    answer(link, request, {**problem(exc), 'values': values(audio)})
                     continue
-                link.send({'value': value, 'values': values(audio)})
+                answer(link, request, {'value': value, 'values': values(audio)})
                 if name == 'close':
                     return
         finally:
@@ -208,11 +210,11 @@ class Daemon:
                 request = link.receive(timeout=None)
                 with self.lock:
                     try:
-                        answer = (self.relay_call(box, request) if role == 'relay'
+                        reply = (self.relay_call(box, request) if role == 'relay'
                                   else self.editor_call(box, link, request))
                     except VoiceError as exc:
-                        answer = problem(exc)
-                link.send(answer)
+                        reply = problem(exc)
+                answer(link, request, reply)
         finally:
             with self.lock:
                 box.editing.discard(link)
@@ -444,6 +446,11 @@ class WindowServer:
             threading.Thread(target=window.child.wait, daemon=True).start()  # no zombie
         for fd in (self.stop_r, self.stop_w):
             os.close(fd)
+
+
+def answer(link, request, message):
+    """With the request's number: ipc.Link.call drops an answer to a request it no longer waits for."""
+    link.send({**message, 'seq': request.get('seq')})
 
 
 def client_env(request):

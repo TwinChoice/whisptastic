@@ -582,6 +582,7 @@ def take_pending():
             return None
         return clean_text(text.encode('utf-8'), speech=False).encode('utf-8') or None
     except VoiceError:
+        _release()  # a daemon that answers late may still hand it to this connection: closing gives it back
         return None
 
 

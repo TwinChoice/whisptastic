@@ -5166,6 +5166,26 @@ class DaemonTests(unittest.TestCase):
                 time.sleep(0.01)
         self.assertEqual([p.name for p in self.runtime.glob('*.ran')], ['own.ran'])
 
+    def test_a_late_answer_is_not_read_as_the_next_one(self):
+        """Break test (WHIS-692): after one request timed out, every later answer was the one before it."""
+        import whisptasticd
+        daemon = start_daemon(self, self.runtime)
+        audio = self.ipc.RemoteAudio('Pi')
+        self.addCleanup(audio.close)
+        stall = threading.Event()
+        self.addCleanup(stall.set)
+
+        def slow(recorder, slot, name, request):
+            if name == 'keep':
+                stall.wait(10)
+            return whisptasticd.Daemon.audio_call(recorder, slot, name, request)
+
+        with patch.object(daemon, 'audio_call', slow), patch.object(self.ipc, 'ANSWER_SECONDS', 0.2):
+            with self.assertRaises(self.ipc.Gone):
+                audio.keep()
+        stall.set()
+        self.assertIsNone(audio.frames())  # no capture runs; keep() answers False
+
     def test_the_daemon_writes_no_text_to_disk(self):
         start_daemon(self, self.runtime)
         box = self.ipc.Mailbox('relay-0123456789abcdef')
@@ -8638,6 +8658,36 @@ class RelayHandoverTests(unittest.TestCase):
             self.r.check_delivery()
         self.assertEqual(self.sent(), [('waiting', 'editor'), 'failed'])
         self.assertFalse(self.r.keys.block_enter)  # the user can send again
+
+    def test_a_daemon_lost_before_an_editor_took_the_text_is_not_reported_done(self):
+        """Break test (WHIS-692): without a window copy, as when the text is offered again, the relay said done."""
+        self.pending()
+        self.r.deliver()
+        with patch.object(self.r.box, 'look', side_effect=self.ipc.Gone('gone')):
+            self.r.check_delivery()
+        self.assertEqual(self.sent(), ['delivering', 'failed'])
+
+    def test_an_editor_answered_too_late_gives_the_text_back(self):
+        """Asked for: a finished text is dropped only after its receiver confirms it (WHIS-62)."""
+        self.pending()
+        self.r.deliver()
+        stall = threading.Event()
+        self.addCleanup(stall.set)
+        take = self.daemon.editor_call
+
+        def slow(box, link, request):
+            if request.get('call') == 'take':
+                stall.wait(10)
+            return take(box, link, request)
+
+        with patch.object(self.daemon, 'editor_call', slow), patch.object(self.ipc, 'ANSWER_SECONDS', 0.2):
+            self.assertIsNone(self.bridge.take_pending())
+            stall.set()
+            deadline = time.monotonic() + 5
+            while not (self.box.state == 'held' and time.monotonic() - self.box.touched > self.relay.TAKE_SECONDS):
+                self.assertLess(time.monotonic(), deadline, 'the text stayed with the editor that gave up')
+                time.sleep(0.01)
+        self.assertEqual(self.box.text, 'Hallo')
 
     def test_a_given_back_text_is_not_reported_done(self):
         """Asked for: a finished text is dropped only after its receiver confirms it (WHIS-62)."""

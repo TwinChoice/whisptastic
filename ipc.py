@@ -58,6 +58,7 @@ class Link:
         self.sock = sock
         self.buffer = bytearray()
         self.lock = threading.Lock()
+        self.asked = 0  # the number of the last request sent with call()
 
     def fileno(self):
         return self.sock.fileno()
@@ -98,11 +99,19 @@ class Link:
         return message
 
     def call(self, message):
-        """Send a request and return its answer; an error the daemon reports is raised here as its own type."""
-        self.send(message)
-        answer = self.receive()
-        if answer is None:
-            raise Gone(t('error.daemon'))
+        """Send a request and return its answer; an error the daemon reports is raised here as its own type.
+
+        The connection outlives a request that timed out, so requests are numbered: an answer that comes too late is
+        dropped, never read as the answer to the next one."""
+        self.asked += 1
+        self.send({**message, 'seq': self.asked})
+        deadline = time.monotonic() + ANSWER_SECONDS
+        while True:
+            answer = self.receive(max(0.0, deadline - time.monotonic()))
+            if answer is None:
+                raise Gone(t('error.daemon'))
+            if answer.get('seq') == self.asked:
+                break
         if 'error' in answer:
             raise ERRORS.get(answer['error'], VoiceError)(str(answer.get('message', '')))
         return answer

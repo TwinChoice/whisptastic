@@ -2049,11 +2049,13 @@ class Relay:
         self.report(RelayState.DONE)
 
     def finish_offer(self):
-        if self.copy_window is not None and not self.confirmed():
+        if self.confirmed():
+            self.finish_confirmed()
+        elif self.copy_window is not None:
             self.return_copy()
-        else:
+        else:  # a daemon that ended took the text with it: no editor confirmed it, so it is not done
             self.forget_offer()
-            self.report(RelayState.DONE)
+            self.report(RelayState.FAILED)
 
     def report(self, state, reason=None):
         """Show a handover state in the dictation window; a desktop notification if no window can show it."""
