@@ -103,7 +103,7 @@ The coding tool gets your text and can store or send it, even before you press <
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-en-light.svg">
-    <img alt="How Whisptastic works: the window starts a recording, two sandboxes without network access record and recognize it, and the text goes as an editable draft to a coding tool or to the preview for copying. You press Enter yourself." src="docs/assets/architecture-en-dark.svg" width="100%">
+    <img alt="How Whisptastic works: the window starts a dictation, a background service records and recognizes it in two sandboxes without network access, and the text goes as an editable draft to a coding tool or to the preview for copying. You press Enter yourself." src="docs/assets/architecture-en-dark.svg" width="100%">
   </picture>
 </div>
 

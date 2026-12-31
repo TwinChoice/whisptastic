@@ -103,7 +103,7 @@ Das Coding-Tool bekommt deinen Text und kann ihn speichern oder senden, auch sch
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-de-light.svg">
-    <img alt="So funktioniert Whisptastic: Das Fenster startet die Aufnahme, zwei Sandboxen ohne Netzwerkzugang nehmen auf und erkennen, und der Text geht als bearbeitbarer Entwurf an ein Coding-Tool oder zum Kopieren in die Vorschau. Enter drückst du selbst." src="docs/assets/architecture-de-dark.svg" width="100%">
+    <img alt="So funktioniert Whisptastic: Das Fenster startet das Diktat, ein Hintergrunddienst nimmt es in zwei Sandboxen ohne Netzwerkzugang auf und erkennt es, und der Text geht als bearbeitbarer Entwurf an ein Coding-Tool oder zum Kopieren in die Vorschau. Enter drückst du selbst." src="docs/assets/architecture-de-dark.svg" width="100%">
   </picture>
 </div>
 
