@@ -10,7 +10,7 @@ Sicherheitslücke gefunden? Siehe [SECURITY.md](../../SECURITY.md).
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="../assets/architecture-de-light.svg">
-    <img alt="Whisptastic-Aufbau: GTK-4-Overlay, Offline-Bubblewrap-Sandboxen für pw-record und whisper.cpp, private JSON-Pipe und offizielle Entwurfsübergabe an Coding-Tools oder Vorschau" src="../assets/architecture-de-dark.svg" width="100%">
+    <img alt="Whisptastic-Aufbau: GTK-4-Overlay, der Hintergrunddienst whisptasticd mit Offline-Bubblewrap-Sandboxen für pw-record und whisper.cpp, privater Socket oder Pipe und offizielle Entwurfsübergabe an Coding-Tools oder Vorschau" src="../assets/architecture-de-dark.svg" width="100%">
   </picture>
 </div>
 
@@ -181,8 +181,8 @@ nur lesbar.
   Tabelle die Systemtöne von macOS (`Tink.aiff`, `Basso.aiff`, `Sosumi.aiff`).
 - **Übergabe** an den Agenten über eine private Pipe als JSON `{"version":1,"text":"…"}` (oder
   `{"version":1,"again":true}`, um das letzte Diktat des Relays erneut anzufordern). Pi und OMP fügen sie mit
-  `ctx.ui.setEditorText()` ein. Die Terminal-Agenten lesen sie aus ihrer Datei für den externen Editor. Abschicken ist
-  immer deine Taste.
+  `ctx.ui.setEditorText()` ein. Bei den Terminal-Agenten reicht der Diktat-Dienst sie über seinen
+  privaten Socket weiter in ihre Datei für den externen Editor. Abschicken ist immer deine Taste.
 - Während des Diktats und der aktiven Übergabe filtert das Relay <kbd>Enter</kbd> außerhalb eingefügter Blöcke. Beim Warten auf Aider oder deinen eigenen Editor reicht es <kbd>Enter</kbd> durch. Andere Tasten kommen wie gewohnt an. `agent-editor`, `codex-editor` und `draft-editor` verwerfen zusätzlich Tasten, die während der
   Übergabe selbst ankommen (`tcflush`).
 - **Lokale Daten:** Einstellungen (bei beschädigten Einstellungen auch eine Sicherung), die Antwort zur Shell-Integration, Startdateipfade und Installationsprotokolle bleiben auf der Platte.

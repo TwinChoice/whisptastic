@@ -10,7 +10,7 @@ Found a vulnerability? See [SECURITY.md](../SECURITY.md).
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="assets/architecture-en-light.svg">
-    <img alt="Whisptastic architecture: GTK 4 overlay, offline Bubblewrap sandboxes for pw-record and whisper.cpp, private JSON pipe, and official draft handover to coding tools or standalone preview" src="assets/architecture-en-dark.svg" width="100%">
+    <img alt="Whisptastic architecture: GTK 4 overlay, the whisptasticd background service with offline Bubblewrap sandboxes for pw-record and whisper.cpp, private socket or pipe, and official draft handover to coding tools or standalone preview" src="assets/architecture-en-dark.svg" width="100%">
   </picture>
 </div>
 
@@ -169,7 +169,8 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   same fixed table.
 - **Hand-over** to the agent goes through a private pipe as JSON `{"version":1,"text":"…"}` (or `{"version":1,"again":true}`
   to repeat the relay's last dictation). Pi and OMP insert it with
-  `ctx.ui.setEditorText()`. The terminal agents read it from their external editor file. Sending is always your key.
+  `ctx.ui.setEditorText()`. For the terminal agents the dictation daemon passes it on over its private socket, into their
+  external editor file. Sending is always your key.
 - During dictation and active hand-over, the relay filters <kbd>Enter</kbd> outside pasted blocks. While waiting for Aider or your own editor, it passes <kbd>Enter</kbd> through. Other keys reach the agent as usual.
   `agent-editor`, `codex-editor` and `draft-editor` also discard keys that arrive during the hand-over itself
   (`tcflush`).
