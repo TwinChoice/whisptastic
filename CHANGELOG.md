@@ -9,14 +9,7 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ## [Unreleased]
 
-### Fixed
-
-- **The microphone menu, the dictation window and the settings show the same devices.** An answer from PipeWire that
-  arrives late no longer overwrites a newer one, and the settings also take over an answer the window asked for.
-- **macOS: a dictation goes on when no more files can be opened.** Early recognition is then skipped; before, the error
-  could end the dictation.
-
-## [1.18.0] - 2026-12-30
+## [1.18.0] - 2026-12-31
 
 ### Added
 
@@ -37,6 +30,12 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   the screen; only the terminal with the focus listens. With it <kbd>Right Ctrl</kbd> also works in tmux (`set -g focus-events
   on`), in Herdr inside such a terminal, and for Aider. Without it nothing changes. `install.sh` never installs it and
   says whether it is there; `whisptastic --key-test` checks it.
+- **Windows through WSL2, experimental.** The one command also installs inside WSL2 on Windows 11. Setup offers to connect
+  the Windows microphone after your yes, recognition runs on the processor, and a seccomp filter keeps the sandbox away
+  from the Windows host. Checked only in a virtual Windows 11, not yet on a real PC.
+- **macOS on Apple silicon, experimental.** `./install-macos.sh` in a source folder installs it; the one command does not
+  cover macOS. The sandbox and the clipboard protect less than on Linux. Checked only on GitHub's hosted Macs, never on a
+  real one.
 
 ### Changed
 
@@ -100,6 +99,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ### Fixed
 
+- **The microphone menu, the dictation window and the settings show the same devices.** An answer from PipeWire that
+  arrives late no longer overwrites a newer one, and the settings also take over an answer the window asked for.
 - Antigravity CLI 1.6.5 draft names are recognised when handing text to the editor.
 - The waveform in the dictation window follows the voice for the whole recording. It no longer goes flat after
   speaking without a pause, or with a microphone that carries hum, rumble or a DC offset, and hum or room noise
