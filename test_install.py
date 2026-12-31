@@ -5713,13 +5713,14 @@ class ParallelRunnerTests(unittest.TestCase):
         root = Path(tempfile.mkdtemp(prefix='whisptastic-runner-test-'))
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         env = {'HOME': str(root), 'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8'}
+        # Runs only inside the entry: the test is skipped anywhere else, and a skip here fails the check.
         res = subprocess.run(
-            self._direct_command(root / 'no-snd', '-j', '2',
-                                 'test_install.ParallelRunnerTests.test_shards_partition_units_completely_and_disjointly'),
+            self._direct_command(root / 'no-snd', '-j', '1', 'test_install.SealedEntryTests.test_a_worker_runs_inside_the_entry'),
             cwd=REPO, env=env, capture_output=True, text=True, timeout=120,
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn('OK', res.stdout)
+        self.assertNotIn('skipped', res.stdout + res.stderr)
 
     def test_direct_mode_without_a_private_screen_skips_the_window_tests(self):
         """Source: sealed-tests part of SCR-1241 (captain approved). A window test without a private screen is reported
@@ -5780,6 +5781,43 @@ class SealedEntryTests(unittest.TestCase):
                              text=True, timeout=60)
         self.assertNotEqual(res.returncode, 0)
         self.assertIn('not as root', res.stderr)
+
+    @unittest.skipUnless(os.environ.get('SEALED_REPO'), 'only inside tools/sealed.sh, which alone sets SEALED_REPO')
+    def test_a_worker_runs_inside_the_entry(self):
+        self.assertTrue(os.environ['HOME'].startswith('/dev/shm/sealed.'))
+        self.assertNotIn('DISPLAY', os.environ)
+
+    def _inside_with_compositor(self, compositor_exit, extra_env):
+        """Runs the second half of tools/sealed.sh with a compositor that exits at once, as a screen that cannot start;
+        None means no compositor is installed at all."""
+        root = Path(tempfile.mkdtemp(prefix='whisptastic-sealed-screen-'))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        for name in ('home', 'run', 'log', 'bin'):
+            (root / name).mkdir()
+        if compositor_exit is not None:
+            _write_exec(root / 'bin/kwin_wayland', f'#!/bin/sh\necho "kwin failed to start" >&2\nexit {compositor_exit}\n')
+        # without a compositor the search path holds no /usr/bin either, or a system compositor would be found
+        path = f'{root}/bin' if compositor_exit is None else f'{root}/bin:/usr/bin:/bin'
+        env = {'HOME': str(root / 'home'), 'XDG_RUNTIME_DIR': str(root / 'run'), 'PATH': path,
+               'SEALED_REPO': str(REPO), 'SEALED_LOG': str(root / 'log'), **extra_env}
+        return subprocess.run([str(REPO / 'tools/sealed.sh'), '--inside', '/usr/bin/true'], cwd=REPO, env=env,
+                              capture_output=True, text=True, timeout=60)
+
+    def test_a_screen_that_cannot_start_fails_a_required_run_with_its_log(self):
+        res = self._inside_with_compositor(1, {'SEALED_REQUIRE_SCREEN': '1'})
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn('no private screen started', res.stderr)
+        self.assertIn('kwin failed to start', res.stderr, 'the end of the screen log says why')
+
+    def test_a_screen_that_cannot_start_skips_its_tests_when_not_required(self):
+        res = self._inside_with_compositor(1, {})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn('the window tests skip', res.stderr)
+
+    def test_without_any_compositor_the_command_runs_and_its_window_tests_skip(self):
+        res = self._inside_with_compositor(None, {})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn('the window tests skip', res.stderr)
 
 
 class InstallerFirstSetupResilienceTests(unittest.TestCase):

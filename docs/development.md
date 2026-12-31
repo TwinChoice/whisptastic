@@ -17,9 +17,9 @@ tools/sealed.sh /usr/bin/python3 -B -m unittest -v      # the same unit tests fr
 environment. Only these come in: the system programs (`PATH=/usr/bin:/bin`), a temporary
 `HOME`, a private `XDG_RUNTIME_DIR` in tmpfs, a headless screen and session bus of its own, default signal handling and
 a terminal session of its own. Your display, multiplexer, agent or launcher marks, an ignored Ctrl+C and a key service
-never reach the tests. A test that needs more names sets them itself. The screen is a `kwin_wayland --virtual`, or a
+never reach the tests; Ctrl+C and the signal that ends a run do reach them. A test that needs more names sets them itself. The screen is a `kwin_wayland --virtual`, or a
 headless weston when KWin is missing. `SEALED_SCREEN=off` starts none, and the window tests then skip with that reason
-instead of running on another display.
+instead of running on another display. In CI (`run_tests.py --direct`) a screen that does not start fails the run instead.
 
 The tests are not installed with the program.
 

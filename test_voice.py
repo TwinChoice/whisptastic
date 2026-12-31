@@ -5454,13 +5454,13 @@ def start_daemon(test, runtime):
 
 
 def private_env(test, base):
-    """Environment for a real relay or launcher in a test: only the program search path and the language come from the
-    run, which tools/sealed.sh starts from an empty environment. The program gets a temporary home and its own runtime
+    """Environment for a real relay or launcher in a test: only the program search path, the language and the WSL
+    distro name (set by the WSL2 CI step) come from the run, which tools/sealed.sh starts from an empty environment. The program gets a temporary home and its own runtime
     folder (still tmpfs, as the relay demands). A test that needs a screen or a bus names it itself."""
     runtime = Path(tempfile.mkdtemp(dir=backend.runtime_dir(), prefix='whisptastic-test-'))
     runtime.chmod(0o700)
     test.addCleanup(shutil.rmtree, runtime, True)
-    env = {k: os.environ[k] for k in ('PATH', 'LANG') if k in os.environ}
+    env = {k: os.environ[k] for k in ('PATH', 'LANG', 'WSL_DISTRO_NAME') if k in os.environ}
     # The relay reads the key service socket of the computer (keyservice.SOCKET, a fixed path outside any test folder)
     # unless it counts as remote. This mark keeps a host's active whisptastic-keys.service out of every test.
     env.update(HOME=str(base), XDG_RUNTIME_DIR=str(runtime), SSH_CONNECTION='test')
@@ -5476,10 +5476,11 @@ class PrivateEnvTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, base)
         outer = {'DISPLAY': ':0', 'WAYLAND_DISPLAY': 'wayland-0', 'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/tmp/x',
                  'WHISPTASTIC_RELAY': 'outer', 'WHISPTASTIC_AGENT_VOICE': '1', 'TMUX': '/tmp/t,1,0', 'HERDR_ENV': '1'}
-        with patch.dict(os.environ, outer):
+        with patch.dict(os.environ, {**outer, 'WSL_DISTRO_NAME': 'Ubuntu'}):
             env = private_env(self, base)
         for name in outer:
             self.assertNotIn(name, env, name)
+        self.assertEqual(env['WSL_DISTRO_NAME'], 'Ubuntu', 'the WSL2 CI step names the distro this way')
         self.assertEqual(env['HOME'], str(base))
         self.assertEqual(env['SSH_CONNECTION'], 'test', 'without this mark the relay uses the key service of the computer')
 

@@ -5,8 +5,10 @@
 # system programs (PATH=/usr/bin:/bin), a temporary home, a private runtime folder in tmpfs, a private headless screen
 # and session bus, the default signal handling and a terminal session of its own. Nothing else of the outer session
 # does: no display, multiplexer, agent or launcher mark, no ignored interrupt, no key service socket. A test that needs
-# more names it sets them itself. SEALED_SCREEN=off starts no screen; the tests that need one then skip.
-# Used by install.sh --self-test, tests.yml and the local gate, so a result is the same on every computer.
+# more names it sets them itself. SEALED_SCREEN=off starts no screen; the tests that need one then skip. With
+# SEALED_REQUIRE_SCREEN set, a screen that does not start fails the run instead, with the end of its log.
+# Used by install.sh --self-test and tests.yml (through tools/run_tests.py --direct), so a result is the same on every
+# computer.
 set -euo pipefail
 
 if [[ ${1-} == --inside ]]; then
@@ -14,25 +16,46 @@ if [[ ${1-} == --inside ]]; then
   shift
   cd "$SEALED_REPO"
   export GDK_DEBUG=no-portals
+  # A signal from outside reaches the command and the screen too. This shell waits for them and then stops the screen,
+  # so nothing writes into the home folder after the outer shell has removed it.
+  trap : INT TERM HUP
+  stop_screen() {
+    # The screen has a session and group of its own (setsid), and its helpers stay in that group, so the whole group
+    # ends and nothing keeps writing into the home folder afterwards.
+    [[ -n $screen_pid ]] || return 0
+    kill -TERM -- "-$screen_pid" 2>/dev/null || true
+    while kill -0 -- "-$screen_pid" 2>/dev/null; do wait "$screen_pid" 2>/dev/null || sleep 0.1; done
+  }
   screen_pid= ready=
   if [[ ${SEALED_SCREEN-} != off ]]; then
     socket=wayland-sealed
     if command -v kwin_wayland >/dev/null; then
-      kwin_wayland --virtual --socket="$socket" --no-lockscreen </dev/null >"$SEALED_LOG/screen.log" 2>&1 &
+      setsid -w kwin_wayland --virtual --socket="$socket" --no-lockscreen </dev/null >"$SEALED_LOG/screen.log" 2>&1 &
+      screen_pid=$!
     elif command -v weston >/dev/null; then
-      weston --backend=headless --socket="$socket" --idle-time=0 </dev/null >"$SEALED_LOG/screen.log" 2>&1 &
+      setsid -w weston --backend=headless --socket="$socket" --idle-time=0 </dev/null >"$SEALED_LOG/screen.log" 2>&1 &
+      screen_pid=$!
     fi
-    screen_pid=$!
-    for _ in $(seq 100); do
-      [[ -S $XDG_RUNTIME_DIR/$socket ]] && { ready=1; break; }
-      kill -0 "$screen_pid" 2>/dev/null || break
-      sleep 0.1
-    done
+    if [[ -n $screen_pid ]]; then
+      for _ in $(seq 100); do
+        [[ -S $XDG_RUNTIME_DIR/$socket ]] && { ready=1; break; }
+        kill -0 "$screen_pid" 2>/dev/null || break
+        sleep 0.1
+      done
+    fi
+    if [[ $ready != 1 ]]; then
+      echo "sealed.sh: no private screen started; the window tests skip" >&2
+      tail -n 20 "$SEALED_LOG/screen.log" >&2 2>/dev/null || true
+      if [[ -n ${SEALED_REQUIRE_SCREEN-} ]]; then
+        stop_screen
+        exit 1
+      fi
+    fi
   fi
-  if [[ ${ready-} == 1 ]]; then export WAYLAND_DISPLAY=wayland-sealed; else unset WAYLAND_DISPLAY; fi
+  if [[ $ready == 1 ]]; then export WAYLAND_DISPLAY=wayland-sealed; else unset WAYLAND_DISPLAY; fi
   status=0
   "$@" || status=$?
-  [[ -z $screen_pid ]] || kill "$screen_pid" 2>/dev/null || true
+  stop_screen
   exit "$status"
 fi
 
@@ -56,10 +79,23 @@ for number in range(1, signal.NSIG):
         pass
 os.execvp(sys.argv[1], sys.argv[1:])'
 
-# setsid -w: a session and terminal of its own, waited for. The environment is replaced, not extended. Not exec: the
-# trap above must still remove the private folder.
-status=0
-setsid -w /usr/bin/env -i HOME="$root/home" XDG_RUNTIME_DIR="$root/run" PATH=/usr/bin:/bin LANG=C.UTF-8 \
+# setsid -w: a session and terminal of its own, waited for. It runs in the background, so the outer shell forwards the
+# signals a terminal sends to it (the tests are not in its process group) and waits until the session has ended; only
+# then does the trap above remove the private folder. The environment is replaced, not extended.
+forward() { kill -s "$1" -- "-$child" 2>/dev/null || true; }
+trap 'forward INT' INT
+trap 'forward TERM' TERM
+trap 'forward HUP' HUP
+# The session leader ignores these signals (the ignore survives exec), so it waits for the session instead of ending
+# with it; the command itself gets default handling from the reset below.
+(trap '' INT TERM HUP; exec setsid -w /usr/bin/env -i HOME="$root/home" XDG_RUNTIME_DIR="$root/run" PATH=/usr/bin:/bin LANG=C.UTF-8 \
   SEALED_REPO="$repo" SEALED_LOG="$root/log" SEALED_SCREEN="${SEALED_SCREEN-}" \
-  /usr/bin/python3 -I -S -c "$reset" dbus-run-session -- bash "$repo/tools/sealed.sh" --inside "$@" || status=$?
+  SEALED_REQUIRE_SCREEN="${SEALED_REQUIRE_SCREEN-}" \
+  /usr/bin/python3 -I -S -c "$reset" dbus-run-session -- bash "$repo/tools/sealed.sh" --inside "$@") <&0 &
+child=$!
+status=0
+wait "$child" || status=$?
+while kill -0 "$child" 2>/dev/null; do wait "$child" || status=$?; done
+# dbus-run-session ends at once on a signal, so the session can outlive its leader: wait until nothing in it is left
+while kill -0 -- "-$child" 2>/dev/null; do sleep 0.1; done
 exit "$status"

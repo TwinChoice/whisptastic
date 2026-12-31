@@ -143,11 +143,12 @@ class Box:
         with Box.lock:
             if Box.stopping:
                 raise RuntimeError('the run is being stopped')
-            # Both start the worker from tools/sealed.sh's empty environment with a headless screen of its own. The
-            # sandbox also has its own bus and sound server; direct mode has no sandbox, so it runs only in a container.
-            # --set names reach the worker through env, the one way a name gets into an empty environment
+            # Direct mode starts each worker in tools/sealed.sh's empty environment, and a screen that does not start
+            # fails the run there, since its window tests would otherwise skip in silence. The default starts each
+            # worker in tools/sandbox.sh, which has its own screen, bus and sound server. --set names reach the worker
+            # through env, the one way a name gets into an empty environment.
             if direct:
-                command, env = [REPO / 'tools/sealed.sh'], None
+                command, env = [REPO / 'tools/sealed.sh'], {**os.environ, 'SEALED_REQUIRE_SCREEN': '1'}
             else:
                 command, env = [REPO / 'tools/sandbox.sh'], {**os.environ, 'SANDBOX_OUT': str(self.out)}
             self.process = subprocess.Popen(

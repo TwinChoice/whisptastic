@@ -21,7 +21,7 @@ to run when a real screen or sound server is in reach, and names the folder with
 and `install.sh --self-test` do: the system programs, a temporary home, a private runtime folder in tmpfs, a headless
 screen and session bus of its own, default signal handling and a terminal session of its own. Nothing else of this
 session comes in, and a test that needs more names sets them itself. `SEALED_SCREEN=off` starts no screen, and the
-window tests then skip with that reason. Use it for proof that a result does not depend on the session it runs in.
+window tests then skip with that reason; in CI (`run_tests.py --direct`) a screen that does not start fails the run. Use it for proof that a result does not depend on the session it runs in.
 
 ## Tests
 

@@ -17,9 +17,9 @@ tools/sealed.sh /usr/bin/python3 -B -m unittest -v      # dieselben Unit-Tests a
 aus einer leeren Umgebung aus. Hinein kommt nur: die Systemprogramme (`PATH=/usr/bin:/bin`), ein
 temporäres `HOME`, ein privates `XDG_RUNTIME_DIR` im tmpfs, ein eigener Bildschirm und Session-Bus, die
 Standard-Signalbehandlung und eine eigene Terminal-Sitzung. Dein Bildschirm, Multiplexer, Agenten- oder Starter-Markierungen,
-ein ignoriertes Strg+C und ein Tastendienst erreichen die Tests nie. Ein Test, der mehr Namen braucht, setzt sie selbst.
+ein ignoriertes Strg+C und ein Tastendienst erreichen die Tests nie; Strg+C und das Signal, das einen Lauf beendet, erreichen sie dagegen. Ein Test, der mehr Namen braucht, setzt sie selbst.
 Der Bildschirm ist ein `kwin_wayland --virtual`, ersatzweise ein headless weston, wenn KWin fehlt. Mit
-`SEALED_SCREEN=off` startet keiner; dann werden die Fenstertests mit diesem Grund übersprungen, statt auf einem anderen Bildschirm zu laufen.
+`SEALED_SCREEN=off` startet keiner; dann werden die Fenstertests mit diesem Grund übersprungen, statt auf einem anderen Bildschirm zu laufen. In der CI (`run_tests.py --direct`) bricht ein Bildschirm, der nicht startet, den Lauf stattdessen ab.
 
 Die Tests werden nicht mit dem Programm installiert.
 
