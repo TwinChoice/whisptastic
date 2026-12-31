@@ -175,7 +175,7 @@ exec(sys.argv[1])' "${{@: -1}}"
             'sounds/dialog-error.oga', 'sounds/dialog-error.oga.license',
             'sounds/dialog-error-serious.oga', 'sounds/dialog-error-serious.oga.license',
             'LICENSE', 'LICENSES/CC-BY-SA-4.0.txt', 'THIRD_PARTY.md', 'SECURITY.md',
-            'install.sh', 'VERSION', 'CHANGELOG.md',
+            'install.sh', 'VERSION', 'CHANGELOG.md', 'tools/sealed.sh',
             'bin/whisptastic', 'bin/whisptastic-agent', 'bin/codex-voice',
             'bin/agent-voice', 'bin/opencode-voice', 'bin/aider-voice',
             'bin/agy-voice', 'bin/pi-voice',
@@ -4752,7 +4752,9 @@ class InstallerShellIntegrationTests(unittest.TestCase):
         return {line.split('  ', 1)[1] for line in self.manifest.read_text(encoding='utf-8').splitlines()}
 
     def bash_finds(self, name):
-        # Detach /dev/tty so interactive bash never stops the test runner's process group with SIGTTIN.
+        # Ubuntu's /etc/bash.bashrc prints a sudo hint into interactive bash until this marker exists; the hint would
+        # land in the answer. Detach /dev/tty so interactive bash never stops the test runner's process group with SIGTTIN.
+        (self.sb.home / '.sudo_as_admin_successful').touch()
         res = subprocess.run(['/usr/bin/bash', '-i', '-c', f'type -t {name}'], stdin=subprocess.DEVNULL,
                              capture_output=True, text=True, timeout=30, start_new_session=True,
                              env={'HOME': str(self.sb.home), 'PATH': f'{self.sb.home}/.local/bin:/usr/bin:/bin',
@@ -5615,30 +5617,6 @@ class ParallelRunnerTests(unittest.TestCase):
                 'sys.exit(run_tests.main())')
         return [sys.executable, '-B', '-c', code, str(REPO / 'tools'), str(snd_path), '--direct', *args]
 
-    @staticmethod
-    def _make_fake_weston(fakebin, weston_log):
-        _write_exec(fakebin / 'weston', f'''#!/usr/bin/python3
-import os, pathlib, signal, socket, sys, time
-rt = pathlib.Path(os.environ['XDG_RUNTIME_DIR'])
-sock_name = 'wayland-ci'
-for arg in sys.argv[1:]:
-    if arg.startswith('--socket='):
-        sock_name = arg.split('=', 1)[1]
-with open({str(weston_log)!r}, 'a', encoding='utf-8') as f:
-    f.write(f"{{os.getpid()}} {{rt}} {{oct(rt.stat().st_mode & 0o777)}} {{' '.join(sys.argv[1:])}}\\n")
-srv = socket.socket(socket.AF_UNIX)
-srv.bind(str(rt / sock_name))
-srv.listen(1)
-stop = False
-def _stop(*_):
-    global stop
-    stop = True
-signal.signal(signal.SIGTERM, _stop)
-while not stop:
-    time.sleep(0.05)
-srv.close()
-''')
-
     def test_shards_partition_units_completely_and_disjointly(self):
         runner = self._load_runner()
         tests = [
@@ -5672,8 +5650,6 @@ srv.close()
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         fakebin = root / 'bin'
         fakebin.mkdir()
-        weston_log = root / 'weston-calls.log'
-        self._make_fake_weston(fakebin, weston_log)
         for var, val in (
             ('WAYLAND_DISPLAY', 'wayland-0'),
             ('DISPLAY', ':0'),
@@ -5693,7 +5669,7 @@ srv.close()
                 self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
                 self.assertIn('direct mode refused', res.stderr)
                 self.assertIn(var, res.stderr)
-                self.assertFalse(weston_log.exists(), f'weston started despite {var}')
+                self.assertEqual(res.stdout, '', f'a worker started despite {var}')
 
         fake_snd = root / 'snd'
         fake_snd.mkdir()
@@ -5716,18 +5692,14 @@ srv.close()
     def test_import_failure_exits_nonzero_with_failed(self):
         root = Path(tempfile.mkdtemp(prefix='whisptastic-runner-import-'))
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
-        fakebin = root / 'bin'
-        fakebin.mkdir()
-        weston_log = root / 'weston-calls.log'
-        self._make_fake_weston(fakebin, weston_log)
         mods = root / 'mods'
         mods.mkdir()
         (mods / 'test_broken_import.py').write_text('import no_such_whisptastic_module_xyz\n', encoding='utf-8')
-        env = {'HOME': str(root), 'PATH': f'{fakebin}:/usr/bin:/bin', 'LANG': 'C.UTF-8', 'PYTHONPATH': str(mods)}
+        env = {'HOME': str(root), 'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8'}
         for extra in ([], ['--shard', '1/2']):
             with self.subTest(extra=extra):
                 res = subprocess.run(
-                    self._direct_command(root / 'no-snd', '-j', '1', *extra,
+                    self._direct_command(root / 'no-snd', '-j', '1', '--set', f'PYTHONPATH={mods}', *extra,
                                          'test_broken_import'),
                     cwd=REPO, env=env, capture_output=True, text=True, timeout=30,
                 )
@@ -5735,46 +5707,79 @@ srv.close()
                 self.assertIn('FAILED', res.stdout)
                 self.assertIn('no_such_whisptastic_module_xyz', res.stdout)
 
-    def test_direct_mode_starts_private_compositor_and_cleans_up(self):
+    def test_direct_mode_runs_each_worker_in_the_sealed_entry(self):
+        """Source: sealed-tests part of SCR-1241 (captain approved). Direct mode hands each worker to tools/sealed.sh,
+        which starts its own headless screen; the runner's own environment is not what the tests see."""
         root = Path(tempfile.mkdtemp(prefix='whisptastic-runner-test-'))
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
-        fakebin = root / 'bin'
-        fakebin.mkdir()
-        weston_log = root / 'weston-calls.log'
-        self._make_fake_weston(fakebin, weston_log)
-        env = {'HOME': str(root), 'PATH': f'{fakebin}:/usr/bin:/bin', 'LANG': 'C.UTF-8'}
+        env = {'HOME': str(root), 'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8'}
         res = subprocess.run(
             self._direct_command(root / 'no-snd', '-j', '2',
                                  'test_install.ParallelRunnerTests.test_shards_partition_units_completely_and_disjointly'),
-            cwd=REPO, env=env, capture_output=True, text=True, timeout=30,
+            cwd=REPO, env=env, capture_output=True, text=True, timeout=120,
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn('OK', res.stdout)
-        calls = weston_log.read_text(encoding='utf-8').splitlines()
-        self.assertTrue(calls)
-        for line in calls:
-            pid_s, rt_dir, mode, flags = line.split(' ', 3)
-            self.assertEqual(mode, '0o700')
-            self.assertIn('--backend=headless', flags)
-            self.assertFalse(Path(rt_dir).exists(), f'private runtime dir leaked: {rt_dir}')
-            with self.assertRaises(ProcessLookupError):
-                os.kill(int(pid_s), 0)
 
-    def test_direct_mode_fails_loudly_when_compositor_exits_early(self):
+    def test_direct_mode_without_a_private_screen_skips_the_window_tests(self):
+        """Source: sealed-tests part of SCR-1241 (captain approved). A window test without a private screen is reported
+        as skipped with its reason; the run does not fall back to a display in reach."""
         root = Path(tempfile.mkdtemp(prefix='whisptastic-runner-fail-'))
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
-        fakebin = root / 'bin'
-        fakebin.mkdir()
-        _write_exec(fakebin / 'weston', '#!/usr/bin/bash\necho "fatal: headless backend missing" >&2\nexit 1\n')
-        env = {'HOME': str(root), 'PATH': f'{fakebin}:/usr/bin:/bin', 'LANG': 'C.UTF-8'}
-        res = subprocess.run(
-            self._direct_command(root / 'no-snd', '-j', '1',
-                                 'test_install.ParallelRunnerTests.test_shards_partition_units_completely_and_disjointly'),
-            cwd=REPO, env=env, capture_output=True, text=True, timeout=30,
-        )
+        env = {'HOME': str(root), 'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'SEALED_SCREEN': 'off'}
+        res = subprocess.run(self._direct_command(root / 'no-snd', '-j', '1', 'test_voice.KeyTestTests'),
+                             cwd=REPO, env=env, capture_output=True, text=True, timeout=300)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn('no private screen', res.stdout)
+        self.assertNotIn('FAIL', res.stdout)
+
+
+class SealedEntryTests(unittest.TestCase):
+    """Source: sealed-tests part of SCR-1241 (captain approved). tools/sealed.sh starts a command from an empty
+    environment: no display, bus, multiplexer or agent mark, no ignored interrupt, a private home and runtime folder."""
+
+    HOSTILE = {'DISPLAY': ':0', 'WAYLAND_DISPLAY': 'wayland-0', 'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/tmp/outer-bus',
+               'XDG_RUNTIME_DIR': '/run/user/1000', 'TMUX': '/tmp/tmux-1000/default,1,0', 'STY': '1.screen',
+               'ZELLIJ': '0', 'HERDR_SESSION': 'outer', 'WHISPTASTIC_RELAY': 'outer-relay',
+               'WHISPTASTIC_AGENT_VOICE': '1', 'CODEX_HOME': '/tmp/outer-codex', 'SSH_CONNECTION': 'outer'}
+
+    @staticmethod
+    def _ignore_interrupt():
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+    def test_a_command_sees_only_its_own_session(self):
+        if not (shutil.which('kwin_wayland') or shutil.which('weston')):
+            self.skipTest('no headless compositor installed: the entry starts no private screen here')
+        probe = ("import os, sys\n"
+                 "print('WAYLAND', os.environ.get('WAYLAND_DISPLAY'))\n"
+                 "print('DISPLAY', os.environ.get('DISPLAY'))\n"
+                 "print('RUNTIME', os.environ['XDG_RUNTIME_DIR'])\n"
+                 "print('HOME', os.environ['HOME'])\n"
+                 "print('KEYS', sorted(k for k in os.environ if k.startswith(('WHISPTASTIC', 'HERDR', 'CODEX', 'TMUX'))))\n"
+                 "print('SIGINT', int(open('/proc/self/status').read().split('SigIgn:')[1].split()[0], 16) & 2)\n")
+        res = subprocess.run([str(REPO / 'tools/sealed.sh'), '/usr/bin/python3', '-c', probe], cwd=REPO,
+                             env={**os.environ, **self.HOSTILE}, preexec_fn=self._ignore_interrupt,
+                             capture_output=True, text=True, timeout=120)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        seen = dict(line.split(' ', 1) for line in res.stdout.splitlines())
+        self.assertEqual(seen['WAYLAND'], 'wayland-sealed')
+        self.assertEqual(seen['DISPLAY'], 'None')
+        self.assertEqual(seen['KEYS'], '[]')
+        self.assertNotEqual(seen['RUNTIME'], self.HOSTILE['XDG_RUNTIME_DIR'])
+        self.assertTrue(seen['RUNTIME'].startswith('/dev/shm/sealed.'))
+        self.assertNotEqual(seen['HOME'], os.environ.get('HOME'))
+        self.assertEqual(seen['SIGINT'], '0', 'an ignored interrupt from outside must not reach the command')
+        self.assertFalse(Path(seen['RUNTIME']).exists(), 'the private folder is removed when the command ends')
+
+    def test_root_is_refused(self):
+        root = Path(tempfile.mkdtemp(prefix='whisptastic-sealed-root-'))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        _write_exec(root / 'id', '#!/bin/sh\necho 0\n')  # what sealed.sh asks, as if run by root
+        env = {'HOME': str(root), 'PATH': f'{root}:/usr/bin:/bin', 'LANG': 'C.UTF-8'}
+        res = subprocess.run([str(REPO / 'tools/sealed.sh'), 'true'], cwd=REPO, env=env, capture_output=True,
+                             text=True, timeout=60)
         self.assertNotEqual(res.returncode, 0)
-        self.assertIn('weston did not create wayland-ci socket', res.stderr)
-        self.assertIn('fatal: headless backend missing', res.stderr)
+        self.assertIn('not as root', res.stderr)
 
 
 class InstallerFirstSetupResilienceTests(unittest.TestCase):

@@ -10,7 +10,16 @@ VOICE_INTEGRATION=1 /usr/bin/python3 -B -m unittest -v  # plus real recognition 
 scripts/check.sh                                        # full local gate: runs tools/run_tests.py in private sandboxes (needs KWin)
 ./install.sh --check                                    # check the installation
 ./install.sh --self-test                                # the same unit tests, through the installer
+tools/sealed.sh /usr/bin/python3 -B -m unittest -v      # the same unit tests from an empty environment, on a screen of their own
 ```
+
+`tools/sealed.sh` is how the tests start in CI and through `install.sh --self-test`. It runs the command from an empty
+environment. Only these come in: the system programs (`PATH=/usr/bin:/bin`), a temporary
+`HOME`, a private `XDG_RUNTIME_DIR` in tmpfs, a headless screen and session bus of its own, default signal handling and
+a terminal session of its own. Your display, multiplexer, agent or launcher marks, an ignored Ctrl+C and a key service
+never reach the tests. A test that needs more names sets them itself. The screen is a `kwin_wayland --virtual`, or a
+headless weston when KWin is missing. `SEALED_SCREEN=off` starts none, and the window tests then skip with that reason
+instead of running on another display.
 
 The tests are not installed with the program.
 
@@ -30,14 +39,14 @@ GitHub runs the unit tests only on pushes that change more than `docs/`, `CONTRI
 Debian 13, Ubuntu 24.04 and Arch Linux, pushes to any other branch on Fedora 44 only. To check a branch on all four
 before it is merged, start the workflow by hand (`gh workflow run tests.yml --ref <branch>`). Each distribution is
 split across two container shards (`--shard 1/2` and `2/2`) running `tools/run_tests.py --direct` across the runner's
-CPU cores with one headless Wayland compositor (weston) per worker, no mic, no models, no network from the tests, with
+CPU cores, each worker started in `tools/sealed.sh` with its own headless Wayland compositor (weston), no mic, no models, no network from the tests, with
 bash, zsh and fish installed for the shell integration tests. This weston has no input devices, and without them GTK
 never draws an open menu: tests that need the open microphone menu are skipped there, and the virtual KWin above
 runs them. The first shard of each distribution also runs `bash -n`
 on `install.sh`, `right-ctrl-service` and all eight launchers in `bin/`, parses `shell-init.sh` with bash and zsh and
 `shell-init.fish` with fish, checks the JavaScript harness, and validates the model catalog; a syntax error in any of
 them fails the job. On Fedora `test_voice` runs a second time with `WSL_DISTRO_NAME` set, so that the code for WSL2 is
-tested too; this does not replace a run inside a real WSL2.
+tested too (`tools/run_tests.py --direct --set WSL_DISTRO_NAME=Ubuntu`); this does not replace a run inside a real WSL2.
 
 Covered: Space modes, start on key down, discard with confirmation, start-up guard, focus loss, kept recordings after faults, signal
 loss, the 15 minute limit, the standalone preview (uncopied text, a copied part, the next dictation),
@@ -89,7 +98,7 @@ number with `-dev`.
 | `install.sh` | Linux and WSL2 setup and checks: the Bash part that needs no Python (options, self-test, system packages, Python version, check of the installed installer files) |
 | `installer/` | the rest of the installer, in Python: `main.py` (stages), `ui.py` (output), `manifest.py` (ownership and rollback), `releases.py` (release folders and `current`), `shell_rc.py`, `engine.py`, `check.py`; `legacy_hashes.json` lists the files of versions before 1.7, `extensions/` the Pi and OMP extensions |
 | `opencheck.py` | the installer's last stage: opens the window from the menu entry and through the relay |
-| `scripts/check.sh`, `tools/sandbox.sh`, `tools/run_tests.py` | local test gate and private virtual screen, session bus and sound server sandboxes |
+| `scripts/check.sh`, `tools/sandbox.sh`, `tools/run_tests.py`, `tools/sealed.sh` | local test gate, sandboxes with a private virtual screen, session bus and sound server, and the empty-environment entry the tests start in (CI, `install.sh --self-test`) |
 | `tools/mac/` | checks and workflow for testing the macOS build on a hosted Mac |
 | `tools/release/` | the one-command script and what packs and tries a release |
 | `test_voice.py` | unit and integration tests |

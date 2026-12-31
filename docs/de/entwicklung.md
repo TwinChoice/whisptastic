@@ -10,7 +10,16 @@ VOICE_INTEGRATION=1 /usr/bin/python3 -B -m unittest -v  # plus echte Erkennung m
 scripts/check.sh                                        # lokales Gesamt-Gate: startet tools/run_tests.py in privaten Sandboxes (braucht KWin)
 ./install.sh --check                                    # Installation prüfen
 ./install.sh --self-test                                # dieselben Unit-Tests über den Installer
+tools/sealed.sh /usr/bin/python3 -B -m unittest -v      # dieselben Unit-Tests aus einer leeren Umgebung, auf einem eigenen Bildschirm
 ```
+
+`tools/sealed.sh` ist der Weg, auf dem die Tests in der CI und über `install.sh --self-test` starten. Er führt den Befehl
+aus einer leeren Umgebung aus. Hinein kommt nur: die Systemprogramme (`PATH=/usr/bin:/bin`), ein
+temporäres `HOME`, ein privates `XDG_RUNTIME_DIR` im tmpfs, ein eigener Bildschirm und Session-Bus, die
+Standard-Signalbehandlung und eine eigene Terminal-Sitzung. Dein Bildschirm, Multiplexer, Agenten- oder Starter-Markierungen,
+ein ignoriertes Strg+C und ein Tastendienst erreichen die Tests nie. Ein Test, der mehr Namen braucht, setzt sie selbst.
+Der Bildschirm ist ein `kwin_wayland --virtual`, ersatzweise ein headless weston, wenn KWin fehlt. Mit
+`SEALED_SCREEN=off` startet keiner; dann werden die Fenstertests mit diesem Grund übersprungen, statt auf einem anderen Bildschirm zu laufen.
 
 Die Tests werden nicht mit dem Programm installiert.
 
@@ -32,14 +41,14 @@ GitHub lässt die Unit-Tests nur bei einem Push laufen, der mehr als `docs/`, `C
 laufen sie auf Fedora 44, Debian 13, Ubuntu 24.04 und Arch Linux, bei jedem anderen Branch nur auf Fedora 44. Wer einen
 Branch vor dem Merge auf allen vieren prüfen will, startet den Workflow von Hand (`gh workflow run tests.yml --ref
 <Branch>`). Jede Distribution verteilt die Tests auf zwei Container-Shards (`--shard 1/2` und `2/2`), mit
-`tools/run_tests.py --direct` über alle Prozessorkerne des Runners und je einem eigenen Wayland-Compositor ohne
-Bildschirm (weston) pro Worker, ohne Mikro, ohne Modelle, ohne Netzwerk aus den Tests, mit bash, zsh und fish für die
+`tools/run_tests.py --direct` über alle Prozessorkerne des Runners, jeder Worker gestartet in `tools/sealed.sh` mit einem
+eigenen Wayland-Compositor ohne Bildschirm (weston), ohne Mikro, ohne Modelle, ohne Netzwerk aus den Tests, mit bash, zsh und fish für die
 Tests der Shell-Integration. Dieses weston hat keine Eingabegeräte, und ohne sie zeichnet GTK kein geöffnetes Menü:
 Tests, die das offene Mikrofonmenü brauchen, werden dort übersprungen, der virtuelle KWin oben führt sie aus. Der
 erste Shard jeder Distribution prüft außerdem `install.sh`, `right-ctrl-service`, alle
 acht Starter in `bin/`, `shell-init.sh` mit bash und zsh, `shell-init.fish` mit fish, das JavaScript-Harness und den
 Modellkatalog; ein Syntaxfehler in einer dieser Dateien lässt den Job fehlschlagen. Auf Fedora läuft `test_voice` ein
-zweites Mal mit gesetztem `WSL_DISTRO_NAME`, damit auch der Code für WSL2 getestet wird; einen Lauf in einem echten
+zweites Mal mit `--set WSL_DISTRO_NAME=Ubuntu`, damit auch der Code für WSL2 getestet wird; einen Lauf in einem echten
 WSL2 ersetzt das nicht.
 
 Abgedeckt: Space-Modi, Start beim Drücken, Verwerfen mit Rückfrage, Startschutz, Fokusverlust, behaltene Aufnahmen nach Ausfällen,
@@ -93,7 +102,7 @@ Release `VERSION` auf die nächste Nummer mit `-dev` setzen.
 | `install.sh` | Einrichtung und Prüfung für Linux und WSL2: prüft, was zum Start von Python nötig ist, und übergibt dann an `installer/` |
 | `installer/` | der übrige Installer in Python: `main.py` (Stufen), `ui.py` (Ausgabe), `manifest.py` (Besitznachweis und Zurücksetzen), `releases.py` (Release-Ordner und `current`), `shell_rc.py`, `engine.py`, `check.py`; `legacy_hashes.json` listet die Dateien der Versionen vor 1.7, `extensions/` die Erweiterungen für Pi und OMP |
 | `opencheck.py` | die letzte Stufe des Installers: öffnet das Fenster über den Menüeintrag und über das Relay |
-| `scripts/check.sh`, `tools/sandbox.sh`, `tools/run_tests.py` | lokales Test-Gate sowie Sandboxes mit eigenem virtuellen Bildschirm, Session-Bus und Tonserver |
+| `scripts/check.sh`, `tools/sandbox.sh`, `tools/run_tests.py`, `tools/sealed.sh` | lokales Test-Gate, Sandboxes mit eigenem virtuellen Bildschirm, Session-Bus und Tonserver sowie der Einstieg aus einer leeren Umgebung, aus dem CI und `install.sh --self-test` starten |
 | `tools/mac/` | Prüfungen und Workflow für Tests des macOS-Builds auf einem gehosteten Mac |
 | `tools/release/` | das Ein-Befehl-Skript und was ein Release packt und ausprobiert |
 | `test_voice.py` | Unit- und Integrationstests |

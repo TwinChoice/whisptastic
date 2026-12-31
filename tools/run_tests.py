@@ -6,7 +6,7 @@
 NAME is what unittest takes (test_voice, test_install.InstallerReleaseTests, one test); without one, everything runs.
 By default each worker is one tools/sandbox.sh with a screen, bus and sound server of its own, because tests that share
 a screen take the keyboard focus from each other. Inside an isolated CI container with no desktop or sound server in
-reach, --direct runs workers directly with one private headless weston per worker.
+reach, --direct runs each worker in tools/sealed.sh without a sandbox, for an isolated container.
 """
 import argparse
 import faulthandler
@@ -14,7 +14,6 @@ import json
 import os
 from pathlib import Path
 import queue
-import shutil
 import signal
 import subprocess
 import sys
@@ -136,55 +135,23 @@ def direct_isolation_error(env=None, snd_path=Path('/dev/snd')):
 
 
 class Box:
-    started, runtimes, stopping, lock = [], [], False, threading.Lock()
+    started, stopping, lock = [], False, threading.Lock()
 
-    def __init__(self, folder, wanted=(), *, direct=False):
+    def __init__(self, folder, wanted=(), *, direct=False, assign=()):
         self.noise, self.out = [], Path(tempfile.mkdtemp(dir=folder))
-        self.process, self.weston_proc, self.runtime = None, None, None
+        self.process = None
         with Box.lock:
             if Box.stopping:
                 raise RuntimeError('the run is being stopped')
-            if not direct:
-                self.process = subprocess.Popen(
-                    [REPO / 'tools/sandbox.sh', '/usr/bin/python3', '-B', 'tools/run_tests.py', '--worker', *wanted],
-                    cwd=REPO, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                    errors='replace', env={**os.environ, 'SANDBOX_OUT': str(self.out)})
-                Box.started.append(self.process)
-                return
-            shm = Path('/dev/shm')
-            if not (shm.is_dir() and os.access(shm, os.W_OK)):
-                self.noise.append('direct mode requires a writable /dev/shm\n')
-                return
-            self.runtime = Path(tempfile.mkdtemp(prefix='run-tests-rt-', dir=shm))
-            self.runtime.chmod(0o700)
-            Box.runtimes.append(self.runtime)
-            env = {**os.environ, 'XDG_RUNTIME_DIR': str(self.runtime)}
-            log_path = self.out / 'weston.log'
-            with log_path.open('wb') as log_file:
-                self.weston_proc = subprocess.Popen(
-                    ['weston', '--backend=headless', '--socket=wayland-ci', '--idle-time=0'],
-                    stdin=subprocess.DEVNULL, stdout=log_file, stderr=subprocess.STDOUT, env=env)
-            Box.started.append(self.weston_proc)
-
-        sock = self.runtime / 'wayland-ci'
-        deadline = time.monotonic() + 10.0
-        while time.monotonic() < deadline:
-            if sock.is_socket() or self.weston_proc.poll() is not None:
-                break
-            time.sleep(0.05)
-        if not sock.is_socket():
-            self._stop_weston()
-            self._collect_logs()
-            self.noise.append('weston did not create wayland-ci socket\n')
-            return
-        env['WAYLAND_DISPLAY'] = 'wayland-ci'
-
-        with Box.lock:
-            if Box.stopping:
-                self._stop_weston()
-                raise RuntimeError('the run is being stopped')
+            # Both start the worker from tools/sealed.sh's empty environment with a headless screen of its own. The
+            # sandbox also has its own bus and sound server; direct mode has no sandbox, so it runs only in a container.
+            # --set names reach the worker through env, the one way a name gets into an empty environment
+            if direct:
+                command, env = [REPO / 'tools/sealed.sh'], None
+            else:
+                command, env = [REPO / 'tools/sandbox.sh'], {**os.environ, 'SANDBOX_OUT': str(self.out)}
             self.process = subprocess.Popen(
-                [sys.executable, '-B', str(REPO / 'tools/run_tests.py'), '--worker', *wanted],
+                [*command, 'env', *assign, '/usr/bin/python3', '-B', 'tools/run_tests.py', '--worker', *wanted],
                 cwd=REPO, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                 errors='replace', env=env)
             Box.started.append(self.process)
@@ -192,20 +159,6 @@ class Box:
     def _collect_logs(self):
         for log in sorted(self.out.glob('*.log')):  # deleted with the folder, and they say why a sandbox did not start
             self.noise += [f'{log.name}: {line}\n' for line in log.read_text(errors='replace').splitlines()[-5:]]
-
-    def _stop_weston(self):
-        if self.weston_proc is not None:
-            if self.weston_proc.poll() is None:
-                self.weston_proc.terminate()
-                try:
-                    self.weston_proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    self.weston_proc.kill()
-                    self.weston_proc.wait()
-            self.weston_proc = None
-        if self.runtime is not None:
-            shutil.rmtree(self.runtime, ignore_errors=True)
-            self.runtime = None
 
     def ask(self, message):
         """The worker's answer, or None once it has died."""
@@ -227,7 +180,6 @@ class Box:
     def close(self):
         if self.process is not None:
             self.process.communicate()
-        self._stop_weston()
 
     @classmethod
     def stop_all(cls):
@@ -245,8 +197,6 @@ class Box:
                 process.communicate()  # the output ends only when everything in the sandbox has
             elif process.poll() is None:
                 process.wait()
-        for runtime in cls.runtimes:
-            shutil.rmtree(runtime, ignore_errors=True)
 
 
 def units_of(tests):
@@ -276,7 +226,9 @@ def main():
                         help='workers at once (default: half the processors, at most 8)')
     parser.add_argument('--repeat', type=int, default=1, help='run every test this many times')
     parser.add_argument('--direct', action='store_true',
-                        help='run workers directly in an isolated container with one headless weston per worker')
+                        help='run each worker in tools/sealed.sh without a sandbox, in an isolated container')
+    parser.add_argument('--set', action='append', default=[], metavar='NAME=VALUE', dest='assign',
+                        help='a name for the workers, such as WSL_DISTRO_NAME=Ubuntu; repeatable')
     parser.add_argument('--shard', metavar='K/N',
                         help='run only shard K of N (1 <= K <= N) of the discovered units')
     parser.add_argument('names', nargs='*', metavar='NAME', help='module, class or test, as for unittest')
@@ -301,7 +253,7 @@ def main():
 
 def run(args, folder):
     began = time.monotonic()
-    first = Box(folder, args.names, direct=args.direct)
+    first = Box(folder, args.names, direct=args.direct, assign=args.assign)
     tests, unloaded = first.ask(None) or ([], [])
     if not tests and not unloaded:
         first.close()
@@ -323,7 +275,7 @@ def run(args, folder):
                 unit = todo.get_nowait()
             except queue.Empty:
                 break
-            box = box or Box(folder, direct=args.direct)
+            box = box or Box(folder, direct=args.direct, assign=args.assign)
             answer = box.ask(unit)
             lost = answer is None
             answer = answer or []

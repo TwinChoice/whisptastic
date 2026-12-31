@@ -69,6 +69,10 @@ ipc.start_daemon = start_test_daemon
 os.environ.pop('WHISPTASTIC_RELAY', None)  # nor act for that session's relay
 # An installed Right Ctrl service hears the user's real keyboard. Tests that need one bring their own (ServiceStandIn).
 os.environ['SSH_CONNECTION'] = 'test'
+# A window needs the private screen that tools/sealed.sh starts. Without one these classes skip with that reason; they
+# never fall back to a display in reach.
+needs_screen = unittest.skipUnless(os.environ.get('WAYLAND_DISPLAY'),
+                                   'no private screen: tools/sealed.sh could not start one (SEALED_SCREEN=off?)')
 
 
 class BackendTests(unittest.TestCase):
@@ -1078,6 +1082,7 @@ class EngineIntegrationTests(unittest.TestCase):
         self.assertEqual(self.recognize(self.hiss(speech + tail, -70)), self.SHORT)
 
 
+@needs_screen
 class KeyStateTests(unittest.TestCase):
     def setUp(self):
         self.w = voice.VoiceWindow.__new__(voice.VoiceWindow)
@@ -1674,6 +1679,7 @@ class KeyStateTests(unittest.TestCase):
 
 
 
+@needs_screen
 class UiTests(unittest.TestCase):
     """Real GTK widgets (fallback window, no layer shell, no microphone)."""
 
@@ -2499,6 +2505,7 @@ def slow_devices(test, inventory, module='settings_window'):
     return answer, started
 
 
+@needs_screen
 class SettingsWindowTests(unittest.TestCase):
     """The settings window with real GTK widgets; the microphone is never opened."""
 
@@ -2953,6 +2960,7 @@ class SettingsWindowTests(unittest.TestCase):
             self.assertEqual(tall_dict.scroll.get_max_content_height(), self.sw.DICT_SCROLL_HEIGHT)
 
 
+@needs_screen
 class SettingsChoiceTests(unittest.TestCase):
     """docs/usage.md, Settings: changes apply at once and are saved to settings.json."""
 
@@ -3179,6 +3187,7 @@ class RecorderStandIn(backend.Audio):
         self.wav.write(pcm)
 
 
+@needs_screen
 class MicrophoneTestLoopTests(unittest.TestCase):
     """docs/usage.md, Settings: the mic test is a level meter in traffic light colours, green good, amber too quiet,
     red no signal or clipping, and it stops after 30 s."""
@@ -3495,6 +3504,7 @@ class HarnessExtensionTests(unittest.TestCase):
                 self.assertTrue(self.run_extension('describe', **env)['description'].startswith('Local dictation'))
 
 
+@needs_screen
 class WindowProcessTests(unittest.TestCase):
     """voice.py as its own process with a real GTK main loop, as the launcher starts it."""
 
@@ -3807,6 +3817,7 @@ def _children(widget):
         child = child.get_next_sibling()
 
 
+@needs_screen
 class StyleTests(unittest.TestCase):
     def test_gtk_without_css_variables_still_gets_the_light_background(self):
         """Ubuntu 24.04 ships GTK 4.14, which drops every rule that uses var(): no window background."""
@@ -4002,6 +4013,7 @@ class StyleTests(unittest.TestCase):
             settings.props.gtk_application_prefer_dark_theme = before_dark
 
 
+@needs_screen
 class MicrophoneMenuTests(unittest.TestCase):
     """Clicking the microphone chip opens a device menu instead of the settings window."""
 
@@ -4065,6 +4077,7 @@ class MicrophoneMenuTests(unittest.TestCase):
         self.assertEqual(self.w.detail.get_text(), i18n.t('detail.mic_locked'))  # said, not silently ignored
 
 
+@needs_screen
 class MicrophoneNameTests(unittest.TestCase):
     """Bug: with a PipeWire that did not answer, the window appeared only after more than 3 s. Asked for: show it first,
     and still name and record the right microphone."""
@@ -4516,6 +4529,7 @@ class MicrophoneNameTests(unittest.TestCase):
         self.assertEqual(os.read(query, 16), b'')
 
 
+@needs_screen
 class SlowDeviceTests(unittest.TestCase):
     """Bug: with a PipeWire that did not answer, opening the microphone menu, picking a microphone, opening and closing
     the settings froze the window for about 3 s each, a new language for about 6 s. Now the last answer is shown."""
@@ -5440,18 +5454,34 @@ def start_daemon(test, runtime):
 
 
 def private_env(test, base):
-    """Environment for a real relay in a test: its own runtime folder (still tmpfs, as the relay demands), no desktop
-    session for notifications, no relay id, launcher marks, agent settings or multiplexer of the session the tests may
-    run in (install.sh --self-test can run inside codex-voice or opencode-voice)."""
+    """Environment for a real relay or launcher in a test: only the program search path and the language come from the
+    run, which tools/sealed.sh starts from an empty environment. The program gets a temporary home and its own runtime
+    folder (still tmpfs, as the relay demands). A test that needs a screen or a bus names it itself."""
     runtime = Path(tempfile.mkdtemp(dir=backend.runtime_dir(), prefix='whisptastic-test-'))
     runtime.chmod(0o700)
     test.addCleanup(shutil.rmtree, runtime, True)
-    drop = ('WHISPTASTIC_RELAY', 'WHISPTASTIC_CODEX_VOICE', 'WHISPTASTIC_AGENT_VOICE', 'CODEX_HOME',
-            'OPENCODE_CLI_CONFIG_CONTENT', 'DBUS_SESSION_BUS_ADDRESS', 'WAYLAND_DISPLAY', 'DISPLAY', 'TMUX', 'STY',
-            'ZELLIJ')
-    env = {k: v for k, v in os.environ.items() if k not in drop and not k.startswith('HERDR_')}
-    env.update(HOME=str(base), XDG_RUNTIME_DIR=str(runtime))
+    env = {k: os.environ[k] for k in ('PATH', 'LANG') if k in os.environ}
+    # The relay reads the key service socket of the computer (keyservice.SOCKET, a fixed path outside any test folder)
+    # unless it counts as remote. This mark keeps a host's active whisptastic-keys.service out of every test.
+    env.update(HOME=str(base), XDG_RUNTIME_DIR=str(runtime), SSH_CONNECTION='test')
     return env
+
+
+class PrivateEnvTests(unittest.TestCase):
+    """Source: sealed-tests part of SCR-1241 (captain approved), replacing WHIS-94. What a test program gets: no desktop,
+    no multiplexer or agent mark, and the remote mark that keeps the computer's key service out."""
+
+    def test_a_test_program_gets_no_desktop_or_session_names(self):
+        base = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, base)
+        outer = {'DISPLAY': ':0', 'WAYLAND_DISPLAY': 'wayland-0', 'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/tmp/x',
+                 'WHISPTASTIC_RELAY': 'outer', 'WHISPTASTIC_AGENT_VOICE': '1', 'TMUX': '/tmp/t,1,0', 'HERDR_ENV': '1'}
+        with patch.dict(os.environ, outer):
+            env = private_env(self, base)
+        for name in outer:
+            self.assertNotIn(name, env, name)
+        self.assertEqual(env['HOME'], str(base))
+        self.assertEqual(env['SSH_CONNECTION'], 'test', 'without this mark the relay uses the key service of the computer')
 
 
 def feed(keys, *chunks):
@@ -6201,6 +6231,7 @@ class ExtraKeyFilterTests(unittest.TestCase):
         self.assertEqual(self.feed(self.filter(), b'\x18@s '), (b'\x18@s ', 0))
 
 
+@needs_screen
 class KeyTestTests(unittest.TestCase):
     """whisptastic --key-test and the relay's notice: which layer keeps a key from arriving, and what helps."""
 
@@ -7786,6 +7817,7 @@ sys.exit(r.run())'''
         self.assertFalse((self.base / 'log').exists())
 
 
+@needs_screen
 class SpareWaitTests(unittest.TestCase):
     """Asked for: until the key press the spare maps nothing and takes no lock, and it answers only as the window a fresh
     start would give."""
@@ -10533,6 +10565,7 @@ class RelayProtocolTests(unittest.TestCase):
                          [['what happened', 'the way out'], ['Whisptastic', 'only one line']])
 
 
+@needs_screen
 class RelayWindowTests(unittest.TestCase):
     """voice.py --relay with real widgets: the text goes out at once, the window stays and shows the handover."""
 
@@ -11364,6 +11397,7 @@ class SoundTests(unittest.TestCase):
             self.assertFalse(player.play('error'))
 
 
+@needs_screen
 class CloseConfirmTests(unittest.TestCase):
     """Esc and the close button ask once before they throw away a long recording, like Backspace does."""
 
@@ -11644,6 +11678,7 @@ class LastDictationTests(unittest.TestCase):
             self.assertNotIn('Geheimer', str(call))
 
 
+@needs_screen
 class AgainWindowTests(unittest.TestCase):
     """The studio offers the last dictation again (R) when the relay says there is one."""
 
@@ -11728,6 +11763,7 @@ class AgainWindowTests(unittest.TestCase):
         self.assertFalse(self.w.again_button.get_visible())
 
 
+@needs_screen
 class CloseConfirmHardeningTests(unittest.TestCase):
     """Regression tests for held Esc, last-minute limit warning, mini view, signal wiring and relay core dumps."""
 
@@ -12075,6 +12111,7 @@ class ConfirmGuardBaselineTests(unittest.TestCase):
         self.assertFalse(guard.is_armed(10.5))
 
 
+@needs_screen
 class WindowLifecycleBaselineTests(unittest.TestCase):
     """Baseline contract for VoiceWindow session state transitions."""
 
@@ -12133,6 +12170,7 @@ def tearDownModule():
     shutil.rmtree(voice.SETTINGS.parent, ignore_errors=True)  # the private settings folder of this test run
 
 
+@needs_screen
 class MockWindowTestCase(unittest.TestCase):
     """A VoiceWindow without GTK widgets: audio, timers and the clock are stand-ins the tests drive."""
 
@@ -12191,6 +12229,7 @@ class MockWindowTestCase(unittest.TestCase):
                 cb(*args)
 
 
+@needs_screen
 class KeptAudioTestCase(MockWindowTestCase):
     """Real Audio with its real nameless file; only the recorder and recognizer processes are stand-ins."""
 
@@ -12242,6 +12281,7 @@ class KeptAudioTestCase(MockWindowTestCase):
         self.assertEqual(self.heard[-1], len(self.SPEECH) * seconds)
         self.assertEqual(self.w.payload, 'Hello there.')
 
+@needs_screen
 class KeptRecordingTests(KeptAudioTestCase):
     """Recorded audio is never discarded: after a fault the window offers to transcribe what is there."""
 
@@ -12366,6 +12406,7 @@ class KeptRecordingTests(KeptAudioTestCase):
         self.assertNotIn(call(voice.t('detail.agent_gone', agent='OpenCode')), self.w.detail.set_text.call_args_list)
 
 
+@needs_screen
 class FinishedTextTests(KeptAudioTestCase):
     """A held key or a full memory folder never costs the dictation."""
 
@@ -13210,6 +13251,7 @@ class EarlyWhisperPiecesTests(EarlyPiecesTests):
                 self.assertEqual(self.finish(audio), (text, pieces[kept:]))
 
 
+@needs_screen
 class EarlyPiecesWindowTests(KeptRecordingTests):
     """The window recognizes finished pieces while recording; discard, close or device loss ends the early
     recognizer and drops all early texts."""
@@ -13534,6 +13576,7 @@ class WarmEngineTests(unittest.TestCase):
         self.assertEqual((len(self.started), self.most_at_once), (3, 2))
 
 
+@needs_screen
 class JoinedPieceTests(unittest.TestCase):
     """The ask: a piece still being recognized at the stop is finished, not thrown away and done again. Whatever goes
     wrong with that engine, or if it takes too long, its piece is recognized the usual way. A real Audio with real
@@ -13814,6 +13857,7 @@ class JoinedPieceTests(unittest.TestCase):
                          self.text(('First engine', 0), ('Joined engine', 1), ('Early engine', 2)))
 
 
+@needs_screen
 class RightCtrlDictationTests(MockWindowTestCase):
     def test_249ms_tap_starts_hands_free_and_next_press_finishes_once(self):
         self.w.press(None, self.RCTRL, self.RCTRL_CODE, 0)
@@ -14043,6 +14087,7 @@ class RightCtrlDictationTests(MockWindowTestCase):
         self.assertEqual(self.w.state, voice.WindowState.PAUSE)
 
 
+@needs_screen
 class CleanWindowTests(unittest.TestCase):
     """The clean-interface plan on the real widgets: keys that work now, warnings that stay."""
 
@@ -14101,6 +14146,7 @@ class CleanWindowTests(unittest.TestCase):
         self.assertFalse(self.w.kicker.has_css_class('voice-ask'))
 
 
+@needs_screen
 class RightCtrlUiTests(unittest.TestCase):
     def setUp(self):
         i18n.set_language('de')
@@ -15468,6 +15514,7 @@ class DictationEarlyLineTests(unittest.TestCase):
                          ['{"state": "rctrl_pause"}', '{"state": "rctrl_release"}'])
 
 
+@needs_screen
 class TerminalRightCtrlWindowTests(MockWindowTestCase):
     """The window that Right Ctrl in the terminal opened: it records as soon as it shows, a hold ends with the release
     (from the relay or as its own key), and Esc, another key or focus loss pause it without transcribing."""
@@ -16716,6 +16763,7 @@ class WhisptasticAgentUsageTests(unittest.TestCase):
             self.assertIn('Usage: whisptastic-agent claude', result.stderr)
 
 
+@needs_screen
 class Wsl2SupportTests(unittest.TestCase):
     """WSL2 detection, AF_VSOCK/x32/io_uring seccomp sandbox filter, OMP_WAIT_POLICY, and hold polling."""
 
