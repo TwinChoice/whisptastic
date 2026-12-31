@@ -16139,6 +16139,8 @@ class TerminalRecordingTests(unittest.TestCase):
            'ZellijAdapter': {'zellij'},  # 10c3478
            'XtermAdapter': {'xterm'},  # 10c3478
            'TmuxAdapter': {'tmux-off'}}
+    # ScreenAdapter has none: screen 5.0.4 never answers the focus question, so its bytes are the same without the
+    # adapter. RelayServiceTests covers it with a terminal that does answer.
 
     def setUp(self):
         self.stand_in = ServiceStandIn(self)
@@ -16676,6 +16678,14 @@ class RelayServiceTests(unittest.TestCase):
                 self.r.user_input(b'h')
                 self.loop()
             self.assertEqual(self.r.service.sock is not None, known, option)
+
+    def test_screen_is_never_believed_from_a_typed_key(self):
+        """Asked for: behaviour stays the same. Of screen nobody knows whether it would report a lost focus."""
+        with patch.dict(os.environ, {'STY': '73.pts-1.host'}):
+            self.start(focus=b'\x1b[?1004;1$y')
+            self.r.user_input(b'h')
+            self.loop()
+        self.assertIsNone(self.r.service.sock)
 
     def test_the_service_going_away_during_a_hold_pauses_the_recording(self):
         self.start()

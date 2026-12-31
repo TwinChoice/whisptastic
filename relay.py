@@ -348,8 +348,9 @@ def chord(event):
 # (Relay.gestures) sees only the events that come out of them and names no terminal.
 #
 # The environment cannot name the terminal: its variables are inherited by terminals started from another one and lost
-# over ssh and in multiplexers. So the adapters of terminals are always active and each changes only a stream that shows
-# its oddity; only those of multiplexers depend on the environment.
+# over ssh and in multiplexers. So the adapters of terminals are always active, and an edit to one reaches every terminal:
+# every Right Ctrl release is held back as Ghostty needs it, a lone repeat is read as kitty's and the X server is asked
+# after any bounced focus. Only the adapters of multiplexers depend on the environment.
 class Adapter:
     """One terminal's part: a subclass changes only what its terminal does unlike the protocol."""
 
@@ -406,7 +407,10 @@ class HerdrAdapter(Adapter):
 
 class GhosttyAdapter(Adapter):
     """Ghostty reports every key still down as let go right before it reports the lost focus, whether the dictation
-    window a hold opens took it or the user went elsewhere with the key down."""
+    window a hold opens took it or the user went elsewhere with the key down.
+
+    No stream shows which terminal sent a release, so this holds back the release of every terminal: a tap and the end
+    of a hold wait BLUR_WAIT everywhere."""
 
     def right_ctrl(self, event):
         if event.code == RIGHT_CTRL and event.event == RELEASE:
