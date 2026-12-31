@@ -56,6 +56,16 @@ import ipc
 TEST_RUNTIME = Path(tempfile.mkdtemp(dir=backend.runtime_dir(), prefix='whisptastic-test-ipc-'))
 atexit.register(shutil.rmtree, TEST_RUNTIME, True)
 ipc.runtime_dir = lambda: TEST_RUNTIME
+start_daemon_program = ipc.start_daemon
+
+
+def start_test_daemon():
+    # a daemon a test starts as a program has to listen where the tests look for it
+    with patch.dict(os.environ, XDG_RUNTIME_DIR=str(TEST_RUNTIME)):
+        start_daemon_program()
+
+
+ipc.start_daemon = start_test_daemon
 os.environ.pop('WHISPTASTIC_RELAY', None)  # nor act for that session's relay
 # An installed Right Ctrl service hears the user's real keyboard. Tests that need one bring their own (ServiceStandIn).
 os.environ['SSH_CONNECTION'] = 'test'
