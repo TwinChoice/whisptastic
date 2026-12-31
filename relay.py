@@ -1181,7 +1181,7 @@ def errors_elsewhere():
     return False
 
 
-def spawn(argv, attrs, size, close, elsewhere):
+def spawn(argv, attrs, size, close, elsewhere, death_w):
     """Start argv on a new pseudo terminal. Returns (pid of the session keeper, master fd).
 
     Like a shell, a small keeper process leads the new session and runs the agent in its own foreground
@@ -1215,7 +1215,7 @@ def spawn(argv, attrs, size, close, elsewhere):
                 os.dup2(slave, fd)
             if slave > 2:
                 os.close(slave)
-            code = keep_session(argv, set_up)
+            code = keep_session(argv, set_up, death_w)
         except BaseException:
             pass
         os._exit(code)
@@ -1241,7 +1241,7 @@ def foreground(group):
     signal.signal(signal.SIGTTOU, old)
 
 
-def keep_session(argv, set_up):
+def keep_session(argv, set_up, death_w):
     """Session keeper (runs in the forked child): start the agent, follow it, return its exit status."""
     for sig in AGENT_SIGNALS:
         signal.signal(sig, signal.SIG_DFL)
@@ -1281,7 +1281,11 @@ def keep_session(argv, set_up):
             except OSError:
                 pass
             continue
-        return os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status)
+        if os.WIFEXITED(status):
+            return os.WEXITSTATUS(status)
+        # A normal exit can have the same shell status. Only a signal warrants a terminal reset.
+        os.write(death_w, bytes([os.WTERMSIG(status)]))
+        return 128 + os.WTERMSIG(status)
 
 
 class AgentInput(bytearray):
@@ -1376,6 +1380,8 @@ class Relay:
         self.hang_up_at = None  # when an agent that is still there then loses its terminal
         self.signals = []  # received, not yet handled (handle_signals)
         self.status = None
+        self.signalled = False
+        self.death_r = None
         self.received = 0  # bytes read from the agent's pseudo terminal
 
     def _sync_enter_block(self):
@@ -1412,7 +1418,12 @@ class Relay:
             for sig in (signal.SIGCHLD, signal.SIGWINCH, signal.SIGHUP, signal.SIGCONT, signal.SIGTSTP) + ENDING:
                 signal.signal(sig, lambda s, _f: self.signals.append(s))
             signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl+C is a byte for the agent; kill -INT is ignored
-            self.pid, self.master = spawn(self.argv, self.attrs, window_size(0), (wake_r, wake_w), elsewhere)
+            self.death_r, death_w = os.pipe()
+            try:
+                self.pid, self.master = spawn(self.argv, self.attrs, window_size(0), (wake_r, wake_w, self.death_r),
+                                              elsewhere, death_w)
+            finally:
+                os.close(death_w)
             disable_core_dumps()  # after spawn so the agent keeps its own dumpable/core settings
             os.set_blocking(self.master, False)
             try:
@@ -1427,6 +1438,8 @@ class Relay:
                 self.drop_pending()
                 self.end_windows()
         finally:
+            if self.death_r is not None:
+                os.close(self.death_r)
             if prev_relay is None:
                 os.environ.pop('WHISPTASTIC_RELAY', None)
             else:
@@ -1510,7 +1523,7 @@ class Relay:
                 self.reap(block=True)
         self.drain()
         self.write_out(self.flags.narrow_terminal())
-        if self.status > 128 and not (self.behind and self.received == self.received_behind):
+        if self.signalled and not (self.behind and self.received == self.received_behind):
             # killed by a signal: it could not switch its terminal modes back. Same reset a shell would need. Behind a
             # shell only after output of the agent: else it would undo what the shell set for its prompt.
             self.write_out(b'\x1b[<u\x1b[?2004l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?1049l\x1b[?25h')
@@ -1677,6 +1690,7 @@ class Relay:
                 if block:
                     continue
                 return
+            self.signalled = os.WIFSIGNALED(status) or bool(os.read(self.death_r, 1))
             self.status = os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status)
             return
 
@@ -2302,13 +2316,14 @@ class Relay:
         elif now > deadline and state == 'taking':
             pass  # an editor still writes it (slow machine): done or given back once it lets go, never twice
         elif now > deadline:
-            self.delivery = None
-            self._sync_enter_block()
-            try:  # close the window: from now on only the next Ctrl+Alt+V offers it, never the user's own editor key
+            try:
                 self.box.withhold()
             except VoiceError:
-                self.return_copy()
+                # An editor may have claimed or confirmed the text since look(). Let the next poll
+                # distinguish that from a lost daemon before returning a second copy to the window.
                 return
+            self.delivery = None
+            self._sync_enter_block()
             if self.reported != RelayState.NOT_TAKEN:
                 self.report(RelayState.NOT_TAKEN)
         elif now - start >= FAIL_SECONDS and self.reported != RelayState.NOT_TAKEN:

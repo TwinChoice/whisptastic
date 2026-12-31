@@ -6743,6 +6743,18 @@ sys.exit(7)
         self.assertEqual(log.read_bytes(), b'ab\x07[Hallo Relay]\x07[NONE]cd')
         self.assertEqual(code, 7)  # the agent's exit code passes through
 
+    def test_only_a_signal_resets_terminal_modes(self):
+        """Release review: exit 143 and death by SIGTERM have the same shell status, not the same cleanup."""
+        with tempfile.TemporaryDirectory() as home:
+            env = private_env(self, Path(home))
+            command = [sys.executable, '-EsB', str(Path(__file__).with_name('relay.py')), 'Test', '--', sys.executable, '-c']
+            for script, reset in [('import signal; signal.raise_signal(signal.SIGTERM)', True),
+                                  ('raise SystemExit(143)', False)]:
+                with self.subTest(script):
+                    screen = bytearray()
+                    self.assertEqual(run_on_terminal(command + [script], env, screen=screen), 143)
+                    self.assertEqual(b'\x1b[?1049l' in screen, reset)
+
     def test_error_output_sent_to_a_file_stays_there(self):
         """`claude 2>file` behind the relay. With error output on the terminal the agent gets one there."""
         base = Path(tempfile.mkdtemp())
@@ -8801,6 +8813,25 @@ class RelayHandoverTests(unittest.TestCase):
             self.r.check_delivery()
         self.assertEqual(self.sent(), ['failed'])
         self.assertEqual(self.r.keys.feed(b'\r'), (b'\r', 0))
+
+    def test_claim_during_deadline_check_is_not_offered_twice(self):
+        """Release review: the editor can claim the text between the relay's look and withhold calls."""
+        self.pending()
+        self.r.deliver()
+        deadline, start = self.r.delivery
+        self.r.delivery = deadline - self.relay.TAKE_SECONDS - 1, start
+        withhold = self.r.box.withhold
+
+        def claim_before_withhold():
+            self.assertEqual(self.bridge.take_pending(), b'Hallo')
+            withhold()
+
+        with patch.object(self.r.box, 'withhold', side_effect=claim_before_withhold):
+            self.r.check_delivery()
+        self.assertIsNotNone(self.r.delivery)
+        self.bridge.taken()
+        self.r.check_delivery()
+        self.assertEqual(self.sent(), ['delivering', 'done'])
 
     def test_a_text_taken_right_at_the_deadline_is_done(self):
         """Asked for: the window tells the truth. The editor confirmed just before the relay looked."""
