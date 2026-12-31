@@ -178,9 +178,14 @@ What it does:
    separate model disk, in `models/.partial/`. After a forced stop or a change in permissions, the bytes may still be
    in `models/.download.*`. If setup reports a permissions problem, restore write access to the named folder and
    rerun the installer. A resumed download that fails its checksum starts over once from byte zero.
-5. Copies the program to `~/.local/share/whisptastic/` (backing up differing files of an older pre-manifest install into
-   `~/.local/share/whisptastic/.bak.<timestamp>/`), and compiles the Python modules into `__pycache__/` there, so that
-   no start has to. Python checks each against its source. After an upgrade of the system Python, run the install command
+5. Writes the program to `~/.local/share/whisptastic/releases/<version>/`, compiles the Python modules there, so that no
+   start has to, and only then points `~/.local/share/whisptastic/current` at that folder in one step. The familiar paths
+   in `~/.local/share/whisptastic/` are links through `current` (`VERSION` stays a plain file). An update never changes a
+   release folder in place; the release before the current one is kept, older ones are removed. An earlier install with
+   its files directly in the program folder moves to this layout on its next update (differing files of a pre-manifest
+   install are backed up into `~/.local/share/whisptastic/.bak.<timestamp>/`). That first move is not one step: if it is
+   killed or loses power, run the install command again from a fresh copy. Settings and your dictionary stay in
+   `~/.config/whisptastic/`, outside all of this. Python checks each compiled module against its source. After an upgrade of the system Python, run the install command
    again; until then every start compiles them itself.
 6. Installs `whisptastic`, `whisptastic-agent`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` and `pi-voice` to
    `~/.local/bin/`, plus icon and menu entry, and removes old `herdr-voice` files only if proven to be Whisptastic's
