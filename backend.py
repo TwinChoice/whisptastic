@@ -80,12 +80,14 @@ def resolve_engine_paths(home=None):
     share = base / '.local/share/whisptastic'
     legacy = base / '.local/src/whisper.cpp'
     own_engine = share / 'engine/current'
-    if (own_engine / 'build/bin/parakeet-cli').is_file() or (own_engine / 'build/bin/whisper-cli').is_file():
+    # os.path, not Path.is_file(): before Python 3.14 that raises in a folder without read permission, and this module
+    # would not load. The installer then blamed intact program files instead of naming the folder.
+    if any(os.path.isfile(own_engine / 'build/bin' / name) for name in ('parakeet-cli', 'whisper-cli')):
         whisper = own_engine
     else:
         whisper = legacy
     own_models = share / 'models'
-    models = own_models if own_models.is_dir() else legacy / 'models'
+    models = own_models if os.path.isdir(own_models) else legacy / 'models'
     return whisper, models
 
 
@@ -670,7 +672,7 @@ def pick_gpu(candidates):
 
 def gpu_device():
     """Render node and PCI sysfs dir of the GPU to use, or None (no Vulkan build or no AMD GPU)."""
-    if not (GPU_BUILD / 'libggml-vulkan.so.0').is_file():
+    if not os.path.isfile(GPU_BUILD / 'libggml-vulkan.so.0'):
         return None
     candidates = []
     for node in sorted(Path('/dev/dri').glob('renderD*')):
@@ -790,7 +792,7 @@ def detect_hardware(cpuinfo=Path('/proc/cpuinfo'), drm=Path('/sys/class/drm'), s
         ready_name = ready_name and narrow(ready_name, cpu)
     affinity = os.sched_getaffinity(0)
     return Hardware(cpu or t('hw.cpu_unknown'), len(cores) or threads, threads, len(affinity),
-                    gpus, ready_name, (GPU_BUILD / 'libggml-vulkan.so.0').is_file(),
+                    gpus, ready_name, os.path.isfile(GPU_BUILD / 'libggml-vulkan.so.0'),
                     max_threads(affinity, sys_cpu=sys_cpu, cpuinfo=cpuinfo))
 
 
