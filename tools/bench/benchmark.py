@@ -251,15 +251,8 @@ def run_one_clip(engine, model_path, wav_path, language, gpu_dev, threads=4):
     full_cmd = ['nice', '-n', '19', *backend.limited(_with_sandbox_time(cmd), backend.ENGINE_FILE_LIMIT)]
     with open(wav_path, 'rb') as fin:
         t0 = time.monotonic()
-        proc = subprocess.Popen(
-            full_cmd,
-            stdin=fin,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            cwd='/',
-            env={},
-            start_new_session=True,
-        )
+        # Through spawn: under WSL2 the sandbox takes its seccomp filter from a descriptor only spawn opens.
+        proc = backend.spawn(full_cmd, stdin=fin, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         assert proc.stdout is not None and proc.stderr is not None
         out_data = proc.stdout.read()
         err_data = proc.stderr.read()
