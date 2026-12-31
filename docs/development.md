@@ -36,7 +36,8 @@ never draws an open menu: tests that need the open microphone menu are skipped t
 runs them. The first shard of each distribution also runs `bash -n`
 on `install.sh`, `right-ctrl-service` and all eight launchers in `bin/`, parses `shell-init.sh` with bash and zsh and
 `shell-init.fish` with fish, checks the JavaScript harness, and validates the model catalog; a syntax error in any of
-them fails the job.
+them fails the job. On Fedora `test_voice` runs a second time with `WSL_DISTRO_NAME` set, so that the code for WSL2 is
+tested too; this does not replace a run inside a real WSL2.
 
 Covered: Space modes, start on key down, discard with confirmation, start-up guard, focus loss, kept recordings after faults, signal
 loss, the 15 minute limit, the standalone preview (uncopied text, a copied part, the next dictation),

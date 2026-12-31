@@ -23,6 +23,7 @@ to run when a real screen or sound server is in reach, and names the folder with
 tools/run_tests.py                      # whole suite, in several sandboxes at once
 tools/run_tests.py test_voice           # one file, class or test, named as for unittest
 tools/run_tests.py --repeat 10 NAME     # a new or changed test ten times
+tools/sandbox.sh env WSL_DISTRO_NAME=Ubuntu python3 -B -m unittest -v test_voice   # as if inside WSL2
 tools/sandbox.sh env VOICE_INTEGRATION=1 python3 -B -m unittest -v test_voice.EngineIntegrationTests \
   test_voice.BackendTests.test_offline_whisper      # the recognition tests
 tools/sandbox.sh python3 -B -c 'import backend; backend.load_catalog(strict=True)'   # after changing models.json

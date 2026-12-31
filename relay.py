@@ -1044,6 +1044,10 @@ def terminal_gone(fd=0):
 
 def errors_elsewhere():
     """The user sent error output to a file or another terminal, it stays there."""
+    # None only when it was closed at start. A library may have taken the number since: with Python 3.14 and libffi 3.5,
+    # import ctypes keeps libffi.so open.
+    if sys.__stderr__ is None:
+        return False
     try:
         os.fstat(2)
     except OSError:

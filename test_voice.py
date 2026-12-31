@@ -4449,6 +4449,7 @@ class MicrophoneNameTests(unittest.TestCase):
         self.assertFalse(self.answer.is_set())
         self.audio.start.assert_not_called()
 
+    @patch('voice.WSL', False)  # WSL2 keeps asking for a while: Wsl2SupportTests
     def test_a_hold_let_go_unseen_during_the_query_records_nothing(self):
         """The window took the keyboard from the terminal, and the release reached nobody."""
         require_keyboard(self)
@@ -6671,6 +6672,18 @@ sys.exit(7)
         self.assertEqual(run_on_terminal(['sh', '-c', command], env), 0)
         self.assertTrue(select.select([other], [], [], 10)[0], 'nothing reached the other terminal')
         self.assertEqual(os.read(other, 100), b'oops\r\n')
+
+    def test_a_file_that_took_the_number_of_closed_error_output_is_no_redirection(self):
+        program = ('import os, relay\n'
+                   'if os.path.exists("/proc/self/fd/2"): os.close(2)\n'
+                   'assert os.open(os.devnull, os.O_RDWR) == 2\n'
+                   'print(relay.errors_elsewhere())\n')
+        command = shlex.join([sys.executable, '-B', '-c', program])
+        for redirection, elsewhere in (('2>&-', 'False\n'), ('2>/dev/null', 'True\n')):
+            with self.subTest(redirection):
+                answer = subprocess.run(['sh', '-c', f'exec {command} {redirection}'], stdout=subprocess.PIPE,
+                                        text=True, cwd=Path(__file__).resolve().parent)
+                self.assertEqual(answer.stdout, elsewhere)
 
     def test_meta_space_from_konsole_and_a_key_change_while_running(self):
         base = Path(tempfile.mkdtemp())
@@ -14351,9 +14364,22 @@ class RightCtrlUiTests(unittest.TestCase):
         self.assertFalse(voice.right_ctrl_dictation({'right_ctrl_dictation': False}))
 
     def recording_timers(self):
-        real_timeout = GLib.timeout_add
-        return patch('voice.GLib.timeout_add', side_effect=lambda ms, callback, *args:
-                     real_timeout(ms, callback, *args) if ms == 200 else 1)
+        """Only the 200 ms timers run. The others get a real source that is never due, because the window may hand the
+        number to the real GLib.source_remove: a made-up 1 is GDK's Wayland source, and without it no later window gets
+        a frame."""
+        real_timeout, context = GLib.timeout_add, GLib.MainContext.default()
+
+        def remove(source):
+            if context.find_source_by_id(source) is not None:
+                GLib.source_remove(source)
+
+        def add(ms, callback, *args):
+            if ms == 200:
+                return real_timeout(ms, callback, *args)
+            source = real_timeout(3_600_000, lambda: False)
+            self.addCleanup(remove, source)
+            return source
+        return patch('voice.GLib.timeout_add', side_effect=add)
 
     def wait_for_transcription(self, window):
         window.window.present()
@@ -15767,6 +15793,7 @@ class TerminalRightCtrlWindowTests(MockWindowTestCase):
         self.relay('rctrl_release')
         self.w.audio.transcribe.assert_called_once_with('de', voice.engine_options({}), ())
 
+    @patch('voice.WSL', False)  # WSL2 keeps asking for a while: Wsl2SupportTests
     def test_a_hold_let_go_unseen_while_the_window_took_the_keyboard_counts_as_let_go(self):
         self.opened('hold')
         self.w.audio.segments = 1
