@@ -26,7 +26,7 @@ import unittest
 
 REPO = Path(__file__).resolve().parent.parent
 MARK = '\x1erun-tests '  # tests and GTK print to the same pipe, so each answer line starts with this
-STUCK_SECONDS = 180  # for one class, or one installer test; the longest takes about 30 on a busy laptop
+STUCK_SECONDS = 360  # for one class, or one installer test; one runs the installer some 40 times, minutes on a busy laptop
 BAD = ('FAIL', 'ERROR', 'unexpected success')
 
 

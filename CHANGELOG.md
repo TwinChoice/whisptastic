@@ -9,6 +9,12 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ## [Unreleased]
 
+### Changed
+
+- **Updates switch over in one step.** Each version is installed into its own folder under
+  `~/.local/share/whisptastic/releases/` and becomes active only when it is complete; the earlier one is kept. The paths
+  you know keep working, and settings stay in `~/.config/whisptastic/`.
+
 ## [1.18.0] - 2026-12-31
 
 ### Added

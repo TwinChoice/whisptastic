@@ -9,6 +9,8 @@
 set -euo pipefail
 
 HERE=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
+# Installed, this file is one of a release folder, which a later update removes: the program folder's links stay.
+[[ $HERE != */whisptastic/releases/* ]] || HERE=${HERE%/releases/*}
 UNIT=whisptastic-keys.service
 # The copy the service runs: only root can change it, unlike the program files in the home folder.
 PROGRAM_DIR=${DESTDIR:-}/usr/local/lib/whisptastic

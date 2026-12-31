@@ -734,6 +734,7 @@ class ModelCatalogTests(unittest.TestCase):
             here = Path(__file__).parent
             for name in ('install.sh', 'backend.py', 'i18n.py', 'models.json'):
                 shutil.copy(here / name, folder / name)
+            shutil.copytree(here / 'installer', folder / 'installer', ignore=shutil.ignore_patterns('__pycache__'))
             catalog = json.loads((folder / 'models.json').read_text())
             catalog['models'][-1]['sha256'] = 'not-a-hash'  # an entry after the default one
             (folder / 'models.json').write_text(json.dumps(catalog))

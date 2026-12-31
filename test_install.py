@@ -183,6 +183,8 @@ exec(sys.argv[1])' "${{@: -1}}"
             dst = self.src / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(REPO / rel, dst)
+        shutil.copytree(REPO / 'installer', self.src / 'installer', ignore=shutil.ignore_patterns('__pycache__'),
+                        dirs_exist_ok=True)
         installer = self.src / 'install.sh'
         installer.write_text(installer.read_text().replace('SYSTEM_BIN=/usr/bin', f'SYSTEM_BIN={self.fakebin}'))
         self.use_stand_in_cards()
@@ -1113,8 +1115,10 @@ class InstallerPutDataSafetyTests(unittest.TestCase):
             for path in self.sb.src.glob('*.py'):
                 path.write_text(path.read_text(encoding='utf-8') + f'# release {marker}\n', encoding='utf-8')
 
-        # An earlier release that did not have the Right Ctrl service module yet.
+        # An earlier release that did not have the Right Ctrl service module yet, with its files in the program folder:
+        # only the move to a release replaces them one by one.
         self.assertEqual(self.sb.run_install().returncode, 0)
+        _flatten(target)
         (target / 'keyservice.py').unlink()
         manifest = target / '.install-manifest.sha256'
         manifest.write_text(''.join(line for line in manifest.read_text(encoding='utf-8').splitlines(True)
@@ -1860,7 +1864,7 @@ exec /usr/bin/head "$@"
         """Python trusts bytecode that holds the hash of its source, so code hidden there ran with every file intact."""
         ran = self.sb.home / 'added-code-ran'
         for name in ('backend', 'i18n', 'hotkey'):
-            source = self.data / f'{name}.py'
+            source = _release(self.data) / f'{name}.py'
             cached = Path(importlib.util.cache_from_source(str(source)))
             intact = cached.read_bytes()
             text = source.read_bytes()
@@ -2354,6 +2358,27 @@ class CheckoutInTheInstallFolderTests(unittest.TestCase):
                 self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
 
 
+def _release(data):
+    """The folder of the active release, which holds the installed files the program folder links to."""
+    return (data / 'current').resolve()
+
+
+def _flatten(data):
+    """The installed files as every version before release folders left them: in the program folder itself."""
+    release = _release(data)
+    for path in sorted(data.rglob('*')):
+        if path.is_symlink() and os.readlink(path).endswith(f'current/{path.relative_to(data)}'):
+            copy = path.resolve()
+            path.unlink()
+            shutil.copy2(copy, path)
+    shutil.move(release / '__pycache__', data / '__pycache__')
+    manifest = data / '.install-manifest.sha256'
+    listed = manifest.read_text(encoding='utf-8').replace(f'{data}/releases/{release.name}/', f'{data}/')
+    manifest.write_text(''.join(sorted(set(listed.splitlines(True)))), encoding='utf-8')
+    (data / 'current').unlink()
+    shutil.rmtree(data / 'releases')
+
+
 class InstallerCompiledModulesTests(unittest.TestCase):
     """The installed programs run with -B and write no bytecode, so install.sh compiles the modules."""
 
@@ -2367,7 +2392,7 @@ class InstallerCompiledModulesTests(unittest.TestCase):
         self.tag = sys.implementation.cache_tag
 
     def compiled(self, module):
-        return self.target / f'__pycache__/{module}.{self.tag}.pyc'
+        return _release(self.target) / f'__pycache__/{module}.{self.tag}.pyc'
 
     def python(self, *args):
         """Runs as the launchers do: -v names each module's source of code on stderr."""
@@ -2380,7 +2405,7 @@ class InstallerCompiledModulesTests(unittest.TestCase):
         self.assertEqual(res.returncode, 2, res.stderr)
         self.assertIn('Usage: relay.py', res.stderr)
         for module in ('relay', 'bridge', 'backend', 'keytest'):
-            self.assertIn(f"# {self.compiled(module)} matches {self.target / module}.py", res.stderr)
+            self.assertIn(f"# {self.compiled(module)} matches {_release(self.target) / module}.py", res.stderr)
 
     def test_the_window_starter_passes_the_arguments_and_exit_code_on(self):
         (self.target / 'voice.py').write_text('import sys\ndef main():\n    print(sys.argv)\n    return 7\n', 'utf-8')
@@ -2388,11 +2413,13 @@ class InstallerCompiledModulesTests(unittest.TestCase):
         res = self.python(str(self.target / 'start_voice.py'), '--host', 'Pi')
 
         self.assertEqual(res.returncode, 7, res.stderr)
-        self.assertEqual(res.stdout, f"['{self.target / 'voice.py'}', '--host', 'Pi']\n")
+        # The running program keeps the release it started from, whatever an update switches to meanwhile.
+        self.assertEqual(res.stdout, f"['{_release(self.target) / 'voice.py'}', '--host', 'Pi']\n")
 
     def test_every_module_is_compiled_with_a_checked_hash_and_listed(self):
-        modules = sorted(p.stem for p in self.target.glob('*.py') if not p.name.startswith('start_'))
-        self.assertEqual(sorted(p.name for p in (self.target / '__pycache__').iterdir()),
+        release = _release(self.target)
+        modules = sorted(p.stem for p in release.glob('*.py') if not p.name.startswith('start_'))
+        self.assertEqual(sorted(p.name for p in (release / '__pycache__').iterdir()),
                          [f'{m}.{self.tag}.pyc' for m in modules])
         listed = self.manifest.read_text(encoding='utf-8')
         for module in modules:
@@ -2433,7 +2460,7 @@ class InstallerCompiledModulesTests(unittest.TestCase):
         self.assertNotIn('compiled Python', clean.stdout)
 
     def test_bytecode_that_no_longer_belongs_is_removed(self):
-        cache = self.target / '__pycache__'
+        cache = _release(self.target) / '__pycache__'
         old_python = cache / 'relay.cpython-39.pyc'  # before an upgrade of the system Python
         dropped_module = cache / f'pill.{self.tag}.pyc'  # listed, but no longer shipped
         unrelated = cache / f'mine.{self.tag}.pyc'
@@ -2471,14 +2498,14 @@ class InstallerCompiledModulesTests(unittest.TestCase):
         self.assertIn('Python files not compiled', res.stdout)
 
     def update_around(self, *said):
-        """A newer version must arrive although something in __pycache__ is in the way, and --check must agree."""
-        with open(self.sb.src / 'sound.py', 'a', encoding='utf-8') as source:
-            source.write('\n# newer\n')
+        """A repair of the active release must run although something in its __pycache__ is in the way, and --check
+        must agree. A new version gets a folder of its own, where nothing can be in the way."""
+        (self.target / 'THIRD_PARTY.md').unlink()
 
         res = self.sb.run_install()
 
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertTrue((self.target / 'sound.py').read_text(encoding='utf-8').endswith('# newer\n'))
+        self.assertTrue((self.target / 'THIRD_PARTY.md').is_file())
         check = self.sb.run_install('--check')
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
         for line in said:
@@ -2487,7 +2514,7 @@ class InstallerCompiledModulesTests(unittest.TestCase):
 
     def test_files_in_the_way_of_bytecode_do_not_stop_an_update(self):
         linked, folder, unreadable = map(self.compiled, ('relay', 'bridge', 'keytest'))
-        old_python = self.target / '__pycache__/relay.cpython-39.pyc'
+        old_python = _release(self.target) / '__pycache__/relay.cpython-39.pyc'
         for path in (linked, folder, unreadable):
             path.unlink()
         linked.symlink_to('/nowhere')
@@ -2495,7 +2522,9 @@ class InstallerCompiledModulesTests(unittest.TestCase):
         old_python.mkdir()
         unreadable.write_bytes(b'bytecode')  # written by root with a strict umask
         unreadable.chmod(0)
-        sound = self.compiled('sound').read_bytes()
+        self.compiled('sound').write_bytes(b'outdated')
+        with open(self.manifest, 'a', encoding='utf-8') as listed:
+            listed.write(f'{hashlib.sha256(b"outdated").hexdigest()}  {self.compiled("sound")}\n')
 
         self.update_around(*(f'__pycache__/{path.name} (not a readable file)'
                              for path in (linked, folder, unreadable, old_python)))
@@ -2503,7 +2532,7 @@ class InstallerCompiledModulesTests(unittest.TestCase):
         self.assertEqual(os.readlink(linked), '/nowhere')
         self.assertTrue(folder.is_dir() and old_python.is_dir())
         self.assertEqual(unreadable.stat().st_mode & 0o777, 0)
-        self.assertNotEqual(self.compiled('sound').read_bytes(), sound)
+        self.assertNotEqual(self.compiled('sound').read_bytes(), b'outdated')
 
     def test_a_bytecode_folder_of_root_does_not_stop_an_update(self):
         """Running a module as root without -B leaves one that the user can neither write to nor chmod."""
@@ -2511,7 +2540,7 @@ class InstallerCompiledModulesTests(unittest.TestCase):
 [[ ${!#} == */__pycache__ ]] && { echo 'chmod: Operation not permitted' >&2; exit 1; }
 exec /usr/bin/chmod "$@"
 """)
-        cache = self.target / '__pycache__'
+        cache = _release(self.target) / '__pycache__'
         cache.chmod(0o500)
         self.addCleanup(cache.chmod, 0o700)
         before = _home_state(cache)
@@ -3547,11 +3576,11 @@ sys.exit(subprocess.Popen(['/usr/bin/sleep', '30']).wait())
         # Stage 5: 13 changed program files collapse into ONE TODO line with subfolder counts.
         s5 = out[out.find('== 5/8 '):out.find('== 6/8 ')]
         self.assertEqual(s5.count('  TODO  '), 1, s5)
-        self.assertIn('13 of 50 to update:', s5)
+        self.assertIn('13 of 69 to update:', s5)
         self.assertIn('bin/ (2 files)', s5)
         self.assertIn('icons/whisptastic-mini-symbolic.svg', s5)
         self.assertNotIn('bin/whisptastic ', s5)
-        self.assertIn('37 up to date', s5)
+        self.assertIn('56 up to date', s5)
 
         # Stage 6: 3 launchers + 2 claude-voice + 1 claude-editor = 3 TODO lines (6 open items).
         s6 = out[out.find('== 6/8 '):out.find('== 7/8 ')]
@@ -3988,6 +4017,83 @@ def _home_state(home):
             if not any(p.is_relative_to(s) for s in skip) and (p.is_symlink() or p.is_file())}
 
 
+class InstallerReleaseFolderTests(unittest.TestCase):
+    """Source: the request to keep immutable versioned releases behind an atomic `current` link, apart from the
+    user's settings in ~/.config/whisptastic, so that an upgrade swaps in one step without guessing file ownership."""
+
+    def setUp(self):
+        self.sb = InstallerSandbox()
+        self.addCleanup(self.sb.cleanup)
+        self.data = self.sb.home / '.local/share/whisptastic'
+        self.settings = self.sb.home / '.config/whisptastic/settings.json'
+        self.settings.parent.mkdir(parents=True)
+        self.settings.write_text('{"language": "de"}\n', encoding='utf-8')
+        self.install()
+
+    def install(self, **env):
+        res = self.sb.run_install(extra_env=env or None)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        return res
+
+    def release_next(self, version):
+        (self.sb.src / 'VERSION').write_text(f'{version}\n', encoding='utf-8')
+        with open(self.sb.src / 'sound.py', 'a', encoding='utf-8') as source:
+            source.write(f'# {version}\n')
+
+    def releases(self):
+        return sorted(path.name for path in (self.data / 'releases').iterdir())
+
+    def test_an_update_fills_a_folder_of_its_own_and_keeps_only_the_release_before_it(self):
+        first = _release(self.data)
+        before = _home_state(first)
+
+        self.release_next('1.99.0')
+        self.install()
+
+        self.assertEqual(os.readlink(self.data / 'current'), 'releases/1.99.0')
+        self.assertEqual(_home_state(first), before, 'the earlier release was changed')
+        self.assertTrue((self.data / 'sound.py').read_text(encoding='utf-8').endswith('# 1.99.0\n'))
+        self.assertEqual((self.data / 'VERSION').read_text(encoding='utf-8'), '1.99.0\n')
+
+        self.release_next('1.99.1')
+        self.install()
+
+        self.assertEqual(self.releases(), ['1.99.0', '1.99.1'])
+        self.assertEqual(self.settings.read_text(encoding='utf-8'), '{"language": "de"}\n')
+
+    def test_an_update_killed_before_the_switch_leaves_the_earlier_release_whole(self):
+        program = {name: (self.data / name).read_bytes() for name in ('sound.py', 'voice.py', 'VERSION')}
+        _write_exec(self.sb.fakebin / 'mv', """#!/usr/bin/bash
+[[ -z ${KILL_AT_SWITCH:-} || ${!#} != */.local/share/whisptastic/current ]] || { kill -9 "$PPID"; exit 1; }
+exec /usr/bin/mv "$@"
+""")
+        self.release_next('1.99.0')
+
+        killed = self.sb.run_install(extra_env={'KILL_AT_SWITCH': '1'})
+
+        self.assertEqual(killed.returncode, -signal.SIGKILL, killed.stdout + killed.stderr)
+        self.assertEqual({name: (self.data / name).read_bytes() for name in program}, program)
+
+        self.install()
+
+        self.assertEqual(os.readlink(self.data / 'current'), 'releases/1.99.0')
+        self.assertTrue((self.data / 'sound.py').read_text(encoding='utf-8').endswith('# 1.99.0\n'))
+
+    def test_an_install_with_its_files_in_the_program_folder_moves_to_a_release(self):
+        _flatten(self.data)
+        self.release_next('1.99.0')
+
+        self.install()
+
+        self.assertEqual(os.readlink(self.data / 'current'), 'releases/1.99.0')
+        for name in ('voice.py', 'bin/whisptastic', 'install.sh', 'sound.py'):
+            self.assertEqual(os.readlink(self.data / name), '../' * name.count('/') + f'current/{name}')
+        self.assertEqual(list((self.data / '__pycache__').glob('*.pyc')), [], 'bytecode of the flat install stayed')
+        self.assertEqual(self.settings.read_text(encoding='utf-8'), '{"language": "de"}\n')
+        check = self.sb.run_install('--check', script=self.data / 'install.sh')
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+
+
 class InstallerReleaseTests(unittest.TestCase):
     """get-whisptastic.sh as tools/release/pack.sh publishes it, piped into bash as `curl ... | bash` does."""
 
@@ -4310,7 +4416,7 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         """Source: a break attempt. The installer leaves a linked or read-only __pycache__ alone, and the window it opened
         ran the code hidden there."""
         data = self.sb.home / '.local/share/whisptastic'
-        cache = data / '__pycache__'
+        cache = _release(data) / '__pycache__'
         ran = self.sb.home / 'added-code-ran'
         elsewhere = self.sb.root / 'elsewhere'
 
@@ -4329,7 +4435,7 @@ class InstallerOpeningCheckTests(unittest.TestCase):
         for name, keep, modes in (('backend', linked_file, (('--check',), ())), ('i18n', linked_file, (('--check',), ())),
                                   ('backend', linked_folder, (('--check',), ())),
                                   ('backend', read_only_folder, (('--check',),))):  # an install makes it writable again
-            source = data / f'{name}.py'
+            source = _release(data) / f'{name}.py'
             cached = Path(importlib.util.cache_from_source(str(source)))
             intact = cached.read_bytes()
             code = compile(source.read_bytes() + f'\nopen({str(ran)!r}, "w").close()\n'.encode(), str(source), 'exec',
@@ -4569,7 +4675,8 @@ class InstallerShellIntegrationTests(unittest.TestCase):
             self.assertIn(f'shell integration added to {self.disp(rc)} (backup: {self.disp(backup)})', out)
         self.assertIn('source ~/.local/share/whisptastic/shell-init.fish', self.fish_conf.read_text(encoding='utf-8'))
         target = self.sb.home / '.local/share/whisptastic'
-        self.assertLessEqual({str(target / 'shell-init.sh'), str(target / 'shell-init.fish'), str(self.fish_conf)},
+        release = _release(target)
+        self.assertLessEqual({str(release / 'shell-init.sh'), str(release / 'shell-init.fish'), str(self.fish_conf)},
                              self.manifest_paths())
         self.assertEqual(self.bash_finds('claude'), 'function')
 
@@ -6911,7 +7018,7 @@ with open(sys.argv[-2], 'wb') as f:
                     legacy.parent.mkdir(parents=True)
                     legacy.write_bytes(sb.default_model_bytes)
                 # An unsupported fcntl command gives EINVAL without changing the host's lease settings.
-                script = sb.src / 'install.sh'
+                script = sb.src / 'installer/models.py'
                 script.write_text(script.read_text().replace('fcntl.F_SETLEASE', '-1'))
                 log = sb.root / 'requests'
                 self._use_smart_curl(sb, 'data = good[have:]', log)

@@ -1,8 +1,8 @@
 #!/bin/bash
 # Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Whisptastic installer for macOS. install.sh is the Linux one and stays the owner of the engine pin, the model
-# catalog and the Pi and OMP extensions, which this script reads from it.
+# Whisptastic installer for macOS. install.sh is the Linux one and stays the owner of the engine pin, which this script
+# reads from it, as it reads the Pi and OMP extensions from installer/extensions/.
 #
 #   ./install-macos.sh --check      only report what is missing, change nothing
 #   ./install-macos.sh              install or update (safe to run again)
@@ -57,12 +57,12 @@ command_of() {
 
 ours() { [[ -f $1 && ! -L $1 ]] && head -c 256 "$1" | grep -qF "$MARK"; }
 
-# The Pi and OMP extension texts, taken from install.sh.
-# A function there ends at the "}" after its here-document: the extension inside has braces of its own.
-for agent in pi omp; do
-  eval "$(sed -n "/^emit_${agent}_extension() {\$/,/^EOF\$/p" "$HERE/install.sh")
-}"
-done
+# The Pi and OMP extension texts, the same templates the Linux installer fills.
+emit_extension() {
+  local text
+  text=$(<"$HERE/installer/extensions/$1.ts")
+  printf '%s%s%s\n' "${text%%@TARGET@*}" "$TARGET" "${text#*@TARGET@}"
+}
 EXTENSIONS=("pi:$HOME/.pi/agent" "omp:$HOME/.omp/agent")
 
 if [[ $MODE == uninstall ]]; then
@@ -199,7 +199,7 @@ for entry in "${EXTENSIONS[@]}"; do
     continue
   fi
   mkdir -p "$folder/extensions"
-  "emit_${agent}_extension" >"$file"
+  emit_extension "$agent" >"$file"
 done
 
 printf '\nWhisptastic is installed. Checking that the window opens ...\n'

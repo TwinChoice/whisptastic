@@ -84,7 +84,8 @@ number with `-dev`.
 | `macos.py`, `mac_launch.py`, `mac/`, `install-macos.sh` | experimental macOS backend, launchers, Swift CoreAudio recorder, `sandbox-exec` profiles and installer (Apple silicon) |
 | `models.json` | model catalog |
 | `voice.css`, `whisptastic.svg`, `whisptastic-mark.svg`, `icons/` | look (light and dark), app icon, mark, symbolic icons |
-| `install.sh` | Linux and WSL2 setup and checks |
+| `install.sh` | Linux and WSL2 setup and checks: the Bash part that needs no Python (options, self-test, system packages, Python version, check of the installed installer files) |
+| `installer/` | the rest of the installer, in Python: `main.py` (stages), `ui.py` (output), `manifest.py` (ownership and rollback), `releases.py` (release folders and `current`), `shell_rc.py`, `engine.py`, `check.py`; `legacy_hashes.json` lists the files of versions before 1.7, `extensions/` the Pi and OMP extensions |
 | `opencheck.py` | the installer's last stage: opens the window from the menu entry and through the relay |
 | `scripts/check.sh`, `tools/sandbox.sh`, `tools/run_tests.py` | local test gate and private virtual screen, session bus and sound server sandboxes |
 | `tools/mac/` | checks and workflow for testing the macOS build on a hosted Mac |

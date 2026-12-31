@@ -205,7 +205,10 @@ def right_ctrl_advice(outcome, multiplexers):
     """Lines to show after the Right Ctrl part of the test."""
     if outcome == RightCtrlOutcome.ABORTED:
         return [t('keytest.aborted')]
-    script = Path(__file__).resolve().parent / 'right-ctrl-service'
+    folder = Path(__file__).resolve().parent
+    if folder.parent.name == 'releases':  # installed: a later update removes the release folder, not the links
+        folder = folder.parent.parent
+    script = folder / 'right-ctrl-service'
     words = {'fixed': label(hotkey.FIXED), 'install': shlex.join(['sudo', str(script), 'install']),
              'status': shlex.join([str(script), 'status'])}
     lines = [t(f'keytest.rctrl.{outcome}', **words)]

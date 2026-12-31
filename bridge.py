@@ -138,6 +138,8 @@ def launch_window(*args, stderr=subprocess.DEVNULL):
 def window_files():
     """State of every file a window reads while it is built: the program, the settings and the user's GTK style."""
     home, app = Path.home(), Path(__file__).parent
+    if app.parent.name == 'releases':  # an update moves `current`: only the links of the program folder then change
+        app = app.parent.parent
     paths = [SETTINGS, home / '.local/bin/whisptastic']
     for folder, files in ((app, '*'), (app / 'icons', '*'), (home / '.config/gtk-4.0', '**/*')):
         try:
