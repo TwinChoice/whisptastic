@@ -23,6 +23,7 @@ from bridge import (AGENTS, KEEP_SECONDS, RELAY_REASONS, RELAY_STATES, TERMINAL_
                     WaitReason)
 from i18n import t
 import dictionary
+import ipc
 import opencheck
 from hotkey import RIGHT_CTRL_HOLD_MS, right_ctrl_dictation
 import i18n
@@ -189,6 +190,25 @@ def spoken_symbols(settings):
     """Spoken symbols on or off. Only true/false count, as for gpu: another type, written by hand, keeps the default."""
     value = settings.get('spoken_symbols')
     return value if isinstance(value, bool) else True
+
+
+def open_dictation(runtime, host):
+    """(lock, audio) of the computer's one dictation; AlreadyOpen while another one runs. The dictation daemon holds
+    it, records and recognizes; this window only shows it. On macOS the window records itself, because the system
+    grants the microphone to the app a process was started from."""
+    if MAC:
+        lock = lock_runtime(runtime)
+        try:
+            return lock, Audio(runtime)
+        except BaseException:
+            os.close(lock)
+            raise
+    return None, ipc.RemoteAudio('dictation', host)
+
+
+def open_test_audio(runtime):
+    """A recorder for the microphone test of the settings, beside the window's own dictation."""
+    return Audio(runtime) if MAC else ipc.RemoteAudio('test')
 
 
 def dictation_words():
@@ -1776,10 +1796,12 @@ class VoiceWindow:
         self.meter.reset()
         self.meter.queue_draw()
         try:
-            self.close_audio()
-            if self.lock is None:
-                self.lock = lock_runtime(self.runtime)
-            self.audio = Audio(self.runtime)
+            if isinstance(self.audio, ipc.RemoteAudio):
+                self.audio.renew()  # the dictation stays this window's: nothing can take it in between
+            else:
+                self.close_audio()
+                self.release_lock()
+                self.lock, self.audio = open_dictation(self.runtime, self.args.host)
         except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
             self.fail(exc)
             return
@@ -2761,9 +2783,8 @@ class VoiceWindow:
         try:
             try:
                 path = runtime_dir()
-                self.lock = lock_runtime(path)
                 self.runtime = path
-                self.audio = Audio(path)
+                self.lock, self.audio = open_dictation(path, self.args.host)
                 self.present_state(t('state.ready'), '')
                 if not self.open_check and self.start_gesture is None:  # such a start asks once the window shows
                     self.ask_microphone()

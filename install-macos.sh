@@ -28,7 +28,7 @@ PACKAGES=(python3 pygobject3 py3cairo gtk4 adwaita-icon-theme cmake)
 COMMANDS=(whisptastic whisptastic-agent codex-voice opencode-voice aider-voice agy-voice pi-voice)
 # Each module comes after the ones it imports, so an update cut off between two files still starts.
 FILES=(
-  i18n.py macos.py keyservice.py backend.py hotkey.py dictionary.py sound.py bridge.py keytest.py
+  i18n.py macos.py keyservice.py backend.py hotkey.py dictionary.py sound.py ipc.py bridge.py whisptasticd.py keytest.py
   opencheck.py voice.py settings_window.py relay.py start_voice.py start_relay.py mac_launch.py
   voice.css harness.mjs agent-editor codex-editor draft-editor
   mac/engine.sb mac/recorder.sb mac/recorder.swift

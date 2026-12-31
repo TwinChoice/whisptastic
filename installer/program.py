@@ -14,7 +14,8 @@ from .ui import ui
 # Each module comes after the ones it imports, so an update of an install without releases, cut off between two files,
 # still starts.
 PROGRAM_FILES = [
-    'i18n.py', 'keyservice.py', 'backend.py', 'hotkey.py', 'dictionary.py', 'sound.py', 'bridge.py', 'keytest.py',
+    'i18n.py', 'keyservice.py', 'backend.py', 'hotkey.py', 'dictionary.py', 'sound.py', 'ipc.py', 'bridge.py',
+    'whisptasticd.py', 'keytest.py',
     'opencheck.py', 'voice.py', 'settings_window.py', 'relay.py', 'start_voice.py', 'start_relay.py',
     'voice.css', 'harness.mjs', 'agent-editor', 'codex-editor', 'draft-editor', 'find-program.sh',
     'right-ctrl-service', 'whisptastic-keys.service',

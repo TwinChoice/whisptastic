@@ -14,7 +14,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
 from i18n import t
 import i18n
-from backend import (Audio, CATALOG_BY_FILE, detect_hardware, VoiceError, engine_options, installed_models,
+from backend import (CATALOG_BY_FILE, detect_hardware, VoiceError, engine_options, installed_models,
                      audio_inventory, microphone_choices, resolve_microphone)
 import dictionary
 import hotkey
@@ -861,7 +861,7 @@ class SettingsWindow:
             self.test_button.set_active(False)
             return
         try:
-            self.audio = Audio(self.main.runtime)
+            self.audio = voice.open_test_audio(self.main.runtime)
             self.audio.start(target)
         except (VoiceError, OSError) as exc:
             self.stop_test(str(exc) if isinstance(exc, VoiceError) else t('test.failed'))

@@ -10,8 +10,8 @@ fullscreen mode alike, in any terminal or multiplexer. In a terminal with the ki
 alone opens it too (see WIDE): a tap records hands-free, a hold records until it is let go. For that the relay asks
 the terminal for more key reports than the agent did and turns every key back into the agent's own form. In any other
 terminal the Right Ctrl service, when installed, says so while the terminal has the focus (keyservice.py, Focus).
-When the text is ready, the relay stores it as a private pending file and presses the agent's own external-editor key
-(bridge.AGENTS). The editor (agent-editor, codex-editor, draft-editor) appends the text to the draft. The relay never
+When the text is ready, the relay leaves it with the dictation daemon (whisptasticd.py), which also runs the windows,
+and presses the agent's own external-editor key (bridge.AGENTS). The editor (agent-editor, codex-editor, draft-editor) appends the text to the draft. The relay never
 types text and never presses Enter. While the agent does not read keys one by one (its terminal is in line mode, Aider
 while it answers), the key would only be echoed and wait in the line: the text waits instead.
 
@@ -44,9 +44,9 @@ from backend import VoiceError, disable_core_dumps
 import hotkey
 import keyservice
 import keytest
-from bridge import (AGENTS, ALERT_STATES, FAIL_SECONDS, KEEP_SECONDS, LATE_SECONDS, RELAY_ID, RETRY_MARK, TAKE_SECONDS,
-                    TAKEN_MTIME_NS, TAKING, Dictation, RelayState, Spare, WaitReason, editor_lock, forget_retries, live_lock,
-                    mark_retry, note_user_key, pending_dir, pending_path, retry_mark, taking_path, write_pending)
+from bridge import (AGENTS, ALERT_STATES, FAIL_SECONDS, KEEP_SECONDS, LATE_SECONDS, TAKE_SECONDS, RelayState,
+                    WaitReason)
+from ipc import Mailbox, RemoteDictation as Dictation, RemoteSpare as Spare
 from i18n import t
 
 CTRL_G = AGENTS['claude'].key  # editor key of launchers that still pass a host name instead of --agent
@@ -1113,59 +1113,6 @@ def _notify(text):
         pass
 
 
-def pending_or_claim(path):
-    # A give-back creates the pending file before removing its claim.
-    return os.path.lexists(path) or os.path.lexists(taking_path(path)) or os.path.lexists(path)
-
-
-def locked(path, *, error_is_locked=False):
-    """A missing editor lock is free; a failed live-lock check must not make its relay appear dead."""
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-    except OSError:
-        return error_is_locked
-    try:
-        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-        return False
-    except BlockingIOError:
-        return True
-    except OSError:
-        return error_is_locked
-    finally:
-        os.close(fd)
-
-
-def remove_stale():
-    """Pending texts of relays that were killed (SIGKILL): at once where the relay's live lock is free, else (no lock
-    file: stored by a relay of an earlier version) once older than KEEP_SECONDS."""
-    try:
-        entries = list(os.scandir(pending_dir()))
-        dead = {entry.name[:-len('.live')]: entry.path for entry in entries
-                if entry.name.endswith('.live') and RELAY_ID.fullmatch(entry.name[:-len('.live')])
-                and not locked(entry.path, error_is_locked=True)}
-        alive = {entry.name[:-len('.live')] for entry in entries if entry.name.endswith('.live')
-                 and entry.path not in dead.values()}
-        for entry in entries:
-            name = entry.name
-            temp = name.startswith('.') and RELAY_ID.fullmatch(name[1:].split('.', 1)[0])  # crash in write_pending
-            lock = name.endswith('.editor') and RELAY_ID.fullmatch(name[:-len('.editor')])
-            claim = name.endswith(TAKING) and RELAY_ID.fullmatch(name[:-len(TAKING)])  # editor died while writing
-            age = time.time() - entry.stat(follow_symlinks=False).st_mtime
-            mark = name.endswith(RETRY_MARK) and RELAY_ID.fullmatch(name[:-len(RETRY_MARK)])
-            owner = temp or lock or claim or mark
-            relay_id = owner.group() if owner else name
-            # Age only counts without a live lock, and abs() keeps a fresh text after the clock was set back a little (NTP).
-            if (RELAY_ID.fullmatch(name) or owner) and (
-                    relay_id in dead or relay_id not in alive and abs(age) > KEEP_SECONDS):
-                if (lock or claim) and locked(entry.path):
-                    continue  # an editor is open or writing right now
-                os.unlink(entry.path)
-        for path in dead.values():
-            os.unlink(path)
-    except (OSError, VoiceError):
-        pass
-
-
 def children(pids):
     """Child processes of the given processes (Linux /proc, all threads)."""
     found = []
@@ -1396,18 +1343,17 @@ class Relay:
         self.results = queue.Queue()
         self.offered_again = False
         self.copy_window = None  # AGAIN asks for a previous reply and has no transcript of its own
-        self.receipt = None
-        self.returned_pending = False  # the file of a returned copy must be removed before another offer
-        self.delivery = None  # (pending path, deadline, start) while the agent's editor should take a text
+        self.box = Mailbox(self.relay_id)  # the daemon holds the text until the agent's editor confirms it
+        self.returned_pending = False  # a returned copy must be dropped before another offer
+        self.delivery = None  # (deadline, start) while the agent's editor should take a text
         self.reported = None  # the last delay reported for this delivery: None, 'late' or 'not_taken'
         self.window = None  # the dictation window (bridge.Dictation) that shows the handover, owned by the main loop
         self.dictation = None  # the window the dictation thread works with until its result arrives
         self.last_text = None  # the last dictation, kept in memory for "again" (written only to the pending file for handover, never logged or sent elsewhere)
-        self.live = None  # fd of this relay's live lock (bridge.live_lock), taken before it stores a text
         self.closing = []  # closed windows and those that close by themselves, reaped without waiting
         self.spare = None  # the next dictation's window (bridge.Spare), started after a dictation
         self.spare_due = False  # a dictation ran since the last spare
-        self.waiting = None  # pending path held back: the user's own editor is open, the agent is busy, ESCAPE_GAP
+        self.waiting = None  # True while the text is held back: the user's editor is open, the agent is busy, ESCAPE_GAP
         self.waiting_until = 0.0
         self.escape_at = float('-inf')  # when the agent last got input that ends with Esc
         self.waiting_reason = None  # 'editor' or 'busy' while that holds the text back, None while only the key gap does
@@ -1451,7 +1397,6 @@ class Relay:
             # Asked before the relay opens anything, which would take the number of a closed fd 2, and outside the
             # session keeper, which gets another controlling terminal.
             elsewhere = errors_elsewhere()
-            remove_stale()
             wake_r, wake_w = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
             self.wake_w = wake_w
             signal.set_wakeup_fd(wake_w, warn_on_full_buffer=False)
@@ -1673,10 +1618,9 @@ class Relay:
         to its window when the agent ends."""
         self.ending_until = time.monotonic() + ENDING_SECONDS
         if self.to_agent.withdraw() and self.delivery is not None and not self.key_sent:
-            path = self.delivery[0]
-            if os.path.lexists(path):  # else an editor the user opened took it already
+            if self.text_state()[0] == 'held':  # else an editor the user opened took it already
                 self.delivery = None
-                self.deliver(path)
+                self.deliver()
 
     def hang_up(self):
         """The agent's terminal goes, as it would without the relay when the user's is closed. The kernel sends one SIGHUP,
@@ -1795,11 +1739,11 @@ class Relay:
         for the editor, which accepts only a fresh file (bridge.take_pending)."""
         if self.delivery is None:
             return
-        path, deadline, start = self.delivery
-        self.delivery = (path, deadline + away, start + away)
+        deadline, start = self.delivery
+        self.delivery = (deadline + away, start + away)
         try:
-            os.utime(path, follow_symlinks=False)
-        except OSError:
+            self.box.offer()
+        except VoiceError:
             pass  # taken already
 
     def user_input(self, data):
@@ -1811,7 +1755,10 @@ class Relay:
         self.keys.key = self.fixed_key if self.editor_open() else watched
         out, presses = self.keys.feed(data)
         if self.retry_key and editor_press(out):
-            note_user_key(self.relay_id, bool(self.delivery or self.waiting))  # before the agent gets the key
+            try:  # before the agent gets the key
+                self.box.note_user_key(bool(self.delivery or self.waiting))
+            except VoiceError:
+                pass
         self.to_agent += out
         # after the read: the protocol answer in it sets the agent's flags first, and keys typed before the terminal
         # turns WIDE on still come in the agent's own form
@@ -1961,21 +1908,13 @@ class Relay:
         if self.dictation is not None:
             self.dictation.send(state)
 
-    @staticmethod
-    def clear_claim(path):
-        """The claim name is shared across offers. Never reuse it while an editor still owns it."""
-        claim = taking_path(path)
+    def text_state(self):
+        """What the daemon holds of this relay's text: ('none', 'held', 'taking' or 'taken', age). One that cannot be
+        asked has nothing: it ended, and its texts with it."""
         try:
-            fd = os.open(claim, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
-        except FileNotFoundError:
-            return
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            if not os.path.samestat(os.fstat(fd), os.lstat(claim)):
-                raise VoiceError('Editor claim changed.')
-            os.unlink(claim)
-        finally:
-            os.close(fd)
+            return self.box.look()
+        except VoiceError:
+            return 'none', 0.0
 
     def pressed(self, right_ctrl=None):
         """A dictation key: a new dictation (True), or the last text offered again. right_ctrl: 'tap' or 'hold' when
@@ -1984,17 +1923,13 @@ class Relay:
             return False  # no new dictation when the agent is ending
         if self.dictation is not None or self.delivery is not None or self.waiting is not None:
             return False  # one dictation at a time; Whisptastic itself allows only one window as well
-        remove_stale()
         try:
-            path = pending_path(self.relay_id, create=True)
-            self.clear_claim(path)
-            try:
-                info = os.lstat(path)
-            except FileNotFoundError:
-                info = None
-            untaken = info is not None
-            fresh = untaken and time.time() - info.st_mtime <= KEEP_SECONDS  # negative: clock set back
-        except (OSError, VoiceError):
+            state, age = self.box.look()
+            if state == 'taking':
+                raise VoiceError('An editor still writes the last text.')
+            untaken = state == 'held'
+            fresh = untaken and age <= KEEP_SECONDS
+        except VoiceError:
             if self.copy_window is not None:
                 self.return_copy()
             else:
@@ -2004,7 +1939,7 @@ class Relay:
             self.finish_offer()
         if fresh and not self.offered_again and not self.returned_pending:
             self.offered_again = True
-            self.deliver(path)  # the last text was not taken: offer it again instead of a new dictation
+            self.deliver()  # the last text was not taken: offer it again instead of a new dictation
             return False
         released_hidden = untaken and self.window is not None and self.window.hides
         if released_hidden:
@@ -2014,12 +1949,9 @@ class Relay:
             self.returned_pending = True
         if untaken and (self.returned_pending or not fresh):
             try:
-                os.unlink(path)  # a returned copy must not be reoffered after this dictation
-            except FileNotFoundError:
-                pass  # the editor took it meanwhile
-            except OSError:
-                notify(t('relay.failed'))
-                return False
+                self.box.drop()  # a returned copy must not be reoffered after this dictation
+            except VoiceError:
+                pass  # the daemon ended, and the old text with it
         self.returned_pending = False
         if released_hidden:
             self.window = None
@@ -2086,49 +2018,33 @@ class Relay:
             self.last_text = text
             self.copy_window = None if again else self.window
             try:
-                path = pending_path(self.relay_id, create=True)
-                self.hold_live_lock()
-                self.clear_claim(path)
-                write_pending(path, text)
-            except (OSError, VoiceError):
+                self.box.put(text)
+            except VoiceError:
                 self.return_copy()
                 continue
-            self.deliver(path)
-
-    def close_receipt(self):
-        if self.receipt is not None:
-            os.close(self.receipt)
-            self.receipt = None
+            self.deliver()
 
     def forget_offer(self):
-        self.close_receipt()
         self.copy_window = None
 
-    def return_copy(self, unsent=None):
+    def return_copy(self, unsent=False):
         if self.window is not None and self.window is self.copy_window and self.window.release_text():
             self.window = None
             self.alert = False
             self.returned_pending = True
-            if unsent is not None:
+            if unsent:
                 try:
-                    os.unlink(unsent)
-                except OSError:
-                    pass  # pressed() retries cleanup before allowing another offer
+                    self.box.drop()
+                except VoiceError:
+                    pass  # pressed() drops it before allowing another offer
         else:
             self.report(RelayState.FAILED)
         self.forget_offer()
 
     def confirmed(self):
-        try:
-            return self.receipt is not None and os.fstat(self.receipt).st_mtime_ns == TAKEN_MTIME_NS
-        except OSError:
-            return False
+        return self.text_state()[0] == 'taken'
 
     def finish_confirmed(self):
-        try:
-            self.clear_claim(pending_path(self.relay_id))
-        except (OSError, VoiceError):
-            pass  # the next press must retry cleanup before it can start a dictation
         self.forget_offer()
         self.report(RelayState.DONE)
 
@@ -2153,52 +2069,18 @@ class Relay:
         if key:
             notify(t(key, keys=keytest.dictation_keys(brackets=True)))
 
-    @staticmethod
-    def claim_active(path):
-        try:
-            os.lstat(path)
-        except FileNotFoundError:
-            return False
-        except OSError:
-            return True
-        return locked(path, error_is_locked=True)
-
     def release_windows(self):
         """Return untaken text, leaving an active editor claim alone until its outcome or the agent's exit."""
-        untaken = active_claim = False
-        try:
-            path = pending_path(self.relay_id)
-            claim = taking_path(path)
-            active_claim = self.claim_active(claim)
-            untaken = pending_or_claim(path)
-            if not active_claim:
-                try:
-                    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-                except FileNotFoundError:
-                    active_claim = self.claim_active(claim)
-                    untaken = active_claim or os.path.lexists(claim) or os.path.lexists(path)
-                except OSError:
-                    active_claim = True
-                else:
-                    try:
-                        # The editor locks this inode before renaming it to a claim.
-                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    except OSError:
-                        active_claim = True
-                    else:
-                        active_claim = self.claim_active(claim)
-                        if not active_claim:
-                            try:
-                                os.unlink(path)
-                            except FileNotFoundError:
-                                active_claim = self.claim_active(claim)
-                                untaken = active_claim or os.path.lexists(claim) or os.path.lexists(path)
-                            except OSError:
-                                pass
-                    finally:
-                        os.close(fd)
-        except (OSError, VoiceError):
-            pass
+        state = self.text_state()[0]
+        untaken = state in ('held', 'taking')
+        active_claim = state == 'taking'
+        if state == 'held':
+            try:
+                if not self.box.drop():  # an editor took it between the two looks
+                    active_claim = self.text_state()[0] == 'taking'
+                    untaken = active_claim
+            except VoiceError:
+                pass
         if self.dictation is not None:
             self.dictation.agent_ended()
         if self.copy_window is not None and (not active_claim or self.status is not None):
@@ -2244,15 +2126,14 @@ class Relay:
     def tend_windows(self):
         """Reap ended windows without waiting, kill closing ones that outlive their grace time."""
         if self.window is not None:
-            released_alive = (self.window.released is True and self.window.child is not None
-                              and self.window.child.poll() is None)
+            released_alive = self.window.released is True and self.window.running()
             if not released_alive and not self.window.poll():
                 self.window, self.alert = None, False  # ended by itself: no error shown any more
         self.closing = [window for window in self.closing if window.poll()]
 
     def tend_spare(self):
         """One spare per dictation, once its window is gone and has saved its settings."""
-        if self.spare is not None and self.spare.child.poll() is not None:
+        if self.spare is not None and self.spare.ended():
             self.spare.end()
             self.spare = None
         if (self.spare_due and self.status is None and not (self.hung_up or self.behind)
@@ -2261,14 +2142,14 @@ class Relay:
             self.spare_due = False
             try:
                 self.spare = Spare(self.host)
-            except OSError:
+            except (OSError, VoiceError):
                 pass  # the next dictation starts a fresh window
 
     def editor_open(self):
-        """The user's own editor (opened with the editor key, see bridge.take_editor_lock) is still running."""
+        """The user's own editor (opened with the editor key, see bridge.register_editor) is still running."""
         try:
-            return locked(editor_lock(self.relay_id))
-        except (OSError, VoiceError):
+            return self.box.editor_open()
+        except VoiceError:
             return False
 
     def agent_busy(self):
@@ -2312,143 +2193,108 @@ class Relay:
             self.rctrl_hold = False
             self.tell_window(RelayState.RCTRL_PAUSE)
 
-    def deliver(self, path):
+    def deliver(self):
         if self.ending or self.hung_up or self.behind or self.status is not None:
             return
         reason = self.blocked()
         if reason:
             if self.waiting is None:
-                self.waiting_until = time.monotonic() + KEEP_SECONDS  # an editor that never lets go of the lock
+                self.waiting_until = time.monotonic() + KEEP_SECONDS  # an editor that never closes
             if reason != self.waiting_reason:
                 self.waiting_reason = reason
                 self.report(RelayState.WAITING, reason)
-            self.waiting = path
+            self.waiting = True
             self._sync_enter_block()
             return
         if self.keys.held or self.to_agent.endswith(b'\x1b') or time.monotonic() - self.escape_at < ESCAPE_GAP:
             if self.waiting is None:
                 self.waiting_until = time.monotonic() + KEEP_SECONDS
-            self.waiting = path  # check_delivery() tries again
+            self.waiting = True  # check_delivery() tries again
             self.waiting_reason = None
             self._sync_enter_block()
             return
         self.waiting = None
         self.waiting_reason = None
         try:
-            if self.live is not None:
-                self.close_receipt()
-                self.receipt = os.open(path, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC)
-            os.utime(path, follow_symlinks=False)  # opens the short window in which the editor accepts it
-        except OSError:
-            self.return_copy(unsent=path)
+            self.box.offer()  # opens the short window in which the editor accepts it
+        except VoiceError:
+            self.return_copy(unsent=True)
             self._sync_enter_block()  # a text that waited for the key gap still holds Enter back
             return
         if self.reported != RelayState.NOT_TAKEN:  # else the keys of the failed delivery can still be queued
-            forget_retries(self.relay_id)
+            try:
+                self.box.forget_retries()
+            except VoiceError:
+                pass
         self.to_agent.press(self.editor_key)
         self.key_sent = False
         now = time.monotonic()
-        self.delivery = (path, now + TAKE_SECONDS, now)
+        self.delivery = (now + TAKE_SECONDS, now)
         self.retries_sent = 0
         self.reported = None
         self._sync_enter_block()
         self.report(RelayState.DELIVERING)
 
-    @staticmethod
-    def _age_pending(path):
-        old = time.time() - TAKE_SECONDS - 1
-        os.utime(path, (old, old), follow_symlinks=False)
-
     def check_delivery(self):
         if self.ending and self.delivery:
-            path = self.delivery[0]
-            claim = taking_path(path)
-            if self.claim_active(claim):
+            state = self.text_state()[0]
+            if state == 'taking':
                 return
-            if os.path.lexists(path) or os.path.lexists(claim):
+            if state == 'held':
                 if self.release_windows():
                     return
-            elif self.claim_active(claim) or os.path.lexists(claim) or os.path.lexists(path):
-                return  # the editor may have renamed or returned the file between the two looks
             else:
                 self.finish_offer()
             self.delivery = None
             self._sync_enter_block()
             return
         if self.waiting:
-            self.deliver(self.waiting)
+            self.deliver()
         if self.waiting:
-            path_waiting = self.waiting
             expired = time.monotonic() > self.waiting_until
             if expired:
                 self.waiting = None
                 self.waiting_reason = None
-            try:  # young while it waits (no other relay's cleanup takes it), and outside the take window
-                self._age_pending(path_waiting)
-            except OSError:
+            try:  # outside the take window while it waits
+                self.box.withhold()
+            except VoiceError:
                 self.waiting = self.waiting_reason = None
                 self._sync_enter_block()
-                self.return_copy(unsent=path_waiting)
+                self.return_copy(unsent=True)
                 return
             if expired:
                 self.report(RelayState.NOT_TAKEN)  # the next dictation key offers it again
         if not self.delivery:
             return
-        path, deadline, start = self.delivery
+        deadline, start = self.delivery
         now = time.monotonic()
-        claim = taking_path(path)  # an editor took it and still writes the draft (bridge.take_pending)
+        state, age = self.text_state()
         if (self.retry_key and self.retries_sent < 2 and now - start < FAIL_SECONDS
                 and now - start >= (2.0, 4.5)[self.retries_sent]
-                and os.path.lexists(path) and not os.path.lexists(claim)
+                and state == 'held' and age <= TAKE_SECONDS
                 and not self.blocked() and not self.keys.held and not self.to_agent.endswith(b'\x1b')
                 and now - self.escape_at >= ESCAPE_GAP):
-            try:
-                fresh = abs(time.time() - os.stat(path, follow_symlinks=False).st_mtime) <= TAKE_SECONDS
-            except OSError:
-                fresh = False
-            if fresh:
-                try:  # before the key: codex-editor must know that it may get one too many
-                    mark_retry(self.relay_id)
-                except (OSError, VoiceError):
-                    pass
-                else:
-                    self.to_agent.press(self.editor_key)
-                    self.retries_sent = 2 if now - start >= 4.5 else 1
-        if not pending_or_claim(path):
+            try:  # before the key: codex-editor must know that it may get one too many
+                self.box.mark_retry()
+            except VoiceError:
+                pass
+            else:
+                self.to_agent.press(self.editor_key)
+                self.retries_sent = 2 if now - start >= 4.5 else 1
+        if state not in ('held', 'taking'):  # confirmed, or gone without a word
             self.delivery = None
             self._sync_enter_block()
             self.finish_offer()
-        elif now > deadline and not os.path.lexists(path) and locked(claim):
+        elif now > deadline and state == 'taking':
             pass  # an editor still writes it (slow machine): done or given back once it lets go, never twice
         elif now > deadline:
             self.delivery = None
             self._sync_enter_block()
-            if self.confirmed():  # the draft was written but removing the claim failed
-                self.finish_confirmed()
-                return
-            try:  # an editor that took it but never confirmed (it died): the text comes back, it is never lost
-                if not os.path.lexists(path):
-                    info = os.lstat(claim)
-                    if self.receipt is not None and not os.path.samestat(info, os.fstat(self.receipt)):
-                        self.return_copy()
-                        return
-                    if info.st_mtime_ns == TAKEN_MTIME_NS:
-                        self.finish_confirmed()
-                        return
-                    os.rename(claim, path)
-            except FileNotFoundError:
-                if not os.path.lexists(path):
-                    self.finish_offer()
-                    return
-            except OSError:
-                self.return_copy()
-                return
             try:  # close the window: from now on only the next Ctrl+Alt+V offers it, never the user's own editor key
-                self._age_pending(path)
-            except OSError:
+                self.box.withhold()
+            except VoiceError:
                 self.return_copy()
                 return
-            self.close_receipt()
             if self.reported != RelayState.NOT_TAKEN:
                 self.report(RelayState.NOT_TAKEN)
         elif now - start >= FAIL_SECONDS and self.reported != RelayState.NOT_TAKEN:
@@ -2458,26 +2304,14 @@ class Relay:
             self.reported = RelayState.LATE
             self.report(RelayState.LATE)
 
-    def hold_live_lock(self):
-        """The kernel frees it when this process dies however it does, which is how remove_stale() knows."""
-        if self.live is None:
-            fd = os.open(live_lock(self.relay_id), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-            fcntl.flock(fd, fcntl.LOCK_EX)  # waits out a cleanup that is just looking at it
-            self.live = fd
-
     def drop_pending(self):
         self.forget_offer()
         self.last_text = None  # the relay ends or the session is over: the last dictation goes with it
-        for path in (lambda: pending_path(self.relay_id), lambda: taking_path(pending_path(self.relay_id)),
-                     lambda: editor_lock(self.relay_id), lambda: live_lock(self.relay_id),
-                     lambda: retry_mark(self.relay_id)):
-            try:
-                os.unlink(path())
-            except (OSError, VoiceError):
-                pass
-        if self.live is not None:
-            os.close(self.live)
-            self.live = None
+        try:
+            self.box.drop()
+        except VoiceError:
+            pass
+        self.box.close()
 
 
 class KeyBridge(Relay):

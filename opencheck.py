@@ -65,8 +65,15 @@ def log_size(log):
 
 
 def running():
-    """A window of this session holds the runtime lock until its text is finished: an open preview does not count."""
+    """A window of this session holds the dictation until its text is finished: an open preview does not count. The
+    dictation daemon says so; a window of an earlier version, or on macOS, holds the runtime lock instead."""
     from backend import VoiceError, lock_runtime, runtime_dir
+    import ipc
+    try:
+        if ipc.status()['state'] in ('listening', 'transcribing'):
+            return True
+    except VoiceError:
+        pass
     try:
         path = runtime_dir()
     except VoiceError:

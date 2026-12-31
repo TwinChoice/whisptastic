@@ -123,7 +123,7 @@ def installed_files():
 
     # What this run executes, reads, compares or copies out of the program folder. A changed one would do harm, crash
     # or blame an intact file, while the user's own edit of any other file only has to be named.
-    used_files = {'models.json', 'backend.py', 'i18n.py', 'bridge.py', 'relay.py', 'hotkey.py', 'keytest.py',
+    used_files = {'models.json', 'backend.py', 'i18n.py', 'ipc.py', 'bridge.py', 'whisptasticd.py', 'relay.py', 'hotkey.py', 'keytest.py',
                   'opencheck.py', 'right-ctrl-service', 'keyservice.py', 'whisptastic-keys.service', 'whisptastic.svg',
                   *[f'bin/{name}' for name in PROGRAM_BINS],
                   *[name for name in PROGRAM_FILES if name.startswith('installer/')]}

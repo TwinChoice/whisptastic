@@ -3,7 +3,7 @@
 """Shared part of the external-editor adapters (agent-editor, codex-editor, draft-editor) and the terminal relay.
 
 Every harness in AGENTS calls $VISUAL with a draft file and reads it back after the editor exits. relay.py
-dictates while the conversation stays on screen, stores the finished text as a pending file and presses the
+dictates while the conversation stays on screen, leaves the finished text with the dictation daemon and presses the
 harness' own editor key. The adapters append that text to the draft and never send anything themselves.
 """
 from enum import Enum
@@ -24,6 +24,7 @@ import time
 
 from backend import MAX_TEXT, VoiceError, clean_text, runtime_dir
 import i18n
+import ipc
 from i18n import SETTINGS, t
 
 
@@ -124,10 +125,11 @@ RELAY_REASONS = tuple(reason.value for reason in WaitReason)
 ALERT_STATES = frozenset({RelayState.NOT_TAKEN, RelayState.FAILED})
 
 
-def launch_window(*args, stderr=subprocess.DEVNULL):
-    home = Path.home()
-    env = {k: os.environ[k] for k in ('XDG_RUNTIME_DIR', 'WAYLAND_DISPLAY', 'XDG_ACTIVATION_TOKEN')
-           if k in os.environ}
+def launch_window(*args, stderr=subprocess.DEVNULL, env=None):
+    """env: of the client the window is for, when the daemon starts it (ipc.WINDOW_ENV); else this process'."""
+    env = dict(os.environ if env is None else env)
+    home = Path(env['HOME']) if env.get('HOME') else Path.home()
+    env = {k: env[k] for k in ('XDG_RUNTIME_DIR', 'WAYLAND_DISPLAY', 'XDG_ACTIVATION_TOKEN') if k in env}
     env.update(HOME=str(home), PATH='/usr/bin', LANG='C.UTF-8')
     child = subprocess.Popen([str(home / '.local/bin/whisptastic'), *args], env=env, cwd='/', stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=stderr, start_new_session=True)
@@ -135,9 +137,9 @@ def launch_window(*args, stderr=subprocess.DEVNULL):
     return child
 
 
-def window_files():
+def window_files(home=None):
     """State of every file a window reads while it is built: the program, the settings and the user's GTK style."""
-    home, app = Path.home(), Path(__file__).parent
+    home, app = Path(home) if home else Path.home(), Path(__file__).parent
     if app.parent.name == 'releases':  # an update moves `current`: only the links of the program folder then change
         app = app.parent.parent
     paths = [SETTINGS, home / '.local/bin/whisptastic']
@@ -164,11 +166,12 @@ class Spare:
     ACK = b'\x06'  # the window's answer, before it takes the dictation lock
     ANSWER_SECONDS = 0.2  # a waiting window answers in about 2 ms, a busy or swapped-out one later
 
-    def __init__(self, host):
+    def __init__(self, host, env=None):
         self.lock = threading.Lock()
         self.cancelled = False
-        self.files = window_files()  # before the start: a file replaced while the window loads counts as changed
-        self.child = launch_window('--host', host, '--relay', '--spare')
+        self.home = env.get('HOME') if env else None
+        self.files = window_files(self.home)  # before the start: a file replaced while the window loads counts as changed
+        self.child = launch_window('--host', host, '--relay', '--spare', env=env)
 
     def cancel(self):
         """Kill a spare whose take() may still wait in another thread, leaving pipes open for that thread to close."""
@@ -181,7 +184,7 @@ class Spare:
         """The process, now the window of this key press, or None: then it has been ended and a fresh one is needed."""
         out = self.child.stdout
         try:
-            same = self.files == window_files()
+            same = self.files == window_files(self.home)
             with self.lock:
                 ok = same and not self.cancelled
                 if ok:
@@ -221,6 +224,7 @@ class Dictation:
     """
     KILL_AFTER = 1.2  # s after close() or expect_exit() before a window that still runs is killed (by poll)
     stderr = subprocess.DEVNULL  # the installer's opening check keeps the window's errors
+    env = None  # of the client the window is for, else this process' (launch_window)
     AGAIN = object()  # the window's reply when the user asked for the last dictation again (no text in it)
 
     def __init__(self):
@@ -262,7 +266,7 @@ class Dictation:
                         return
                 child = launch_window('--host', host, *(['--relay'] if relay else []),
                                       *([f'--start-right-ctrl={right_ctrl}'] if right_ctrl else []), *self.extra_args(),
-                                      stderr=self.stderr)
+                                      stderr=self.stderr, env=self.env)
             with self.lock:
                 self.spare = None
                 self.child = child
@@ -532,15 +536,12 @@ def fill_draft(draft, produce):
 # A reply carries at most MAX_TEXT bytes of text. JSON (ensure_ascii=False) escapes " and \ to two bytes each; control
 # characters would take six, but clean_text never lets one through, so a valid reply is never longer than this. The text limit itself is checked after decoding (clean_text).
 MAX_REPLY = 2 * MAX_TEXT + 1024
-PENDING_DIR = 'whisptastic-pending'  # in $XDG_RUNTIME_DIR, not in the agent's TMPDIR where its tools write
 RELAY_ID = re.compile(r'relay-[0-9a-f]{16}')
 TAKE_SECONDS = 8  # the relay's delivery window, measured from its first editor key
-TAKING = '.taking'  # suffix of a text an editor took and is writing into the draft right now
-RETRY_MARK = '.retry'
 # A queued key is read once Codex answers again, which can take seconds. The relay marks the keys the user types
 # (note_user_key), so this only limits how long a key it did not recognize stays without an editor.
 LEFTOVER_SECONDS = 30
-USER_KEY = 1  # the retry mark's time while a key the user typed is on its way to the agent
+USER_KEY = -1.0  # the retry mark while a key the user typed is on its way to the agent
 KEEP_SECONDS = 600  # an undelivered text is offered again on the next dictation key for this long
 # The dictation window reports a handover that takes this long, first neutrally, then as not taken (with its sound).
 # Measured over 10 runs per agent: the editor took the text within 0.30 s (Claude Code, first run) and
@@ -549,217 +550,97 @@ LATE_SECONDS = 2
 FAIL_SECONDS = 6
 
 
-def pending_path(relay_id, create=False):
-    """Pending text of one relay in a private 0700 folder."""
-    if not RELAY_ID.fullmatch(relay_id or ''):
+_editor = None  # this editor's connection to the daemon; holding it holds the text it took
+
+
+def editor_link():
+    """The connection of this editor to the daemon, for the relay of its agent. VoiceError without one."""
+    global _editor
+    relay_id = os.environ.get('WHISPTASTIC_RELAY', '')
+    if not RELAY_ID.fullmatch(relay_id):
         raise VoiceError('Invalid relay id.')
-    return pending_dir(create) / relay_id
+    if _editor is None or _editor.relay_id != relay_id:
+        _release()
+        _editor = ipc.Editor(relay_id)
+    return _editor
 
 
-def pending_dir(create=False):
-    folder = runtime_dir() / PENDING_DIR
-    if create:
-        try:
-            os.mkdir(folder, 0o700)
-        except FileExistsError:
-            pass
-    info = os.lstat(folder)
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise VoiceError('Unsafe Whisptastic folder.')
-    return folder
-
-
-def write_pending(path, text):
-    """Atomic: a half-written file is never visible (temporary name, then rename)."""
-    data = json.dumps({'version': 1, 'text': text.decode('utf-8')}, ensure_ascii=False).encode('utf-8')
-    i18n.write_private(path, data)
-
-
-def taking_path(path):
-    return path.with_name(path.name + TAKING)
+def _release():
+    """End this editor's connection: a text it took and did not confirm stays with the daemon."""
+    global _editor
+    if _editor is not None:
+        _editor.close()
+        _editor = None
 
 
 def take_pending():
     """Text the relay of this agent finished, consumed exactly once and only right after the relay
     pressed Ctrl+G. None if there is none, so the editor opens the user's normal editor instead.
-    The text stays claimed (TAKING) until the editor calls taken() or give_back(): the relay reports the
+    The text stays claimed until the editor calls taken() or give_back(): the relay reports the
     hand-over done only then, never while the draft is still unwritten."""
     try:
-        path = pending_path(os.environ.get('WHISPTASTIC_RELAY', ''))
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-    except (OSError, VoiceError):
+        text = editor_link().call('take').get('text')
+        if not isinstance(text, str):
+            return None
+        return clean_text(text.encode('utf-8'), speech=False).encode('utf-8') or None
+    except VoiceError:
         return None
-    claim = taking_path(path)
+
+
+def _tell(name, **args):
     try:
-        info = os.fstat(fd)
-        # abs(): a clock set back a little (NTP) since the relay's request must not refuse the text
-        if abs(time.time() - info.st_mtime) > TAKE_SECONDS:
-            os.close(fd)
-            return None  # not requested just now: the user pressed Ctrl+G, leave it for the relay
-        # held until this editor process ends: while it writes the draft, the relay never takes the text back
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        os.rename(path, claim)  # exactly once: a second editor finds nothing
-        now = os.stat(claim, follow_symlinks=False)
-    except OSError:
-        os.close(fd)
-        return None
-    if (now.st_dev, now.st_ino) != (info.st_dev, info.st_ino):  # replaced between open and rename: not ours
-        try:
-            os.rename(claim, path)
-        except OSError:
-            pass
-        os.close(fd)
-        return None
-    try:
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077
-                or info.st_nlink != 1):
-            raise ValueError
-        reply = json.loads(os.read(fd, MAX_REPLY + 1).decode('utf-8'))
-        if reply.get('version') != 1 or not isinstance(reply.get('text'), str):
-            raise ValueError
-        text = clean_text(reply['text'].encode('utf-8'), speech=False).encode('utf-8')
-        if not text:
-            raise ValueError
-        _claims.append(fd)  # closed (lock released) by taken(), give_back() or the end of this process
-        return text
-    except (OSError, ValueError, AttributeError, VoiceError):
-        _unlink(claim)  # rejected: it never stays behind
-        os.close(fd)
-        return None
-
-
-_claims = []
-
-
-def _release():
-    while _claims:
-        os.close(_claims.pop())
-
-
-# The relay keeps a descriptor to the offered inode. Mark it before unlinking so a lost
-# directory entry cannot impersonate a successful draft write, even on a full disk.
-TAKEN_MTIME_NS = 0
+        editor_link().call(name, **args)
+    except VoiceError:
+        pass  # the daemon ended: its text went with it, and the relay says so
 
 
 def taken():
     """The editor wrote the taken text into the draft: the hand-over is done."""
-    if _claims:
-        try:
-            os.utime(_claims[-1], ns=(TAKEN_MTIME_NS, TAKEN_MTIME_NS))
-        except OSError:
-            pass  # still remove the claim: a written draft must not be offered twice
-    try:
-        _unlink(taking_path(pending_path(os.environ.get('WHISPTASTIC_RELAY', ''))))
-    except (OSError, VoiceError):
-        pass
+    _tell('taken')
     _release()
 
 
-def _unlink(path):
-    try:
-        os.unlink(path)
-    except OSError:
-        pass
-
-
-def give_back(text):
-    """The draft could not take a pending text: store it again, already outside the delivery window, so
+def give_back():
+    """The draft could not take a pending text: the daemon keeps it, already outside the delivery window, so
     the relay reports "not taken" and the next Ctrl+Alt+V offers it again. The dictation is never lost."""
-    try:
-        path = pending_path(os.environ.get('WHISPTASTIC_RELAY', ''), create=True)
-        write_pending(path, text)
-        old = time.time() - TAKE_SECONDS - 1
-        os.utime(path, (old, old), follow_symlinks=False)
-        _unlink(taking_path(path))
-    except (OSError, VoiceError):
-        pass
-    _release()  # a claim left behind (the write failed) goes back to the relay at its deadline
-
-
-def retry_mark(relay_id, create=False):
-    """Exists once the relay pressed the editor key again for one text, or the user typed it during a handover. Its
-    time is that of the last editor run since then (0: none yet), or USER_KEY."""
-    return pending_path(relay_id, create).with_suffix(RETRY_MARK)
-
-
-def mark_retry(relay_id):
-    path = retry_mark(relay_id, create=True)
-    os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
-    if os.stat(path, follow_symlinks=False).st_mtime != USER_KEY:
-        os.utime(path, (0, 0), follow_symlinks=False)
-
-
-def note_user_key(relay_id, handover):
-    """The user typed the editor key: the next editor start without a dictation is theirs. During a handover a retry
-    can still follow, so the key is kept even before there is one. Otherwise no mark means nothing was retried."""
-    try:
-        path = retry_mark(relay_id, create=handover)
-        if handover:
-            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600))
-        os.utime(path, (USER_KEY, USER_KEY), follow_symlinks=False)
-    except (OSError, VoiceError):
-        pass
-
-
-def forget_retries(relay_id):
-    """Drops the mark of an earlier text. A key the user typed that no editor has served yet stays noted."""
-    try:
-        path = retry_mark(relay_id)
-        if os.stat(path, follow_symlinks=False).st_mtime != USER_KEY:
-            os.unlink(path)
-    except (OSError, VoiceError):
-        pass
+    _tell('give_back')
+    _release()
 
 
 def leftover_key():
     """True if this editor start comes from a key the relay queued behind one an editor has already served."""
     try:
-        ended = os.stat(retry_mark(os.environ.get('WHISPTASTIC_RELAY', '')), follow_symlinks=False).st_mtime
-    except (OSError, VoiceError):
+        return bool(editor_link().call('leftover_key').get('leftover'))
+    except VoiceError:
         return False
-    return ended != USER_KEY and abs(time.time() - ended) <= LEFTOVER_SECONDS
 
 
 def editor_done(users_own):
     """The quiet time starts here. Only the user's own editor uses up the key they typed: queued behind a dictation,
     it still has to open one."""
+    _tell('editor_done', users_own=users_own)
+
+
+def register_editor():
+    """Tell the daemon that the user's own editor is open from this agent, so the relay presses no editor key into it
+    (ipc.Mailbox.editor_open). The connection lasts as long as this process, never with a daemon the editor starts
+    (emacs --daemon, a VS Code server): the socket is close-on-exec. False without a relay."""
     try:
-        mark = retry_mark(os.environ.get('WHISPTASTIC_RELAY', ''))
-        if users_own or os.stat(mark, follow_symlinks=False).st_mtime != USER_KEY:
-            os.utime(mark, follow_symlinks=False)
+        if RELAY_ID.fullmatch(os.environ.get('WHISPTASTIC_RELAY', '')):
+            link = ipc.connect('editor', relay=os.environ['WHISPTASTIC_RELAY'])
+            link.call({'call': 'editing'})
+            _editing.append(link)
+            return True
     except (OSError, VoiceError):
         pass
+    return False
 
 
-def editor_lock(relay_id):
-    """Path of the lock the user's own editor holds while it is open (see user_editor)."""
-    return pending_path(relay_id, create=True).with_suffix('.editor')
+_editing = []
 
 
-def live_lock(relay_id):
-    """Path of the lock a relay holds while it lives, once it has stored a text."""
-    return pending_path(relay_id, create=True).with_suffix('.live')
-
-
-def take_editor_lock():
-    """Exclusive lock on this relay's editor lock file, or None (no relay, or it cannot be had). Close-on-exec: only
-    this process holds it, never a daemon the editor starts (emacs --daemon, a VS Code server)."""
-    try:
-        fd = os.open(editor_lock(os.environ.get('WHISPTASTIC_RELAY', '')),
-                     os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-    except (OSError, VoiceError):
-        return None
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        os.utime(fd)  # a held lock is never too old for remove_stale
-        return fd
-    except OSError:
-        os.close(fd)
-        return None
-
-
-def run_holding(fd, argv):
-    """Run the editor as a child and hold the lock until it exits, like git waits for its editor. Ctrl+C and
+def run_holding(argv):
+    """Run the editor as a child and keep the daemon told of it until it exits, like git waits for its editor. Ctrl+C and
     Ctrl+\\ belong to the editor, this process only waits and passes the exit status on."""
     pid = os.fork()
     if pid == 0:
@@ -773,7 +654,8 @@ def run_holding(fd, argv):
         _, status = os.waitpid(pid, 0)
     except ChildProcessError:
         status = 0
-    os.close(fd)
+    while _editing:
+        _editing.pop().close()
     code = os.waitstatus_to_exitcode(status)
     sys.exit(128 - code if code < 0 else code)  # killed by a signal: 128 + n, as a shell reports it
 
@@ -783,7 +665,7 @@ def user_editor(args, own=OWN_EDITORS):
 
     WHISPTASTIC_USER_EDITOR holds the earlier $VISUAL or $EDITOR. Like git, it is run through the shell, so
     "code --wait" works. Without one (or if it points back to Whisptastic): nano, then vi. While it is open, the
-    relay's editor lock is held (see take_editor_lock), so the relay never presses Ctrl+G into it.
+    daemon knows of it (see register_editor), so the relay never presses Ctrl+G into it.
     """
     editor = os.environ.get('WHISPTASTIC_USER_EDITOR', '').strip()
     if editor and Path(editor.split()[0]).name not in own:
@@ -792,10 +674,9 @@ def user_editor(args, own=OWN_EDITORS):
         argv = next(([f, '--', *args] for f in ('/usr/bin/nano', '/usr/bin/vi') if os.access(f, os.X_OK)), None)
         if argv is None:
             raise FileNotFoundError('no editor')
-    lock = take_editor_lock()
-    if lock is None:
+    if not register_editor():
         os.execv(argv[0], argv)
-    run_holding(lock, argv)
+    run_holding(argv)
 
 
 def normal_editor(args):
@@ -815,11 +696,11 @@ def deliver_to_draft(text, open_draft):
         with open_draft() as draft:
             written = fill_draft(draft, lambda _parent: text)
     except (OSError, KeyError, ValueError, TypeError, AttributeError, VoiceError):
-        give_back(text)
+        give_back()
         print(t('editor.failed'), file=sys.stderr)
         return 1
     if not written:  # the agent ended meanwhile: the text stays for the next dictation key
-        give_back(text)
+        give_back()
         return 1
     taken()
     return 0
