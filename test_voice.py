@@ -10711,8 +10711,8 @@ class RelayWindowTests(unittest.TestCase):
         with patch('sys.stdout', stdout), patch.object(self.w.loop, 'run', loop), \
                 patch.object(self.w.window, 'present'), patch.object(self.w, 'show_now'), \
                 patch.object(self.w, 'microphone'), patch('voice.runtime_dir', return_value=self.lock_path.parent), \
-                patch('voice.lock_runtime', return_value=os.open(os.devnull, os.O_RDONLY)), \
-                patch('voice.Audio', return_value=self.w.audio), patch('voice.add_unix_signal'), \
+                patch('voice.open_dictation', return_value=(os.open(os.devnull, os.O_RDONLY), self.w.audio)), \
+                patch('voice.add_unix_signal'), \
                 patch('voice.GLib.timeout_add'):
             self.assertEqual(self.w.run(), 0)
         return stdout.getvalue()
@@ -10972,8 +10972,8 @@ class RelayWindowTests(unittest.TestCase):
                 patch.object(self.w.loop, 'run', loop), patch.object(self.w.window, 'present'), \
                 patch.object(self.w, 'show_now'), patch.object(self.w, 'microphone'), \
                 patch('voice.runtime_dir', return_value=self.lock_path.parent), \
-                patch('voice.lock_runtime', return_value=os.open(os.devnull, os.O_RDONLY)), \
-                patch('voice.Audio', return_value=self.w.audio), patch('voice.add_unix_signal'), \
+                patch('voice.open_dictation', return_value=(os.open(os.devnull, os.O_RDONLY), self.w.audio)), \
+                patch('voice.add_unix_signal'), \
                 patch('voice.GLib.timeout_add'):
             self.assertEqual(self.w.run(), 0)
         self.assertEqual(replies, [b'{"version": 1, "text": "Hallo Welt", "closes": true, "hides": true}\n'])
@@ -12091,8 +12091,8 @@ class WindowLifecycleBaselineTests(unittest.TestCase):
         self.w.fail(voice.VoiceError('fatal'))
         self.assertEqual(self.w.state, 'error')
         self.w.runtime = Path('/run/test')
-        with (patch('voice.Audio', return_value=Mock(size=0, segments=0)),
-              patch('voice.lock_runtime', return_value=os.open(os.devnull, os.O_RDONLY))):
+        fresh = (os.open(os.devnull, os.O_RDONLY), Mock(size=0, segments=0))
+        with patch('voice.open_dictation', return_value=fresh):
             self.w.reset()
         self.assertEqual(self.w.state, 'pause')
 
