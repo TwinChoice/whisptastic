@@ -76,3 +76,10 @@ jobs:
           mkdir -p /tmp/tester && chown 4242:4242 /tmp/tester
           setpriv --reuid=4242 --regid=4242 --clear-groups env HOME=/tmp/tester \
             python3 -B tools/run_tests.py --direct --shard "${{ matrix.shard }}/2" -j "$(nproc)"
+
+      - name: Window and relay tests as if inside WSL2
+        # is_wsl() goes by this variable. What only a real WSL2 has, such as WSLg's late keyboard reports, stays untested.
+        if: matrix.target.name == 'fedora-44'
+        run: |
+          setpriv --reuid=4242 --regid=4242 --clear-groups env HOME=/tmp/tester WSL_DISTRO_NAME=Ubuntu \
+            python3 -B tools/run_tests.py --direct --shard "${{ matrix.shard }}/2" -j "$(nproc)" test_voice

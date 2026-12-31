@@ -38,7 +38,9 @@ Tests der Shell-Integration. Dieses weston hat keine Eingabegeräte, und ohne si
 Tests, die das offene Mikrofonmenü brauchen, werden dort übersprungen, der virtuelle KWin oben führt sie aus. Der
 erste Shard jeder Distribution prüft außerdem `install.sh`, `right-ctrl-service`, alle
 acht Starter in `bin/`, `shell-init.sh` mit bash und zsh, `shell-init.fish` mit fish, das JavaScript-Harness und den
-Modellkatalog; ein Syntaxfehler in einer dieser Dateien lässt den Job fehlschlagen.
+Modellkatalog; ein Syntaxfehler in einer dieser Dateien lässt den Job fehlschlagen. Auf Fedora läuft `test_voice` ein
+zweites Mal mit gesetztem `WSL_DISTRO_NAME`, damit auch der Code für WSL2 getestet wird; einen Lauf in einem echten
+WSL2 ersetzt das nicht.
 
 Abgedeckt: Space-Modi, Start beim Drücken, Verwerfen mit Rückfrage, Startschutz, Fokusverlust, behaltene Aufnahmen nach Ausfällen,
 Signalverlust, das 15-Minuten-Limit, die Vorschau ohne Agent (nicht kopierter Text, kopierter Teil, nächstes Diktat),
