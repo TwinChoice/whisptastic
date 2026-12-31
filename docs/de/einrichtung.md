@@ -184,10 +184,17 @@ Was es macht:
    in `models/.download.*` liegen. Meldet der Installer fehlende Schreibrechte, stell sie für den genannten Ordner
    wieder her und starte den Installer erneut. Stimmt die Prüfsumme nach dem Fortsetzen nicht, lädt der Installer
    das Modell einmal von vorn.
-5. Kopiert das Programm nach `~/.local/share/whisptastic/` (abweichende Dateien einer älteren Installation ohne Manifest
-   werden vorher nach `~/.local/share/whisptastic/.bak.<Zeitstempel>/` gesichert) und übersetzt die Python-Module dort
-   nach `__pycache__/`, damit das nicht jeder Start tun muss. Python gleicht jede übersetzte Datei mit ihrer Quelle ab.
-   Nach einem Upgrade des System-Pythons den Installationsbefehl erneut ausführen; bis dahin übersetzt jeder Start selbst.
+5. Schreibt das Programm nach `~/.local/share/whisptastic/releases/<Version>/`, übersetzt die Python-Module dort, damit
+   das nicht jeder Start tun muss, und stellt erst dann `~/.local/share/whisptastic/current` in einem Schritt auf diesen
+   Ordner um. Die gewohnten Pfade in `~/.local/share/whisptastic/` sind Links über `current` (`VERSION` bleibt eine normale
+   Datei). Ein Update ändert nie einen Release-Ordner an Ort und Stelle; die Version vor der aktuellen bleibt erhalten,
+   ältere werden entfernt. Eine frühere Installation mit den Dateien direkt im Programmordner wechselt beim nächsten
+   Update auf diesen Aufbau (abweichende Dateien einer Installation ohne Manifest werden vorher nach
+   `~/.local/share/whisptastic/.bak.<Zeitstempel>/` gesichert). Dieser erste Umzug geschieht nicht in einem Schritt: Wird
+   er abgebrochen oder fällt der Strom aus, den Installationsbefehl aus einer frischen Kopie erneut ausführen.
+   Einstellungen und Wörterbuch bleiben in `~/.config/whisptastic/`, getrennt davon. Python gleicht jede übersetzte Datei
+   mit ihrer Quelle ab. Nach einem Upgrade des System-Pythons den Installationsbefehl erneut ausführen; bis dahin
+   übersetzt jeder Start selbst.
 6. Legt `whisptastic`, `whisptastic-agent`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` und `pi-voice` in
    `~/.local/bin/` ab, dazu Icon und Menüeintrag, und entfernt alte `herdr-voice`-Dateien nur, wenn sie
    nachweislich von Whisptastic stammen.

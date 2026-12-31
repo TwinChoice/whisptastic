@@ -22,6 +22,12 @@ HANDED_OVER = ('HERE', 'RERUN', 'IN_TARGET', 'IS_CHECKOUT', 'SYSTEM_BIN', 'WSL_O
                'LOGIN_SHELL', 'LOCALE')
 
 
+def flush_output():
+    """A closed pipe or terminal must not keep a command from running or a message about the cleanup from ending it."""
+    with contextlib.suppress(OSError, ValueError):
+        sys.stdout.flush()
+
+
 def say(text=''):
     sys.stdout.write(text + '\n')
     sys.stdout.flush()
@@ -33,9 +39,10 @@ def put_out(text):
 
 
 def complain(text):
-    sys.stdout.flush()
-    sys.stderr.write(text + '\n')
-    sys.stderr.flush()
+    flush_output()
+    with contextlib.suppress(OSError, ValueError):
+        sys.stderr.write(text + '\n')
+        sys.stderr.flush()
 
 
 def stop(text, status=1):
@@ -69,9 +76,10 @@ def on_signal(number, _frame):
         act_on(number)
 
 
-def catch_signals():
-    for number in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
-        signal.signal(number, on_signal)
+def catch_signals(numbers=(signal.SIGINT, signal.SIGHUP, signal.SIGTERM), handler=on_signal):
+    for number in numbers:
+        if signal.getsignal(number) != signal.SIG_IGN:  # nohup hands an ignored SIGHUP down, and it stays ignored
+            signal.signal(number, handler)
 
 
 @contextlib.contextmanager
@@ -88,7 +96,7 @@ def signals_wait():
 
 def start(command, **kwargs):
     """subprocess.run that a signal does not cut short."""
-    sys.stdout.flush()
+    flush_output()
     with signals_wait():
         return subprocess.run(command, **kwargs)
 
@@ -154,6 +162,13 @@ def own_python(*args):
     # For Whisptastic's own Python files. Their bytecode in __pycache__ holds only a hash of the source, so a changed
     # one would run although the source matches the file list. With this prefix Python finds no bytecode.
     return ['/usr/bin/python3', '-B', '-X', 'pycache_prefix=/dev/null', *args]
+
+
+def open_closed_streams():
+    """Python has None for a stream that was closed at the start, and a file opened later would take its number."""
+    for name, mode in (('stdin', 'r'), ('stdout', 'w'), ('stderr', 'w')):
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, mode))
 
 
 def setup(argv):

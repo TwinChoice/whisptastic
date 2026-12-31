@@ -88,7 +88,8 @@ Release `VERSION` auf die nächste Nummer mit `-dev` setzen.
 | `macos.py`, `mac_launch.py`, `mac/`, `install-macos.sh` | experimentelles macOS-Backend, Starter, Swift-CoreAudio-Rekorder, `sandbox-exec`-Profile und Installer (Apple Silicon) |
 | `models.json` | Modellkatalog |
 | `voice.css`, `whisptastic.svg`, `whisptastic-mark.svg`, `icons/` | Aussehen (hell und dunkel), App-Icon, Zeichen, symbolische Icons |
-| `install.sh` | Einrichtung und Prüfung für Linux und WSL2 |
+| `install.sh` | Einrichtung und Prüfung für Linux und WSL2: prüft, was zum Start von Python nötig ist, und übergibt dann an `installer/` |
+| `installer/` | der übrige Installer in Python: `main.py` (Stufen), `ui.py` (Ausgabe), `manifest.py` (Besitznachweis und Zurücksetzen), `releases.py` (Release-Ordner und `current`), `shell_rc.py`, `engine.py`, `check.py`; `legacy_hashes.json` listet die Dateien der Versionen vor 1.7, `extensions/` die Erweiterungen für Pi und OMP |
 | `opencheck.py` | die letzte Stufe des Installers: öffnet das Fenster über den Menüeintrag und über das Relay |
 | `scripts/check.sh`, `tools/sandbox.sh`, `tools/run_tests.py` | lokales Test-Gate sowie Sandboxes mit eigenem virtuellen Bildschirm, Session-Bus und Tonserver |
 | `tools/mac/` | Prüfungen und Workflow für Tests des macOS-Builds auf einem gehosteten Mac |

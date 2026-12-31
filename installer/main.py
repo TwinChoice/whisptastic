@@ -460,6 +460,7 @@ def interrupted():
 
 
 def main():
+    base.open_closed_streams()
     init()
     base.catch_signals()
     status = 0
@@ -473,11 +474,12 @@ def main():
     except OSError as error:
         complain(f'{error.filename}: {error.strerror}' if error.filename else str(error))
         status = 1
-    try:
-        if kept.dir:
-            kept.restore()
-        cleanup()
-        unlock()
-    except base.Interrupted:
-        interrupted()
+    finally:  # whatever ends the run, an unforeseen error too: the earlier version goes back
+        try:
+            if kept.dir:
+                kept.restore()
+            cleanup()
+            unlock()
+        except base.Interrupted:
+            interrupted()
     raise SystemExit(status)

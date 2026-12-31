@@ -5,6 +5,9 @@ active one. An update fills a new folder and then moves `current`, one rename: a
 release as a whole, a start after it the new one. Every program path keeps its old name as a link through `current`, so
 launchers, extensions and shell files need no change.
 
+The first move from an install with its files in the program folder is not one step: after the switch it replaces them
+with those links one by one, and a run killed in between leaves old and new mixed until the next run.
+
 VERSION is also a plain file in the program folder: an earlier get-whisptastic.sh refuses to install an older release by
 reading it and takes no link for it.
 """

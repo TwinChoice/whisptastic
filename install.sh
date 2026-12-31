@@ -195,7 +195,7 @@ export "WT_OS_ID=${ID:-}" "WT_OS_ID_LIKE=${ID_LIKE:-}"
 export "WT_LOGIN_SHELL=${SHELL:-}" "WT_LOCALE=${LC_ALL:-${LC_CTYPE:-${LANG:-}}}"
 # The package is loaded from its folder, not by name: Python's own installer module of the same name must not take its
 # place, and a file in this folder must not take the place of one of Python's. pycache_prefix: see installer/base.py.
-exec /usr/bin/python3 -I -B -X pycache_prefix=/dev/null -c '
+exec /usr/bin/python3 -I -B -X utf8 -X pycache_prefix=/dev/null -c '
 import importlib.util, sys
 here = sys.argv.pop(1)
 folder = here + "/installer"

@@ -73,6 +73,16 @@ def pyc_blocked(path):
     return os.path.islink(path) or (os.path.exists(path) and not (os.path.isfile(path) and os.access(path, os.R_OK)))
 
 
+def keeps_unchangeable(directory):
+    """Whether a __pycache__ has to stay as it is, such as one root left behind."""
+    if not run.CHECK:
+        call('chmod', '700', '--', directory, stderr=subprocess.DEVNULL)  # fails on a folder root left behind
+    if os.access(directory, os.R_OK | os.W_OK | os.X_OK):
+        return False
+    ui.info(f'kept {directory} (no permission to change it); Python may compile at every start')
+    return True
+
+
 def compile_modules(folder, changed_files=()):
     """Without bytecode every start compiles the modules again. Checked hashes make Python compare the source itself, so
     a module replaced or put back without its bytecode never runs old code. The program runs without bytecode too, so
@@ -81,12 +91,8 @@ def compile_modules(folder, changed_files=()):
     if os.path.islink(cache) or (os.path.exists(cache) and not os.path.isdir(cache)):
         ui.info(f'kept {cache} (not a folder); Python may compile at every start')
         return
-    if os.path.isdir(cache):
-        if not run.CHECK:
-            call('chmod', '700', '--', cache, stderr=subprocess.DEVNULL)  # fails on a folder root left behind
-        if not os.access(cache, os.R_OK | os.W_OK | os.X_OK):
-            ui.info(f'kept {cache} (no permission to change it); Python may compile at every start')
-            return
+    if os.path.isdir(cache) and keeps_unchangeable(cache):
+        return
     # a start_*.py runs as the main script, which Python never caches
     modules = [name for name in PROGRAM_FILES
                if name.endswith('.py') and '/' not in name and not name.startswith('start_')]
@@ -115,12 +121,15 @@ def compile_modules(folder, changed_files=()):
             changed += put('pyc', 0o600, path, file.read(), group=group) != 'same'
     # Bytecode of a module no longer shipped, or of the Python before an upgrade, or of an install without releases
     stems = {module[:-3] for module in modules}
+    directories = [cache]
+    flat = f'{run.TARGET}/__pycache__'
+    if flat != cache and not (os.path.isdir(flat) and not os.path.islink(flat) and keeps_unchangeable(flat)):
+        directories.append(flat)
     old = []
-    for directory in dict.fromkeys((cache, f'{run.TARGET}/__pycache__')):
+    for directory in directories:
         if os.path.isdir(directory) and not os.path.islink(directory):
             old += [f'{directory}/{name}' for name in sorted(os.listdir(directory)) if name.endswith('.pyc')]
-    old += [path for path in manifest.map
-            if path.endswith('.pyc') and os.path.dirname(path) in (cache, f'{run.TARGET}/__pycache__')]
+    old += [path for path in manifest.map if path.endswith('.pyc') and os.path.dirname(path) in directories]
     for path in old:
         if path in wanted:
             continue

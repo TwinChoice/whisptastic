@@ -16,7 +16,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from .base import call, complain, disp, join_comma, output, put_out, run, signals_wait, size_of
+from .base import call, catch_signals, complain, disp, join_comma, output, put_out, run, signals_wait, size_of, waiting
 from .engine import log
 from .manifest import kept
 from .ui import ui
@@ -271,12 +271,11 @@ def fetch(model, path, job=False):
             try:
                 with signals_wait():
                     child = subprocess.Popen(command, stdout=answer, stderr=errors)
-                    try:
-                        status = child.wait()
-                    except Stopped:
-                        child.kill()
-                        child.wait()
-                        raise
+                    if job:
+                        downloads.transfer = child
+                        if waiting['signal']:  # stopped while curl was starting
+                            child.kill()
+                    status = child.wait()
             except OSError:
                 status = 127
             finally:
@@ -477,6 +476,7 @@ class Downloads:
     def __init__(self):
         self.pid = 0
         self.file = self.target = self.state = ''
+        self.transfer = None  # in the job: its curl
         self.active = None  # (model, path)
 
     def start(self):
@@ -516,13 +516,19 @@ class Downloads:
         def end(*_):
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
             signal.signal(signal.SIGHUP, signal.SIG_IGN)
-            raise Stopped
+            if not waiting['commands']:
+                raise Stopped
+            # As in a shell, the running command ends first, or a finished model could stay unpublished. A transfer
+            # may run for hours, so curl alone is ended.
+            waiting['signal'] = signal.SIGTERM
+            if self.transfer and self.transfer.returncode is None:
+                self.transfer.kill()
 
         # Ctrl+C reaches no background job, so on an interrupt the parent ends this one with SIGTERM. A closed terminal
         # sends SIGHUP as well.
         signal.signal(signal.SIGINT, signal.SIG_IGN)
-        signal.signal(signal.SIGTERM, end)
-        signal.signal(signal.SIGHUP, end)
+        signal.signal(signal.SIGTERM, end)  # the parent's stop, always
+        catch_signals((signal.SIGHUP,), end)
         try:
             signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
             if run.lock_fd is not None:

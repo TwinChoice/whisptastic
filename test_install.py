@@ -20,6 +20,7 @@ import pty
 import py_compile
 import re
 import select
+import shlex
 import shutil
 import signal
 import socket
@@ -2498,8 +2499,9 @@ class InstallerCompiledModulesTests(unittest.TestCase):
         self.assertIn('Python files not compiled', res.stdout)
 
     def update_around(self, *said):
-        """A repair of the active release must run although something in its __pycache__ is in the way, and --check
-        must agree. A new version gets a folder of its own, where nothing can be in the way."""
+        """A repair of the active release, or the move of a flat install into one, must run although something in a
+        __pycache__ is in the way, and --check must agree. A new version gets a folder of its own, where nothing can be
+        in the way."""
         (self.target / 'THIRD_PARTY.md').unlink()
 
         res = self.sb.run_install()
@@ -2547,6 +2549,22 @@ exec /usr/bin/chmod "$@"
 
         self.update_around('__pycache__ (no permission to change it); Python may compile at every start')
 
+        self.assertEqual(_home_state(cache), before)
+
+    def test_a_bytecode_folder_of_root_does_not_stop_the_move_to_a_release(self):
+        _write_exec(self.sb.fakebin / 'chmod', """#!/usr/bin/bash
+[[ ${!#} == */__pycache__ ]] && { echo 'chmod: Operation not permitted' >&2; exit 1; }
+exec /usr/bin/chmod "$@"
+""")
+        _flatten(self.target)
+        cache = self.target / '__pycache__'
+        cache.chmod(0o500)
+        self.addCleanup(cache.chmod, 0o700)
+        before = _home_state(cache)
+
+        self.update_around(f'{cache.name} (no permission to change it); Python may compile at every start')
+
+        self.assertTrue((self.target / 'current').is_symlink())
         self.assertEqual(_home_state(cache), before)
 
 
@@ -3924,6 +3942,43 @@ out.write_bytes(good)""")
                 self.assertEqual(res.returncode, code, res.stdout + res.stderr)
                 self._assert_download_gone()
 
+    def test_a_run_under_nohup_goes_on_when_the_terminal_closes(self):
+        """Source: review of the Python port; a signal ignored at the start stayed ignored in the Bash installer."""
+        self.addCleanup(signal.signal, signal.SIGHUP, signal.signal(signal.SIGHUP, signal.SIG_IGN))
+        # The build's parent is the installer, curl's is the download job.
+        self._overlap("os.kill(os.getppid(), signal.SIGHUP); wait_for(root / 'fetched')", """
+os.kill(os.getppid(), signal.SIGHUP)
+time.sleep(0.3)
+out.write_bytes(good)
+(root / 'fetched').touch()
+""")
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(len(self.curl_pids.read_text(encoding='utf-8').split()), 1)
+        self.assertEqual(self.model.read_bytes(), self.sb.default_model_bytes)
+
+    def test_a_stop_of_the_download_job_lets_it_finish_publishing(self):
+        """Source: review of the Python port; Bash let the running command end, so a finished model got its name."""
+        stopped, checks = self.sb.root / 'stopped', self.sb.root / 'checks'
+        # The check of the finished file runs in the publishing command, whose parent is the job.
+        _write_exec(self.sb.fakebin / 'sha256sum', f"""#!/usr/bin/bash
+if [[ ${{!#}} == /proc/self/fd/* ]]; then
+  echo >>{shlex.quote(str(checks))}
+  if [[ ! -e {shlex.quote(str(stopped))} ]]; then
+    touch {shlex.quote(str(stopped))}
+    kill -TERM "$(/usr/bin/awk '/^PPid:/ {{ print $2 }}' "/proc/$PPID/status")"
+    /usr/bin/sleep 0.5
+  fi
+fi
+exec /usr/bin/sha256sum "$@"
+""")
+        self._overlap("wait_for(root / 'stopped')", 'out.write_bytes(good)')
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertTrue(stopped.exists())
+        self.assertEqual(len(checks.read_text(encoding='utf-8').splitlines()), 1, 'the job did not publish the model')
+        self.assertEqual(self.model.read_bytes(), self.sb.default_model_bytes)
+
     def test_ctrl_c_during_the_build_ends_the_model_download(self):
         self._overlap('time.sleep(15)', 'time.sleep(15)')
         out, meta = self._run_in_pty_session([], ctrlc_marker=self.curl_pids)
@@ -4078,6 +4133,38 @@ exec /usr/bin/mv "$@"
 
         self.assertEqual(os.readlink(self.data / 'current'), 'releases/1.99.0')
         self.assertTrue((self.data / 'sound.py').read_text(encoding='utf-8').endswith('# 1.99.0\n'))
+
+    def test_an_unforeseen_end_after_the_switch_puts_the_earlier_release_back(self):
+        """Source: review of the Python port; the Bash installer put the earlier version back on every exit."""
+        first = os.readlink(self.data / 'current')
+        program = {name: (self.data / name).read_bytes() for name in ('sound.py', 'voice.py', 'VERSION')}
+        opening = self.sb.src / 'installer/opening.py'
+        shipped = opening.read_text(encoding='utf-8')
+        self.release_next('1.99.0')
+        for name, end in (('unexpected error', "raise RuntimeError('unforeseen')"),
+                          ('output that cannot be written',
+                           "import os; os.dup2(os.open('/dev/full', os.O_WRONLY), 1); print('x', flush=True)")):
+            with self.subTest(name):
+                # stage 8 runs after the switch
+                opening.write_text(f'{shipped}\n\ndef stage():\n    {end}\n', encoding='utf-8')
+
+                res = self.sb.run_install()
+
+                self.assertNotEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertEqual(os.readlink(self.data / 'current'), first)
+                self.assertEqual({name: (self.data / name).read_bytes() for name in program}, program)
+                self.assertEqual(self.releases(), [os.path.basename(first)])
+
+    @unittest.skipUnless('en_US.iso88591' in subprocess.run(['locale', '-a'], capture_output=True, text=True).stdout,
+                         'no Latin-1 locale here')
+    def test_an_update_in_a_latin_1_locale_prints_as_in_any_other(self):
+        """Source: review of the Python port, which could not print the notice about the settings here."""
+        (self.sb.home / '.local/state/whisptastic/ctrl-space-notice').unlink()
+        self.release_next('1.99.0')
+
+        res = self.install(LC_ALL='en_US.ISO-8859-1')
+
+        self.assertIn('Settings › Dictation key', res.stdout)
 
     def test_an_install_with_its_files_in_the_program_folder_moves_to_a_release(self):
         _flatten(self.data)
@@ -4341,6 +4428,16 @@ class InstallerRunningWindowTests(unittest.TestCase):
         self.addCleanup(os.close, lock)
 
         res = sb.run_install()
+
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn('Whisptastic is open', res.stderr)
+        self.assertEqual(_home_state(sb.home), before)
+
+        # Source: review of the Python port, which ended in a traceback where it asks to close the window.
+        wrapper = sb.root / 'without-stdin'
+        _write_exec(wrapper, f'#!/usr/bin/bash\nexec /usr/bin/bash {shlex.quote(str(sb.src / "install.sh"))} 0<&-\n')
+
+        res = sb.run_install(script=wrapper)
 
         self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
         self.assertIn('Whisptastic is open', res.stderr)
