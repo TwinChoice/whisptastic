@@ -4187,7 +4187,7 @@ class InstallerReleaseTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.sb = InstallerSandbox()
-        shutil.copytree(REPO / 'tools', cls.sb.src / 'tools')
+        shutil.copytree(REPO / 'tools', cls.sb.src / 'tools', dirs_exist_ok=True)
         for rel in ('docs/assets/banner.png', 'docs/screenshots/studio.png', '.claude/settings.json', 'docs/usage.md',
                     'trials/macos/audio_setup.sh'):
             (cls.sb.src / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -5459,7 +5459,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.sb = InstallerSandbox()
-        shutil.copytree(REPO / 'tools', cls.sb.src / 'tools')
+        shutil.copytree(REPO / 'tools', cls.sb.src / 'tools', dirs_exist_ok=True)
         cls.dist = cls.sb.root / 'dist'
         git = ['/usr/bin/git', '-C', str(cls.sb.src), '-c', 'user.name=test', '-c', 'user.email=test@example.invalid']
         for args in (['init', '-q'], ['add', '-A'], ['commit', '-qm', 'release']):
