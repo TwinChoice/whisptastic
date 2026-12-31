@@ -192,11 +192,14 @@ def spoken_symbols(settings):
     return value if isinstance(value, bool) else True
 
 
+# macOS grants the microphone to the app a process was started from, so there the window records itself.
+RECORDS_IN_WINDOW = MAC
+
+
 def open_dictation(runtime, host):
     """(lock, audio) of the computer's one dictation; AlreadyOpen while another one runs. The dictation daemon holds
-    it, records and recognizes; this window only shows it. On macOS the window records itself, because the system
-    grants the microphone to the app a process was started from."""
-    if MAC:
+    it, records and recognizes; this window only shows it. See RECORDS_IN_WINDOW for the exception."""
+    if RECORDS_IN_WINDOW:
         lock = lock_runtime(runtime)
         try:
             return lock, Audio(runtime)
@@ -1795,8 +1798,10 @@ class VoiceWindow:
                 self.audio.renew()  # the dictation stays this window's: nothing can take it in between
             else:
                 self.close_audio()
-                self.release_lock()
-                self.lock, self.audio = open_dictation(self.runtime, self.args.host)
+                if self.lock is None:
+                    self.lock, self.audio = open_dictation(self.runtime, self.args.host)
+                else:
+                    self.audio = Audio(self.runtime)
         except Exception as exc:  # noqa: BLE001 - any failure must stop audio, never leave the mic on
             self.fail(exc)
             return

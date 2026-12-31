@@ -29,7 +29,7 @@ from backend import (AlreadyOpen, Audio, VoiceError, harden_process, runtime_dir
 from i18n import t
 
 IDLE_SECONDS = 600
-LOCK_NAME = 'whisptastic-daemon.lock'
+LOCK_NAME = 'whisptasticd.lock'  # not whisptastic-*.*: those are session folders
 EARLY_STEP_SECONDS = 0.05  # as often as the window stepped finished pieces itself
 GONE_SECONDS = 0.1  # how often a window's end is looked for and a closed one is killed when it hangs
 
@@ -421,8 +421,11 @@ class WindowServer:
             self.spare = None
             self.link.send({'event': 'gone'})
         window = self.window
-        if (window is not None and window.child is not None and not self.told_gone and not self.reader.is_alive()
-                and (window.child.poll() is not None if window.released else not window.poll())):
+        if window is None or window.child is None or self.told_gone:
+            return
+        # poll() also kills a closed window that hangs, which read() still waits for
+        running = window.child.poll() is None if window.released else window.poll()
+        if not running and not self.reader.is_alive():
             self.told_gone = True
             self.link.send({'event': 'gone'})
 
