@@ -5826,16 +5826,16 @@ class SealedEntryTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
         for name in ('home', 'run', 'log', 'bin'):
             (root / name).mkdir()
-        os.mkfifo(root / 'log/tick')
         started = root / 'started'
         _write_exec(root / 'bin/kwin_wayland', f'#!/bin/sh\ntouch {started}\nsleep 60\n')
         marker = root / 'ran'
         env = {'HOME': str(root / 'home'), 'XDG_RUNTIME_DIR': str(root / 'run'), 'PATH': f'{root}/bin:/usr/bin:/bin',
                'SEALED_REPO': str(REPO), 'SEALED_LOG': str(root / 'log')}
-        # A session of its own, so that the interrupt goes to the shell and the screen like a terminal's Ctrl+C does
+        # A session of its own, so that the interrupt goes to the shell like a terminal's Ctrl+C does. SIGINT is reset
+        # here: a shell started in the background has it ignored, and bash cannot trap a signal ignored on entry.
         proc = subprocess.Popen([str(REPO / 'tools/sealed.sh'), '--inside', '/usr/bin/touch', str(marker)], cwd=REPO,
                                 env=env, start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True)
+                                text=True, preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
         self.addCleanup(lambda: proc.poll() is None and os.killpg(proc.pid, signal.SIGKILL))
         deadline = time.monotonic() + 60
         while not started.exists():

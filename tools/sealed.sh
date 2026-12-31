@@ -24,23 +24,26 @@ group_has_live() {
   return 1
 }
 
-# A pause of a tenth of a second that is a builtin: bash ends a shell whose foreground child died of an interrupt, so a
-# sleep here would end the shell on Ctrl+C. Reads a FIFO that nothing writes, with a timeout, on descriptor 9.
-pause() { read -r -t 0.1 -u 9 _ || true; }
+# Whether process $1 runs, not counting a zombie that nothing has reaped yet.
+running() {
+  local stat rest
+  { read -r stat < "/proc/$1/stat"; } 2>/dev/null || return 1
+  rest=${stat##*\) }
+  [[ ${rest%% *} != Z ]]
+}
 
 # Waits for process group $1 to end on its own for about five seconds, then SIGKILLs what is left.
 await_group() {
   local polls=0
   while group_has_live "$1"; do
     if (( ++polls > 50 )); then kill -KILL -- "-$1" 2>/dev/null || true; fi
-    pause
+    sleep 0.1 || true
   done
 }
 
 if [[ ${1-} == --inside ]]; then
   # Second half, in the private session: start the private headless screen, run COMMAND, stop the screen.
   shift
-  exec 9<>"$SEALED_LOG/tick"
   cd "$SEALED_REPO"
   export GDK_DEBUG=no-portals
   # A signal from outside reaches the command, which ends with it. One that arrives while the screen starts stops the
@@ -49,25 +52,26 @@ if [[ ${1-} == --inside ]]; then
   trap 'caught=INT' INT
   trap 'caught=TERM' TERM
   trap 'caught=HUP' HUP
-  # Also when a signal ends this shell while the command runs: bash ends a shell whose foreground command died of an
-  # interrupt, and then only this trap stops the screen.
-  trap stop_screen EXIT
+  # Also when the command ends this shell early, the screen is stopped here.
   stop_screen() {
-    # The screen has a session and group of its own (setsid), and its helpers stay in that group, so the whole group
-    # ends and nothing keeps writing into the home folder afterwards.
     [[ -n $screen_pid ]] || return 0
-    kill -TERM -- "-$screen_pid" 2>/dev/null || true
-    await_group "$screen_pid"
+    kill "$screen_pid" 2>/dev/null || true
+    local polls=0
+    while running "$screen_pid"; do
+      if (( ++polls > 50 )); then kill -KILL "$screen_pid" 2>/dev/null || true; fi
+      sleep 0.1 || true
+    done
     wait "$screen_pid" 2>/dev/null || true
   }
+  trap stop_screen EXIT
   screen_pid= ready=
   if [[ ${SEALED_SCREEN-} != off ]]; then
     socket=wayland-sealed
     if command -v kwin_wayland >/dev/null; then
-      setsid -w kwin_wayland --virtual --socket="$socket" --no-lockscreen </dev/null >"$SEALED_LOG/screen.log" 2>&1 &
+      kwin_wayland --virtual --socket="$socket" --no-lockscreen </dev/null >"$SEALED_LOG/screen.log" 2>&1 &
       screen_pid=$!
     elif command -v weston >/dev/null; then
-      setsid -w weston --backend=headless --socket="$socket" --idle-time=0 </dev/null >"$SEALED_LOG/screen.log" 2>&1 &
+      weston --backend=headless --socket="$socket" --idle-time=0 </dev/null >"$SEALED_LOG/screen.log" 2>&1 &
       screen_pid=$!
     fi
     if [[ -n $screen_pid ]]; then
@@ -75,7 +79,7 @@ if [[ ${1-} == --inside ]]; then
         [[ -S $XDG_RUNTIME_DIR/$socket ]] && { ready=1; break; }
         [[ -z $caught ]] || break
         kill -0 "$screen_pid" 2>/dev/null || break
-        pause
+        sleep 0.1 || true
       done
     fi
     if [[ $ready != 1 ]]; then
@@ -104,7 +108,6 @@ root=$(mktemp -d /dev/shm/sealed.XXXXXX)
 trap 'rm -rf "$root"' EXIT
 mkdir -p "$root/home" "$root/run" "$root/log"
 chmod 700 "$root/run"
-mkfifo "$root/log/tick"
 
 # Default signal handling for the program that runs: a disposition ignored by the outer shell would be inherited, so
 # it is reset here before anything else starts. SIGKILL and SIGSTOP cannot be changed.
@@ -122,7 +125,6 @@ os.execvp(sys.argv[1], sys.argv[1:])'
 # signals a terminal sends to it, since the tests are not in its process group. The environment is replaced, not
 # extended. Not exec: the trap above must still remove the private folder.
 forward() { kill -s "$1" -- "-$child" 2>/dev/null || true; }
-exec 9<>"$root/log/tick"
 trap 'forward INT' INT
 trap 'forward TERM' TERM
 trap 'forward HUP' HUP
@@ -134,7 +136,7 @@ child=$!
 status=0
 wait "$child" || status=$?
 while kill -0 "$child" 2>/dev/null; do wait "$child" || status=$?; done
-# A signal ends dbus-run-session at once, and a background process of the command can outlive the command. The session
+# A signal ends dbus-run-session at once, and the command or the screen can outlive it. The session, screen included,
 # is waited for until nothing in it is left, then the private folder goes.
 await_group "$child"
 exit "$status"
