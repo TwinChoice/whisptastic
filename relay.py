@@ -137,8 +137,9 @@ RIGHT_CTRL_KEY = re.compile(rb'\x1b\[(%d(?:[:;][0-9:;]*)?)(u)' % RIGHT_CTRL)
 # What a held Ctrl can send besides a key with the Ctrl bit: a control byte, except those of Backspace, Tab and Enter,
 # or a sequence cut off by the end of a read.
 CTRL_TYPED = re.compile(rb'[\x00-\x07\x0b\x0c\x0e-\x1a\x1c-\x1f]|\x1b\[[0-?]*[ -/]*\Z')
-# The start of a Right Ctrl sequence cut off by the end of a read: held until the rest arrives.
-RIGHT_CTRL_CUT = re.compile(rb'\x1b(?:\[(?:5(?:7(?:4(?:4(?:8[0-9:;]{0,32})?)?)?)?)?)?\Z')
+# A split CSI can still be Right Ctrl, another key or a terminal answer. Bound the wait and the bytes kept.
+HERDR_CSI_CUT = re.compile(rb'\x1b(?:\[[0-?]{0,64}[ -/]{0,8})?\Z')
+OSC_CUT = re.compile(rb'\x1b\][^\x00-\x1f]*\Z')  # a control key can interrupt an unfinished answer
 # What Herdr gets for Right Ctrl. HERDR_OTHER, F25 with Shift, ends a hold without a dictation: another key was pressed.
 HERDR_PRESS, HERDR_REPEAT, HERDR_RELEASE, HERDR_OTHER = (
     b'\x1b[%d;%su' % (HERDR_RIGHT_CTRL, form) for form in (b'5', b'5:2', b'5:3', b'6'))
@@ -978,6 +979,7 @@ class HerdrKeys:
 
     def __init__(self):
         self.held = b''
+        self.in_osc = False
         self.pressed_at = None  # Right Ctrl is down alone, nothing passed on yet
         self.holding = False  # passed on as a hold, its release is still to come
         self.watched = False  # the focus has not left since that hold went out
@@ -996,7 +998,7 @@ class HerdrKeys:
 
     def feed(self, data):
         data = self.held + data
-        cut = RIGHT_CTRL_CUT.search(data)
+        cut = HERDR_CSI_CUT.search(data)
         self.held = data[cut.start():] if cut else b''
         self.held_since = time.monotonic()
         data = data[:len(data) - len(self.held)]
@@ -1004,6 +1006,7 @@ class HerdrKeys:
         done = 0
         for match in RIGHT_CTRL_KEY.finditer(data):
             out += self.others(data[done:match.start()])
+            self.in_osc = False  # the ESC of a new key interrupts an unfinished answer
             event = key_event(match.group(1), match.group(2))
             if event is not None:
                 alone = event.event == RELEASE or not (event.mods - 1) & ~(CTRL | LOCKS)
@@ -1033,8 +1036,14 @@ class HerdrKeys:
             ctrl = ctrl or bool((event.mods - 1) & CTRL)
             return b'.'
         out = b''
-        # an OSC answer of the terminal can end in BEL, which would read as a Ctrl key
-        rest = CSI.sub(look, PRIVATE_CSI.sub(b'', OSC.sub(b'', data)))
+        # Forward even a long OSC immediately. Only the key scan needs its opening marker in the next read;
+        # the closing BEL would otherwise look like Ctrl+G, and a split ESC + backslash like a key.
+        scan = b'\x1b]' + data if self.in_osc else data
+        cut = OSC_CUT.search(scan)
+        self.in_osc = cut is not None
+        if cut:
+            scan = scan[:cut.start()]
+        rest = CSI.sub(look, PRIVATE_CSI.sub(b'', OSC.sub(b'', scan)))
         if rest:
             out = self.right_ctrl(KEY, ctrl or bool(CTRL_TYPED.search(rest)))
         reports = [r for r in (FOCUS_IN, FOCUS_OUT) if r in data]

@@ -15256,6 +15256,38 @@ raise SystemExit(7)
         self.assertEqual(keys.feed(b'\x1b[99;5u'), b'\x1b[57388;6u\x1b[99;5u')
         self.assertEqual(keys.feed(release), b'')
 
+    def test_split_kitty_colour_answers_do_not_pause_a_herdr_hold(self):
+        recording = TerminalRecordingTests.FIXTURES / 'herdr-bridge.rec'
+        stream = b''.join(ast.literal_eval(line.split(' ', 2)[2]) for line in recording.read_text().splitlines()
+                          if ' term ' in line)
+        # Two live holds saw these same palette bytes in different reads, cut inside colours 148 and 203.
+        keys = self.bridge()
+        for start, size, tail in ((26, 6884, b'\x1b]4;148;rgb'), (1578, 5304, b'\x1b]4;203;rgb:ffff/5f5f/5')):
+            with self.subTest(tail=tail):
+                burst = stream[start:start + size]
+                self.assertTrue(burst[:4095].endswith(tail))
+                self.assertEqual(keys.feed(KITTY_PRESS), b'')
+                self.now = keys.deadline()
+                self.assertEqual(keys.flush(), relay.HERDR_PRESS + relay.HERDR_REPEAT)
+                sent = keys.feed(burst[:4095]) + keys.feed(burst[4095:])
+                self.assertNotIn(relay.HERDR_OTHER, sent)
+                self.assertEqual(sent, burst)
+                self.assertEqual(keys.feed(KITTY_RELEASE), relay.HERDR_RELEASE)
+
+    def test_each_reply_cut_preserves_a_tap_and_a_following_real_key(self):
+        keys = self.bridge()
+        for reply in (b'\x1b]11;rgb:0000/0000/0000\x07', b'\x1b]4;148;rgb:afaf/d7d7/0000\x1b\\',
+                      b'\x1b[?62;1;4c', b'\x1b[12;34R'):
+            for cut in range(1, len(reply)):
+                with self.subTest(reply=reply, cut=cut):
+                    sent = keys.feed(KITTY_PRESS + reply[:cut]) + keys.feed(reply[cut:] + KITTY_RELEASE)
+                    self.assertEqual(sent, reply + HERDR_TAP)
+                    keys.feed(KITTY_PRESS)
+                    self.now = keys.deadline()
+                    self.assertEqual(keys.flush(), relay.HERDR_PRESS + relay.HERDR_REPEAT)
+                    self.assertEqual(keys.feed(reply[:cut]) + keys.feed(reply[cut:]), reply)
+                    self.assertEqual(keys.feed(b'\x03' + KITTY_RELEASE), relay.HERDR_OTHER + b'\x03')
+
     def test_mouse_answers_and_released_keys_leave_a_tap_a_tap(self):
         keys = self.bridge()
         press, release = RIGHT_CTRL_ALONE['konsole']
@@ -16053,6 +16085,13 @@ class TerminalRecordingTests(unittest.TestCase):
         self.r.service.close()  # the next recording's service counts only its own relay
         self.stand_in.settle()
         if got is not None:
+            if bridge:
+                # The recorded bridge inserted Shift+F25 before the read cut inside colour 242. The fixed
+                # bridge must reproduce every other byte, including the entire palette and the next hold.
+                pause = b'\x1b[57388;6u'
+                self.assertEqual(got.count(pause), 1)
+                self.assertIn(pause + b'\x1b]4;96;rgb:', got)
+                got = got.replace(pause, b'', 1)
             expected.append(got)
             did.append(bytes(sent))
         # the two are written down in the order of the run; a window that started a moment later in the run than in
