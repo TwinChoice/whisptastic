@@ -100,21 +100,12 @@ Das Coding-Tool bekommt deinen Text und kann ihn speichern oder senden, auch sch
 
 ## So funktioniert es
 
-```text
-   deine Stimme
-       │  PipeWire, im Arbeitsspeicher
-       ▼
-   ┌──────────────────────────────┐
-   │  Sandboxen ohne Netzwerk     │
-   │  aufnehmen → erkennen        │
-   └──────────────────────────────┘
-       │
-       ▼
-   bearbeitbarer Entwurf im Coding-Tool
-       │  du drückst Enter
-       ▼
-   abgeschickt
-```
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-de-light.svg">
+    <img alt="So funktioniert Whisptastic: Das Fenster startet die Aufnahme, zwei Sandboxen ohne Netzwerkzugang nehmen auf und erkennen, und der Text geht als bearbeitbarer Entwurf an ein Coding-Tool oder zum Kopieren in die Vorschau. Enter drückst du selbst." src="docs/assets/architecture-de-dark.svg" width="100%">
+  </picture>
+</div>
 
 ## Hilfe
 

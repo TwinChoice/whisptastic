@@ -100,21 +100,12 @@ The coding tool gets your text and can store or send it, even before you press <
 
 ## How it works
 
-```text
-   your voice
-       │  PipeWire, kept in memory
-       ▼
-   ┌──────────────────────────────┐
-   │  sandboxes without network   │
-   │  record → recognize          │
-   └──────────────────────────────┘
-       │
-       ▼
-   editable draft in your coding tool
-       │  you press Enter
-       ▼
-   sent
-```
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-en-light.svg">
+    <img alt="How Whisptastic works: the window starts a recording, two sandboxes without network access record and recognize it, and the text goes as an editable draft to a coding tool or to the preview for copying. You press Enter yourself." src="docs/assets/architecture-en-dark.svg" width="100%">
+  </picture>
+</div>
 
 ## Help
 
