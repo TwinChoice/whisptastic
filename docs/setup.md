@@ -116,6 +116,16 @@ bash get-whisptastic.sh
 
 `whisptastic --version` shows the installed version and commit.
 
+## From source
+
+Needs `git`. Update in the same folder with `git pull && ./install.sh`; `./install.sh --self-test` runs the unit tests.
+
+```sh
+git clone https://github.com/TwinChoice/whisptastic.git &&
+cd whisptastic &&
+./install.sh
+```
+
 ## install.sh
 
 Prerequisites for the first install: `git`, system Python 3.12 or newer (`/usr/bin/python3`; Debian 12 and Ubuntu 22.04
