@@ -3,6 +3,7 @@
 """No microphone, terminal injection, clipboard, or model network calls in these tests."""
 import array
 import ast
+import atexit
 import contextlib
 import errno
 import fcntl
@@ -49,10 +50,13 @@ hotkey.SETTINGS = voice.SETTINGS
 hotkey.desktop_owner = lambda name: None  # never ask the real desktop from tests
 import relay
 import relay as relay_program  # for tests whose local `relay` is a Relay
-# Tests may run inside whisptastic-agent claude (also install.sh --self-test runs them). The inherited relay id would
-# let a test that gives a text back write into that real session's pending folder, and its next dictation key would
-# offer the test text.
-os.environ.pop('WHISPTASTIC_RELAY', None)
+import ipc
+# Tests may run inside whisptastic-agent claude (also install.sh --self-test runs them). The daemon is found by the
+# runtime folder alone, so the tests keep their own: else they would talk to the daemon that serves that real session.
+TEST_RUNTIME = Path(tempfile.mkdtemp(dir=backend.runtime_dir(), prefix='whisptastic-test-ipc-'))
+atexit.register(shutil.rmtree, TEST_RUNTIME, True)
+ipc.runtime_dir = lambda: TEST_RUNTIME
+os.environ.pop('WHISPTASTIC_RELAY', None)  # nor act for that session's relay
 # An installed Right Ctrl service hears the user's real keyboard. Tests that need one bring their own (ServiceStandIn).
 os.environ['SSH_CONNECTION'] = 'test'
 
@@ -5226,6 +5230,10 @@ class DaemonTests(unittest.TestCase):
         with self.assertRaises(self.ipc.OtherVersion) as told:
             link.call({'hello': 'status', 'protocol': self.ipc.PROTOCOL + 1, 'stamp': self.ipc.stamp()})
         self.assertEqual(str(told.exception), voice.t('error.daemon_version'))
+
+    def test_the_tests_never_reach_the_daemon_of_their_own_session(self):
+        """Asked for: a test cannot reach the session it runs in (install.sh --self-test runs them there)."""
+        self.assertNotEqual(self.ipc.socket_path().parent, backend.runtime_dir())
 
     def test_the_daemon_writes_no_text_to_disk(self):
         start_daemon(self, self.runtime)

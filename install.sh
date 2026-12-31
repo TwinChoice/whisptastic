@@ -77,7 +77,8 @@ done
 if ((SELF_TEST)); then
   [[ -f $HERE/test_voice.py ]] || {
     printf 'No unit tests here: --self-test runs from a source folder, not from an install or a release. Run it from a clone of the repository, or leave out --self-test to install.\n' >&2; exit 1; }
-  # without the relay id of a whisptastic-agent session this may run in: no test can reach that session
+  # A whisptastic-agent session this may run in stays untouched: the tests keep their own folder for the dictation
+  # daemon's socket, and run without that session's relay id.
   if (cd "$HERE" && env -u WHISPTASTIC_RELAY /usr/bin/python3 -B -m unittest); then exit 0; fi
   [[ -n ${WAYLAND_DISPLAY:-} ]] || printf 'WAYLAND_DISPLAY is unset; the GTK tests need a Wayland session (or headless weston).\n' >&2
   exit 1
