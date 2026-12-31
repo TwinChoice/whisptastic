@@ -8056,22 +8056,22 @@ class RelayCodexRetryTests(unittest.TestCase):
         import bridge
         self.bridge = bridge
         self.relay = relay
-        self.runtime = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.runtime)
+        self.runtime = private_runtime(self)
         runtime = patch.object(bridge, 'runtime_dir', return_value=self.runtime)
         runtime.start()
         self.addCleanup(runtime.stop)
+        self.daemon = start_daemon(self, self.runtime)
         agent = bridge.AGENTS['codex']
         self.r = self.relay.Relay(agent.host, ['/bin/true'], agent.key, retry_key=agent.retry_key)
         self.r.window = Mock(send=Mock(return_value=True), poll=Mock(return_value=True), child=Mock(), closes=False, hides=False)
-        self.path = bridge.pending_path(self.r.relay_id, create=True)
-        bridge.write_pending(self.path, b'Hallo')
-        with patch.object(self.relay.time, 'monotonic', return_value=100.0):
-            self.r.deliver(self.path)
+        self.r.box.put(b'Hallo')
+        self.r.deliver()
+        self.start = time.monotonic()  # the clock the daemon reads as well
+        self.r.delivery = (self.start + bridge.TAKE_SECONDS, self.start)
         self.r.to_agent.clear()
 
     def check_at(self, elapsed):
-        with patch.object(self.relay.time, 'monotonic', return_value=100.0 + elapsed):
+        with patch.object(self.relay.time, 'monotonic', return_value=self.start + elapsed):
             self.r.check_delivery()
 
     def test_unclaimed_delivery_retries_once_at_each_threshold(self):
@@ -8083,10 +8083,11 @@ class RelayCodexRetryTests(unittest.TestCase):
     def test_claimed_or_missing_delivery_is_not_retried(self):
         self.check_at(2.0)
         self.assertEqual(bytes(self.r.to_agent), b'\x07')
-        self.path.rename(self.bridge.taking_path(self.path))
-        self.check_at(4.5)
-        self.assertEqual(bytes(self.r.to_agent), b'\x07')
-        self.bridge.taking_path(self.path).unlink()
+        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': self.r.relay_id}):
+            self.assertEqual(self.bridge.take_pending(), b'Hallo')
+            self.check_at(4.5)
+            self.assertEqual(bytes(self.r.to_agent), b'\x07')
+            self.bridge.taken()
         self.check_at(5.0)
         self.assertEqual(bytes(self.r.to_agent), b'\x07')
 
@@ -8103,7 +8104,7 @@ class RelayCodexRetryTests(unittest.TestCase):
                 self.assertEqual(bytes(self.r.to_agent), b'')
 
     def test_retry_waits_for_escape_gap_and_unblocked_agent(self):
-        self.r.escape_at = 102.0
+        self.r.escape_at = self.start + 2.0
         self.check_at(2.0)
         self.assertEqual(bytes(self.r.to_agent), b'')
         with patch.object(self.r, 'blocked', return_value=self.bridge.WaitReason.EDITOR):
@@ -11338,6 +11339,7 @@ class LastDictationTests(unittest.TestCase):
         p = patch.object(bridge, 'runtime_dir', return_value=self.runtime)
         p.start()
         self.addCleanup(p.stop)
+        self.daemon = start_daemon(self, self.runtime)
         self.r = self.relay.Relay('OpenCode', ['/bin/true'], bridge.AGENTS['opencode'].key)
         self.r.deliver = Mock()
         self.notify = patch.object(self.relay, 'notify').start()
@@ -11372,15 +11374,14 @@ class LastDictationTests(unittest.TestCase):
     def test_again_hands_the_remembered_text_over_like_a_new_one(self):
         self.result(b'Hallo Welt')
         self.r.deliver.reset_mock()
-        self.result(self.bridge.Dictation.AGAIN)
+        self.result(self.relay.Dictation.AGAIN)
         self.r.deliver.assert_called_once()
-        path = self.r.deliver.call_args[0][0]
-        self.assertEqual(json.loads(path.read_text()), {'version': 1, 'text': 'Hallo Welt'})
+        self.assertEqual(self.daemon.boxes[self.r.relay_id].text, 'Hallo Welt')
         self.assertEqual(self.r.last_text, b'Hallo Welt')  # and can be asked for once more
 
     def test_again_without_a_remembered_text_says_failed(self):
         window = self.window()
-        self.result(self.bridge.Dictation.AGAIN, window)
+        self.result(self.relay.Dictation.AGAIN, window)
         self.r.deliver.assert_not_called()
         window.send.assert_called_with('failed', None)
 
@@ -11413,8 +11414,7 @@ class LastDictationTests(unittest.TestCase):
     def test_the_remembered_text_never_reaches_a_file_notification_or_state_line(self):
         window = self.window()
         self.result(b'Geheimer Satz', window)
-        path = self.bridge.pending_path(self.r.relay_id)
-        path.unlink()  # the agent took it: the pending file is gone, only the memory copy is left
+        self.r.box.drop()  # the agent took it: only the relay's copy in memory is left
         self.assertEqual([p for p in self.runtime.rglob('*') if p.is_file() and p.stat().st_size], [])
         self.notify.assert_not_called()
         for call in window.send.call_args_list:
@@ -11785,7 +11785,7 @@ class RelayLifecycleBaselineTests(unittest.TestCase):
         self.assertTrue(self.r.keys.block_enter)
 
         # Delivery finishes -> idle: Enter unblocked
-        self.r.delivery[0].unlink()
+        self.r.box.drop()
         self.r.check_delivery()
         self.assertIsNone(self.r.delivery)
         self.assertFalse(self.r.keys.block_enter)
@@ -11794,11 +11794,11 @@ class RelayLifecycleBaselineTests(unittest.TestCase):
         self.assertIsNone(self.r.delivery)
         self.assertIsNone(self.r.waiting)
         self.assertFalse(self.r.alert)
-        path = self.pending()
-        self.r.deliver(path)
+        self.pending()
+        self.r.deliver()
         self.assertIsNotNone(self.r.delivery)
         self.assertIsNone(self.r.reported)
-        start = self.r.delivery[2]
+        start = self.r.delivery[1]
         with patch.object(self.relay.time, 'monotonic', return_value=start + self.relay.LATE_SECONDS + 0.1):
             self.r.check_delivery()
         self.assertEqual(self.r.reported, self.relay.RelayState.LATE)
