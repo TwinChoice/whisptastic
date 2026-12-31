@@ -10,6 +10,7 @@ check, legacy cleanup, atomic switch, and exit code runs through the real script
 import fcntl
 import hashlib
 import importlib.util
+import io
 import itertools
 import json
 import marshal
@@ -31,6 +32,7 @@ import tempfile
 import termios
 import time
 import unittest
+from unittest import mock
 
 import backend
 
@@ -2028,31 +2030,10 @@ exec /usr/bin/head "$@"
         model.unlink()
         self.assert_installing_again_repairs()
 
-    def test_shared_write_path_preflight_catches_every_blocked_destination(self):
-        """Table-driven check that every write destination fails cleanly in installed preflight and Stage 2."""
-        cases = (
-            ('.local/share/whisptastic', 'chmod500', (), True, True),
-            ('.local/share/whisptastic', 'chmod500', (), True, False),
-            ('.local/share/whisptastic', 'chmod000', (), False, False),
-            ('.local/share/whisptastic/bin', 'chmod500', (), True, False),
-            ('.local/share/whisptastic/engine', 'chmod500', (), True, True),
-            ('.local/share/whisptastic/engine/current', 'dir', (), True, True),
-            ('.local/share/whisptastic/engine/build.log', 'dir', (), True, True),
-            ('.local/share/whisptastic/models', 'chmod500', (), True, True),
-            ('.local/bin', 'chmod000', (), True, True),
-            ('.local/bin', 'chmod000', (), True, False),
-            ('.local/bin', 'file', (), True, True),
-            ('.local/share/applications', 'file', (), True, True),
-            ('.local/share/icons/hicolor/scalable/apps', 'file', (), True, True),
-            ('.local/state/whisptastic', 'file', (), True, True),
-            ('.local/state/whisptastic', 'chmod500', (), True, True),
-            ('.local/state/whisptastic/shell-files', 'chmod000', (), True, True),
-            ('.local/state/whisptastic/shell-integration-answer', 'dir', (), True, True),
-            ('.local/state/whisptastic/open.log', 'dir', (), True, True),
-            ('.pi/agent/extensions', 'file', (), True, True),
-            ('.omp/agent/extensions', 'file', (), True, True),
-            ('.config/fish/conf.d', 'file', ('--shell-integration',), True, True),
-        )
+    def assert_blocked_destinations_fail_cleanly(self, *cases):
+        """Every write destination fails cleanly in installed preflight and Stage 2. The cases are spread over several
+        tests because each runs the installer up to three times and tools/run_tests.py ends a test that takes too long.
+        """
         hotkey = self.data / 'hotkey.py'
         orig_hotkey = hotkey.read_bytes()
         for rel, damage, extra_args, run_installed, delete_hotkey in cases:
@@ -2145,6 +2126,47 @@ exec /usr/bin/head "$@"
                     if not hotkey.exists():
                         hotkey.write_bytes(orig_hotkey)
         self.assert_installing_again_repairs()
+
+    def test_shared_write_path_preflight_catches_every_blocked_program_folder(self):
+        self.assert_blocked_destinations_fail_cleanly(
+            ('.local/share/whisptastic', 'chmod500', (), True, True),
+            ('.local/share/whisptastic', 'chmod500', (), True, False),
+            ('.local/share/whisptastic', 'chmod000', (), False, False),
+            ('.local/share/whisptastic/bin', 'chmod500', (), True, False),
+        )
+
+    def test_shared_write_path_preflight_catches_every_blocked_engine_or_model_folder(self):
+        self.assert_blocked_destinations_fail_cleanly(
+            ('.local/share/whisptastic/engine', 'chmod500', (), True, True),
+            ('.local/share/whisptastic/engine/current', 'dir', (), True, True),
+            ('.local/share/whisptastic/engine/build.log', 'dir', (), True, True),
+            ('.local/share/whisptastic/models', 'chmod500', (), True, True),
+        )
+
+    def test_shared_write_path_preflight_catches_every_blocked_command_or_menu_entry(self):
+        self.assert_blocked_destinations_fail_cleanly(
+            ('.local/bin', 'chmod000', (), True, True),
+            ('.local/bin', 'chmod000', (), True, False),
+            ('.local/bin', 'file', (), True, True),
+            ('.local/share/applications', 'file', (), True, True),
+            ('.local/share/icons/hicolor/scalable/apps', 'file', (), True, True),
+        )
+
+    def test_shared_write_path_preflight_catches_every_blocked_state_file(self):
+        self.assert_blocked_destinations_fail_cleanly(
+            ('.local/state/whisptastic', 'file', (), True, True),
+            ('.local/state/whisptastic', 'chmod500', (), True, True),
+            ('.local/state/whisptastic/shell-files', 'chmod000', (), True, True),
+            ('.local/state/whisptastic/shell-integration-answer', 'dir', (), True, True),
+            ('.local/state/whisptastic/open.log', 'dir', (), True, True),
+        )
+
+    def test_shared_write_path_preflight_catches_every_blocked_agent_or_shell_folder(self):
+        self.assert_blocked_destinations_fail_cleanly(
+            ('.pi/agent/extensions', 'file', (), True, True),
+            ('.omp/agent/extensions', 'file', (), True, True),
+            ('.config/fish/conf.d', 'file', ('--shell-integration',), True, True),
+        )
 
     def test_unreadable_shell_files_fails_shell_removal_and_write_only_logs_are_allowed(self):
         """An unreadable shell-files list blocks --no-shell-integration; write-only logs stay valid; read-only HOME advises restoring permissions."""
@@ -5380,6 +5402,16 @@ class ParallelRunnerTests(unittest.TestCase):
         return mod
 
     @staticmethod
+    def _direct_command(snd_path, *args):
+        """Run the runner with another path for the sound device, so that these tests also pass on a computer that has
+        one. This lives here because a switch in tools/run_tests.py would let anyone turn its guard off."""
+        code = ('import functools, sys; sys.path.insert(0, sys.argv.pop(1)); import run_tests; '
+                'snd = run_tests.Path(sys.argv.pop(1)); '
+                'run_tests.direct_isolation_error = functools.partial(run_tests.direct_isolation_error, snd_path=snd); '
+                'sys.exit(run_tests.main())')
+        return [sys.executable, '-B', '-c', code, str(REPO / 'tools'), str(snd_path), '--direct', *args]
+
+    @staticmethod
     def _make_fake_weston(fakebin, weston_log):
         _write_exec(fakebin / 'weston', f'''#!/usr/bin/python3
 import os, pathlib, signal, socket, sys, time
@@ -5464,6 +5496,19 @@ srv.close()
         self.assertIn(str(fake_snd), runner.direct_isolation_error(env={}, snd_path=fake_snd))
         self.assertIsNone(runner.direct_isolation_error(env={}, snd_path=root / 'no-snd'))
 
+    def test_direct_mode_refuses_the_real_sound_device_folder(self):
+        """Source: maintainer request that the guard stays as strict while the other tests replace the sound path."""
+        runner = self._load_runner()
+        errors = io.StringIO()
+        with mock.patch.object(Path, 'exists', lambda path: str(path) == '/dev/snd'), \
+                mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(sys, 'argv', ['run_tests.py', '--direct']), \
+                mock.patch.object(sys, 'stderr', errors), mock.patch.object(runner, 'run') as run:
+            status = runner.main()
+        self.assertEqual(status, 2)
+        self.assertIn('/dev/snd', errors.getvalue())
+        run.assert_not_called()
+
     def test_import_failure_exits_nonzero_with_failed(self):
         root = Path(tempfile.mkdtemp(prefix='whisptastic-runner-import-'))
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
@@ -5478,8 +5523,8 @@ srv.close()
         for extra in ([], ['--shard', '1/2']):
             with self.subTest(extra=extra):
                 res = subprocess.run(
-                    [sys.executable, '-B', str(REPO / 'tools/run_tests.py'), '--direct', '-j', '1', *extra,
-                     'test_broken_import'],
+                    self._direct_command(root / 'no-snd', '-j', '1', *extra,
+                                         'test_broken_import'),
                     cwd=REPO, env=env, capture_output=True, text=True, timeout=30,
                 )
                 self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
@@ -5495,8 +5540,8 @@ srv.close()
         self._make_fake_weston(fakebin, weston_log)
         env = {'HOME': str(root), 'PATH': f'{fakebin}:/usr/bin:/bin', 'LANG': 'C.UTF-8'}
         res = subprocess.run(
-            [sys.executable, '-B', str(REPO / 'tools/run_tests.py'), '--direct', '-j', '2',
-             'test_install.ParallelRunnerTests.test_shards_partition_units_completely_and_disjointly'],
+            self._direct_command(root / 'no-snd', '-j', '2',
+                                 'test_install.ParallelRunnerTests.test_shards_partition_units_completely_and_disjointly'),
             cwd=REPO, env=env, capture_output=True, text=True, timeout=30,
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
@@ -5519,8 +5564,8 @@ srv.close()
         _write_exec(fakebin / 'weston', '#!/usr/bin/bash\necho "fatal: headless backend missing" >&2\nexit 1\n')
         env = {'HOME': str(root), 'PATH': f'{fakebin}:/usr/bin:/bin', 'LANG': 'C.UTF-8'}
         res = subprocess.run(
-            [sys.executable, '-B', str(REPO / 'tools/run_tests.py'), '--direct', '-j', '1',
-             'test_install.ParallelRunnerTests.test_shards_partition_units_completely_and_disjointly'],
+            self._direct_command(root / 'no-snd', '-j', '1',
+                                 'test_install.ParallelRunnerTests.test_shards_partition_units_completely_and_disjointly'),
             cwd=REPO, env=env, capture_output=True, text=True, timeout=30,
         )
         self.assertNotEqual(res.returncode, 0)
