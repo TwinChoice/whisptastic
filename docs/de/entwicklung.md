@@ -125,3 +125,12 @@ Arch Linux (Installer, Unit-Tests unter Headless-Weston und Vollinstallationspr�
 nicht auf einem echten persönlichen Rechner getestet): GitHubs gehostete Apple-Silicon-Macs (macOS 26) sowie eine
 virtualisierte Windows-11-WSL2-WSLg-Umgebung mit Windows Terminal 1.25. Andere Distributionen und Plattformen sind
 ungetestet.
+
+## Roadmap
+
+Geplant, noch nicht unterstützt. Jeder Punkt gilt erst nach einem echten Test als unterstützt:
+
+- Weitere Coding-Tools im Terminal: Gemini CLI, Cursor Agent CLI
+- Eigene Adapter für Tools mit lokalen Modellen (Ollama, llama.cpp und ähnliche). Heute geht das über OpenCode oder Aider mit lokalem Modell oder über das eigenständige Fenster
+- GPU-Beschleunigung über AMD hinaus (Vulkan auf Intel und NVIDIA)
+- Weitere Linux-Distributionen auf echten Desktops statt nur im Container geprüft

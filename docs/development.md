@@ -120,3 +120,12 @@ whisper.cpp v1.9.5. Desktop: Fedora 44, KDE Plasma 6, PipeWire 1.6. In container
 Arch Linux (installer, unit tests under headless Weston and full install checks). Experimental trials (not yet tested
 on a real personal machine): GitHub's hosted Apple silicon Macs (macOS 26) and a virtualized Windows 11 + WSL2 + WSLg
 probe with Windows Terminal 1.25. Other distributions and platforms are untested.
+
+## Roadmap
+
+Planned, not supported yet. Each item is listed as supported only after a real test:
+
+- Additional terminal coding tools: Gemini CLI, Cursor Agent CLI
+- Dedicated adapters for local-model tools (Ollama, llama.cpp, and similar). Today this works via OpenCode or Aider with a local model, or via the standalone window
+- GPU acceleration beyond AMD (Vulkan on Intel and NVIDIA)
+- More Linux distributions verified on real desktops instead of containers alone

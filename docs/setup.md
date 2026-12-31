@@ -212,6 +212,43 @@ sandbox and storage details.
 
 ## Per agent
 
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img alt="Claude Code integration: whisptastic-agent claude in Konsole with dictated draft waiting in the input field" src="assets/integrations/claude-code.png" width="100%"><br>
+      <b>Claude Code</b><br><sub><code>whisptastic-agent claude</code> · Ctrl+G external editor</sub>
+    </td>
+    <td width="50%" align="center">
+      <img alt="Codex integration: codex-voice with Whisptastic handover overlay and synthetic draft in input field" src="assets/integrations/codex.png" width="100%"><br>
+      <b>Codex</b><br><sub><code>codex-voice</code> · Ctrl+G external editor</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img alt="OpenCode integration: opencode-voice with local Ollama model, Whisptastic overlay, and synthetic draft" src="assets/integrations/opencode.png" width="100%"><br>
+      <b>OpenCode</b><br><sub><code>opencode-voice</code> · Ctrl+Alt+G external editor</sub>
+    </td>
+    <td width="50%" align="center">
+      <img alt="Aider integration: aider-voice with Whisptastic handover overlay and synthetic draft in input field" src="assets/integrations/aider.png" width="100%"><br>
+      <b>Aider</b><br><sub><code>aider-voice</code> · Ctrl+X Ctrl+E external editor</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img alt="Pi integration: /voice extension inserting synthetic draft via setEditorText with Whisptastic mini overlay" src="assets/integrations/pi.png" width="100%"><br>
+      <b>Pi</b><br><sub><code>/voice</code> or shortcut · <code>setEditorText()</code></sub>
+    </td>
+    <td width="50%" align="center">
+      <img alt="OMP integration: /voice-local extension inserting synthetic draft via setEditorText with Whisptastic mini overlay" src="assets/integrations/omp.png" width="100%"><br>
+      <b>OMP</b><br><sub><code>/voice-local</code> or shortcut · <code>setEditorText()</code></sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <sub>Real Whisptastic GTK 4 overlays shown over illustrative terminal sessions with synthetic drafts waiting before <kbd>Enter</kbd>. Documented tested versions: Claude Code 2.1.341, codex-cli 0.177.3, OpenCode 2.4.0, aider 0.86.2, Pi 1.8.0, OMP 19.1.1.</sub>
+</p>
+
 ### Shell integration
 
 Optional. With it, plain `claude`, `codex`, `opencode`, `aider` and `agy` start with dictation, the way

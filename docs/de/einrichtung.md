@@ -221,6 +221,43 @@ Speicherorten stehen in [Sicherheit](sicherheit.md).
 
 ## Je Agent
 
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img alt="Claude-Code-Integration: whisptastic-agent claude in Konsole mit diktiertem Entwurf im Eingabefeld" src="../assets/integrations/claude-code-de.png" width="100%"><br>
+      <b>Claude Code</b><br><sub><code>whisptastic-agent claude</code> · Strg+G externer Editor</sub>
+    </td>
+    <td width="50%" align="center">
+      <img alt="Codex-Integration: codex-voice mit Whisptastic-Übergabe-Overlay und synthetischem Entwurf im Eingabefeld" src="../assets/integrations/codex-de.png" width="100%"><br>
+      <b>Codex</b><br><sub><code>codex-voice</code> · Strg+G externer Editor</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img alt="OpenCode-Integration: opencode-voice mit lokalem Ollama-Modell, Whisptastic-Overlay und synthetischem Entwurf" src="../assets/integrations/opencode-de.png" width="100%"><br>
+      <b>OpenCode</b><br><sub><code>opencode-voice</code> · Strg+Alt+G externer Editor</sub>
+    </td>
+    <td width="50%" align="center">
+      <img alt="Aider-Integration: aider-voice mit Whisptastic-Übergabe-Overlay und synthetischem Entwurf im Eingabefeld" src="../assets/integrations/aider-de.png" width="100%"><br>
+      <b>Aider</b><br><sub><code>aider-voice</code> · Strg+X Strg+E externer Editor</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img alt="Pi-Integration: /voice-Erweiterung fügt synthetischen Entwurf über setEditorText ein, mit Whisptastic-Mini-Overlay" src="../assets/integrations/pi-de.png" width="100%"><br>
+      <b>Pi</b><br><sub><code>/voice</code> oder Kürzel · <code>setEditorText()</code></sub>
+    </td>
+    <td width="50%" align="center">
+      <img alt="OMP-Integration: /voice-local-Erweiterung fügt synthetischen Entwurf über setEditorText ein, mit Whisptastic-Mini-Overlay" src="../assets/integrations/omp-de.png" width="100%"><br>
+      <b>OMP</b><br><sub><code>/voice-local</code> oder Kürzel · <code>setEditorText()</code></sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <sub>Echte Whisptastic-GTK-4-Overlays über illustrierten Terminalsitzungen mit synthetischen Entwürfen, die vor <kbd>Enter</kbd> anhalten. Dokumentierte getestete Versionen: Claude Code 2.1.341, codex-cli 0.177.3, OpenCode 2.4.0, aider 0.86.2, Pi 1.8.0, OMP 19.1.1.</sub>
+</p>
+
 ### Shell-Integration
 
 Optional. Damit starten einfaches `claude`, `codex`, `opencode`, `aider` und `agy` mit Diktat, so wie
