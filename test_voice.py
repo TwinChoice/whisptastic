@@ -6496,9 +6496,6 @@ class RelayGuardTests(unittest.TestCase):
         import bridge
         self.relay = relay
         self.runtime = private_runtime(self)
-        p = patch.object(bridge, 'runtime_dir', return_value=self.runtime)
-        p.start()
-        self.addCleanup(p.stop)
         self.daemon = start_daemon(self, self.runtime)
         self.r = self.relay.Relay('Test', ['/bin/true'])
         os.environ['WHISPTASTIC_RELAY'] = self.r.relay_id
@@ -7158,70 +7155,68 @@ class DictationTests(unittest.TestCase):
     def test_stalled_hidden_window_keeps_text_when_agent_ends(self):
         self.stopped_hidden_window('agent_gone')
 
-    def daemon_runtime(self):
+    def start_relay_daemon(self):
         """A private runtime folder with the dictation daemon that holds the relay's texts."""
-        runtime = private_runtime(self)
-        start_daemon(self, runtime)
-        return patch.object(self.bridge, 'runtime_dir', return_value=runtime)
+        start_daemon(self, private_runtime(self))
 
     def test_hidden_reply_survives_suspend_before_result_is_handled(self):
         self.fake(self.HIDDEN_REPLY +
                   'for line in sys.stdin.buffer:\n'
                   '    sys.stdout.buffer.write(line); sys.stdout.buffer.flush()\n'
                   'time.sleep(30)\n')
-        with self.daemon_runtime():
-            relay = relay_program.Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
-            self.addCleanup(relay.drop_pending)
-            d = self.start()
-            answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
-            self.addCleanup(answer.close)
-            text = d.read_text(self.parent_r)
-            relay.dictation = d
-            relay.results.put((text, None, d))
-            relay.end_windows(keep_hidden=True)
-            self.assertIsNone(d.child.poll())
-            relay.handle_results()
-            self.assertIs(relay.window, d)
-            self.assertEqual(relay.text_state()[0], 'held')
-            relay.release_windows()
-            relay.end_windows()
-            self.assertTrue(select.select([answer], [], [], 3)[0])
-            self.assertEqual(answer.readline(), b'{"state": "delivering"}\n')
-            self.assertTrue(select.select([answer], [], [], 3)[0])
-            self.assertEqual(answer.readline(), b'{"state": "agent_gone"}\n')
-            self.assertIsNone(d.child.poll())
+        self.start_relay_daemon()
+        relay = relay_program.Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
+        self.addCleanup(relay.drop_pending)
+        d = self.start()
+        answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
+        self.addCleanup(answer.close)
+        text = d.read_text(self.parent_r)
+        relay.dictation = d
+        relay.results.put((text, None, d))
+        relay.end_windows(keep_hidden=True)
+        self.assertIsNone(d.child.poll())
+        relay.handle_results()
+        self.assertIs(relay.window, d)
+        self.assertEqual(relay.text_state()[0], 'held')
+        relay.release_windows()
+        relay.end_windows()
+        self.assertTrue(select.select([answer], [], [], 3)[0])
+        self.assertEqual(answer.readline(), b'{"state": "delivering"}\n')
+        self.assertTrue(select.select([answer], [], [], 3)[0])
+        self.assertEqual(answer.readline(), b'{"state": "agent_gone"}\n')
+        self.assertIsNone(d.child.poll())
 
     def hidden_reply_while_agent_ends_behind(self, queued_result):
         self.fake(self.HIDDEN_REPLY +
                   'for line in sys.stdin.buffer:\n'
                   '    sys.stdout.buffer.write(line); sys.stdout.buffer.flush()\n'
                   'time.sleep(30)\n')
-        with self.daemon_runtime():
-            relay = relay_program.Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
-            self.addCleanup(relay.drop_pending)
-            d = self.start()
-            answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
-            self.addCleanup(answer.close)
-            text = d.read_text(self.parent_r)
-            if queued_result:
-                relay.dictation = d
-                relay.results.put((text, None, d))
-            else:
-                relay.window = d
-                relay.box.put(text)
-                relay.delivery = (time.monotonic() + 10, time.monotonic())
-                relay.to_agent += relay.editor_key
-            with patch.object(signal, 'signal'), patch.object(relay, 'send'):
-                relay.end_from_behind()
-            relay.handle_results()
-            relay.check_delivery()
-            self.assertEqual(relay.text_state()[0], 'none')
-            self.assertFalse(relay.to_agent)
-            self.assertIsNone(relay.delivery)
-            self.assertIsNone(relay.waiting)
-            self.assertTrue(select.select([answer], [], [], 3)[0])
-            self.assertEqual(answer.readline(), b'{"state": "agent_gone"}\n')
-            self.assertIsNone(d.child.poll())
+        self.start_relay_daemon()
+        relay = relay_program.Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
+        self.addCleanup(relay.drop_pending)
+        d = self.start()
+        answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
+        self.addCleanup(answer.close)
+        text = d.read_text(self.parent_r)
+        if queued_result:
+            relay.dictation = d
+            relay.results.put((text, None, d))
+        else:
+            relay.window = d
+            relay.box.put(text)
+            relay.delivery = (time.monotonic() + 10, time.monotonic())
+            relay.to_agent += relay.editor_key
+        with patch.object(signal, 'signal'), patch.object(relay, 'send'):
+            relay.end_from_behind()
+        relay.handle_results()
+        relay.check_delivery()
+        self.assertEqual(relay.text_state()[0], 'none')
+        self.assertFalse(relay.to_agent)
+        self.assertIsNone(relay.delivery)
+        self.assertIsNone(relay.waiting)
+        self.assertTrue(select.select([answer], [], [], 3)[0])
+        self.assertEqual(answer.readline(), b'{"state": "agent_gone"}\n')
+        self.assertIsNone(d.child.poll())
 
     def test_queued_hidden_reply_is_kept_when_the_agent_ends_behind(self):
         self.hidden_reply_while_agent_ends_behind(queued_result=True)
@@ -7234,33 +7229,33 @@ class DictationTests(unittest.TestCase):
                   'for line in sys.stdin.buffer:\n'
                   '    sys.stdout.buffer.write(line); sys.stdout.buffer.flush()\n'
                   'time.sleep(30)\n')
-        with self.daemon_runtime():
-            relay = relay_program.Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
-            self.addCleanup(relay.drop_pending)
-            self.addCleanup(self.bridge._release)
-            d = self.start()
-            answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
-            self.addCleanup(answer.close)
-            text = d.read_text(self.parent_r)
-            relay.window = d
-            relay.box.put(text)
-            relay.deliver()
-            self.assertTrue(select.select([answer], [], [], 3)[0])
-            self.assertEqual(answer.readline(), b'{"state": "delivering"}\n')
-            with patch.dict(os.environ, {'WHISPTASTIC_RELAY': relay.relay_id}):
-                self.assertEqual(self.bridge.take_pending(), b'Hallo')
-                with patch.object(signal, 'signal'), patch.object(relay, 'send'):
-                    relay.end_from_behind()
-                self.assertFalse(select.select([answer], [], [], 0.1)[0])
-                self.assertEqual(relay.text_state()[0], 'taking')
-                if confirmed:
-                    self.bridge.taken()
-                else:
-                    self.bridge.give_back()
-                relay.check_delivery()
-            self.assertTrue(select.select([answer], [], [], 3)[0])
-            expected = b'{"state": "done"}\n' if confirmed else b'{"state": "agent_gone"}\n'
-            self.assertEqual(answer.readline(), expected)
+        self.start_relay_daemon()
+        relay = relay_program.Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
+        self.addCleanup(relay.drop_pending)
+        self.addCleanup(self.bridge._release)
+        d = self.start()
+        answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
+        self.addCleanup(answer.close)
+        text = d.read_text(self.parent_r)
+        relay.window = d
+        relay.box.put(text)
+        relay.deliver()
+        self.assertTrue(select.select([answer], [], [], 3)[0])
+        self.assertEqual(answer.readline(), b'{"state": "delivering"}\n')
+        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': relay.relay_id}):
+            self.assertEqual(self.bridge.take_pending(), b'Hallo')
+            with patch.object(signal, 'signal'), patch.object(relay, 'send'):
+                relay.end_from_behind()
+            self.assertFalse(select.select([answer], [], [], 0.1)[0])
+            self.assertEqual(relay.text_state()[0], 'taking')
+            if confirmed:
+                self.bridge.taken()
+            else:
+                self.bridge.give_back()
+            relay.check_delivery()
+        self.assertTrue(select.select([answer], [], [], 3)[0])
+        expected = b'{"state": "done"}\n' if confirmed else b'{"state": "agent_gone"}\n'
+        self.assertEqual(answer.readline(), expected)
 
     def test_ending_behind_waits_for_a_confirmed_editor_claim(self):
         self.ending_behind_with_active_editor_claim(confirmed=True)
@@ -7273,25 +7268,25 @@ class DictationTests(unittest.TestCase):
                   'for line in sys.stdin.buffer:\n'
                   '    sys.stdout.buffer.write(line); sys.stdout.buffer.flush()\n'
                   'time.sleep(30)\n')
-        with self.daemon_runtime():
-            relay = relay_program.Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
-            self.addCleanup(relay.drop_pending)
-            d = self.start()
-            answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
-            self.addCleanup(answer.close)
-            text = d.read_text(self.parent_r)
-            relay.window = d
-            relay.box.put(text)
-            relay.deliver()
-            self.assertTrue(select.select([answer], [], [], 3)[0])
-            self.assertEqual(answer.readline(), b'{"state": "delivering"}\n')
-            with patch.dict(os.environ, {'WHISPTASTIC_RELAY': relay.relay_id}):
-                self.assertEqual(self.bridge.take_pending(), b'Hallo')
-                self.bridge.taken()
-            with patch.object(signal, 'signal'), patch.object(relay, 'send'):
-                relay.end_from_behind()
-            self.assertFalse(select.select([answer], [], [], 0.1)[0])
-            self.assertIsNone(relay.delivery)
+        self.start_relay_daemon()
+        relay = relay_program.Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
+        self.addCleanup(relay.drop_pending)
+        d = self.start()
+        answer = os.fdopen(os.dup(d.child.stdout.fileno()), 'rb', buffering=0)
+        self.addCleanup(answer.close)
+        text = d.read_text(self.parent_r)
+        relay.window = d
+        relay.box.put(text)
+        relay.deliver()
+        self.assertTrue(select.select([answer], [], [], 3)[0])
+        self.assertEqual(answer.readline(), b'{"state": "delivering"}\n')
+        with patch.dict(os.environ, {'WHISPTASTIC_RELAY': relay.relay_id}):
+            self.assertEqual(self.bridge.take_pending(), b'Hallo')
+            self.bridge.taken()
+        with patch.object(signal, 'signal'), patch.object(relay, 'send'):
+            relay.end_from_behind()
+        self.assertFalse(select.select([answer], [], [], 0.1)[0])
+        self.assertIsNone(relay.delivery)
 
     def test_hidden_reply_is_kept_when_the_agent_exits_after_an_ending_signal(self):
         here = Path(__file__).resolve().parent
@@ -7330,16 +7325,16 @@ class DictationTests(unittest.TestCase):
                   '        if b"agent_gone" in line:\n'
                   '            break\n'
                   'time.sleep(30)\n')
-        with self.daemon_runtime():
-            relay = relay_program.Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
-            self.addCleanup(relay.drop_pending)
-            d = self.start()
-            relay.results.put((d.read_text(self.parent_r), None, d))
-            relay.handle_results()
-            self.assertEqual(relay.text_state()[0], 'held')  # no editor has taken it
-            relay.release_windows()
-            relay.end_windows()
-            self.assertEqual(relay.text_state()[0], 'none')  # an agent still ending must not take it as well
+        self.start_relay_daemon()
+        relay = relay_program.Relay('OpenCode', ['/bin/true'], self.bridge.AGENTS['opencode'].key)
+        self.addCleanup(relay.drop_pending)
+        d = self.start()
+        relay.results.put((d.read_text(self.parent_r), None, d))
+        relay.handle_results()
+        self.assertEqual(relay.text_state()[0], 'held')  # no editor has taken it
+        relay.release_windows()
+        relay.end_windows()
+        self.assertEqual(relay.text_state()[0], 'none')  # an agent still ending must not take it as well
         wait_until(self, lambda: self.log.exists() and b'{"state": "agent_gone"}\n' in self.log.read_bytes(),
                    'the window did not receive agent_gone')
         self.assertIn(b'{"state": "agent_gone"}\n', self.log.read_bytes())
@@ -8046,9 +8041,6 @@ class AgentRelayTests(unittest.TestCase):
         import bridge
         self.relay = relay
         self.runtime = private_runtime(self)
-        p = patch.object(bridge, 'runtime_dir', return_value=self.runtime)
-        p.start()
-        self.addCleanup(p.stop)
         start_daemon(self, self.runtime)
 
     def test_usage(self):
@@ -8159,9 +8151,6 @@ class RelayCodexRetryTests(unittest.TestCase):
         self.bridge = bridge
         self.relay = relay
         self.runtime = private_runtime(self)
-        runtime = patch.object(bridge, 'runtime_dir', return_value=self.runtime)
-        runtime.start()
-        self.addCleanup(runtime.stop)
         self.daemon = start_daemon(self, self.runtime)
         agent = bridge.AGENTS['codex']
         self.r = self.relay.Relay(agent.host, ['/bin/true'], agent.key, retry_key=agent.retry_key)
@@ -8233,9 +8222,6 @@ class RelayHandoverTests(unittest.TestCase):
         self.ipc = ipc
         self.relay = relay
         self.runtime = private_runtime(self)
-        p = patch.object(bridge, 'runtime_dir', return_value=self.runtime)
-        p.start()
-        self.addCleanup(p.stop)
         self.daemon = start_daemon(self, self.runtime)
         self.r = self.relay.Relay('OpenCode', ['/bin/true'], bridge.AGENTS['opencode'].key)
         self.window = self.r.window = self.fake_window()
@@ -11054,9 +11040,8 @@ class RelayWindowTests(unittest.TestCase):
         self.w.layered = False
         dictation, agent, _ended = self.relay_end()
         module = relay_program
-        runtime = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, runtime)
-        with patch.object(bridge, 'runtime_dir', return_value=runtime), patch.object(module, 'notify') as notify:
+        start_daemon(self, private_runtime(self))
+        with patch.object(module, 'notify') as notify:
             relay = module.Relay('OpenCode', ['/bin/true'], bridge.AGENTS['opencode'].key)
             relay.blocked = Mock(return_value=bridge.WaitReason.BUSY)
             self.w.tick()
@@ -11438,9 +11423,6 @@ class LastDictationTests(unittest.TestCase):
         self.bridge = bridge
         self.relay = relay
         self.runtime = private_runtime(self)
-        p = patch.object(bridge, 'runtime_dir', return_value=self.runtime)
-        p.start()
-        self.addCleanup(p.stop)
         self.daemon = start_daemon(self, self.runtime)
         self.r = self.relay.Relay('OpenCode', ['/bin/true'], bridge.AGENTS['opencode'].key)
         self.r.deliver = Mock()
@@ -14430,8 +14412,7 @@ class RelayRightCtrlTests(unittest.TestCase):
         self.addCleanup(session.stop)
         os.environ.pop('DISPLAY', None)
         os.environ.pop('ZELLIJ', None)
-        for p in (patch.object(bridge, 'runtime_dir', return_value=self.runtime),
-                  patch.object(self.relay, 'notify'),
+        for p in (patch.object(self.relay, 'notify'),
                   patch.object(self.relay.time, 'monotonic', side_effect=lambda: self.now)):
             p.start()
             self.addCleanup(p.stop)

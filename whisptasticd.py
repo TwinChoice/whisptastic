@@ -12,7 +12,6 @@ One thread serves each connection. What a connection holds goes with it, however
 """
 import fcntl
 import os
-from pathlib import Path
 import select
 import signal
 import socket

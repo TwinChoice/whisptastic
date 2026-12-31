@@ -12,7 +12,6 @@ import json
 import os
 from pathlib import Path
 import re
-import secrets
 import select
 import signal
 import stat
@@ -22,7 +21,7 @@ import termios
 import threading
 import time
 
-from backend import MAX_TEXT, VoiceError, clean_text, runtime_dir
+from backend import MAX_TEXT, VoiceError, clean_text
 import i18n
 import ipc
 from i18n import SETTINGS, t

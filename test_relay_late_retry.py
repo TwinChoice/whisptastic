@@ -26,9 +26,6 @@ def load_codex_editor():
 class CodexLateRetryTests(unittest.TestCase):
     def setUp(self):
         self.runtime = private_runtime(self)
-        runtime = patch.object(bridge, 'runtime_dir', return_value=self.runtime)
-        runtime.start()
-        self.addCleanup(runtime.stop)
         self.daemon = start_daemon(self, self.runtime)
         agent = bridge.AGENTS['codex']
         self.relay = relay.Relay(agent.host, ['/bin/true'], agent.key, retry_key=agent.retry_key)
