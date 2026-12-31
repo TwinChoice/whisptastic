@@ -34,7 +34,9 @@ Branch vor dem Merge auf allen vieren prüfen will, startet den Workflow von Han
 <Branch>`). Jede Distribution verteilt die Tests auf zwei Container-Shards (`--shard 1/2` und `2/2`), mit
 `tools/run_tests.py --direct` über alle Prozessorkerne des Runners und je einem eigenen Wayland-Compositor ohne
 Bildschirm (weston) pro Worker, ohne Mikro, ohne Modelle, ohne Netzwerk aus den Tests, mit bash, zsh und fish für die
-Tests der Shell-Integration. Der erste Shard jeder Distribution prüft außerdem `install.sh`, `right-ctrl-service`, alle
+Tests der Shell-Integration. Dieses weston hat keine Eingabegeräte, und ohne sie zeichnet GTK kein geöffnetes Menü:
+Tests, die das offene Mikrofonmenü brauchen, werden dort übersprungen, der virtuelle KWin oben führt sie aus. Der
+erste Shard jeder Distribution prüft außerdem `install.sh`, `right-ctrl-service`, alle
 acht Starter in `bin/`, `shell-init.sh` mit bash und zsh, `shell-init.fish` mit fish, das JavaScript-Harness und den
 Modellkatalog; ein Syntaxfehler in einer dieser Dateien lässt den Job fehlschlagen.
 

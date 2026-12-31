@@ -31,7 +31,9 @@ Debian 13, Ubuntu 24.04 and Arch Linux, pushes to any other branch on Fedora 44 
 before it is merged, start the workflow by hand (`gh workflow run tests.yml --ref <branch>`). Each distribution is
 split across two container shards (`--shard 1/2` and `2/2`) running `tools/run_tests.py --direct` across the runner's
 CPU cores with one headless Wayland compositor (weston) per worker, no mic, no models, no network from the tests, with
-bash, zsh and fish installed for the shell integration tests. The first shard of each distribution also runs `bash -n`
+bash, zsh and fish installed for the shell integration tests. This weston has no input devices, and without them GTK
+never draws an open menu: tests that need the open microphone menu are skipped there, and the virtual KWin above
+runs them. The first shard of each distribution also runs `bash -n`
 on `install.sh`, `right-ctrl-service` and all eight launchers in `bin/`, parses `shell-init.sh` with bash and zsh and
 `shell-init.fish` with fish, checks the JavaScript harness, and validates the model catalog; a syntax error in any of
 them fails the job.

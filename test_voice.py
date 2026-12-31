@@ -2431,6 +2431,13 @@ def require_keyboard(test):
         test.skipTest('the display has no keyboard')
 
 
+def require_seat(test):
+    # GTK puts a menu that closes on a click outside on the screen only with a seat. Headless weston has none, so there
+    # the menu counts as visible but is never drawn, and nothing in it gets the focus.
+    if voice.Gdk.Display.get_default().get_default_seat() is None:
+        test.skipTest('Runner limitation: the display has no input devices, so GTK never draws an open menu')
+
+
 def require_frames(test, window, wanted, label='Settings'):
     """Fail unless `window` draws `wanted` frames, and say whether the window or the display is at fault."""
     seen = frames_seen(window, wanted)
@@ -4812,6 +4819,7 @@ class SlowDeviceTests(unittest.TestCase):
 
     def test_a_late_microphone_joins_the_open_menu_but_moves_no_row_under_the_pointer(self):
         """Asked for: a click never picks another microphone than the one that was there."""
+        require_seat(self)
         for pointer in (False, True):
             with self.subTest(pointer=pointer):
                 self.pointer_inside.return_value = pointer
@@ -4834,6 +4842,7 @@ class SlowDeviceTests(unittest.TestCase):
     def test_a_late_answer_leaves_the_keyboard_where_it_was(self):
         """Asked for: the menu opens at the saved microphone and stays usable while PipeWire is slow. A late answer takes
         the keyboard neither back to the saved microphone nor off the button below the list."""
+        require_seat(self)
         self.settings['microphone'] = 'usb'
         for place in ('saved', 'other', 'button'):
             with self.subTest(place):
