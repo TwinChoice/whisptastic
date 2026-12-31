@@ -36,8 +36,8 @@
 ## New in 1.18.0
 
 - **One command** installs and updates Whisptastic. It checks the download, then opens the installed window to prove that it works.
-- **<kbd>Right Ctrl</kbd> alone starts dictation in more terminals**, with an optional service for GNOME Terminal, tmux and others.
-- **Less waiting:** long recordings are recognized while you still speak, and the next dictation in a coding tool starts recording about twice as fast.
+- **<kbd>Right Ctrl</kbd> alone starts dictation from the terminal**, with an optional service also in GNOME Terminal, tmux and others.
+- **Less waiting:** with Parakeet, or Whisper on an AMD GPU, long recordings are recognized while you still speak, and the next dictation in a coding tool starts recording about twice as fast.
 - **Failed handovers keep your text:** the window shows it, ready to copy.
 - **Experimental:** [Windows through WSL2](docs/setup.md#windows-wsl2) and [macOS on Apple silicon](mac/README.md), neither tested on a real PC or Mac yet.
 
@@ -122,7 +122,7 @@ Here, "terminal coding tools" means the input fields of **OpenCode**, **Aider**,
   <br><sub>Standard recording view: large monospace timer (up to 15 min), real-time Cairo waveform, microphone picker, and active footer keys</sub>
 </div>
 
-- **Mic only when you ask:** Recording starts only on <kbd>Space</kbd>, <kbd>Enter</kbd>, the record button, or the manual level test in Settings, never automatically.
+- **Mic only when you ask:** Recording starts only on <kbd>Right Ctrl</kbd>, <kbd>Space</kbd>, <kbd>Enter</kbd>, the record button, or the manual level test in Settings, never automatically.
 - **Three Space modes:** *Space pauses* (default: pause/resume with <kbd>Space</kbd>, transcribe with <kbd>Enter</kbd>), *Space finishes* (second <kbd>Space</kbd> transcribes), or *Hold Space* (push-to-talk). Switch in Settings or with <kbd>M</kbd>.
 - **Guardrails against accidental loss:** Warns after 2 s of near-silence (muted mic or zero gain), keeps what was recorded if the microphone or the recognizer fails, and asks for a double-press before discarding recordings of 30 s or more.
 - **German and English:** Both languages work in one sentence, and the UI speaks both (following your system or Settings).

@@ -36,8 +36,8 @@
 ## Neu in 1.18.0
 
 - **Ein Befehl** installiert und aktualisiert Whisptastic. Er prüft den Download und öffnet danach das installierte Fenster als Beweis, dass es läuft.
-- **<kbd>Rechte Strg</kbd> allein startet das Diktat in mehr Terminals**, mit einem optionalen Dienst auch in GNOME Terminal, tmux und anderen.
-- **Weniger Warten:** Lange Aufnahmen werden schon erkannt, während du noch sprichst, und das nächste Diktat in einem Coding-Tool beginnt etwa doppelt so schnell aufzunehmen.
+- **<kbd>Rechte Strg</kbd> allein startet das Diktat direkt aus dem Terminal**, mit einem optionalen Dienst auch in GNOME Terminal, tmux und anderen.
+- **Weniger Warten:** Mit Parakeet oder mit Whisper auf einer AMD-Grafikkarte werden lange Aufnahmen schon erkannt, während du noch sprichst. Beim nächsten Diktat in einem Coding-Tool startet die Aufnahme etwa doppelt so schnell.
 - **Klappt die Übergabe nicht, bleibt dein Text:** Das Fenster zeigt ihn zum Kopieren.
 - **Experimentell:** [Windows über WSL2](docs/de/einrichtung.md#windows-wsl2) und [macOS auf Apple Silicon](docs/de/einrichtung.md#macos), beides noch nicht auf einem echten PC oder Mac getestet.
 
@@ -99,7 +99,7 @@ Fehlen Systempakete, zeigt der Installer den genauen Befehl und führt ihn erst 
 | **Windows (WSL2)** | Experimentell, noch nicht auf einem echten Windows-PC getestet (nur in einer virtualisierten Windows-11-WSL2-Probe geprüft). Erst nach einem Test auf echter Hardware als unterstützt bezeichnet. |
 | **macOS (Apple Silicon)** | Experimentell (M1 oder neuer; Intel-Macs werden nicht unterstützt). Nur auf GitHubs gehosteten Macs (macOS 26) geprüft, noch nie auf einem echten Mac. Siehe [macOS](docs/de/einrichtung.md#macos) und [mac/README.md](mac/README.md) (englisch). |
 | **Andere `x86_64`-Distributionen** | Ungetestet. Linux auf ARM und X11 werden nicht unterstützt. |
-| **Desktop-Overlay** | Schwebende Ebene (`gtk4-layer-shell`) auf **KDE Plasma 6** getestet. Unter **GNOME** öffnet es als normales Fenster. **Sway** und **Hyprland** sind ungetestet. |
+| **Desktop-Overlay** | Schwebende Ebene (`gtk4-layer-shell`) auf **KDE Plasma 6** getestet. Unter **GNOME** öffnet es sich als normales Fenster. **Sway** und **Hyprland** sind ungetestet. |
 | **GPU-Beschleunigung** | Optional. Genutzt werden nur **AMD**-Karten (Mesa RADV, Vulkan). Alles andere rechnet auf dem Prozessor. |
 
 ## Was es ist
@@ -122,10 +122,10 @@ Whisptastic nimmt lokal auf und sendet den Entwurf nicht ab. Nutze es eigenstän
   <br><sub>Standardansicht während der Aufnahme: großer Monospace-Timer (bis 15 Min.), Live-Cairo-Welle, Mikrofonauswahl und aktive Tasten in der Fußzeile</sub>
 </div>
 
-- **Mikrofon nur auf Ansage:** Die Aufnahme startet erst nach <kbd>Space</kbd>, <kbd>Enter</kbd>, Klick auf Aufnahme oder manuellem Pegeltest in den Einstellungen, nie von selbst.
+- **Mikrofon nur auf Ansage:** Die Aufnahme startet erst nach <kbd>Rechte Strg</kbd>, <kbd>Space</kbd>, <kbd>Enter</kbd>, Klick auf Aufnahme oder manuellem Pegeltest in den Einstellungen, nie von selbst.
 - **Drei Space-Modi:** *Space pausiert* (Standard: Pause/Weiter per <kbd>Space</kbd>, Erkennen per <kbd>Enter</kbd>), *Space beendet* (zweites <kbd>Space</kbd> erkennt direkt) oder *Space halten* (Push-to-Talk). Wechsel in den Einstellungen oder mit <kbd>M</kbd>.
-- **Schutz vor versehentlichem Verlust:** Warnt nach 2 s ohne Signal (Mikro stumm oder Pegel auf Null), behält die Aufnahme, wenn Mikrofon oder Erkennung ausfallen und fragt ab 30 s Audio vor dem Verwerfen nach einem zweiten Tastendruck.
-- **Deutsch und Englisch:** Beide Sprachen funktionieren gemischt im selben Satz, und die Oberfläche spricht ebenfalls beides.
+- **Schutz vor versehentlichem Verlust:** Warnt nach 2 s ohne Signal (Mikro stumm oder Pegel auf Null), behält die Aufnahme, wenn Mikrofon oder Erkennung ausfallen, und fragt ab 30 s Audio vor dem Verwerfen nach einem zweiten Tastendruck.
+- **Deutsch und Englisch:** Beide Sprachen funktionieren gemischt im selben Satz, und die Oberfläche spricht ebenfalls beides (je nach System oder Einstellungen).
 
 ### Kompakte Mini-Ansicht
 
@@ -137,7 +137,7 @@ Whisptastic nimmt lokal auf und sendet den Entwurf nicht ab. Nutze es eigenstän
   <br><sub>Mini-Ansicht (Wechsel mit P): schmale schwebende Leiste, die den Chat dahinter sichtbar lässt</sub>
 </div>
 
-- **Schwebt über dem Chat:** Nutzt `gtk4-layer-shell` auf unterstützten Wayland-Desktops (getestet unter KDE Plasma 6) ohne Taskleisteneintrag. Anderswo (etwa unter GNOME) öffnet es als normales Fenster.
+- **Schwebt über dem Chat:** Nutzt `gtk4-layer-shell` auf unterstützten Wayland-Desktops (getestet unter KDE Plasma 6) ohne Taskleisteneintrag. Anderswo (etwa unter GNOME) öffnet es sich als normales Fenster.
 - **Merkt sich den Platz:** Beliebige freie Fläche ziehen zum Verschieben. Bei Warnungen oder Fehlern wechselt Whisptastic automatisch in die Standardansicht, damit Hinweise lesbar bleiben.
 - **Folgt Hell- und Dunkelmodus:** Passt sich unter GTK 4.20+ live an das Systemdesign an.
 
@@ -293,7 +293,7 @@ Gemessen auf einem Laptop mit 8-Kern-x86_64-APU (4 CPU-Threads, `nice -n 19`) un
 
 **Warum der Katalog unverändert bleibt:** `parakeet-compact` (Parakeet TDT 0.6B v3 q4_k) bleibt der Standard. Auf diesem Laptop erreicht es 5,5 % WER im Deutschen und 3,5 % im Englischen (3,7 % und 2,1 % bei den Fachbegriff-Sätzen) bei 0,13x Echtzeit auf der CPU und 533 MiB RAM-Spitze. `Whisper large-v3 q5_0` liegt insgesamt 0,2 Prozentpunkte niedriger, schneidet aber bei Fachbegriffen schlechter ab (4,7 % DE, 3,8 % EN), rechnet auf der CPU 15-mal langsamer und belegt knapp 2 GiB RAM. `Distil-Whisper large-v3.5` versteht nur Englisch und liegt selbst dort hinter Parakeet. Andere aktuelle Modellfamilien wie NVIDIA Canary, Qwen3-ASR, Moonshine oder Voxtral laufen nicht auf dem `whisper.cpp`-Backend (`whisper-cli` und `parakeet-cli`) und bräuchten eine eigene, separat gesandboxte Engine.
 
-**Grenzen dieser Messung:** FLEURS besteht aus vorgelesenen Sätzen, nicht aus freiem Diktat. Der deutsche FLEURS-Testsatz enthält nur männliche Sprecher (der englische enthält weibliche und männliche Stimmen). WER und GPU-Geschwindigkeit decken alle 56 Clips ab, CPU-Geschwindigkeit und CPU-RAM wurden an einer festen Teilmenge von 10 Clips gemessen (5 Deutsch, 5 Englisch). Die RAM-Spitze gilt damit für kurze Diktate. Eine Aufnahme über etwa einer halben Minute wird in Stücken von höchstens 32 s erkannt, an Sprechpausen geschnitten, und Parakeet compact bleibt dann bei etwa 650 MiB, auch bei 15 Minuten. Da der Vergleich für jeden Clip ohne laufende Aufnahme eine frische Sandbox startet, kostet der Vulkan-Start bei kurzen Clips dort rund 1 s, sodass die CPU bei kurzen Parakeet-Clips etwas schneller ist als die GPU. Im Live-Diktat unter Linux lädt Whisptastic die Parakeet-GPU-Engine schon während des Sprechens vor, sodass kurze Diktate schneller fertig sind, und bei längeren Aufnahmen liegt die GPU vorn. Unter macOS (ohne Metal) und WSL2 rechnet die Erkennung auf dem Prozessor.
+**Grenzen dieser Messung:** FLEURS besteht aus vorgelesenen Sätzen, nicht aus freiem Diktat. Der deutsche FLEURS-Testsatz enthält nur männliche Sprecher (der englische enthält weibliche und männliche Stimmen). WER und GPU-Geschwindigkeit decken alle 56 Clips ab, CPU-Geschwindigkeit und CPU-RAM wurden an einer festen Teilmenge von 10 Clips gemessen (5 Deutsch, 5 Englisch). Die RAM-Spitze gilt damit für kurze Diktate. Eine Aufnahme, die länger als etwa eine halbe Minute ist, wird in Stücken von höchstens 32 s erkannt, an Sprechpausen geschnitten, und Parakeet compact bleibt dann bei etwa 650 MiB, auch bei 15 Minuten. Da der Vergleich für jeden Clip ohne laufende Aufnahme eine frische Sandbox startet, kostet der Vulkan-Start bei kurzen Clips dort rund 1 s, sodass die CPU bei kurzen Parakeet-Clips etwas schneller ist als die GPU. Im Live-Diktat unter Linux lädt Whisptastic die Parakeet-GPU-Engine schon während des Sprechens vor, sodass kurze Diktate schneller fertig sind, und bei längeren Aufnahmen liegt die GPU vorn. Unter macOS (ohne Metal) und WSL2 rechnet die Erkennung auf dem Prozessor.
 
 Wer die Messung lokal wiederholen oder die Rohdaten prüfen möchte, findet Skript und Tabelle in [tools/bench/benchmark.py](tools/bench/benchmark.py) und [tools/bench/results.csv](tools/bench/results.csv) (Audiodateien liegen nicht im Repository). Geprüfte Katalogmodelle zeigen und laden: `~/.local/share/whisptastic/install.sh --list-models` und `~/.local/share/whisptastic/install.sh --model <id>`. Modelle stammen ausschließlich aus `models.json` und werden erst nach exakter Größen- und SHA256-Prüfung installiert. Details: [docs/de/modelle.md](docs/de/modelle.md).
 
@@ -310,7 +310,7 @@ Wer die Messung lokal wiederholen oder die Rohdaten prüfen möchte, findet Skri
 </div>
 
 - **Kein Netzwerk beim Diktieren:** Unter Linux laufen Aufnahme (`pw-record`) und Erkennung (`whisper.cpp`) in Bubblewrap-Sandboxen mit isoliertem Netzwerk-Namespace. Netzwerkzugriff erfolgt nur bei der Einrichtung (`install.sh` lädt `whisper.cpp` von GitHub und geprüfte Modelle von Hugging Face).
-- **Audio im Arbeitsspeicher:** Audio liegt als namenlose `0600`-Datei (`O_TMPFILE`) in `$XDG_RUNTIME_DIR` (tmpfs) und wird nicht bewusst auf Platte gespeichert. *Ehrliche Grenze:* Wie jeder Arbeitsspeicher oder tmpfs kann das Betriebssystem Inhalte in den Swap auslagern, falls Swap aktiv ist.
+- **Audio im Arbeitsspeicher:** Audio liegt als namenlose `0600`-Datei (`O_TMPFILE`) in `$XDG_RUNTIME_DIR` (tmpfs) und wird nicht bewusst auf Platte gespeichert. *Ehrliche Grenze:* Wie bei jedem Arbeitsspeicher oder tmpfs kann das Betriebssystem Inhalte in den Swap auslagern, falls Swap aktiv ist.
 - **Grenzen bei Zielprogrammen und System:** **Codex** schreibt seine temporäre Editor-Datei auf Platte nach `<Projekt>/.codex/editor/` (0.177.x) oder `~/.codex/editor/` (0.165.x). **Aider** führt eigene Verlaufsdateien (`.aider.input.history`, `.aider.chat.history.md`). **Zwischenablage-Manager** mit Verlauf können im eigenständigen Modus kopierten Text in ihrem Verlauf und auf der Festplatte behalten. Der von Plasma überspringt ihn ab Plasma 6.2, sonst leere diesen Verlauf nach einem geheimen Diktat. Die Kopie selbst bleibt in der Zwischenablage, bis du etwas anderes kopierst oder dich abmeldest. **Dein Wörterbuch** ist eine einfache Textdatei, daher gehören keine Geheimnisse hinein und auch nicht in Fehlerberichte.
 
 Unter macOS ist die Sandbox schwächer, und Audio sowie Entwürfe liegen in deinem privaten temporären Ordner auf der Festplatte, siehe [mac/README.md](mac/README.md) (englisch).
