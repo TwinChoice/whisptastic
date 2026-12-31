@@ -28,11 +28,15 @@ ANSWER_SECONDS = 10  # no request may block a terminal or a window for longer
 # What a window needs from the desktop of the client that asks for it, not from whoever started the daemon. Never HOME:
 # the daemon would run the launcher found there, for a client that may sit in a sandbox the daemon is not in.
 WINDOW_ENV = ('WAYLAND_DISPLAY', 'XDG_ACTIVATION_TOKEN')
-ERRORS = {cls.__name__: cls for cls in (AlreadyOpen, NoMicrophone, SilentRecording, VoiceError)}
-
-
 class Gone(VoiceError):
     """The daemon cannot be reached, or ended the connection."""
+
+
+class OtherVersion(VoiceError):
+    """The daemon that runs speaks another protocol than this client: an update while agent sessions stay open."""
+
+
+ERRORS = {cls.__name__: cls for cls in (AlreadyOpen, NoMicrophone, SilentRecording, OtherVersion, VoiceError)}
 
 
 def socket_path():
@@ -110,7 +114,7 @@ class Link:
             answer = self.receive(max(0.0, deadline - time.monotonic()))
             if answer is None:
                 raise Gone(t('error.daemon'))
-            if answer.get('seq') == self.asked:
+            if answer.pop('seq', None) == self.asked:
                 break
         if 'error' in answer:
             raise ERRORS.get(answer['error'], VoiceError)(str(answer.get('message', '')))
@@ -161,6 +165,9 @@ def connect(role, start=True, **details):
             if not start:
                 link.close()
                 raise
+        except VoiceError:
+            link.close()
+            raise
         if link is not None:
             link.close()
         if time.monotonic() >= deadline:
@@ -417,7 +424,12 @@ class RemoteDictation:
                 self.changed.notify_all()
 
     def _open(self, spare, host, relay, right_ctrl):
-        link = spare.hand_over() if spare is not None else None
+        link = None
+        if spare is not None:
+            if spare.ended():
+                spare.end()  # a connection that ended with it must not carry the window
+            else:
+                link = spare.hand_over()
         if link is None:
             link = connect('window')
         env = {k: os.environ[k] for k in WINDOW_ENV if k in os.environ}
@@ -543,7 +555,7 @@ class RemoteSpare:
                 message = self.link.receive(timeout=0)
             except Gone:
                 return True
-            return message is not None and message.get('event') == 'gone'
+            return message is not None and message.get('event') == 'spare_gone'
 
     def hand_over(self):
         with self.lock:

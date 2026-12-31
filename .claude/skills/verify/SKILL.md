@@ -49,7 +49,7 @@ more than a hundred times. While you work, run what the change can break. The fi
 
 | Changed | Run |
 | --- | --- |
-| `relay.py`, `bridge.py` | `test_voice`, `test_relay_late_retry` and `test_relay_start`; if the relay starts differently, also `test_install.InstallerOpeningCheckTests` |
+| `relay.py`, `bridge.py`, `ipc.py`, `whisptasticd.py` | `test_voice`, `test_relay_late_retry` and `test_relay_start`; if the relay starts differently, also `test_install.InstallerOpeningCheckTests` |
 | `voice.py`, `settings_window.py`, `dictionary.py`, `sound.py`, `voice.css`, `harness.mjs` | `test_voice`; if the window starts differently, also `test_install.InstallerOpeningCheckTests` |
 | `install-macos.sh`, `macos.py`, `mac_launch.py`, `mac/` | `test_macos`; for the parts it cannot reach, `tools/mac/` on a hosted Mac |
 | `README.md`, `README.de.md` | `test_install.ReleaseWorkflowTests`, which runs their download commands |

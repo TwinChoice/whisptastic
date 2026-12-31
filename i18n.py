@@ -96,6 +96,8 @@ STRINGS = {
                               'de': 'Whisptastic nimmt schon für {agent} auf.'},
     'error.daemon': {'en': 'The dictation service does not answer. Try again.',
                      'de': 'Der Diktierdienst antwortet nicht. Noch einmal versuchen.'},
+    'error.daemon_version': {'en': 'Whisptastic was updated. Close your open agent sessions and start them again.',
+                             'de': 'Whisptastic wurde aktualisiert. Offene Agenten-Sitzungen beenden und neu starten.'},
     'error.no_microphone': {'en': 'No microphone found. Connect one.',
                             'de': 'Kein Mikrofon gefunden. Eines anschließen.'},
     'error.no_model': {'en': 'No speech model. Run ~/.local/share/whisptastic/install.sh.',

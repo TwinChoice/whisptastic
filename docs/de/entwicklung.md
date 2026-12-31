@@ -47,7 +47,7 @@ Signalverlust, das 15-Minuten-Limit, die Vorschau ohne Agent (nicht kopierter Te
 Rückfall von Grafikkarte auf Prozessor, Dateigrößen-Limits, Pegelanzeige und
 Stumm-Erkennung, die Geräteliste (Systemnamen, USB, intern, Bluetooth-Zustände, Ersatzgerät, feindliche Gerätenamen),
 Wahl der Grafikkarte, Prüfung der Einstellungen, Platzierung und Ansichten, der Aufbau der Sandboxen, das Terminal-Relay
-(Tastenerkennung, Durchreichen, Enter-Schutz, wartender Text), die Entwurfsübergabe an die Terminal-Agenten, die
+(Tastenerkennung, Durchreichen, Enter-Schutz, wartender Text), der Diktierdienst und seine Clients, die Entwurfsübergabe an die Terminal-Agenten, die
 Shell-Integration (welche Aufrufe hinter dem Relay starten, in bash, zsh und fish, und wie `install.sh` sie einträgt und
 entfernt) und der Dienst für die rechte Strg (mit einer Pipe statt einer Tastatur, nie einer echten, und sein Skript in
 einem eigenen Ordner).
@@ -70,7 +70,9 @@ Release `VERSION` auf die nächste Nummer mit `-dev` setzen.
 | `settings_window.py` | Einstellungsfenster, Mikrotest, Tastenaufnahme, Wörterbuch-Editor |
 | `backend.py` | Aufnahme, Sandboxen, Geräteliste, Modellwahl, Grafikkarte |
 | `i18n.py` | alle sichtbaren Texte auf Englisch und Deutsch, Sprachwahl |
-| `bridge.py` | gemeinsamer Teil der Adapter für den externen Editor: Tabelle der Terminal-Agenten (`AGENTS`), Whisptastic starten, wartender Text, an den Entwurf anhängen |
+| `bridge.py` | gemeinsamer Teil der Adapter für den externen Editor: Tabelle der Terminal-Agenten (`AGENTS`), Whisptastic starten, den Text abholen, an den Entwurf anhängen |
+| `whisptasticd.py` | der Diktierdienst: ein Diktat des Rechners, sein Rekorder und die Erkennung, die Fenster der Relay-Starter, jeder fertige Text, bis der Editor ihn bestätigt; vom ersten Client gestartet, beendet sich, wenn er unbenutzt ist. Nach einem Update behält er seine alten Programmdateien, bis keine Agenten-Sitzung mehr verbunden ist |
+| `ipc.py` | die Clients des Dienstes (Fenster, Relay, Editor-Adapter): JSON-Zeilen über einen Unix-Socket in `$XDG_RUNTIME_DIR`. Unter macOS nimmt das Fenster selbst auf (`voice.RECORDS_IN_WINDOW`) |
 | `relay.py` | Terminal-Relay der `*-voice`-Starter: nimmt die Diktiertasten heraus, drückt nach dem Diktat die Editor-Taste des Agenten, wartet, solange er beschäftigt ist; hält ein unsichtbares Fenster für das nächste Diktat bereit; folgt den Kitty-Tastatur-Flags des Agenten, erweitert sie für die rechte Strg allein und übersetzt andere Tasten zurück, oder hört auf den Dienst für die rechte Strg, wo das Terminal die Taste nicht meldet; `--herdr` reicht nur die rechte Strg allein als F25 an Herdr weiter. Was ein Terminal oder Multiplexer anders macht als das Protokoll, steht je in einem eigenen `Adapter` (`Terminal`); die Tastenlogik sieht nur bereinigte Ereignisse für Drücken, Wiederholen, Loslassen und Fokus. `tests/fixtures/terminals` enthält, was jedes Terminal in echten Läufen gesendet hat; `test_voice.TerminalRecordingTests` spielt es ab |
 | `keyservice.py`, `whisptastic-keys.service`, `right-ctrl-service` | optionaler Systemdienst, der die rechte Strg für Terminals, die sie nie melden, von den Tastaturen liest: der Dienst und die Seite des Relays an seinem Socket, seine systemd-Unit und das Skript, das ihn installiert, prüft und entfernt |
 | `hotkey.py` | Namen der Diktiertasten, ihre Terminal-Kodierungen, abgelehnte Tasten, Desktop-Prüfung |
@@ -95,7 +97,7 @@ Release `VERSION` auf die nächste Nummer mit `-dev` setzen.
 | `tools/mac/` | Prüfungen und Workflow für Tests des macOS-Builds auf einem gehosteten Mac |
 | `tools/release/` | das Ein-Befehl-Skript und was ein Release packt und ausprobiert |
 | `test_voice.py` | Unit- und Integrationstests |
-| `test_relay_late_retry.py` | Prüfungen für Relay-Wiederholungen und wartende Dateien |
+| `test_relay_late_retry.py` | Prüfungen für Relay-Wiederholungen und wartende Texte |
 | `test_relay_start.py` | Retry-Einstellung beim Relay-Start |
 | `test_install.py` | Installer-Datensicherheit, Manifest, Engine- und Lebenszyklustests |
 | `test_macos.py` | Unit-Tests für macOS-Backend, Starter und Installer |

@@ -46,7 +46,7 @@ import keyservice
 import keytest
 from bridge import (AGENTS, ALERT_STATES, FAIL_SECONDS, KEEP_SECONDS, LATE_SECONDS, TAKE_SECONDS, RelayState,
                     WaitReason)
-from ipc import Mailbox, RemoteDictation as Dictation, RemoteSpare as Spare
+from ipc import Mailbox, OtherVersion, RemoteDictation as Dictation, RemoteSpare as Spare
 from i18n import t
 
 CTRL_G = AGENTS['claude'].key  # editor key of launchers that still pass a host name instead of --agent
@@ -1349,7 +1349,7 @@ class Relay:
         self.reported = None  # the last delay reported for this delivery: None, 'late' or 'not_taken'
         self.window = None  # the dictation window (bridge.Dictation) that shows the handover, owned by the main loop
         self.dictation = None  # the window the dictation thread works with until its result arrives
-        self.last_text = None  # the last dictation, kept in memory for "again" (written only to the pending file for handover, never logged or sent elsewhere)
+        self.last_text = None  # the last dictation, kept in memory for "again" (sent only to the dictation daemon for the handover, never logged or sent elsewhere)
         self.closing = []  # closed windows and those that close by themselves, reaped without waiting
         self.spare = None  # the next dictation's window (bridge.Spare), started after a dictation
         self.spare_due = False  # a dictation ran since the last spare
@@ -1976,8 +1976,8 @@ class Relay:
                 text = window.read_text(agent)
             finally:
                 os.close(agent)
-        except Exception:  # noqa: BLE001 - any failure must end the dictation, or the key stays dead
-            error = True
+        except Exception as exc:  # noqa: BLE001 - any failure must end the dictation, or the key stays dead
+            error = exc
         self.results.put((text, error, window))
         try:
             os.write(self.wake_w, b'.')
@@ -2002,7 +2002,10 @@ class Relay:
                     window.expect_exit()
                 self.closing.append(window)
             if error:
-                self.report(RelayState.FAILED)
+                if isinstance(error, OtherVersion):
+                    notify(str(error))  # only a restart of this session helps, so say that instead of "failed"
+                else:
+                    self.report(RelayState.FAILED)
                 continue
             again = text is Dictation.AGAIN
             if again:

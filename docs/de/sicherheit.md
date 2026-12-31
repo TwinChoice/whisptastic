@@ -62,20 +62,29 @@ nur lesbar.
   Stücke und deren Texte zusätzlich in namenlosen Dateien im Speicher und im Speicher von Whisptastic. Wie jeder Speicher kann er im Swap landen, wenn dein System auf die Platte auslagert. Spätestens mit dem Prozessende sind sie weg. Keine Logs mit Transkripten. Aider führt im Projektordner einen eigenen
   Eingabe- und Chatverlauf (`.aider.input.history`, `.aider.chat.history.md`), diktierter Text eingeschlossen, wie
   getippter. Aiders `--input-history-file` und `--chat-history-file` legen fest, wo sie landen.
+- **Diktierdienst.** `whisptasticd.py` besitzt das eine Diktat des Rechners: Er nimmt auf und erkennt, führt die Fenster
+  der Relay-Starter und hält jeden fertigen Text, bis sein Empfänger ihn bestätigt. Das erste Diktat oder der erste
+  Relay-Text startet ihn, und zehn Minuten nach der letzten Nutzung beendet er sich. Er lauscht an
+  `$XDG_RUNTIME_DIR/whisptastic.sock` in dem Ordner, den nur dein Benutzer betreten kann (unter Linux prüft er auch, wer
+  sich verbindet), und schreibt weder Text noch Audio auf die Platte. Wie die Dateien und Geräte deiner Sitzung steht der
+  Socket jedem Programm offen, das unter deinem Benutzer läuft: Ein solches Programm kann ein Diktat starten, so wie es
+  auch selbst das Mikrofon aufnehmen könnte. Der Dienst übernimmt von einem Client weder ein Programm noch einen Ordner.
+  Ein Update erreicht einen laufenden Dienst erst, wenn keine Agenten-Sitzung mehr mit ihm verbunden ist. Bis dahin
+  behält er seine alten Programmdateien.
 - Bei den sechs Relay-Startern (Claude Code, Codex, OpenCode, Aider, Antigravity und `pi-voice`): Zwischen Diktatende und Editor-Aufruf
-  des Agenten wartet der fertige Text als `0600`-Datei in `$XDG_RUNTIME_DIR/whisptastic-pending/` (Ordner 0700, atomar
-  geschrieben). Der Editor nimmt ihn nur an, solange das Relay ihn übergibt, höchstens 8 s nach der ersten Editor-Taste
-  des Relays (Strg+G, in OpenCode Strg+Alt+G, in Aider Strg+X Strg+E), angehaltene Zeit nicht mitgerechnet. Bei Codex wiederholt das Relay die Taste
-  gegebenenfalls innerhalb dieser Zeit. Eine wiederholte Taste, die nicht mehr
-  gebraucht wird, lässt den Entwurf unverändert, wenn sie höchstens 30 s nach dem vorherigen Editorlauf gelesen wird.
-  Das Relay merkt sich jedes Strg+G, das du selbst tippst, damit deine Taste nicht als Wiederholung zählt. Nach dem
-  Übergabefenster öffnet deine eigene Editor-Taste deinen normalen Editor, und nur die nächste Diktiertaste bietet den Text erneut an, bis zu 10 Minuten lang. Das begrenzt das erneute Anbieten, nicht die Speicherung. Gelöscht
-  wird er bei der Übergabe und wenn das Relay endet. Den Text eines hart beendeten Relays entfernt die nächste
-  Diktiertaste in einem Relay-Terminal oder der nächste Start eines Relays.
+  des Agenten wartet der fertige Text im Arbeitsspeicher des Dienstes. Der Editor nimmt ihn nur an, solange das Relay ihn
+  übergibt, höchstens 8 s nach der ersten Editor-Taste des Relays (Strg+G, in OpenCode Strg+Alt+G, in Aider Strg+X
+  Strg+E), angehaltene Zeit nicht mitgerechnet. Bei Codex wiederholt das Relay die Taste gegebenenfalls innerhalb dieser
+  Zeit. Eine wiederholte Taste, die nicht mehr gebraucht wird, lässt den Entwurf unverändert, wenn sie höchstens 30 s
+  nach dem vorherigen Editorlauf gelesen wird. Das Relay merkt sich jedes Strg+G, das du selbst tippst, damit deine Taste
+  nicht als Wiederholung zählt. Nach dem Übergabefenster öffnet deine eigene Editor-Taste deinen normalen Editor, und nur
+  die nächste Diktiertaste bietet den Text erneut an, bis zu 10 Minuten lang. Das begrenzt das erneute Anbieten, nicht die
+  Speicherung. Gelöscht wird er, wenn der Editor bestätigt hat, dass der Entwurf ihn enthält, und sobald das Relay endet
+  oder beendet wird. Er geht verloren, wenn der Dienst hart beendet wird; das Fenster behält dann die Kopie.
 - **Pi und OMP.** Ihre Erweiterung behält einen Text, den sie nicht einfügen konnte, bis zur nächsten Nutzung des
   Diktats im Speicher des Agenten. Wie anderer Prozessspeicher kann er im Swap oder Ruhezustandsabbild landen.
-- **Letztes Diktat erneut.** Neben dieser Datei hält das Relay den zuletzt fertigen Text im eigenen Prozessspeicher, damit
-  das Fenster ihn noch einmal anbieten kann (Taste R). Bei erneuter Übergabe schreibt Whisptastic ihn wie ein neues Diktat in die Übergabedatei, aber nicht in ein Log, eine
+- **Letztes Diktat erneut.** Neben dem Dienst hält das Relay den zuletzt fertigen Text im eigenen Prozessspeicher, damit
+  das Fenster ihn noch einmal anbieten kann (Taste R). Bei erneuter Übergabe geht er wie ein neues Diktat an den Dienst, aber nicht in ein Log, eine
   Benachrichtigung oder eine Zustandszeile ans Fenster und verwirft ihn, wenn das Relay endet. Wie jeder Prozessspeicher kann er im Swap landen, wenn dein System
   auslagert. Das Fenster erfährt nur, dass ein Text da ist, nicht was darin steht.
 - **Tastenbrücke um Herdr.** `whisptastic-agent herdr` (einfaches `herdr` mit Shell-Integration) startet Herdr auf
@@ -106,8 +115,8 @@ nur lesbar.
   Beenden wieder aus). Meldet eine solche, dass der Fokus innerhalb von 0,1 s nach dem Verlust zurück ist, egal ob das
   Relay oder der Agent die Meldungen eingeschaltet hat, und ist `DISPLAY` außerhalb von SSH gesetzt, fragt das Relay
   diesen X-Server, ob er XWayland ist, und wenn ja, welches Fenster die Tastatur hat, und sonst nichts. Die einzige
-  Taste, die es selbst erzeugt, ist die Editor-Taste des Agenten, und nur nach einem fertigen Diktat. Solange dein eigener Editor aus dieser Taste offen ist, hält er eine Sperre
-  (`whisptastic-pending/relay-<id>.editor`), und das Relay wartet mit seiner Taste, bis dieser Editor zu ist. So landet
+  Taste, die es selbst erzeugt, ist die Editor-Taste des Agenten, und nur nach einem fertigen Diktat. Solange dein eigener Editor aus dieser Taste offen ist, meldet er das dem
+  Diktierdienst, und das Relay wartet mit seiner Taste, bis dieser Editor zu ist. So landet
   die Taste nie in nano oder vim. Bei Aider wartet es außerdem, solange Aider antwortet (sein Terminal ist im
   Zeilenmodus), ein Programm ausführt (`/run`, `/test`, ein Lint) oder eine Ja/Nein-Frage stellt (die zuletzt
   ausgegebene Zeile enthält `(Y)es/(N)o`). So landet die Taste nie in diesem Programm oder in der Antwort. Der Editor

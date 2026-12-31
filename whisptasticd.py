@@ -100,7 +100,7 @@ class Daemon:
         link = ipc.Link(sock)
         try:
             hello = link.receive()
-            if not hello or hello.get('protocol') != ipc.PROTOCOL:
+            if not hello:
                 return
             with self.lock:
                 restart = hello.get('stamp') != self.stamp and self.connections == 1
@@ -108,6 +108,9 @@ class Daemon:
                     self.stopping = True
             if restart:
                 answer(link, hello, {'restart': True})
+                return
+            if hello.get('protocol') != ipc.PROTOCOL:  # connected clients keep this one, so it cannot make room
+                answer(link, hello, {'error': 'OtherVersion', 'message': t('error.daemon_version')})
                 return
             answer(link, hello, {'ok': True})
             role = hello.get('hello')
@@ -141,14 +144,17 @@ class Daemon:
                 if request is not None:
                     answer(link, request, problem(exc))
                 return
+            due = 0.0  # by the clock: the window asks as often as a piece is stepped, so no pause may ever come
             while True:
-                stepping = audio.early_on and failed is None
-                request = link.receive(timeout=EARLY_STEP_SECONDS if stepping else None)
-                if request is None:
+                if audio.early_on and failed is None and time.monotonic() >= due:
                     try:
                         audio.step_early()
                     except Exception as exc:  # noqa: BLE001 - the window keeps the recording and says why
                         failed = exc
+                    due = time.monotonic() + EARLY_STEP_SECONDS
+                stepping = audio.early_on and failed is None
+                request = link.receive(timeout=max(0.0, due - time.monotonic()) if stepping else None)
+                if request is None:
                     continue
                 name = request.get('call')
                 if name == 'renew':
@@ -173,12 +179,13 @@ class Daemon:
                 if name == 'close':
                     return
         finally:
-            if audio is not None:
-                try:
+            try:
+                if audio is not None:
                     audio.close()
-                except VoiceError:
-                    pass
-            self.release(slot)
+            except (VoiceError, OSError):
+                pass
+            finally:  # whatever close() does: a slot left claimed would refuse every later dictation
+                self.release(slot)
 
     @staticmethod
     def audio_call(audio, slot, name, request):
@@ -420,7 +427,7 @@ class WindowServer:
         if self.spare is not None and self.spare.child.poll() is not None:
             self.spare.end()
             self.spare = None
-            self.link.send({'event': 'gone'})
+            self.link.send({'event': 'spare_gone'})  # not 'gone': the window may open on this connection
         window = self.window
         if window is None or window.child is None or self.told_gone:
             return

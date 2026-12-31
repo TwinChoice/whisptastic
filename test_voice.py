@@ -20,6 +20,7 @@ import shlex
 import shutil
 import signal
 import stat
+import socket
 import subprocess
 import sys
 import tempfile
@@ -5075,14 +5076,13 @@ class PendingTests(unittest.TestCase):
 
 class DaemonTests(unittest.TestCase):
     """One local daemon owns the computer's dictation: one at a time, whoever asks, and nothing left over from a client
-    that is gone (WHIS-62: "owns a single dictation state machine ... and conflict diagnostics")."""
+    that is gone, and a second dictation is told who holds the first."""
 
     def setUp(self):
         import ipc
         self.ipc = ipc
-        self.runtime = private_runtime(self)
-        self.env = private_env(self, self.runtime)
-        self.env['XDG_RUNTIME_DIR'] = str(self.runtime)
+        self.env = private_env(self, private_runtime(self))  # HOME; its runtime folder is tmpfs, which clients demand
+        self.runtime = Path(self.env['XDG_RUNTIME_DIR'])
 
     def client(self, code):
         """A client of its own process: it says one line, then waits."""
@@ -5167,7 +5167,7 @@ class DaemonTests(unittest.TestCase):
         self.assertEqual([p.name for p in self.runtime.glob('*.ran')], ['own.ran'])
 
     def test_a_late_answer_is_not_read_as_the_next_one(self):
-        """Break test (WHIS-692): after one request timed out, every later answer was the one before it."""
+        """Fault: after one request timed out, every later answer was the one before it."""
         import whisptasticd
         daemon = start_daemon(self, self.runtime)
         audio = self.ipc.RemoteAudio('Pi')
@@ -5185,6 +5185,47 @@ class DaemonTests(unittest.TestCase):
                 audio.keep()
         stall.set()
         self.assertIsNone(audio.frames())  # no capture runs; keep() answers False
+
+    def test_a_recorder_that_fails_to_close_still_frees_the_dictation(self):
+        """Asked for: the daemon holds the one dictation only as long as a client records."""
+        start_daemon(self, self.runtime)
+        with patch.object(backend.Audio, 'close', side_effect=OSError('stuck')):
+            self.ipc.RemoteAudio('Pi').link.close()  # the window ended
+            self.wait_state('idle')
+
+    def test_recognition_steps_while_the_window_keeps_asking(self):
+        """Fault: pieces were recognized only in pauses between requests, and a recording window leaves none."""
+        import whisptasticd
+        stepped = []
+
+        class Early(backend.Audio):
+            def __init__(self, runtime):
+                super().__init__(runtime)
+                self.early_on = True
+
+            def step_early(self):
+                stepped.append(True)
+
+        start_daemon(self, self.runtime)
+        with patch.object(whisptasticd, 'Audio', Early):
+            audio = self.ipc.RemoteAudio('Pi')
+            self.addCleanup(audio.close)
+            deadline = time.monotonic() + 5
+            while len(stepped) < 3:
+                self.assertLess(time.monotonic(), deadline, 'early recognition never ran')
+                audio.frames()
+                time.sleep(0.005)
+
+    def test_a_client_of_another_version_is_told_to_restart_its_sessions(self):
+        """Asked for: conflict diagnostics. Open sessions keep an older daemon alive across an update."""
+        start_daemon(self, self.runtime)
+        other = self.ipc.connect('status')  # a second connection, so the daemon cannot make room
+        self.addCleanup(other.close)
+        link = self.ipc.Link(self.ipc.open_socket(self.ipc.socket_path()))
+        self.addCleanup(link.close)
+        with self.assertRaises(self.ipc.OtherVersion) as told:
+            link.call({'hello': 'status', 'protocol': self.ipc.PROTOCOL + 1, 'stamp': self.ipc.stamp()})
+        self.assertEqual(str(told.exception), voice.t('error.daemon_version'))
 
     def test_the_daemon_writes_no_text_to_disk(self):
         start_daemon(self, self.runtime)
@@ -7498,6 +7539,30 @@ for line in sys.stdin:
             self.assertIsNot(window.child, spare.child)
             self.assertEqual(log[0], '--host Codex --relay --start-right-ctrl=hold')  # the spare never got the line
 
+    def test_a_spare_that_ended_by_itself_is_replaced_by_a_fresh_window(self):
+        """Fault: the daemon's word that the spare was gone was read as the new window's end, and the key failed."""
+        import ipc
+        for way in ('its window ended', 'its connection ended'):
+            with self.subTest(way):
+                self.doCleanups()
+                self.setUp()
+                start_daemon(self, private_runtime(self))
+                launcher = self.base / '.local/bin/whisptastic'
+                launcher.write_text(self.WINDOW.format(base=str(self.base), spare='sys.exit(0)'))
+                launcher.chmod(0o755)
+                spare = ipc.RemoteSpare('Codex')
+                if way == 'its window ended':
+                    self.assertTrue(select.select([spare.link], [], [], 10)[0])  # the daemon says so
+                else:
+                    spare.link.sock.shutdown(socket.SHUT_RDWR)
+                window = ipc.RemoteDictation()
+                window.spare = spare
+                window.start('Codex')
+                self.addCleanup(window.close)
+                agent = os.pidfd_open(os.getpid())
+                self.addCleanup(os.close, agent)
+                self.assertEqual(window.read_text(agent), b'Hallo')
+
     def test_the_relay_keeps_one_spare_per_dictation_and_ends_it_with_itself(self):
         r = relay.Relay('Codex', ['/bin/true'])
         with patch.object(relay, 'Spare') as start:
@@ -8660,7 +8725,7 @@ class RelayHandoverTests(unittest.TestCase):
         self.assertFalse(self.r.keys.block_enter)  # the user can send again
 
     def test_a_daemon_lost_before_an_editor_took_the_text_is_not_reported_done(self):
-        """Break test (WHIS-692): without a window copy, as when the text is offered again, the relay said done."""
+        """Fault: without a window copy, as when the text is offered again, the relay said done."""
         self.pending()
         self.r.deliver()
         with patch.object(self.r.box, 'look', side_effect=self.ipc.Gone('gone')):
@@ -8668,7 +8733,7 @@ class RelayHandoverTests(unittest.TestCase):
         self.assertEqual(self.sent(), ['delivering', 'failed'])
 
     def test_an_editor_answered_too_late_gives_the_text_back(self):
-        """Asked for: a finished text is dropped only after its receiver confirms it (WHIS-62)."""
+        """Asked for: a finished text is dropped only after its receiver confirms it ."""
         self.pending()
         self.r.deliver()
         stall = threading.Event()
@@ -8689,8 +8754,14 @@ class RelayHandoverTests(unittest.TestCase):
                 time.sleep(0.01)
         self.assertEqual(self.box.text, 'Hallo')
 
+    def test_a_session_older_than_the_daemon_is_told_to_restart(self):
+        """Asked for: conflict diagnostics. "Failed" would not say that only a restart of the session helps."""
+        self.r.results.put((None, self.ipc.OtherVersion('Restart the session.'), Mock(child=None)))
+        self.r.handle_results()
+        self.notify.assert_called_once_with('Restart the session.')
+
     def test_a_given_back_text_is_not_reported_done(self):
-        """Asked for: a finished text is dropped only after its receiver confirms it (WHIS-62)."""
+        """Asked for: a finished text is dropped only after its receiver confirms it ."""
         self.pending()
         self.r.deliver()
         self.assertEqual(self.bridge.take_pending(), b'Hallo')
