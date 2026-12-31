@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Automated data-safety and lifecycle tests for install.sh and backend path resolution.
 
-Runs the real install.sh (stand-ins only for what differs between computers: graphics cards, and where a test sets
-them, GPU build packages and the Python version) in isolated temporary HOME directories
+Runs the real install.sh (stand-ins only for what differs between computers: graphics cards, the kernel release, and
+where a test sets them, GPU build packages and the Python version) in isolated temporary HOME directories
 with deterministic stub build/network tools in PATH so every safety check, manifest
 check, legacy cleanup, atomic switch, and exit code runs through the real script.
 """
@@ -94,6 +94,8 @@ class InstallerSandbox:
 
         self.cards = self.root / 'drm'
         self.plug_cards('0x1002')
+        self.kernel = self.root / 'kernel-release'
+        self.boot_kernel('6.14.0-300.fc44.x86_64')
 
         self._populate_src(test_passes=test_passes)
         self._populate_fakebin()
@@ -116,6 +118,18 @@ class InstallerSandbox:
         text = script.read_text(encoding='utf-8')
         assert text.count('/sys/class/drm/') == 1, 'install.sh reads the graphics cards elsewhere'
         script.write_text(text.replace('/sys/class/drm/', f'{self.cards}/'), encoding='utf-8')
+
+    def boot_kernel(self, release):
+        """Give the computer this kernel release: one that names microsoft or WSL makes it WSL2."""
+        self.kernel.write_text(f'{release}\n', encoding='utf-8')
+
+    def use_stand_in_kernel(self):
+        """Results must not depend on whether the tests themselves run in WSL2."""
+        script = self.src / 'install.sh'
+        text = script.read_text(encoding='utf-8')
+        shipped = 'WSL_OSRELEASE=/proc/sys/kernel/osrelease'
+        assert text.count(shipped) == 1, 'install.sh reads the kernel release elsewhere'
+        script.write_text(text.replace(shipped, f'WSL_OSRELEASE={self.kernel}'), encoding='utf-8')
 
     def use_stand_in_gpu_packages(self):
         """The packages for the GPU build are there, whatever the computer the tests run on has."""
@@ -170,6 +184,7 @@ exec(sys.argv[1])' "${{@: -1}}"
         installer = self.src / 'install.sh'
         installer.write_text(installer.read_text().replace('SYSTEM_BIN=/usr/bin', f'SYSTEM_BIN={self.fakebin}'))
         self.use_stand_in_cards()
+        self.use_stand_in_kernel()
 
         # Tiny valid catalog (passes backend.load_catalog(strict=True)).
         catalog = {
@@ -4862,6 +4877,7 @@ exit 0
     def test_environment_cannot_move_what_the_root_step_writes(self):
         shutil.copy2(REPO / 'install.sh', self.sb.src / 'install.sh')
         self.sb.use_stand_in_cards()
+        self.sb.use_stand_in_kernel()
         self._repoint({
             '. /etc/os-release ': f'. {self.os_release} ',
             'SYSTEM_BIN=/usr/bin': f'SYSTEM_BIN={self.sb.fakebin}',
@@ -6916,6 +6932,14 @@ fi
             'XDG_RUNTIME_DIR': str(self.sb.runtime),
             'WSL_DISTRO_NAME': 'Ubuntu',
         }
+
+    def test_wsl2_is_found_by_the_kernel_of_the_sandbox_and_not_of_this_computer(self):
+        """The installer tests have to give the same results when they run inside WSL2 (request of the maintainer)."""
+        plain = self.sb.run_install('--check')
+        self.assertNotIn('WSL2 environment detected', plain.stdout)
+        self.sb.boot_kernel('6.18.58.1-microsoft-standard-WSL2')
+        wsl2 = self.sb.run_install('--check')
+        self.assertIn('ok    WSL2 environment detected', wsl2.stdout)
 
     def test_wsl2_check_mode_reports_missing_bridge_and_terminal_version(self):
         res = self.sb.run_install('--check', extra_env={'WSL_DISTRO_NAME': 'Ubuntu'})
