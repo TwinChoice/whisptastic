@@ -5819,6 +5819,33 @@ class SealedEntryTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn('the window tests skip', res.stderr)
 
+    def test_an_interrupt_while_the_screen_starts_skips_the_command(self):
+        """Source: sealed-tests part of SCR-1241 (captain approved). Ctrl+C while the private screen starts stops the
+        start, and the command does not run."""
+        root = Path(tempfile.mkdtemp(prefix='whisptastic-sealed-interrupt-'))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        for name in ('home', 'run', 'log', 'bin'):
+            (root / name).mkdir()
+        os.mkfifo(root / 'log/tick')
+        started = root / 'started'
+        _write_exec(root / 'bin/kwin_wayland', f'#!/bin/sh\ntouch {started}\nsleep 60\n')
+        marker = root / 'ran'
+        env = {'HOME': str(root / 'home'), 'XDG_RUNTIME_DIR': str(root / 'run'), 'PATH': f'{root}/bin:/usr/bin:/bin',
+               'SEALED_REPO': str(REPO), 'SEALED_LOG': str(root / 'log')}
+        # A session of its own, so that the interrupt goes to the shell and the screen like a terminal's Ctrl+C does
+        proc = subprocess.Popen([str(REPO / 'tools/sealed.sh'), '--inside', '/usr/bin/touch', str(marker)], cwd=REPO,
+                                env=env, start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True)
+        self.addCleanup(lambda: proc.poll() is None and os.killpg(proc.pid, signal.SIGKILL))
+        deadline = time.monotonic() + 60
+        while not started.exists():
+            self.assertLess(time.monotonic(), deadline, 'the fake screen never started')
+            time.sleep(0.05)
+        os.killpg(proc.pid, signal.SIGINT)
+        out, err = proc.communicate(timeout=60)
+        self.assertEqual(proc.returncode, 130, out + err)
+        self.assertFalse(marker.exists(), 'the command must not run after the interrupt')
+
 
 class InstallerFirstSetupResilienceTests(unittest.TestCase):
     """First-setup resilience under concurrent runs, bad Wi-Fi, stalls, interruptions, and tight disk space.
