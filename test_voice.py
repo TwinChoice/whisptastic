@@ -491,14 +491,16 @@ class BackendTests(unittest.TestCase):
 
     def engine_environment(self, pressure=None, share=0.5):
         """What an engine finds in its environment when /proc/pressure/cpu says this, or cannot be read (None), and a
-        thread gets this share of a processor."""
+        thread gets this share of a processor. Outside WSL2: there the threads sleep whatever these two say, which
+        Wsl2SupportTests owns."""
         now = itertools.count()
         clock = SimpleNamespace(monotonic=lambda: next(now) / 1000, thread_time=lambda: next(now) / 1000 * share)
         file = Path(backend.runtime_dir()) / f'whisptastic-pressuretest-{os.getpid()}'
         if pressure is not None:
             file.write_text(pressure)
             self.addCleanup(file.unlink, missing_ok=True)
-        with patch.object(backend, 'CPU_PRESSURE', file, create=True), patch.object(backend, 'time', clock):
+        with patch.object(backend, 'CPU_PRESSURE', file, create=True), patch.object(backend, 'time', clock), \
+                patch.object(backend, 'is_wsl', return_value=False):
             args, _ = backend.engine_base(())
         engine = [*backend.readonly(backend.tool('bash'), '/bin/bash'), *backend.SEAL, '--', '/bin/bash', '-c', 'export -p']
         result = subprocess.run(args + engine, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={'SECRET': 'x'}, timeout=10)
@@ -561,8 +563,7 @@ class BackendTests(unittest.TestCase):
         tail = filtered.index('voice-whisper') + 1
 
         def run(producer):
-            cmd = filtered[:tail] + ['/bin/bash', '-c', producer]
-            return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={}, timeout=10)
+            return run_spawned(filtered[:tail] + ['/bin/bash', '-c', producer], timeout=10)
 
         text = 'Die blaue Lampe steht neben dem Fenster.\nGrüße aus Köln.\n\n'.encode()
         result = run("printf 'Die blaue Lampe steht neben dem Fenster.\\nGrüße aus Köln.\\n\\n' > /result/text.txt")
@@ -599,29 +600,17 @@ class BackendTests(unittest.TestCase):
     def test_offline_whisper(self):
         wav = spoken_wave()
         cmd = backend.whisper_command('de', 4, backend.MODELS / 'ggml-small.bin')
-        reader, writer = os.pipe()
-        try:
-            p = subprocess.Popen(cmd[:1] + ['--info-fd', str(writer)] + cmd[1:],
-                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                 env={}, pass_fds=(writer,))
-        except BaseException:
-            os.close(reader)
-            raise
-        finally:
-            os.close(writer)
-        with p:
-            try:
-                with os.fdopen(reader, 'rb') as f:
-                    info = json.load(f)
-                stdout, stderr = p.communicate(wav, timeout=30)
-            finally:
-                backend.kill(p)
+        # spawn hands on no descriptor but those of its nameless files, so bash opens the one for bubblewrap's report.
+        report_to = 'exec {report}>"$0" && exec "$1" --info-fd "$report" "${@:2}"'
+        with tempfile.NamedTemporaryFile() as report:
+            p = run_spawned(['/usr/bin/bash', '-c', report_to, report.name, *cmd], input=wav, timeout=30)
+            info = report.read()
+        self.assertEqual(p.returncode, 0, p.stderr[-400:])
         host_net = Path('/proc/self/ns/net').stat().st_ino
-        self.assertNotEqual(host_net, info['net-namespace'])
-        self.assertEqual(p.returncode, 0)
-        self.assertIn('Lampe', backend.clean_text(stdout))
-        self.assertEqual(backend.ProgressReader().feed(stderr), 100)
-        self.assertNotIn(b'Lampe', stderr)
+        self.assertNotEqual(host_net, json.loads(info)['net-namespace'])
+        self.assertIn('Lampe', backend.clean_text(p.stdout))
+        self.assertEqual(backend.ProgressReader().feed(p.stderr), 100)
+        self.assertNotIn(b'Lampe', p.stderr)
 
 
 class KillTests(unittest.TestCase):
@@ -957,7 +946,7 @@ class EngineIntegrationTests(unittest.TestCase):
         if not (backend.MODELS / options['model']).is_file():
             self.skipTest('Parakeet q4_k not installed')
         cmd = backend.limited(backend.transcriber_command('de', options), backend.ENGINE_FILE_LIMIT)
-        result = subprocess.run(cmd, input=spoken_wave(), capture_output=True, env={}, timeout=120)
+        result = run_spawned(cmd, input=spoken_wave(), timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr[-400:])
         self.assertIn('Lampe', backend.clean_text(result.stdout))
         return cmd
@@ -2410,6 +2399,19 @@ def frames_seen(window, wanted):
     else:
         window.remove_tick_callback(tick)
     return len(frames)
+
+
+def run_spawned(args, input=None, timeout=10):
+    """subprocess.run for a sandbox command, started as the app starts it. A command handed to subprocess itself is
+    a TypeError as soon as it holds a NamelessFile, and under WSL2 every sandbox holds one, its seccomp filter."""
+    proc = backend.spawn(args, stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    with proc:
+        try:
+            stdout, stderr = proc.communicate(input, timeout=timeout)
+        finally:
+            backend.kill(proc)
+    return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
 
 
 def require_bubblewrap(test):
