@@ -5477,7 +5477,7 @@ def private_env(test, base):
 
 
 class PrivateEnvTests(unittest.TestCase):
-    """Source: sealed-tests part of SCR-1241 (captain approved), replacing WHIS-94. What a test program gets: no desktop,
+    """What a test program gets: no desktop,
     no multiplexer or agent mark, and the remote mark that keeps the computer's key service out."""
 
     def test_a_test_program_gets_no_desktop_or_session_names(self):

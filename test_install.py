@@ -5837,7 +5837,7 @@ class ParallelRunnerTests(unittest.TestCase):
                 self.assertIn('no_such_whisptastic_module_xyz', res.stdout)
 
     def test_direct_mode_runs_each_worker_in_the_sealed_entry(self):
-        """Source: sealed-tests part of SCR-1241 (captain approved). Direct mode hands each worker to tools/sealed.sh,
+        """Direct mode hands each worker to tools/sealed.sh,
         which starts its own headless screen; the runner's own environment is not what the tests see."""
         root = Path(tempfile.mkdtemp(prefix='whisptastic-runner-test-'))
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
@@ -5852,7 +5852,7 @@ class ParallelRunnerTests(unittest.TestCase):
         self.assertNotIn('skipped', res.stdout + res.stderr)
 
     def test_direct_mode_without_a_private_screen_skips_the_window_tests(self):
-        """Source: sealed-tests part of SCR-1241 (captain approved). A window test without a private screen is reported
+        """A window test without a private screen is reported
         as skipped with its reason; the run does not fall back to a display in reach."""
         root = Path(tempfile.mkdtemp(prefix='whisptastic-runner-fail-'))
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
@@ -5865,7 +5865,7 @@ class ParallelRunnerTests(unittest.TestCase):
 
 
 class SealedEntryTests(unittest.TestCase):
-    """Source: sealed-tests part of SCR-1241 (captain approved). tools/sealed.sh starts a command from an empty
+    """tools/sealed.sh starts a command from an empty
     environment: no display, bus, multiplexer or agent mark, no ignored interrupt, a private home and runtime folder."""
 
     HOSTILE = {'DISPLAY': ':0', 'WAYLAND_DISPLAY': 'wayland-0', 'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/tmp/outer-bus',
@@ -5949,7 +5949,7 @@ class SealedEntryTests(unittest.TestCase):
         self.assertIn('the window tests skip', res.stderr)
 
     def test_an_interrupt_while_the_screen_starts_skips_the_command(self):
-        """Source: sealed-tests part of SCR-1241 (captain approved). Ctrl+C while the private screen starts stops the
+        """Ctrl+C while the private screen starts stops the
         start, and the command does not run."""
         root = Path(tempfile.mkdtemp(prefix='whisptastic-sealed-interrupt-'))
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
