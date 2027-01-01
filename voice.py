@@ -1864,6 +1864,8 @@ class VoiceWindow:
             return code in self.held or key in ENTER  # selection and Ctrl+C stay available
         if key == Gdk.KEY_Control_R and self.terminal_hold():
             self.terminal_hold_confirmed = True
+        if WSL and key == Gdk.KEY_Control_L and self.terminal_hold():
+            return True  # nobody pressed it, see relay.WindowsAdapter; a real one changes nothing before its letter
         if code in self.held:
             return True  # autorepeat never starts/stops another segment
         if time.monotonic() - self.activated_at < ACTIVATION_GRACE or not self.input_ready():

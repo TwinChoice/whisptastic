@@ -4422,6 +4422,28 @@ class InstallerPackageOfferTests(unittest.TestCase):
         self.assertRegex(self.asked.read_text(encoding='utf-8'), r'^(dnf|apt|pacman) .*cmake')
         self.assertTrue((self.sb.home / '.local/bin/whisptastic').is_file())
 
+    def test_apt_refreshes_its_lists_first_even_if_one_source_fails(self):
+        """A fresh WSL or cloud image has old package lists, whose downloads answer 404."""
+        release = self.sb.root / 'os-release'
+        release.write_text('ID=ubuntu\nID_LIKE=debian\n', encoding='utf-8')
+        script = self.sb.src / 'install.sh'
+        text = script.read_text(encoding='utf-8')
+        self.assertEqual(text.count('. /etc/os-release '), 1)
+        script.write_text(text.replace('. /etc/os-release ', f'. {release} '), encoding='utf-8')
+        refreshed = self.sb.root / 'refreshed'
+        _write_exec(self.sb.fakebin / 'sudo', f'''#!/usr/bin/bash
+echo "$*" >> "{self.asked}"
+if [[ $2 == update ]]; then touch "{refreshed}"; exit 100; fi
+[[ -e "{refreshed}" ]] || {{ echo '404  Not Found' >&2; exit 100; }}
+cp "{self.sb.root}/cmake-package" "{self.sb.fakebin}/cmake"
+''')
+        code, shown = self._install(b'y\r')
+        self.assertEqual(code, 0, shown)
+        self.assertIn('sudo apt update; sudo apt install python3-gi ', shown)
+        update, install = self.asked.read_text(encoding='utf-8').splitlines()
+        self.assertEqual(update, 'apt update')
+        self.assertRegex(install, r'^apt install python3-gi .*cmake')
+
 
 class InstallerRunningWindowTests(unittest.TestCase):
     def test_a_window_without_a_finished_text_stops_an_update_before_anything_is_switched(self):
@@ -5101,7 +5123,8 @@ exit 0
         self.assertEqual(code, 0, shown)
         self.assertIn('not in the expected form', shown)
         self.assertNotIn('On Ubuntu 24.04, copy', shown)
-        self.assertEqual(self.asked.read_text(encoding='utf-8').splitlines(), ['apt install apparmor-profiles'])
+        self.assertEqual(self.asked.read_text(encoding='utf-8').splitlines(),
+                         ['apt update', 'apt install apparmor-profiles'])
         self.assertFalse(self.aa_dst.exists())
 
         # The source now exists, so both a check run and a terminal run can read it before suggesting anything.
@@ -5110,7 +5133,8 @@ exit 0
             self.assertIn('not in the expected form', shown)
             self.assertNotIn('Run it now?', shown)
             self.assertNotIn('sudo tee', shown)
-        self.assertEqual(self.asked.read_text(encoding='utf-8').splitlines(), ['apt install apparmor-profiles'])
+        self.assertEqual(self.asked.read_text(encoding='utf-8').splitlines(),
+                         ['apt update', 'apt install apparmor-profiles'])
         self.assertFalse(self.aa_dst.exists())
 
     def test_environment_cannot_move_what_the_root_step_writes(self):
@@ -5147,6 +5171,7 @@ exit 0
         self.assertEqual(code, 0, shown)
         sudo_calls = self.asked.read_text(encoding='utf-8').splitlines()
         self.assertEqual(sudo_calls, [
+            'apt update',
             'apt install apparmor-profiles',
             f'tee {self.aa_dst}',
             f'apparmor_parser -r {self.aa_dst}',
@@ -5201,7 +5226,7 @@ exit 0
         self.assertEqual(code, 0, shown)
         self.assertIn('already exists; leaving it untouched', shown)
         self.assertEqual(self.asked.read_text(encoding='utf-8').splitlines(),
-                         ['apt install apparmor-profiles'])
+                         ['apt update', 'apt install apparmor-profiles'])
         self.assertEqual(self.aa_dst.read_text(encoding='utf-8'), 'from apt\n')
 
     def test_non_apparmor_failure_does_not_offer_root_commands(self):
@@ -7291,6 +7316,20 @@ fi
         self.assertNotIn('TODO  No PipeWire microphone in WSL2', shown)
         chk = self.sb.run_install('--check', extra_env={'WSL_DISTRO_NAME': 'Ubuntu'})
         self.assertIn('ok    WSL2 microphone arrives in PipeWire', chk.stdout)
+
+    def test_wsl2_does_not_miss_the_pipewire_it_has_just_started(self):
+        """In a fresh WSL2 PipeWire was installed a moment ago and runs only after the yes to the bridge."""
+        self._pw_srv.close()
+        self.pw_sock.unlink()
+        _write_exec(self.sb.fakebin / 'systemctl', f'''#!/usr/bin/bash
+[[ $2 != restart ]] || /usr/bin/python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' \\
+  "{self.pw_sock}"
+''')
+        code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],
+                             self._env(), [(b'Write it now? [y/N]', b'y\r')])
+        self.assertEqual(code, 0, shown)
+        self.assertTrue(self.bridge_conf.is_file())
+        self.assertNotIn('PipeWire socket not detected', shown)
 
     def test_wsl2_interactive_no_leaves_config_untouched(self):
         code, shown = _drive(['/usr/bin/bash', str(self.sb.src / 'install.sh')],

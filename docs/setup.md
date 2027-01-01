@@ -29,6 +29,7 @@ sudo dnf install vulkan-headers vulkan-loader-devel glslc spirv-headers-devel me
 **Debian, Ubuntu**
 
 ```sh
+sudo apt update
 sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-4.0 bubblewrap pipewire-bin util-linux curl git cmake make g++ libnotify-bin
 sudo apt install libgtk4-layer-shell0 gir1.2-gtk4layershell-1.0  # floating layer, Debian 13 and newer, not in Ubuntu 24.04
 sudo apt install libvulkan-dev glslc spirv-headers mesa-vulkan-drivers  # AMD GPU, optional
@@ -67,14 +68,14 @@ Run the [one command](#one-command) or `./install.sh` from a source clone inside
 - **Only agents running inside WSL2** are reached. Windows-native agents outside WSL2 are out of scope.
 - **Performance and rendering:** On WSL2, Whisptastic defaults to `GSK_RENDERER=cairo` and `OMP_WAIT_POLICY=passive` to avoid software-GL and spin-wait contention. Recognition runs on the CPU.
 - **Sandbox:** In addition to Bubblewrap namespaces, WSL2 sandboxes load a seccomp filter that rejects `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32 syscalls (on x86_64), and non-native ABIs with `EPERM` to block Hyper-V vsock access to the Windows host.
-- **First cold-start hold:** In the virtualized WSL2 trial, the first <kbd>Right Ctrl</kbd> hold after a cold start opened the window paused at 00:00 and recorded nothing; the next hold worked (also seen before with the unmodified app; cause not shown).
+- **First cold-start hold:** In the virtualized WSL2 trial, the first <kbd>Right Ctrl</kbd> hold after a cold start used to open the window paused and record nothing. Windows reported a press of <kbd>Left Ctrl</kbd> that nobody made; Whisptastic now ignores it there. Windows may still treat <kbd>Left Ctrl</kbd> as held after that first dictation, so that letters act as shortcuts: tap <kbd>Left Ctrl</kbd> once.
 
 **Not yet tested on a real Windows PC**
 
 - Real, USB and Bluetooth microphones, and Windows microphone permissions.
 - True recognition speed on bare metal and GPU acceleration.
 - Real keyboards, the German layout and <kbd>AltGr</kbd>.
-- Whether the first <kbd>Right Ctrl</kbd> hold after a cold start opens paused and records nothing on a real PC as it did in the virtualized trial (the next hold worked; cause not shown).
+- Whether Windows also makes up a <kbd>Left Ctrl</kbd> press at the first <kbd>Right Ctrl</kbd> hold after a cold start, as it did in the virtualized trial, and keeps it held afterwards.
 - Windows Home, managed/corporate PCs, multi-monitor setups, HiDPI scaling, sleep and closing the lid.
 
 ## macOS

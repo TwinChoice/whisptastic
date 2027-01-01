@@ -37,6 +37,11 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   take no keys while it is open.
 - **Holding <kbd>Right Ctrl</kbd> records in the kitty of Ubuntu 24.04.** kitty 0.32.2 reports the key as let go right after
   it lost the focus to the window, and the recording ended at once as silent.
+- **The first <kbd>Right Ctrl</kbd> hold after a start of WSL2 records.** Windows reported a press of <kbd>Left Ctrl</kbd> that nobody
+  made, and the window opened paused and recorded nothing. That press is now ignored under WSL2.
+- **The installer refreshes apt's package lists before it installs missing packages.** A new Ubuntu in WSL2 comes with
+  lists that are months old, so the downloads failed and setup stopped with the same command again.
+- Under WSL2 the installer no longer says that PipeWire is missing right after starting it.
 
 ## [1.18.0] - 2026-12-31
 

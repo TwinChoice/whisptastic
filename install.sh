@@ -93,7 +93,9 @@ case " ${ID:-} ${ID_LIKE:-} " in
     LAYER_PKGS="gtk4-layer-shell"
     GPU_PKGS="vulkan-headers vulkan-loader-devel glslc spirv-headers-devel mesa-vulkan-drivers" ;;
   *" debian "*|*" ubuntu "*)
-    PKG="sudo apt install"
+    # apt does not refresh its lists by itself: with those of a months-old image (WSL, cloud) downloads answer 404.
+    # With ";" because one broken extra source fails the update, yet the packages may still install.
+    PKG="sudo apt update; sudo apt install"
     BASE_PKGS="python3-gi python3-gi-cairo gir1.2-gtk-4.0 bubblewrap pipewire-bin util-linux curl git cmake make g++"
     LAYER_PKGS="libgtk4-layer-shell0 gir1.2-gtk4layershell-1.0 (Debian 13 and newer, not packaged in Ubuntu 24.04)"
     GPU_PKGS="libvulkan-dev glslc spirv-headers mesa-vulkan-drivers" ;;
@@ -117,7 +119,8 @@ offer_packages() {
   printf '\nMissing: %s\nThis installs them, with your password:\n  %s %s\n' "$1" "$PKG" "$BASE_PKGS"
   read -r -p 'Run it now? [y/N] ' answer || return 1
   [[ $answer == [Yy] || $answer == [Yy][Ee][Ss] ]] || return 1
-  read -r -a command <<< "$PKG $BASE_PKGS"
+  [[ $PKG != "sudo apt update; "* ]] || sudo apt update || true
+  read -r -a command <<< "${PKG#*; } $BASE_PKGS"
   "${command[@]}" || return 1
 }
 

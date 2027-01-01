@@ -48,7 +48,10 @@ def offer_packages(missing):
     say(f'\nMissing: {missing}\nThis installs them, with your password:\n  {run.PKG} {run.BASE_PKGS}')
     if not yes(ask('Run it now? [y/N] ')):
         return False
-    return call(*run.PKG.split(), *run.BASE_PKGS.split()) == 0
+    *first, install = run.PKG.split('; ')
+    for command in first:
+        call(*command.split())  # apt update: see install.sh
+    return call(*install.split(), *run.BASE_PKGS.split()) == 0
 
 
 def find_missing():
@@ -218,7 +221,7 @@ def offer_bwrap_apparmor(bwrap):
         say("can still save files; this copy will not receive Ubuntu's updates automatically),")
         say('with your password:')
         if not os.path.isfile(source):
-            say('  sudo apt install apparmor-profiles')
+            say('  sudo apt update; sudo apt install apparmor-profiles')
         say(f"  sed '{AA_EDIT}' {source} | sudo tee {dest} >/dev/null")
         say(f'  sudo apparmor_parser -r {dest}')
         say(f'Undo later: sudo apparmor_parser -R {dest} && sudo rm {dest}')
@@ -227,8 +230,10 @@ def offer_bwrap_apparmor(bwrap):
     if os.path.exists(dest):
         call('sudo', 'apparmor_parser', '-r', dest)
         return
-    if not os.path.isfile(source) and call('sudo', 'apt', 'install', 'apparmor-profiles'):
-        return
+    if not os.path.isfile(source):
+        call('sudo', 'apt', 'update')
+        if call('sudo', 'apt', 'install', 'apparmor-profiles'):
+            return
     if not os.path.isfile(source):
         print(f'Profile not found at {source}; nothing written.', file=sys.stderr, flush=True)
         return
@@ -285,8 +290,8 @@ for arg in backend.box()[1:] + ["--ro-bind", "/", "/"] + backend.SEAL + ["/usr/b
         elif os.path.isfile(source) and not aa_source_ok():
             ui.info(f'{source} is not in the expected form, so no copy with mediate_deleted can be made from it')
         else:
-            ui.info('On Ubuntu 24.04, copy bwrap-userns-restrict with mediate_deleted (LP #2072811): sudo apt install '
-                    f"apparmor-profiles && sed '{AA_EDIT}' {source} | sudo tee {dest} >/dev/null && sudo "
+            ui.info('On Ubuntu 24.04, copy bwrap-userns-restrict with mediate_deleted (LP #2072811): sudo apt update; '
+                    f"sudo apt install apparmor-profiles && sed '{AA_EDIT}' {source} | sudo tee {dest} >/dev/null && sudo "
                     f'apparmor_parser -r {dest}')
     elif bwrap.userns_error():
         ui.info(f'Allow unprivileged user namespaces for bubblewrap on your system, then run {run.RERUN} again')
@@ -325,13 +330,13 @@ def stage(own_files_verified):
         ui.ok(f'Wayland session ({display})')
     else:
         ui.info('No Wayland display in this shell (WAYLAND_DISPLAY is unset); Whisptastic needs a Wayland session')
+    if is_wsl():
+        wsl_checks()  # before the next check: on a yes it starts PipeWire, which a fresh WSL2 does not run yet
     runtime = os.environ.get('XDG_RUNTIME_DIR')
     if runtime and is_socket(f'{runtime}/pipewire-0'):
         ui.ok('PipeWire socket available')
     else:
         ui.info('PipeWire socket not detected in XDG_RUNTIME_DIR; recording needs a running PipeWire session')
-    if is_wsl():
-        wsl_checks()
     bwrap_checks(own_files_verified)
     if on_path():
         ui.ok(f'{run.HOME}/.local/bin is on PATH')

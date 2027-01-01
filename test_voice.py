@@ -15110,6 +15110,23 @@ class RelayRightCtrlTests(unittest.TestCase):
         self.assertEqual(window.early, [('rctrl_pause', None)])
         self.assertEqual(bytes(self.r.to_agent), b'a')
 
+    def test_the_left_ctrl_windows_makes_up_does_not_end_a_hold(self):
+        """Windows Terminal 1.25, as recorded: the first hold after a start of WSL2 opened the window paused. Outside
+        WSL2, and with a letter after it, Left Ctrl is another key as before."""
+        made_up = (b'\x1b[57442;5:3u', b'\x1b[57442;5u')
+        for wsl, letter, told in ((True, b'', []), (True, b'\x1b[99;5u', [('rctrl_pause', None)]),
+                                  (False, b'', [('rctrl_pause', None)])):
+            with self.subTest(wsl=wsl, letter=letter), patch.object(self.relay, 'is_wsl', return_value=wsl):
+                self.r = self.make()
+                self.start()
+                self.key(b'\x1b[57448;5u')
+                self.key(b'', 250)
+                window = self.r.dictation
+                self.key(made_up[0], 3030)
+                self.key(made_up[1], 200)
+                self.key(letter + b'\x1b[O', 210)
+                self.assertEqual(window.early, told)
+
     def test_while_the_window_opens_the_terminal_passes_taps_and_esc_to_it(self):
         press, release = RIGHT_CTRL_ALONE['konsole']
         self.start()
@@ -15865,6 +15882,24 @@ class TerminalRightCtrlWindowTests(MockWindowTestCase):
             self.w.audio.stop.assert_called_once()
             self.w.audio.transcribe.assert_not_called()
             self.assertEqual(self.w.state, voice.WindowState.PAUSE, (gesture, stop.__name__))
+
+    def test_the_left_ctrl_windows_makes_up_does_not_end_a_hold(self):
+        """As recorded in WSLg after a start of WSL2. The hold still ends with Right Ctrl, and outside WSL2 Left Ctrl
+        pauses as before."""
+        control = voice.Gdk.ModifierType.CONTROL_MASK
+        for wsl in (True, False):
+            with self.subTest(wsl=wsl), patch.object(voice, 'WSL', wsl):
+                self.w.audio.reset_mock()
+                self.w.held.clear()
+                self.w.state, self.w.audio.segments = voice.WindowState.PAUSE, 0
+                self.opened('hold')
+                self.w.audio.segments = 1
+                self.now += voice.ACTIVATION_GRACE + 0.1
+                self.w.press(None, self.RCTRL, self.RCTRL_CODE, 0)
+                self.w.press(None, voice.Gdk.KEY_Control_L, 37, control)
+                self.assertEqual(self.w.state, voice.WindowState.RECORD if wsl else voice.WindowState.PAUSE)
+                self.w.release(None, self.RCTRL, self.RCTRL_CODE, control)
+                self.assertEqual(self.w.audio.transcribe.called, wsl)
 
     def test_terminal_keys_after_the_handover_change_nothing(self):
         self.opened('tap')

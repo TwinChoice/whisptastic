@@ -40,7 +40,7 @@ import threading
 import time
 import tty
 
-from backend import VoiceError, disable_core_dumps
+from backend import VoiceError, disable_core_dumps, is_wsl
 import hotkey
 import keyservice
 import keytest
@@ -129,6 +129,7 @@ def escape_press(params, final):
 # the text of a key: an umlaut, AltGr+Q or a dead key arrives as the text the layout made.
 WIDE = 2 | 8 | 16
 RIGHT_CTRL = 57448
+LEFT_CTRL = 57442
 # Herdr 0.9.5 drops a modifier key pressed alone, its press and its release, but passes F25 on with both (F26 and higher
 # it drops too). Around Herdr, Right Ctrl therefore travels as F25 (HerdrKeys) and the relay in the pane takes either.
 HERDR_RIGHT_CTRL = 57388
@@ -372,6 +373,10 @@ class Adapter:
         dictation runs."""
         return gesture
 
+    def made_up(self, event):
+        """True for the press of a key, in CSI u form, that nobody pressed: it counts as no other key."""
+        return False
+
     def reset(self):
         """The terminal stopped reporting Right Ctrl."""
 
@@ -453,6 +458,15 @@ class KittyAdapter(Adapter):
         return gesture
 
 
+class WindowsAdapter(Adapter):
+    """Windows Terminal 1.25 around WSL2: the first window WSLg opens after a start of WSL2 makes Windows report Left
+    Ctrl up and down again while only Right Ctrl is held, to the terminal and to the window. Read as another key it
+    ended the hold and nothing was recorded. A real Left Ctrl still counts with the key that follows it."""
+
+    def made_up(self, event):
+        return event.code == LEFT_CTRL and is_wsl()
+
+
 class ZellijAdapter(Adapter):
     """zellij 0.46.1 says a pane got the focus right after it lost it, and nothing when it really gets it."""
 
@@ -491,8 +505,8 @@ class Terminal:
     def __init__(self):
         # in the order asked, the default last: in zellij no X server is asked, and tmux inside screen or zellij is not
         # asked either
-        self.adapters = (HerdrAdapter(), GhosttyAdapter(), KittyAdapter(), ZellijAdapter(), XtermAdapter(),
-                         ScreenAdapter(), TmuxAdapter(), DefaultAdapter())
+        self.adapters = (HerdrAdapter(), GhosttyAdapter(), KittyAdapter(), WindowsAdapter(), ZellijAdapter(),
+                         XtermAdapter(), ScreenAdapter(), TmuxAdapter(), DefaultAdapter())
         self.release_due = None  # when a LET_GO counts as a RELEASE, unless the focus is lost first
         self.blurred_at = None  # when the focus was lost, if nothing but LET_GO came since
 
@@ -506,6 +520,9 @@ class Terminal:
 
     def swallows(self, sequence):
         return any(adapter.swallows(sequence) for adapter in self.adapters)
+
+    def made_up(self, event):
+        return any(adapter.made_up(event) for adapter in self.adapters)
 
     def follow(self, gesture, pending, idle):
         for adapter in self.adapters:
@@ -849,7 +866,7 @@ class KeyFilter:
             self.gestures.append(gesture)
             if not self.flags.flags & 8:
                 return True  # only an agent that asked for every key gets a bare modifier
-        elif event.event != RELEASE:
+        elif event.event != RELEASE and not (final == b'u' and self.terminal.made_up(event)):
             self.gestures.append(KEY)
         self.escapes += escape_press(match.group(1), final)
         self.typed(out, narrow(event, self.flags.flags, self.flags.cursor_keys))
