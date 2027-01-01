@@ -289,6 +289,11 @@ class LauncherTests(Folder):
             with self.subTest(given):
                 status, seen = self.launch('grok', *given)
                 self.assertEqual((status, seen['args']), (0, ['--agent', 'grok', '--', program, '--minimal', *given]))
+        for given, passed in ((['-c', '--minimal'], ['-c', '--minimal']),  # given already
+                              (['--', '--minimal'], ['--minimal', '--', '--minimal'])):
+            with self.subTest(given):
+                _, seen = self.launch('grok', *given)
+                self.assertEqual(seen['args'], ['--agent', 'grok', '--', program, *passed])
         with mock.patch.object(os, 'execv', side_effect=SystemExit) as started, self.assertRaises(SystemExit):
             self.launch('grok', '--fullscreen')
         started.assert_called_once_with(program, [program, '--fullscreen'])

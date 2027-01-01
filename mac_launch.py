@@ -199,7 +199,7 @@ def start_draft_agent(name, args):
             # its background service would outlive the session and keep this environment
             if not any(a in ('--server', '--standalone') or a.startswith('--server=') for a in args):
                 args = ['--standalone', *args]
-        if name == 'grok':
+        if name == 'grok' and '--minimal' not in itertools.takewhile(lambda arg: arg != '--', args):
             args = ['--minimal', *args]  # its editor key works in minimal mode only
         return relay(['--agent', name, '--', program, *args], lock)
     finally:

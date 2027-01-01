@@ -9419,6 +9419,10 @@ class AgentVoiceLauncherTests(unittest.TestCase):
                 self.assertEqual((seen['argv'], result.stderr), (['--minimal', *given], ''))
                 self.assertEqual(seen['env']['VISUAL'],
                                  f'{self.base}/.local/share/whisptastic/draft-editor --agent=grok')
+        _, seen = self.launch('grok', '-c', '--minimal')
+        self.assertEqual(seen['argv'], ['-c', '--minimal'])  # given already
+        _, seen = self.launch('grok', '--', '--minimal')
+        self.assertEqual(seen['argv'], ['--minimal', '--', '--minimal'])
         (self.bin / 'grok').write_text(
             '#!/usr/bin/python3\nimport json, os, sys\n'
             f'json.dump({{"argv": sys.argv[1:], "env": dict(os.environ)}}, open({str(self.out)!r}, "w"))\n')

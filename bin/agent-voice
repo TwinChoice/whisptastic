@@ -38,9 +38,12 @@ if [[ $name == opencode ]]; then
   fi
 fi
 if [[ $name == grok ]]; then
+  # Its editor key works in minimal mode only. The option counts for this session, a plain grok keeps its own mode.
+  minimal=--minimal
   for arg in "$@"; do
     [[ $arg != -- ]] || break  # the prompt follows
     [[ $arg != --fullscreen ]] || without_relay 'Grok has no editor key in the full screen (--fullscreen)' "$@"
+    [[ $arg != --minimal ]] || minimal=
   done
 fi
 # OpenCode splits $VISUAL at spaces, Aider runs it through the shell: the path must not need quoting.
@@ -110,8 +113,7 @@ print(json.dumps(config))
   done
   set -- ${standalone:+"$standalone"} "$@"
 fi
-# Grok's editor key works in minimal mode only. The option counts for this session, a plain grok keeps its own mode.
-[[ $name != grok ]] || set -- --minimal "$@"
+[[ $name != grok ]] || set -- ${minimal:+"$minimal"} "$@"
 # A closing terminal or a logout: wait for the relay, which holds the lock while it runs. Set only here, so that
 # either one before this line still ends the launcher instead of starting the program.
 trap : HUP TERM
