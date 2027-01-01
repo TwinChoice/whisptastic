@@ -5267,6 +5267,15 @@ class DaemonTests(unittest.TestCase):
             link.call({'hello': 'status', 'protocol': self.ipc.PROTOCOL + 1})
         self.assertEqual(str(told.exception), voice.t('error.daemon_version'))
 
+    def test_a_pre_update_client_without_home_gets_other_version(self):
+        """WHIS-754: a client from before 'home' was added to hello gets OtherVersion, not a different-home error."""
+        start_daemon(self, self.runtime)
+        link = self.ipc.Link(self.ipc.open_socket(self.ipc.socket_path()))
+        self.addCleanup(link.close)
+        with self.assertRaises(self.ipc.OtherVersion) as told:
+            link.call({'hello': 'window', 'protocol': self.ipc.PROTOCOL})
+        self.assertEqual(str(told.exception), voice.t('error.daemon_version'))
+
     def test_the_tests_never_reach_the_daemon_of_their_own_session(self):
         """Asked for: a test cannot reach the session it runs in (install.sh --self-test runs them there)."""
         self.assertNotEqual(self.ipc.socket_path().parent, backend.runtime_dir())

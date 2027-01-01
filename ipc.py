@@ -88,8 +88,8 @@ class Link:
         return self.sock.fileno()
 
     def send(self, message):
-        data = json.dumps(message, ensure_ascii=False).encode('utf-8') + b'\n'
         try:
+            data = json.dumps(message, ensure_ascii=False).encode('utf-8') + b'\n'
             with self.lock:
                 self.sock.sendall(data)
         except (OSError, ValueError) as exc:

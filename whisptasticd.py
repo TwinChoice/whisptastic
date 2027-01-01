@@ -115,6 +115,9 @@ class Daemon:
                     return
                 answer(link, hello, {'error': 'OtherVersion', 'message': t('error.daemon_version')})
                 return
+            if 'home' not in hello:
+                answer(link, hello, {'error': 'OtherVersion', 'message': t('error.daemon_version')})
+                return
             if hello.get('home') != self.home:
                 answer(link, hello, {'error': 'VoiceError', 'message': t('error.daemon_home')})
                 return
