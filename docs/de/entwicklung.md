@@ -37,7 +37,7 @@ Bildschirm (weston) pro Worker, ohne Mikro, ohne Modelle, ohne Netzwerk aus den 
 Tests der Shell-Integration. Dieses weston hat keine Eingabegeräte, und ohne sie zeichnet GTK kein geöffnetes Menü:
 Tests, die das offene Mikrofonmenü brauchen, werden dort übersprungen, der virtuelle KWin oben führt sie aus. Der
 erste Shard jeder Distribution prüft außerdem `install.sh`, `right-ctrl-service`, alle
-acht Starter in `bin/`, `shell-init.sh` mit bash und zsh, `shell-init.fish` mit fish, das JavaScript-Harness und den
+zehn Starter in `bin/`, `shell-init.sh` mit bash und zsh, `shell-init.fish` mit fish, das JavaScript-Harness und den
 Modellkatalog; ein Syntaxfehler in einer dieser Dateien lässt den Job fehlschlagen. Auf Fedora läuft `test_voice` ein
 zweites Mal mit gesetztem `WSL_DISTRO_NAME`, damit auch der Code für WSL2 getestet wird; einen Lauf in einem echten
 WSL2 ersetzt das nicht.
