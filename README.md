@@ -16,7 +16,8 @@
 </div>
 
 <div align="center">
-  <img alt="Whisptastic silent demo: tap Right Ctrl in Konsole running a stand-in terminal session, record a test voice on a virtual microphone, tap again to transcribe locally, and leave the draft waiting before Enter" src="docs/assets/demo-en.gif" width="820">
+  <img alt="Whisptastic silent demo: tap Right Ctrl in Claude Code running in Konsole, record a test voice on a virtual microphone, tap again to transcribe locally, and leave the draft waiting in Claude Code before Enter" src="docs/assets/demo-en.gif" width="820">
+  <br><sub>Real recording of Whisptastic 1.18.0 in Claude Code 2.1.354, made in a sandbox without a sign-in, with scripted key presses and a computer voice.</sub>
 </div>
 
 ## Install
