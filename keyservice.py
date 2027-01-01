@@ -51,7 +51,7 @@ EVIOCGKEY = 2 << 30 | KEY_BYTES << 16 | ord('E') << 8 | 0x18  # which keys are d
 
 
 class RightCtrl:
-    """Keys of all keyboards in, PRESS, OTHER and RELEASE of a Right Ctrl pressed alone out."""
+    """Keys of its keyboards in, PRESS, OTHER and RELEASE of a Right Ctrl pressed alone out."""
 
     def __init__(self):
         self.down = set()  # (keyboard, code)
@@ -103,6 +103,12 @@ def is_keyboard(name, descriptions=None):
         return False
 
 
+def is_virtual(name, descriptions=None):
+    """The input device was made by a program through /dev/uinput. Bluetooth keyboards that come through uhid are
+    somewhere else (/sys/devices/virtual/misc/uhid)."""
+    return '/devices/virtual/input/' in os.path.realpath((descriptions or DESCRIPTIONS) / name)
+
+
 def keys_down(fd):
     bits = fcntl.ioctl(fd, EVIOCGKEY, bytes(KEY_BYTES))
     return [code for code in range(KEY_BYTES * 8) if bits[code // 8] >> code % 8 & 1]
@@ -124,7 +130,10 @@ def _login():
 class Service:
     def __init__(self, path=SOCKET):
         self.path = path
-        self.keys = RightCtrl()
+        self.keys = RightCtrl()  # of all real keyboards together
+        # Each virtual keyboard by itself: a program that taps Right Ctrl on one of its own would otherwise learn from
+        # a missing PRESS when a key is down on the real ones. Key remappers type everything on one, so they still work.
+        self.virtual = {}  # name -> RightCtrl
         self.keyboards = {}  # name -> fd
         self.clients = {}  # socket -> uid
         self.rescan_at = 0.0
@@ -224,7 +233,12 @@ class Service:
             except OSError:
                 continue  # just plugged in, udev has not set its group yet: the next scan
             self.keyboards[name] = fd
+            if is_virtual(name):
+                self.virtual[name] = RightCtrl()
             self.resync(name, fd)
+
+    def keys_of(self, name):
+        return self.virtual.get(name, self.keys)
 
     def resync(self, name, fd):
         try:
@@ -232,8 +246,9 @@ class Service:
         except OSError:
             self.close(name)
             return
-        if down or any(keyboard == name for keyboard, _ in self.keys.down):
-            self.tell(self.keys.sync(name, down))
+        keys = self.keys_of(name)
+        if down or any(keyboard == name for keyboard, _ in keys.down):
+            self.tell(keys.sync(name, down))
 
     def read(self, name, fd):
         try:
@@ -247,14 +262,16 @@ class Service:
             return
         for _, _, kind, code, value in EVENT.iter_unpack(data[:len(data) - len(data) % EVENT.size]):
             if kind == EV_KEY:
-                self.tell(self.keys.key(name, code, value))
+                self.tell(self.keys_of(name).key(name, code, value))
             elif kind == EV_SYN and code == SYN_DROPPED:
                 self.resync(name, fd)  # the kernel's buffer ran over, the rest of this read is older than the answer
                 return
 
     def close(self, name):
         os.close(self.keyboards.pop(name))
-        self.tell(self.keys.sync(name))
+        keys = self.keys_of(name)
+        self.virtual.pop(name, None)
+        self.tell(keys.sync(name))
 
 
 def remote():

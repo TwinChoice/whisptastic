@@ -47,8 +47,9 @@ def is_codex_draft(value):
 
 def open_codex_draft(folder, name):
     """Open a Codex draft safely. $CODEX_HOME/editor requires 0700; <cwd>/.codex/editor (created by Codex 0.177+
-    under caller umask) must be user-owned and not group/world-writable and is tightened to 0700. File must be 0600."""
-    if folder == _resolved(codex_home() / 'editor'):
+    under caller umask) must be user-owned and not group/world-writable and is tightened to 0700. File must be 0600.
+    A project can bring .codex or .codex/editor as a link to any folder of the user: that one is never changed."""
+    if folder == _resolved(codex_home() / 'editor') or folder != Path.cwd().resolve() / '.codex/editor':
         return open_in_private_folder(folder, name)
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     a = os.open(folder, flags)

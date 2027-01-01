@@ -424,8 +424,9 @@ def bwrap_userns_blocked(diagnostic):
 
 
 KERNEL_RELEASE = Path('/proc/sys/kernel/osrelease')
-# Linux kernel ABI constants for the WSL2 AF_VSOCK seccomp filter (x86_64 and aarch64).
-_SECCOMP_ARCH = {'x86_64': (0xc000003e, 41), 'aarch64': (0xc00000b7, 198)}  # (AUDIT_ARCH, SYS_socket)
+# Linux kernel ABI constants for the seccomp filter of the sandboxes (x86_64 and aarch64).
+# (AUDIT_ARCH, SYS_socket, (add_key, request_key, keyctl))
+_SECCOMP_ARCH = {'x86_64': (0xc000003e, 41, (248, 249, 250)), 'aarch64': (0xc00000b7, 198, (217, 218, 219))}
 _SYS_IO_URING_SETUP = 425  # same syscall number on x86_64 and aarch64
 _X32_SYSCALL_BIT = 0x40000000
 _AF_VSOCK = 40
@@ -442,48 +443,43 @@ def is_wsl():
     return bool(os.environ.get('WSL_DISTRO_NAME') or os.environ.get('WSL_INTEROP'))
 
 
-def vsock_seccomp_filter(machine=None):
-    """BPF seccomp filter that refuses socket(AF_VSOCK, ...), io_uring_setup, x32 syscalls (x86_64),
-    and non-native ABIs with EPERM. bwrap --unshare-all blocks IP networking on WSL2, but AF_VSOCK
-    still reaches the Windows host."""
+def sandbox_seccomp_filter(machine=None):
+    """BPF seccomp filter for what bwrap --unshare-all leaves open. Refused with EPERM: the kernel's key calls (the
+    sandbox inherits the session keyring of the login), socket(AF_VSOCK, ...) (on WSL2 it reaches the Windows host),
+    io_uring_setup, x32 syscalls (x86_64) and non-native ABIs, which would get around the filter."""
     arch = machine or platform.machine()
     arch_info = _SECCOMP_ARCH.get(arch)
     if arch_info is None:
-        raise VoiceError(f'Unsupported WSL2 architecture for sandbox seccomp filter: {arch}')
-    audit_arch, sys_socket = arch_info
+        raise VoiceError(f'Unsupported architecture for sandbox seccomp filter: {arch}')
+    audit_arch, sys_socket, key_calls = arch_info
+    # (code, value, where to go if true, if false); None is the next instruction
+    load, equal, at_least, answer = 0x20, 0x15, 0x35, 0x06
+    steps = [(load, 4, None, None),  # seccomp_data.arch
+             (equal, audit_arch, None, 'refuse'),
+             (load, 0, None, None)]  # seccomp_data.nr
     if arch == 'x86_64':
-        insns = (
-            (0x20, 0, 0, 4),                   # 0: LD seccomp_data.arch
-            (0x15, 0, 6, audit_arch),          # 1: JEQ audit_arch -> 2, else 8 (EPERM)
-            (0x20, 0, 0, 0),                   # 2: LD seccomp_data.nr
-            (0x35, 4, 0, _X32_SYSCALL_BIT),    # 3: JGE x32 bit -> 8 (EPERM), else 4
-            (0x15, 3, 0, _SYS_IO_URING_SETUP), # 4: JEQ io_uring_setup -> 8 (EPERM), else 5
-            (0x15, 0, 3, sys_socket),          # 5: JEQ SYS_socket -> 6, else 9 (ALLOW)
-            (0x20, 0, 0, 16),                  # 6: LD seccomp_data.args[0] (domain, low 32 bits)
-            (0x15, 0, 1, _AF_VSOCK),           # 7: JEQ AF_VSOCK -> 8 (EPERM), else 9 (ALLOW)
-            (0x06, 0, 0, 0x00050001),          # 8: RET SECCOMP_RET_ERRNO | EPERM
-            (0x06, 0, 0, 0x7fff0000),          # 9: RET SECCOMP_RET_ALLOW
-        )
-    else:
-        insns = (
-            (0x20, 0, 0, 4),                   # 0: LD seccomp_data.arch
-            (0x15, 0, 5, audit_arch),          # 1: JEQ audit_arch -> 2, else 7 (EPERM)
-            (0x20, 0, 0, 0),                   # 2: LD seccomp_data.nr
-            (0x15, 3, 0, _SYS_IO_URING_SETUP), # 3: JEQ io_uring_setup -> 7 (EPERM), else 4
-            (0x15, 0, 3, sys_socket),          # 4: JEQ SYS_socket -> 5, else 8 (ALLOW)
-            (0x20, 0, 0, 16),                  # 5: LD seccomp_data.args[0] (domain, low 32 bits)
-            (0x15, 0, 1, _AF_VSOCK),           # 6: JEQ AF_VSOCK -> 7 (EPERM), else 8 (ALLOW)
-            (0x06, 0, 0, 0x00050001),          # 7: RET SECCOMP_RET_ERRNO | EPERM
-            (0x06, 0, 0, 0x7fff0000),          # 8: RET SECCOMP_RET_ALLOW
-        )
-    return b''.join(struct.pack('=HBBI', *insn) for insn in insns)
+        steps.append((at_least, _X32_SYSCALL_BIT, 'refuse', None))
+    steps += [(equal, number, 'refuse', None) for number in (_SYS_IO_URING_SETUP, *key_calls)]
+    steps += [(equal, sys_socket, None, 'allow'),
+              (load, 16, None, None),  # seccomp_data.args[0], the socket's domain
+              (equal, _AF_VSOCK, 'refuse', 'allow'),
+              (answer, 0x00050001, None, None),  # SECCOMP_RET_ERRNO | EPERM
+              (answer, 0x7fff0000, None, None)]  # SECCOMP_RET_ALLOW
+    places = {'refuse': len(steps) - 2, 'allow': len(steps) - 1}
+
+    def jump(here, target):
+        return 0 if target is None else places[target] - here - 1
+
+    return b''.join(struct.pack('=HBBI', code, jump(i, yes), jump(i, no), value)
+                    for i, (code, value, yes, no) in enumerate(steps))
 
 
 def seccomp_args():
-    """Sandbox seccomp arguments: on WSL2, block AF_VSOCK so the sandbox cannot reach the Windows host."""
-    if not is_wsl():
+    """Sandbox arguments that load the seccomp filter. Without one for this processor, or with 32-bit programs on a
+    64-bit kernel, the sandbox runs as it is, except on WSL2, where the way to the Windows host must stay closed."""
+    if (platform.machine() not in _SECCOMP_ARCH or struct.calcsize('P') != 8) and not is_wsl():
         return []
-    return ['--seccomp', NamelessFile(vsock_seccomp_filter())]
+    return ['--seccomp', NamelessFile(sandbox_seccomp_filter())]
 
 
 def box():

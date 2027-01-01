@@ -47,7 +47,9 @@ nur lesbar.
 - `/dev` und jedes tmpfs in einer Sandbox sind schreibgeschützt oder größenbegrenzt, ein Helfer kann darüber nicht den
   gemeinsamen Speicher füllen. Sein eigener Arbeitsspeicher (auch namenlose Dateien im Speicher) zählt zu seinem
   Prozess und endet mit ihm, spätestens beim Watchdog.
-- Unter WSL2 laden beide Sandboxen zusätzlich einen seccomp-BPF-Filter, der `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32-Syscalls (auf x86_64) und nicht-native ABIs mit `EPERM` ablehnt und damit diese Wege zum Hyper-V-vsock-Kanal blockiert.
+- Auf x86_64 und aarch64 laden beide Sandboxen zusätzlich einen seccomp-BPF-Filter, der die Schlüsselaufrufe des Kernels (`add_key`, `request_key`, `keyctl`),
+  `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32-Syscalls (auf x86_64) und nicht-native ABIs mit `EPERM` ablehnt. Ein Hilfsprogramm erreicht damit weder die Schlüssel
+  deiner Anmeldung noch, unter WSL2, den vsock-Kanal von Hyper-V zu Windows. Auf anderen Prozessoren gibt es keinen Filter, und unter WSL2 startet das Diktat dort nicht.
 
 **macOS (experimentell)**
 
@@ -95,7 +97,8 @@ nur lesbar.
   nichts kann, und darum muss niemand in die Gruppe `input`, was die Tastaturen allen deinen Programmen öffnen würde. Der Dienst braucht systemd, die Gruppe `input` und eine aktive lokale Sitzung auf seat0.
   - Heraus kommt ein Byte je Ereignis: Die rechte <kbd>Strg</kbd> wurde allein gedrückt, eine andere Taste wurde gedrückt, während
     sie gehalten war (nicht welche, einmal je Druck), die rechte <kbd>Strg</kbd> wurde losgelassen. Über andere Tasten sagt er
-    nichts.
+    nichts. Jede virtuelle Tastatur eines Programms zählt für sich: Wer darauf die rechte <kbd>Strg</kbd> tippt, erfährt nicht,
+    wann du echte Tasten drückst.
   - Er bewahrt nichts auf. Eine zugelassene Verbindung kann die Tastaturen öffnen, auch eine Statusprüfung. Beim Halten kann ein Relay nach einem Fokuswechsel verbunden bleiben. Zwei Sekunden nach der letzten Trennung schließt der Dienst die Tastaturen.
   - systemd startet ihn als eigenen Benutzer in der Gruppe `input`, ohne Netzwerk und ohne den Systembus. Er sieht keinen
     Home-Ordner und keinen anderen Prozess, liest keine Geräte außer Eingabegeräten, kann keine Tastendrücke erzeugen und
@@ -214,7 +217,7 @@ nur lesbar.
   in anderer Form, etwa aus einer späteren Aider-Version, bekäme den Text als Antwort. Abgeschickt wird nichts, <kbd>Enter</kbd>
   bleibt deine Taste.
 - **Codex** bestimmt den Ort seiner Entwurfsdatei selbst: `$CODEX_HOME/editor/.tmpXXXXXX.md` (codex-cli 0.165.x; standardmäßig `~/.codex/editor/`) oder
-  `<Projekt>/.codex/editor/.tmpXXXXXX.md` (codex-cli 0.177.x), Projektordner von `codex-editor` auf 0700 verengt, Datei 0600,
+  `<Projekt>/.codex/editor/.tmpXXXXXX.md` (codex-cli 0.177.x), Projektordner von `codex-editor` auf 0700 verengt (nie einer, zu dem ein Link im Projekt führt), Datei 0600,
   **auf der Festplatte**. Der Starter kann den Home-Entwurfsordner anlegen oder seine Rechte auf 0700 setzen. Sie enthält deinen bisherigen Entwurf und den diktierten Text nur für den Moment der Übergabe,
   oder solange dein eigener Editor nach deinem eigenen <kbd>Strg+G</kbd> offen ist. Danach löscht Codex die Datei. Stürzt Codex ab, kann
   sie liegen bleiben. Auf Copy-on-Write- oder Journaling-Dateisystemen können gelöschte Daten auf der Platte

@@ -45,7 +45,9 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
 - `/dev` and every tmpfs inside a sandbox are read-only or size-limited, so a helper cannot fill shared memory through
   them. Its own working memory (anonymous in-memory files included) belongs to its process and ends with it, at the
   latest at the watchdog.
-- On WSL2, both sandboxes also load a seccomp-BPF filter that rejects `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32 syscalls (on x86_64), and non-native ABIs with `EPERM`, blocking those paths to WSL2's Hyper-V vsock channel.
+- On x86_64 and aarch64, both sandboxes also load a seccomp-BPF filter that rejects the kernel's key calls (`add_key`, `request_key`, `keyctl`),
+  `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32 syscalls (on x86_64) and non-native ABIs with `EPERM`. A helper cannot reach the keys of
+  your login session, nor, on WSL2, Hyper-V's vsock channel to Windows. On other processors there is no filter, and on WSL2 dictation refuses to run there.
 
 **macOS (experimental)**
 
@@ -89,7 +91,8 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   keyboards under `/dev/input`, so it sees every key, passwords included. That is why it is a program of its own that can
   do nothing else, and why nobody has to join the `input` group, which would open the keyboards to all your programs. The service needs systemd, the `input` group and an active local session on seat0.
   - What leaves it is one byte per event: <kbd>Right Ctrl</kbd> was pressed alone, another key was pressed while it was held (not
-    which one, once per press), <kbd>Right Ctrl</kbd> was let go. It says nothing about any other key.
+    which one, once per press), <kbd>Right Ctrl</kbd> was let go. It says nothing about any other key. Each virtual keyboard
+    made by a program counts by itself, so that tapping <kbd>Right Ctrl</kbd> on one does not show when you press real keys.
   - It keeps nothing. A permitted connection can open the keyboards, including a status check. A relay can remain connected during a hold after focus changes. The service closes the keyboards 2 seconds after the last connection ends.
   - systemd runs it as a dedicated user in the `input` group, without network and without the system bus. It sees no home
     folder and no other process, reads no device but input devices, cannot create or send key presses, and can write
@@ -202,7 +205,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   into another file. Aider's yes/no questions are recognised by their text `(Y)es/(N)o`: a question in another form, of a
   later Aider version, would get the text as its answer. Nothing is sent, <kbd>Enter</kbd> stays yours.
 - **Codex** chooses the place of its draft file itself: `$CODEX_HOME/editor/.tmpXXXXXX.md` (codex-cli 0.165.x; defaults to `~/.codex/editor/`) or
-  `<project>/.codex/editor/.tmpXXXXXX.md` (codex-cli 0.177.x), project folder tightened to 0700 by `codex-editor`, file 0600,
+  `<project>/.codex/editor/.tmpXXXXXX.md` (codex-cli 0.177.x), project folder tightened to 0700 by `codex-editor` (never one that a link in the project leads to), file 0600,
   **on disk**. The launcher can create the home draft folder or set its permissions to 0700. It holds your current draft and the dictated text only for the moment of the hand-over, or for as long as
   your own editor is open after your own <kbd>Ctrl+G</kbd>. Codex then deletes the file. If Codex crashes, it can stay behind. On
   a copy-on-write or journaling file system deleted data can survive on the disk until it is overwritten. Use full-disk

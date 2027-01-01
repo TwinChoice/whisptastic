@@ -521,7 +521,8 @@ class BackendTests(unittest.TestCase):
             file.write_text(pressure)
             self.addCleanup(file.unlink, missing_ok=True)
         with patch.object(backend, 'CPU_PRESSURE', file, create=True), patch.object(backend, 'time', clock), \
-                patch.object(backend, 'is_wsl', return_value=False):
+                patch.object(backend, 'is_wsl', return_value=False), \
+                patch.object(backend, 'seccomp_args', return_value=[]):  # only spawn can hand the filter on
             args, _ = backend.engine_base(())
         engine = [*backend.readonly(backend.tool('bash'), '/bin/bash'), *backend.SEAL, '--', '/bin/bash', '-c', 'export -p']
         result = subprocess.run(args + engine, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env={'SECRET': 'x'}, timeout=10)
@@ -2428,7 +2429,7 @@ def frames_seen(window, wanted):
 
 def run_spawned(args, input=None, timeout=10):
     """subprocess.run for a sandbox command, started as the app starts it. A command handed to subprocess itself is
-    a TypeError as soon as it holds a NamelessFile, and under WSL2 every sandbox holds one, its seccomp filter."""
+    a TypeError as soon as it holds a NamelessFile, and every sandbox holds one, its seccomp filter."""
     proc = backend.spawn(args, stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     with proc:
@@ -8014,6 +8015,30 @@ class CodexEditorTests(unittest.TestCase):
             self.assertEqual(self.editor.main(), 0)
         self.assertEqual(path.read_bytes(), b'vorher\n\nHallo Codex 0.177')
         self.assertEqual(stat.S_IMODE(ed_dir.stat().st_mode), 0o700)
+
+    def test_a_link_in_the_project_never_changes_the_folder_it_leads_to(self):
+        """The fault: a cloned project with .codex/editor as a link made any folder of the user 0700."""
+        for link in ('.codex/editor', '.codex'):
+            with self.subTest(link=link):
+                base = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, base)
+                work, other = base / 'project', base / 'public'
+                target = other if link == '.codex/editor' else other / 'editor'
+                target.mkdir(parents=True)
+                target.chmod(0o755)
+                (work / link).parent.mkdir(parents=True)
+                (work / link).symlink_to(other)
+                path = work / '.codex/editor/.tmpXyZ789.md'
+                path.write_bytes(b'vorher')
+                path.chmod(0o600)
+                with patch.object(self.editor.Path, 'cwd', return_value=work), \
+                        patch.object(self.editor.sys, 'argv', ['codex-editor', str(path)]), \
+                        patch.object(self.editor, 'take_pending', return_value=b'Hallo'), patch('sys.stderr'), \
+                        patch.object(bridge, 'give_back') as give_back:
+                    self.assertEqual(self.editor.main(), 1)
+                self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o755)
+                self.assertEqual(path.read_bytes(), b'vorher')
+                give_back.assert_called_once_with()
 
 
 class AgentTableTests(unittest.TestCase):
@@ -16477,6 +16502,47 @@ class RightCtrlServiceTests(unittest.TestCase):
         self.assertEqual(keys.key('b', RIGHT_CTRL_KEY, 0), b'')
         self.assertEqual(keys.key('a', RIGHT_CTRL_KEY, 0), b'R')
 
+    def virtual_keyboard(self, name):
+        """One made through /dev/uinput, as /sys describes it. Returns what presses its keys."""
+        base = self.stand_in.base
+        device = base / 'devices/virtual/input/input7' / name
+        (device / 'device/capabilities').mkdir(parents=True)
+        shutil.copy(base / 'class/event0/device/capabilities/key', device / 'device/capabilities/key')
+        (base / 'class' / name).symlink_to(device)
+        os.mkfifo(self.stand_in.devices / name)
+        fd = os.open(self.stand_in.devices / name, os.O_RDWR | os.O_NONBLOCK)
+        self.addCleanup(os.close, fd)
+
+        def press(*events):
+            os.write(fd, b''.join(self.module.EVENT.pack(0, 0, 1, code, value) for code, value in events))
+            self.stand_in.settle()
+        return press
+
+    def test_a_virtual_right_ctrl_says_nothing_about_the_real_keyboard(self):
+        """The fault: a program tapped Right Ctrl on a virtual keyboard, and no PRESS meant that a key was down."""
+        press = self.virtual_keyboard('event2')
+        client = self.connect()
+        tap = (RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 0)
+        press(*tap)
+        idle = client.read()
+        self.assertEqual(self.said(client, (C_KEY, 1)), b'')
+        press(*tap)
+        self.assertEqual((idle, client.read()), (b'PR', b'PR'))
+        press((RIGHT_CTRL_KEY, 1))
+        self.assertEqual(self.said(client, (C_KEY, 0), (C_KEY, 1)), b'P')  # no K for a key of the real one
+
+    def test_a_key_remapper_still_gets_presses_and_combinations(self):
+        press = self.virtual_keyboard('event2')
+        client = self.connect()
+        press((RIGHT_CTRL_KEY, 1), (C_KEY, 1), (C_KEY, 0), (RIGHT_CTRL_KEY, 0))
+        self.assertEqual(client.read(), b'PKR')
+        press((LEFT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 0), (LEFT_CTRL_KEY, 0))
+        self.assertEqual(client.read(), b'')
+        press((RIGHT_CTRL_KEY, 1))
+        self.service.close('event2')
+        self.assertEqual(client.read(), b'PKR')
+        self.assertEqual(self.service.virtual, {})
+
     def test_a_keyboard_unplugged_while_right_ctrl_is_held_starts_nothing(self):
         client = self.connect()
         self.assertEqual(self.said(client, (RIGHT_CTRL_KEY, 1)), b'P')
@@ -16980,7 +17046,7 @@ class WhisptasticAgentUsageTests(unittest.TestCase):
 
 @needs_screen
 class Wsl2SupportTests(unittest.TestCase):
-    """WSL2 detection, AF_VSOCK/x32/io_uring seccomp sandbox filter, OMP_WAIT_POLICY, and hold polling."""
+    """WSL2 detection, AF_VSOCK/x32/io_uring/keyring seccomp sandbox filter, OMP_WAIT_POLICY, and hold polling."""
 
     def test_is_wsl_detects_kernel_release_and_env(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -16995,7 +17061,7 @@ class Wsl2SupportTests(unittest.TestCase):
                     patch.dict(os.environ, {'WSL_DISTRO_NAME': 'Ubuntu'}, clear=True):
                 self.assertTrue(backend.is_wsl())
 
-    def test_wsl2_sandbox_seccomp_blocks_af_vsock(self):
+    def test_sandbox_seccomp_blocks_af_vsock_and_the_keyring(self):
         require_bubblewrap(self)
         probe = (
             'import ctypes, errno, os, platform, socket\n'
@@ -17022,42 +17088,56 @@ class Wsl2SupportTests(unittest.TestCase):
             '    print("IOURING:OK")\n'
             'else:\n'
             '    print(f"IOURING:{ctypes.get_errno()}")\n'
+            'for name, number in zip(("ADD_KEY", "REQUEST_KEY", "KEYCTL"),\n'
+            '                        (248, 249, 250) if platform.machine() == "x86_64" else (217, 218, 219)):\n'
+            '    ctypes.set_errno(0)\n'
+            '    libc.syscall(number, 0, 0, 0, 0, 0)\n'
+            '    print(f"{name}:{ctypes.get_errno()}")\n'
             'u = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n'
             'u.close()\n'
             'print("UNIX:OK")\n'
         )
         tail = [*backend.readonly('/usr', '/usr'), '--symlink', 'usr/lib64', '/lib64', '--symlink', 'usr/lib', '/lib',
                 '--', '/usr/bin/python3', '-I', '-c', probe]
-        with patch('backend.is_wsl', return_value=False):
-            p_plain = backend.spawn(backend.box() + backend.seccomp_args() + tail,
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            out_plain, err_plain = p_plain.communicate(timeout=15)
+        p_plain = backend.spawn(backend.box() + tail, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        out_plain, err_plain = p_plain.communicate(timeout=15)
         self.assertEqual(p_plain.returncode, 0, err_plain)
         plain_text = out_plain.decode()
         self.assertNotIn(f'VSOCK:{errno.EPERM}', plain_text)
         self.assertNotIn(f'X32:{errno.EPERM}', plain_text)
         self.assertNotIn(f'IOURING:{errno.EPERM}', plain_text)
         self.assertIn('UNIX:OK', plain_text)
+        for name in ('ADD_KEY', 'REQUEST_KEY', 'KEYCTL'):
+            self.assertNotIn(f'{name}:{errno.EPERM}', plain_text.splitlines())
 
-        with patch('backend.is_wsl', return_value=True):
-            p_wsl = backend.spawn(backend.box() + backend.seccomp_args() + tail,
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            out_wsl, err_wsl = p_wsl.communicate(timeout=15)
-            eng_args, _ = backend.engine_base(())
-            rec_args = backend.recorder_command(Path('/tmp'), 'wslg_microphone')
-        self.assertEqual(p_wsl.returncode, 0, err_wsl)
-        wsl_text = out_wsl.decode()
-        self.assertIn(f'VSOCK:{errno.EPERM}', wsl_text)
-        if os.uname().machine == 'x86_64':
-            self.assertIn(f'X32:{errno.EPERM}', wsl_text)
-        self.assertIn(f'IOURING:{errno.EPERM}', wsl_text)
-        self.assertIn('UNIX:OK', wsl_text)
-        self.assertIn('--seccomp', eng_args)
-        self.assertIn('--seccomp', rec_args)
-        self.assertEqual(len(backend.vsock_seccomp_filter('x86_64')), 80)
-        self.assertEqual(len(backend.vsock_seccomp_filter('aarch64')), 72)
+        # Also where WSL2 is not recognized, as with a kernel of the user's own and the relay's short environment.
+        for wsl in (True, False):
+            with self.subTest(wsl=wsl), patch('backend.is_wsl', return_value=wsl):
+                p_wsl = backend.spawn(backend.box() + backend.seccomp_args() + tail,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                out_wsl, err_wsl = p_wsl.communicate(timeout=15)
+                eng_args, _ = backend.engine_base(())
+                rec_args = backend.recorder_command(Path('/tmp'), 'wslg_microphone')
+                self.assertEqual(p_wsl.returncode, 0, err_wsl)
+                wsl_text = out_wsl.decode()
+                self.assertIn(f'VSOCK:{errno.EPERM}', wsl_text)
+                if os.uname().machine == 'x86_64':
+                    self.assertIn(f'X32:{errno.EPERM}', wsl_text)
+                self.assertIn(f'IOURING:{errno.EPERM}', wsl_text)
+                for name in ('ADD_KEY', 'REQUEST_KEY', 'KEYCTL'):
+                    self.assertIn(f'{name}:{errno.EPERM}', wsl_text.splitlines())
+                self.assertIn('UNIX:OK', wsl_text)
+                self.assertIn('--seccomp', eng_args)
+                self.assertIn('--seccomp', rec_args)
+        self.assertEqual(len(backend.sandbox_seccomp_filter('x86_64')), 104)
+        self.assertEqual(len(backend.sandbox_seccomp_filter('aarch64')), 96)
         with self.assertRaises(backend.VoiceError):
-            backend.vsock_seccomp_filter('riscv64')
+            backend.sandbox_seccomp_filter('riscv64')
+        with patch('backend.platform.machine', return_value='riscv64'):
+            with patch('backend.is_wsl', return_value=False):
+                self.assertEqual(backend.seccomp_args(), [])
+            with patch('backend.is_wsl', return_value=True), self.assertRaises(backend.VoiceError):
+                backend.seccomp_args()
 
     def test_wsl2_engine_sets_omp_wait_policy_passive(self):
         with patch('backend.is_wsl', return_value=True), patch('backend.processors_busy', return_value=False):

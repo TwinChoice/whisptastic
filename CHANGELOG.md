@@ -43,6 +43,17 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
   lists that are months old, so the downloads failed and setup stopped with the same command again.
 - Under WSL2 the installer no longer says that PipeWire is missing right after starting it.
 
+### Security
+
+- **The recording and recognition sandboxes can no longer reach the kernel keys of your login session.** A manipulated
+  model or engine could have read or changed them. The filter that keeps the sandboxes away from Windows on WSL2 is now
+  always loaded on x86_64 and aarch64, also when WSL2 is not recognized.
+- **The Right Ctrl service no longer shows when real keys are pressed.** A program with a virtual keyboard could measure
+  the times, but not which keys. If you installed the service, run
+  `sudo ~/.local/share/whisptastic/right-ctrl-service install` once more after the update.
+- **A project can no longer change the permissions of a folder outside it.** With `.codex/editor` as a link, dictating in
+  Codex set the linked folder to 0700.
+
 ## [1.18.0] - 2026-12-31
 
 ### Added
