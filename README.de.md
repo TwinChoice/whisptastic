@@ -16,7 +16,8 @@
 </div>
 
 <div align="center">
-  <img alt="Stumme Whisptastic-Demo: Rechte Strg in Konsole mit einer Platzhalter-Terminalsitzung antippen, Teststimme über ein virtuelles Mikrofon aufnehmen, erneut antippen, lokal erkennen und den Entwurf vor Enter im Eingabefeld belassen" src="docs/assets/demo-de.gif" width="820">
+  <img alt="Stumme Whisptastic-Demo: Rechte Strg in Claude Code in Konsole antippen, Teststimme über ein virtuelles Mikrofon aufnehmen, erneut antippen, lokal erkennen und den Entwurf vor Enter im Eingabefeld von Claude Code belassen" src="docs/assets/demo-de.gif" width="820">
+  <br><sub>Echte Aufnahme von Whisptastic 1.18.0 in Claude Code 2.1.354, in einer Sandbox ohne Anmeldung, mit geskripteten Tastendrücken und einer Computerstimme.</sub>
 </div>
 
 ## Installieren
