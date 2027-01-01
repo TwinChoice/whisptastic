@@ -48,11 +48,11 @@ jobs:
         run: |
           case "${{ matrix.target.name }}" in
             fedora-44)
-              dnf -y -q --setopt=install_weak_deps=False --setopt=tsflags=nodocs install python3-gobject python3-cairo gobject-introspection gtk4 weston util-linux git nodejs zsh fish ;;
+              dnf -y -q --setopt=install_weak_deps=False --setopt=tsflags=nodocs install python3-gobject python3-cairo gobject-introspection gtk4 weston util-linux dbus-daemon git nodejs zsh fish ;;
             debian-13|ubuntu-24.04)
-              apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends python3-gi python3-gi-cairo gir1.2-gtk-4.0 weston xkb-data gsettings-desktop-schemas util-linux ca-certificates curl git nodejs zsh fish ;;
+              apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends python3-gi python3-gi-cairo gir1.2-gtk-4.0 weston xkb-data gsettings-desktop-schemas util-linux dbus-daemon ca-certificates curl git nodejs zsh fish ;;
             arch)
-              pacman -Syu --noconfirm --needed python-gobject python-cairo gtk4 weston util-linux git nodejs zsh fish ;;
+              pacman -Syu --noconfirm --needed python-gobject python-cairo gtk4 weston util-linux dbus git nodejs zsh fish ;;
             *)
               echo "no install line for ${{ matrix.target.name }}" >&2; exit 1 ;;
           esac
@@ -75,7 +75,8 @@ jobs:
         run: python3 -B -c "import backend; backend.load_catalog(strict=True)"
 
       - name: Unit tests
-        # as an ordinary user: get-whisptastic.sh refuses root, so its tests would too
+        # as an ordinary user: get-whisptastic.sh refuses root, so its tests would too. --direct starts each worker in
+        # tools/sealed.sh: an empty environment, its own home and runtime folder, and a headless screen of its own.
         run: |
           mkdir -p /tmp/tester && chown 4242:4242 /tmp/tester
           setpriv --reuid=4242 --regid=4242 --clear-groups env HOME=/tmp/tester \
@@ -85,5 +86,5 @@ jobs:
         # is_wsl() goes by this variable. What only a real WSL2 has, such as WSLg's late keyboard reports, stays untested.
         if: matrix.target.name == 'fedora-44'
         run: |
-          setpriv --reuid=4242 --regid=4242 --clear-groups env HOME=/tmp/tester WSL_DISTRO_NAME=Ubuntu \
-            python3 -B tools/run_tests.py --direct --shard "${{ matrix.shard }}/2" -j "$(nproc)" test_voice
+          setpriv --reuid=4242 --regid=4242 --clear-groups env HOME=/tmp/tester \
+            python3 -B tools/run_tests.py --direct --set WSL_DISTRO_NAME=Ubuntu --shard "${{ matrix.shard }}/2" -j "$(nproc)" test_voice

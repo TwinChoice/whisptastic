@@ -17,12 +17,19 @@ fail with "Runner limitation".
 [`tools/sandbox.sh`](../../../tools/sandbox.sh) runs a command in it; start it from the repository root. It refuses
 to run when a real screen or sound server is in reach, and names the folder with the files written to `/out`.
 
+[`tools/sealed.sh`](../../../tools/sealed.sh) is the one entry that starts the tests from an empty environment, as CI
+and `install.sh --self-test` do: the system programs, a temporary home, a private runtime folder in tmpfs, a headless
+screen and session bus of its own, default signal handling and a terminal session of its own. Nothing else of this
+session comes in, and a test that needs more names sets them itself. `SEALED_SCREEN=off` starts no screen, and the
+window tests then skip with that reason; in CI (`run_tests.py --direct`) a screen that does not start fails the run. Use it for proof that a result does not depend on the session it runs in.
+
 ## Tests
 
 ```sh
 tools/run_tests.py                      # whole suite, in several sandboxes at once
 tools/run_tests.py test_voice           # one file, class or test, named as for unittest
 tools/run_tests.py --repeat 10 NAME     # a new or changed test ten times
+tools/sealed.sh /usr/bin/python3 -B -m unittest -v   # the suite from an empty environment, as CI runs it
 tools/sandbox.sh env WSL_DISTRO_NAME=Ubuntu python3 -B -m unittest -v test_voice   # as if inside WSL2
 tools/sandbox.sh env VOICE_INTEGRATION=1 python3 -B -m unittest -v test_voice.EngineIntegrationTests \
   test_voice.BackendTests.test_offline_whisper      # the recognition tests
