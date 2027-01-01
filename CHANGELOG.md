@@ -21,6 +21,11 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - After the update, restart agent sessions that are already running: the old relay and the new editor adapters do not
   pass texts to each other.
 
+### Fixed
+
+- A terminal's own answer (colours, version, graphics) arriving while you hold Right Ctrl no longer pauses the
+  recording.
+
 ## [1.18.0] - 2026-12-31
 
 ### Added
