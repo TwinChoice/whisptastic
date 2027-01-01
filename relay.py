@@ -139,7 +139,11 @@ RIGHT_CTRL_KEY = re.compile(rb'\x1b\[(%d(?:[:;][0-9:;]*)?)(u)' % RIGHT_CTRL)
 CTRL_TYPED = re.compile(rb'[\x00-\x07\x0b\x0c\x0e-\x1a\x1c-\x1f]|\x1b\[[0-?]*[ -/]*\Z')
 # A split CSI can still be Right Ctrl, another key or a terminal answer. Bound the wait and the bytes kept.
 HERDR_CSI_CUT = re.compile(rb'\x1b(?:\[[0-?]{0,64}[ -/]{0,8})?\Z')
-OSC_CUT = re.compile(rb'\x1b\][^\x00-\x1f]*\Z')  # a control key can interrupt an unfinished answer
+# Besides OSC (colours) a terminal answers in DCS (its version) and APC (graphics).
+ANSWER_STARTS = (b']', b'P', b'_')
+ANSWER_BODY = re.compile(rb'[^\x00-\x1f]*')  # a control key can interrupt an unfinished answer
+ANSWER = re.compile(rb'\x1b[\]P_][^\x00-\x1f]*(?:\x07|\x1b\\)')
+ANSWER_CUT = re.compile(rb'\x1b[\]P_][^\x00-\x1f]*\Z')
 # What Herdr gets for Right Ctrl. HERDR_OTHER, F25 with Shift, ends a hold without a dictation: another key was pressed.
 HERDR_PRESS, HERDR_REPEAT, HERDR_RELEASE, HERDR_OTHER = (
     b'\x1b[%d;%su' % (HERDR_RIGHT_CTRL, form) for form in (b'5', b'5:2', b'5:3', b'6'))
@@ -776,6 +780,7 @@ class KeyFilter:
         self.held = b''
         self.held_since = 0.0
         self.paste = False
+        self.in_answer = False  # while wide: inside a terminal's answer, which is no key
         self.paste_allowed = True  # the relay follows the agent's bracketed paste mode (?2004h/l)
         self.block_enter = False  # while Whisptastic is open: Enter must not send the agent's draft
         self.escapes = 0  # plain Esc presses passed to the agent, counted for the relay (Relay.escaped)
@@ -866,6 +871,18 @@ class KeyFilter:
                 i = end + len(PASTE_END)
                 self.paste = False
                 continue
+            if self.in_answer:
+                end = ANSWER_BODY.match(data, i).end()
+                self.typed(out, data[i:end])
+                rest = data[end:]
+                if rest in (b'', b'\x1b'):  # the rest, or the second byte of ESC \, comes with the next read
+                    self.held = rest
+                    break
+                closed = 1 if rest[:1] == b'\x07' else 2 if rest[:2] == b'\x1b\\' else 0
+                out += rest[:closed]
+                i = end + closed
+                self.in_answer = False
+                continue
             esc = self.next_special(data, i)
             if esc < 0:
                 self.note(KEY)
@@ -908,7 +925,10 @@ class KeyFilter:
                 self.taken(out)
                 continue
             if rest[1:2] != b'[':
-                self.note(KEY)
+                # while wide, Alt+] and the like come as CSI u: these two bytes open an answer of the terminal
+                self.in_answer = self.wide() and rest[1:2] in ANSWER_STARTS
+                if not self.in_answer:
+                    self.note(KEY)
                 out += rest[:2]  # Alt+key or another escape, passes through
                 i = esc + 2
                 continue
@@ -979,7 +999,7 @@ class HerdrKeys:
 
     def __init__(self):
         self.held = b''
-        self.in_osc = False
+        self.in_answer = False
         self.pressed_at = None  # Right Ctrl is down alone, nothing passed on yet
         self.holding = False  # passed on as a hold, its release is still to come
         self.watched = False  # the focus has not left since that hold went out
@@ -1006,7 +1026,7 @@ class HerdrKeys:
         done = 0
         for match in RIGHT_CTRL_KEY.finditer(data):
             out += self.others(data[done:match.start()])
-            self.in_osc = False  # the ESC of a new key interrupts an unfinished answer
+            self.in_answer = False  # the ESC of a new key interrupts an unfinished answer
             event = key_event(match.group(1), match.group(2))
             if event is not None:
                 alone = event.event == RELEASE or not (event.mods - 1) & ~(CTRL | LOCKS)
@@ -1036,14 +1056,14 @@ class HerdrKeys:
             ctrl = ctrl or bool((event.mods - 1) & CTRL)
             return b'.'
         out = b''
-        # Forward even a long OSC immediately. Only the key scan needs its opening marker in the next read;
+        # Forward even a long answer immediately. Only the key scan needs its opening marker in the next read;
         # the closing BEL would otherwise look like Ctrl+G, and a split ESC + backslash like a key.
-        scan = b'\x1b]' + data if self.in_osc else data
-        cut = OSC_CUT.search(scan)
-        self.in_osc = cut is not None
+        scan = b'\x1b]' + data if self.in_answer else data
+        cut = ANSWER_CUT.search(scan)
+        self.in_answer = cut is not None
         if cut:
             scan = scan[:cut.start()]
-        rest = CSI.sub(look, PRIVATE_CSI.sub(b'', OSC.sub(b'', scan)))
+        rest = CSI.sub(look, PRIVATE_CSI.sub(b'', ANSWER.sub(b'', scan)))
         if rest:
             out = self.right_ctrl(KEY, ctrl or bool(CTRL_TYPED.search(rest)))
         reports = [r for r in (FOCUS_IN, FOCUS_OUT) if r in data]

@@ -14875,6 +14875,22 @@ class RelayRightCtrlTests(unittest.TestCase):
         self.assertEqual(window.early, [('rctrl_release', None)])
         self.assertEqual(self.opened(), ['hold'])
 
+    def test_a_terminal_answer_during_a_hold_is_no_key(self):
+        """Colours, version and graphics answers (OSC, DCS, APC) reach the agent and leave the hold running."""
+        self.start()
+        self.key(KITTY_PRESS)
+        self.key(b'', 250)
+        window = self.r.dictation
+        for answer in (b'\x1b]11;rgb:0000/0000/0000\x07', b'\x1b]4;1;rgb:cdcd/0000/0000\x1b\\',
+                       b'\x1bP>|kitty(0.39.1)\x1b\\', b'\x1b_Gi=31;OK\x1b\\'):
+            for cut in range(1, len(answer) + 1):
+                self.r.to_agent.clear()
+                self.key(answer[:cut])
+                self.key(answer[cut:])
+                self.assertEqual((bytes(self.r.to_agent), window.early), (answer, []), (answer, cut))
+        self.key(b'x')  # text in legacy bytes is still a key
+        self.assertEqual(window.early, [('rctrl_pause', None)])
+
     def test_the_f25_from_herdr_is_right_ctrl(self):
         self.start()
         press, release = RIGHT_CTRL_FROM_HERDR
@@ -15378,7 +15394,7 @@ raise SystemExit(7)
     def test_each_reply_cut_preserves_a_tap_and_a_following_real_key(self):
         keys = self.bridge()
         for reply in (b'\x1b]11;rgb:0000/0000/0000\x07', b'\x1b]4;148;rgb:afaf/d7d7/0000\x1b\\',
-                      b'\x1b[?62;1;4c', b'\x1b[12;34R'):
+                      b'\x1b[?62;1;4c', b'\x1b[12;34R', b'\x1bP>|WezTerm 20240203\x1b\\', b'\x1b_Gi=31;OK\x1b\\'):
             for cut in range(1, len(reply)):
                 with self.subTest(reply=reply, cut=cut):
                     sent = keys.feed(KITTY_PRESS + reply[:cut]) + keys.feed(reply[cut:] + KITTY_RELEASE)
