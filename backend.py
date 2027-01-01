@@ -429,6 +429,7 @@ KERNEL_RELEASE = Path('/proc/sys/kernel/osrelease')
 _SECCOMP_ARCH = {'x86_64': (0xc000003e, 41, (248, 249, 250)), 'aarch64': (0xc00000b7, 198, (217, 218, 219))}
 _SYS_IO_URING_SETUP = 425  # same syscall number on x86_64 and aarch64
 _X32_SYSCALL_BIT = 0x40000000
+_AF_ALG = 38
 _AF_VSOCK = 40
 
 
@@ -445,8 +446,9 @@ def is_wsl():
 
 def sandbox_seccomp_filter(machine=None):
     """BPF seccomp filter for what bwrap --unshare-all leaves open. Refused with EPERM: the kernel's key calls (the
-    sandbox inherits the session keyring of the login), socket(AF_VSOCK, ...) (on WSL2 it reaches the Windows host),
-    io_uring_setup, x32 syscalls (x86_64) and non-native ABIs, which would get around the filter."""
+    sandbox inherits the session keyring of the login), socket(AF_ALG, ...) (kernel crypto API, which can address
+    session keys by serial), socket(AF_VSOCK, ...) (on WSL2 it reaches the Windows host), io_uring_setup, x32 syscalls
+    (x86_64) and non-native ABIs, which would get around the filter."""
     arch = machine or platform.machine()
     arch_info = _SECCOMP_ARCH.get(arch)
     if arch_info is None:
@@ -462,7 +464,8 @@ def sandbox_seccomp_filter(machine=None):
     steps += [(equal, number, 'refuse', None) for number in (_SYS_IO_URING_SETUP, *key_calls)]
     steps += [(equal, sys_socket, None, 'allow'),
               (load, 16, None, None),  # seccomp_data.args[0], the socket's domain
-              (equal, _AF_VSOCK, 'refuse', 'allow'),
+              (equal, _AF_VSOCK, 'refuse', None),
+              (equal, _AF_ALG, 'refuse', 'allow'),
               (answer, 0x00050001, None, None),  # SECCOMP_RET_ERRNO | EPERM
               (answer, 0x7fff0000, None, None)]  # SECCOMP_RET_ALLOW
     places = {'refuse': len(steps) - 2, 'allow': len(steps) - 1}

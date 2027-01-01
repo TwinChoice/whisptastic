@@ -67,7 +67,7 @@ Run the [one command](#one-command) or `./install.sh` from a source clone inside
 
 - **Only agents running inside WSL2** are reached. Windows-native agents outside WSL2 are out of scope.
 - **Performance and rendering:** On WSL2, Whisptastic defaults to `GSK_RENDERER=cairo` and `OMP_WAIT_POLICY=passive` to avoid software-GL and spin-wait contention. Recognition runs on the CPU.
-- **Sandbox:** In addition to Bubblewrap namespaces, WSL2 sandboxes load a seccomp filter that rejects `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32 syscalls (on x86_64), and non-native ABIs with `EPERM` to block Hyper-V vsock access to the Windows host.
+- **Sandbox:** In addition to Bubblewrap namespaces, both sandboxes (on Linux and WSL2 alike) load a seccomp filter that rejects the kernel's key calls (`add_key`, `request_key`, `keyctl`), `socket(AF_ALG, ...)`, `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32 syscalls (on x86_64), and non-native ABIs with `EPERM`, blocking login keyring access and Hyper-V vsock access to the Windows host.
 - **First cold-start hold:** In the virtualized WSL2 trial, the first <kbd>Right Ctrl</kbd> hold after a cold start used to open the window paused and record nothing. Windows reported a press of <kbd>Left Ctrl</kbd> that nobody made; Whisptastic now ignores it there. Windows may still treat <kbd>Left Ctrl</kbd> as held after that first dictation, so that letters act as shortcuts: tap <kbd>Left Ctrl</kbd> once.
 
 **Not yet tested on a real Windows PC**

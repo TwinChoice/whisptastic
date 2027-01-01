@@ -145,7 +145,8 @@ def parse_devices(raw, backend):
         name = mic_name(uid, backend.NODE_NAME)
         kind = KINDS.get(device.get('transport'), 'other')
         priority = 2 if kind == 'internal' else 1
-        microphones.append(backend.Microphone(name, backend.display_text(label) or uid, kind, priority))
+        microphones.append(backend.Microphone(name, backend.display_text(label) or backend.display_text(uid) or name,
+                                              kind, priority))
         if device.get('default') is True:
             default = name
     return backend.AudioInventory(microphones, default)

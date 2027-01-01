@@ -14,7 +14,7 @@ whisptastic-keys.service) and this is all that ever leaves it, one byte each:
 Nothing is said about any other key, not even that it was pressed. The keyboards are open only while a relay is
 connected (and CLOSE_AFTER seconds longer), and a relay connects only while its terminal has the focus (staying
 connected until a Right Ctrl pressed there is let go). Only the user of the active session at the screen is served;
-asked again at every event, so a user switch cuts the others off.
+asked again at every event and rescan, so a user switch cuts the others off.
 
 The service runs from a copy that only root can change, never from the home folder, and imports nothing but the standard
 library. The relay imports this file for Client: both sides of the socket live here.
@@ -36,8 +36,11 @@ SOCKET = '/run/whisptastic-keys/socket'
 HELLO = b'1'  # first byte from the service: version of what follows
 PRESS, OTHER, RELEASE = b'P', b'K', b'R'
 RETRY_AFTER, RETRY_MAX = 2.0, 60.0  # s before a relay asks again after a refusal, doubled each time up to the maximum
+BUSY_RETRY = 0.05  # s before a relay retries after a full accept queue (BlockingIOError), without backing off
 CLOSE_AFTER = 2.0  # s the keyboards stay open after the last relay left: switching windows would open and close them
 RESCAN = 2.0  # s between looks for a newly connected keyboard, only while a relay is connected
+LISTEN_BACKLOG = 128
+MAX_ACCEPT = 64  # max connections drained per step() so a flood cannot starve keyboard reads
 MAX_CLIENTS = 32
 
 DEVICES = Path('/dev/input')
@@ -147,7 +150,7 @@ class Service:
         self.listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_NONBLOCK)
         self.listener.bind(self.path)
         os.chmod(self.path, 0o666)  # anyone may knock, accept() decides
-        self.listener.listen(8)
+        self.listener.listen(LISTEN_BACKLOG)
 
     def serve(self):
         self.listen()
@@ -174,27 +177,41 @@ class Service:
                 self.close(name)
             self.close_at = None
 
+    def drop_inactive(self, active):
+        for client, uid in list(self.clients.items()):
+            if uid != active:
+                self.drop(client)
+
     def accept(self):
-        try:
-            client, _ = self.listener.accept()
-        except OSError:
-            return
-        client.setblocking(False)
-        uid = struct.unpack('3i', client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
-        if uid != active_uid():
-            client.close()
-            return
-        if len(self.clients) >= MAX_CLIENTS:
-            # A user who is no longer at the screen must not keep the one who is out.
-            absent = next((c for c, owner in self.clients.items() if owner != uid), None)
-            if absent is None:
+        active = active_uid()
+        accepted = []
+        for _ in range(MAX_ACCEPT):
+            try:
+                client, _ = self.listener.accept()
+            except OSError:
+                break
+            client.setblocking(False)
+            try:
+                uid = struct.unpack('3i', client.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
+            except OSError:
                 client.close()
-                return
-            self.drop(absent)
-        self.clients[client] = uid
-        self.close_at = None
-        self.scan()  # before HELLO: from then on a press is seen
-        self.send(client, HELLO)
+                continue
+            if uid != active:
+                client.close()
+                continue
+            # A user who is no longer at the screen must neither stay connected nor keep the active one out.
+            self.drop_inactive(active)
+            if len(self.clients) >= MAX_CLIENTS:
+                client.close()
+                continue
+            self.clients[client] = uid
+            self.close_at = None
+            accepted.append(client)
+        if accepted:
+            self.scan(active)  # before HELLO: from then on a press is seen
+            for client in accepted:
+                if client in self.clients:
+                    self.send(client, HELLO)
 
     def send(self, client, data):
         try:
@@ -218,9 +235,13 @@ class Service:
             else:
                 self.drop(client)
 
-    def scan(self):
-        """Open keyboards that are new."""
+    def scan(self, active=None):
+        """Drop clients of an inactive user and open keyboards that are new."""
         self.rescan_at = time.monotonic() + RESCAN
+        if self.clients:
+            self.drop_inactive(active_uid() if active is None else active)
+        if not self.clients:
+            return
         try:
             names = [name for name in os.listdir(DEVICES) if name.startswith('event')]
         except OSError:
@@ -298,6 +319,10 @@ class Client:
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_NONBLOCK)
         try:
             sock.connect(SOCKET)
+        except BlockingIOError:
+            sock.close()
+            self.retry_at = time.monotonic() + BUSY_RETRY
+            return
         except OSError:
             sock.close()
             self.refused()
@@ -336,11 +361,17 @@ class Client:
 def answers(seconds=2.0):
     """The service accepts this user now."""
     client = Client()
-    client.connect()
-    if client.sock is None:
-        return False
+    deadline = time.monotonic() + seconds
     try:
-        return bool(select.select([client.sock], [], [], seconds)[0]) and client.read() is not None
+        while True:
+            client.connect()
+            if client.sock is not None:
+                left = max(0.0, deadline - time.monotonic())
+                return bool(select.select([client.sock], [], [], left)[0]) and client.read() is not None
+            left = deadline - time.monotonic()
+            if left <= 0 or client.wait > RETRY_AFTER:
+                return False
+            time.sleep(min(BUSY_RETRY, left))
     finally:
         client.close()
 

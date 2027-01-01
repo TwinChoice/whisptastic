@@ -46,7 +46,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   them. Its own working memory (anonymous in-memory files included) belongs to its process and ends with it, at the
   latest at the watchdog.
 - On x86_64 and aarch64, both sandboxes also load a seccomp-BPF filter that rejects the kernel's key calls (`add_key`, `request_key`, `keyctl`),
-  `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32 syscalls (on x86_64) and non-native ABIs with `EPERM`. A helper cannot reach the keys of
+  `socket(AF_ALG, ...)`, `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32 syscalls (on x86_64) and non-native ABIs with `EPERM`. A helper cannot reach the keys of
   your login session, nor, on WSL2, Hyper-V's vsock channel to Windows. On other processors there is no filter, and on WSL2 dictation refuses to run there.
 
 **macOS (experimental)**

@@ -1886,7 +1886,7 @@ class Relay:
         """When follow_service has to look again without any input, or None."""
         now = time.monotonic()
         waiting = self.keys.focus.wanted and self.service.sock is None
-        return next((at for at in (self.service_at, self.service.retry_at if waiting else 0.0) if at > now), None)
+        return min((at for at in (self.service_at, self.service.retry_at if waiting else 0.0) if at > now), default=None)
 
     def from_service(self):
         data = self.service.read()

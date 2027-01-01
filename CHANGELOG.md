@@ -46,13 +46,16 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 ### Security
 
 - **The recording and recognition sandboxes can no longer reach the kernel keys of your login session.** A manipulated
-  model or engine could have read or changed them. The filter that keeps the sandboxes away from Windows on WSL2 is now
-  always loaded on x86_64 and aarch64, also when WSL2 is not recognized.
-- **The Right Ctrl service no longer shows when real keys are pressed.** A program with a virtual keyboard could measure
-  the times, but not which keys. If you installed the service, run
-  `sudo ~/.local/share/whisptastic/right-ctrl-service install` once more after the update.
+  model or engine could have read, changed, or used them through `AF_ALG`. The filter that keeps the sandboxes away from
+  Windows on WSL2 is now always loaded on x86_64 and aarch64, also when WSL2 is not recognized.
+- **The Right Ctrl service no longer shows when real keys are pressed, disconnects absent users on rescan, and resists
+  connection floods from other local users.** A program with a virtual keyboard could measure the times, not which keys;
+  an inactive user stayed connected until the next lone Right Ctrl; and a flood could put the relay into long backoff.
+  If you installed the service, run `sudo ~/.local/share/whisptastic/right-ctrl-service install` once more after the
+  update.
 - **A project can no longer change the permissions of a folder outside it.** With `.codex/editor` as a link, dictating in
   Codex set the linked folder to 0700.
+- **On macOS, microphone IDs used as fallback labels are stripped of control and direction-override characters.**
 
 ## [1.18.0] - 2026-12-31
 

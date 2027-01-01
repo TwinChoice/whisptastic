@@ -69,7 +69,7 @@ Führe den [einen Befehl](#ein-befehl) oder `./install.sh` aus einem Quellcode-K
 
 - **Nur Agenten innerhalb von WSL2** werden erreicht. Native Windows-Agenten außerhalb von WSL2 gehören nicht dazu.
 - **Geschwindigkeit und Darstellung:** Unter WSL2 setzt Whisptastic standardmäßig `GSK_RENDERER=cairo` und `OMP_WAIT_POLICY=passive`, um Software-GL- und Spin-Wait-Last zu verringern. Die Erkennung läuft auf dem Prozessor.
-- **Sandbox:** Zusätzlich zu den Bubblewrap-Namespaces laden die Sandboxen unter WSL2 einen seccomp-Filter, der `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32-Syscalls (auf x86_64) und nicht-native ABIs mit `EPERM` ablehnt, um den Hyper-V-vsock-Zugriff auf den Windows-Host zu blockieren.
+- **Sandbox:** Zusätzlich zu den Bubblewrap-Namespaces laden beide Sandboxen (unter Linux wie unter WSL2) einen seccomp-Filter, der die Schlüsselaufrufe des Kernels (`add_key`, `request_key`, `keyctl`), `socket(AF_ALG, ...)`, `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32-Syscalls (auf x86_64) und nicht-native ABIs mit `EPERM` ablehnt, um den Zugriff auf die Schlüssel deiner Anmeldung und den Hyper-V-vsock-Zugriff auf den Windows-Host zu blockieren.
 - **Erstes Halten nach Kaltstart:** In der virtualisierten WSL2-Probe öffnete das erste Halten von <kbd>Rechte Strg</kbd> nach einem Kaltstart das Fenster früher pausiert und nahm nichts auf. Windows meldete einen Druck auf <kbd>Linke Strg</kbd>, den niemand gemacht hatte; Whisptastic beachtet ihn dort jetzt nicht mehr. Nach diesem ersten Diktat kann Windows <kbd>Linke Strg</kbd> noch für gehalten halten, sodass Buchstaben als Tastenkürzel wirken: <kbd>Linke Strg</kbd> einmal antippen.
 
 **Noch nicht auf einem echten Windows-PC getestet**

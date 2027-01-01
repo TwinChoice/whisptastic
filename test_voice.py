@@ -16586,6 +16586,76 @@ class RightCtrlServiceTests(unittest.TestCase):
         self.stand_in.uid += 1
         self.assertIsNone(self.said(client, (RIGHT_CTRL_KEY, 1)))
 
+    def test_switching_to_another_user_drops_the_previous_user_on_rescan(self):
+        """After a user switch, the earlier user disconnects on rescan, before any Right Ctrl press."""
+        for next_uid in (os.getuid() + 1, None):
+            with self.subTest(next_uid=next_uid):
+                self.stand_in.uid = os.getuid()
+                client = self.connect()
+                self.assertEqual(client.read(), b'')
+                self.stand_in.uid = next_uid
+                self.service.rescan_at = 0.0
+                with patch.object(self.module, 'CLOSE_AFTER', 0.0):
+                    self.service.step()
+                    self.assertEqual(self.service.clients, {})
+                    self.assertIsNone(client.read())
+                    self.service.step()
+                self.assertEqual(self.service.keyboards, {})
+
+    def test_a_new_active_user_drops_absent_users_even_below_the_client_limit(self):
+        old = self.connect()
+        self.assertEqual(old.read(), b'')
+        for sock in list(self.service.clients):
+            self.service.clients[sock] = os.getuid() + 1
+        mine = self.connect()
+        self.assertEqual(mine.read(), b'')
+        self.assertIsNone(old.read())
+        self.assertEqual(list(self.service.clients.values()), [os.getuid()])
+
+    def test_a_busy_socket_retries_soon_without_backing_off(self):
+        """A full accept queue (BlockingIOError/EAGAIN) must not put the relay into 2..60 s backoff."""
+        client = self.module.Client()
+        now = 100.0
+        with patch.object(self.module.time, 'monotonic', side_effect=lambda: now), \
+                patch.object(self.module.socket.socket, 'connect', side_effect=BlockingIOError(errno.EAGAIN, 'busy')):
+            waits = []
+            for _ in range(4):
+                client.connect()
+                self.assertIsNone(client.sock)
+                waits.append(round(client.retry_at - now, 4))
+                now = client.retry_at
+        self.assertEqual(waits, [0.05] * 4)
+        self.assertEqual(client.wait, self.module.RETRY_AFTER)
+
+    def test_a_burst_from_another_user_does_not_block_the_active_user(self):
+        """Many rejected connects queued ahead of the active user are drained in one step without filling the queue."""
+        flood = []
+        try:
+            for _ in range(20):
+                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM | socket.SOCK_NONBLOCK)
+                flood.append(sock)
+                sock.connect(self.stand_in.path)
+            mine = self.module.Client()
+            self.addCleanup(mine.close)
+            mine.connect()
+            self.assertIsNotNone(mine.sock)
+            # First 20 connections belong to another user; the 21st is the active user.
+            uids = iter([os.getuid() + 1] * len(flood) + [os.getuid()])
+            real_getsockopt = socket.socket.getsockopt
+
+            def fake_peercred(sock_self, level, optname, buflen=0):
+                if level == socket.SOL_SOCKET and optname == socket.SO_PEERCRED:
+                    return self.module.struct.pack('3i', 1, next(uids), 0)
+                return real_getsockopt(sock_self, level, optname, buflen)
+
+            with patch.object(socket.socket, 'getsockopt', fake_peercred):
+                self.service.step()
+            self.assertEqual(mine.read(), b'')
+            self.assertEqual(self.said(mine, (RIGHT_CTRL_KEY, 1), (RIGHT_CTRL_KEY, 0)), b'PR')
+        finally:
+            for sock in flood:
+                sock.close()
+
     def test_the_relay_waits_longer_after_every_refusal_until_its_terminal_gets_the_focus_again(self):
         client = self.module.Client()
         self.service.listener.close()
@@ -16828,6 +16898,13 @@ class RelayServiceTests(unittest.TestCase):
         self.loop()
         self.assertEqual(bytes(self.terminal), CLAUDE_START)
         self.assertIsNone(self.r.service_due())
+
+    def test_service_due_wakes_for_an_earlier_busy_retry_before_service_at(self):
+        self.start()
+        self.r.service.close()
+        self.r.service_at = self.now + 3.0
+        self.r.service.retry_at = self.now + 0.05
+        self.assertEqual(self.r.service_due(), self.now + 0.05)
 
     def test_the_setting_switched_off_ends_it_at_once(self):
         self.start()
@@ -17074,12 +17151,14 @@ class Wsl2SupportTests(unittest.TestCase):
         probe = (
             'import ctypes, errno, os, platform, socket\n'
             'libc = ctypes.CDLL("libc.so.6", use_errno=True)\n'
-            'try:\n'
-            '    s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)\n'
-            '    s.close()\n'
-            '    print("VSOCK:OK")\n'
-            'except OSError as e:\n'
-            '    print(f"VSOCK:{e.errno}")\n'
+            'for label, domain, kind in (("VSOCK", socket.AF_VSOCK, socket.SOCK_STREAM),\n'
+            '                            ("ALG", socket.AF_ALG, socket.SOCK_SEQPACKET)):\n'
+            '    try:\n'
+            '        s = socket.socket(domain, kind)\n'
+            '        s.close()\n'
+            '        print(f"{label}:OK")\n'
+            '    except OSError as e:\n'
+            '        print(f"{label}:{e.errno}")\n'
             'if platform.machine() == "x86_64":\n'
             '    ctypes.set_errno(0)\n'
             '    r = libc.syscall(41 | 0x40000000, 40, 1, 0)\n'
@@ -17112,6 +17191,7 @@ class Wsl2SupportTests(unittest.TestCase):
         self.assertEqual(p_plain.returncode, 0, err_plain)
         plain_text = out_plain.decode()
         self.assertNotIn(f'VSOCK:{errno.EPERM}', plain_text)
+        self.assertNotIn(f'ALG:{errno.EPERM}', plain_text)
         self.assertNotIn(f'X32:{errno.EPERM}', plain_text)
         self.assertNotIn(f'IOURING:{errno.EPERM}', plain_text)
         self.assertIn('UNIX:OK', plain_text)
@@ -17129,6 +17209,7 @@ class Wsl2SupportTests(unittest.TestCase):
                 self.assertEqual(p_wsl.returncode, 0, err_wsl)
                 wsl_text = out_wsl.decode()
                 self.assertIn(f'VSOCK:{errno.EPERM}', wsl_text)
+                self.assertIn(f'ALG:{errno.EPERM}', wsl_text)
                 if os.uname().machine == 'x86_64':
                     self.assertIn(f'X32:{errno.EPERM}', wsl_text)
                 self.assertIn(f'IOURING:{errno.EPERM}', wsl_text)
@@ -17137,8 +17218,8 @@ class Wsl2SupportTests(unittest.TestCase):
                 self.assertIn('UNIX:OK', wsl_text)
                 self.assertIn('--seccomp', eng_args)
                 self.assertIn('--seccomp', rec_args)
-        self.assertEqual(len(backend.sandbox_seccomp_filter('x86_64')), 104)
-        self.assertEqual(len(backend.sandbox_seccomp_filter('aarch64')), 96)
+        self.assertEqual(len(backend.sandbox_seccomp_filter('x86_64')), 112)
+        self.assertEqual(len(backend.sandbox_seccomp_filter('aarch64')), 104)
         with self.assertRaises(backend.VoiceError):
             backend.sandbox_seccomp_filter('riscv64')
         with patch('backend.platform.machine', return_value='riscv64'):

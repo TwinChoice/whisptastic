@@ -48,7 +48,7 @@ nur lesbar.
   gemeinsamen Speicher füllen. Sein eigener Arbeitsspeicher (auch namenlose Dateien im Speicher) zählt zu seinem
   Prozess und endet mit ihm, spätestens beim Watchdog.
 - Auf x86_64 und aarch64 laden beide Sandboxen zusätzlich einen seccomp-BPF-Filter, der die Schlüsselaufrufe des Kernels (`add_key`, `request_key`, `keyctl`),
-  `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32-Syscalls (auf x86_64) und nicht-native ABIs mit `EPERM` ablehnt. Ein Hilfsprogramm erreicht damit weder die Schlüssel
+  `socket(AF_ALG, ...)`, `socket(AF_VSOCK, ...)`, `io_uring_setup`, x32-Syscalls (auf x86_64) und nicht-native ABIs mit `EPERM` ablehnt. Ein Hilfsprogramm erreicht damit weder die Schlüssel
   deiner Anmeldung noch, unter WSL2, den vsock-Kanal von Hyper-V zu Windows. Auf anderen Prozessoren gibt es keinen Filter, und unter WSL2 startet das Diktat dort nicht.
 
 **macOS (experimentell)**

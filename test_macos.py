@@ -135,6 +135,21 @@ class DeviceListTests(unittest.TestCase):
                           ('AC-12-34-56-78-90:input', 'AirPods', 'bluetooth')])
         self.assertEqual(inventory.default, 'AC-12-34-56-78-90:input')
 
+    def test_device_uid_fallback_strips_control_and_bidi_characters(self):
+        backend = mac_backend()
+        spoofed_uid = 'Mic\x1b[31m\u202e\nID'
+        invisible_uid = '\x1b\u202e\x07'
+        inventory = macos.parse_devices([
+            {'uid': spoofed_uid, 'name': '', 'transport': 'usb', 'default': False},
+            {'uid': invisible_uid, 'name': '\u202e\x07', 'transport': 'usb', 'default': False},
+        ], backend)
+        first, second = inventory.microphones
+        self.assertEqual(first.label, 'Mic[31mID')
+        self.assertEqual(macos.mic_uid(first.name), spoofed_uid)
+        self.assertEqual(second.label, second.name)
+        self.assertRegex(second.label, backend.NODE_NAME.pattern)
+        self.assertEqual(macos.mic_uid(second.name), invisible_uid)
+
 
 class WordTests(unittest.TestCase):
     def test_mac_texts_name_the_mac_keys(self):
