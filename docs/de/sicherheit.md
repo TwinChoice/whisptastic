@@ -72,7 +72,8 @@ nur lesbar.
   Socket jedem Programm offen, das unter deinem Benutzer läuft: Ein solches Programm kann ein Diktat starten, so wie es
   auch selbst das Mikrofon aufnehmen könnte. Der Dienst übernimmt von einem Client weder ein Programm noch einen Ordner.
   Ein Update erreicht einen laufenden Dienst erst, wenn keine Agenten-Sitzung mehr mit ihm verbunden ist. Bis dahin
-  behält er seine alten Programmdateien.
+  behält er seine alten Programmdateien. Auch eine Agenten-Sitzung von vor dem Update startet den Dienst der aktiven
+  Version, nie den ihrer eigenen.
 - Bei den acht Relay-Startern (Claude Code, Codex, OpenCode, Aider, Antigravity, Grok Build, `pi-voice` und `omp-voice`): Zwischen Diktatende und Editor-Aufruf
   des Agenten wartet der fertige Text im Arbeitsspeicher des Dienstes. Der Editor nimmt ihn nur an, solange das Relay ihn
   übergibt, höchstens 8 s nach der ersten Editor-Taste des Relays (Strg+G, in OpenCode Strg+Alt+G, in Aider Strg+X

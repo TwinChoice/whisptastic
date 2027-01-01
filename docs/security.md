@@ -69,6 +69,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   Like the files and devices of your session, the socket is open to any program that runs as you: such a program can
   start a dictation, as it could record the microphone itself. The daemon takes no program or folder from a client.
   An update reaches a running daemon once no agent session is connected to it; until then it keeps its old program files.
+  An agent session opened before the update starts the daemon of the active version too, never that of its own.
 - For the eight relay launchers (Claude Code, Codex, OpenCode, Aider, Antigravity, Grok Build, `pi-voice` and `omp-voice`): between the end of a dictation and the
   agent's editor call, the finished text waits in the memory of the daemon. The editor takes it only while the relay
   delivers it, at most 8 s after the relay's first editor key (Ctrl+G, in OpenCode Ctrl+Alt+G, in Aider Ctrl+X Ctrl+E),

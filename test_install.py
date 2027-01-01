@@ -2360,6 +2360,12 @@ class CheckoutInTheInstallFolderTests(unittest.TestCase):
                 self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
 
 
+def _wayland_socket():
+    display, runtime = os.environ.get('WAYLAND_DISPLAY'), os.environ.get('XDG_RUNTIME_DIR', '')
+    path = os.path.join(runtime, display) if display else ''
+    return path if path and Path(path).is_socket() else None
+
+
 def _release(data):
     """The folder of the active release, which holds the installed files the program folder links to."""
     return (data / 'current').resolve()
@@ -4127,6 +4133,99 @@ class InstallerReleaseFolderTests(unittest.TestCase):
         self.assertEqual(self.releases(), ['1.99.0', '1.99.1'])
         self.assertEqual(self.settings.read_text(encoding='utf-8'), '{"language": "de"}\n')
 
+    def processes(self, script):
+        """{pid: command line} of this home's running programs with this name."""
+        found = {}
+        for entry in Path('/proc').glob('[0-9]*/cmdline'):
+            try:
+                line = entry.read_bytes().replace(b'\0', b' ').decode(errors='replace')
+            except OSError:
+                continue
+            if f'{self.data}/' in line and script in line:
+                found[int(entry.parent.name)] = line
+        return found
+
+    def kill(self, script):
+        for pid in self.processes(script):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+    @unittest.skipUnless(_wayland_socket(), 'needs a Wayland display')
+    def test_a_session_left_open_across_two_updates_dictates_with_the_active_release(self):
+        """Fault: after one update an open session put the daemon of its own release in place of the new one, after
+        two, with that release removed, no window opened in it any more."""
+        runtime = Path(tempfile.mkdtemp(prefix='whisptastic-insttest-', dir='/dev/shm'))
+        self.addCleanup(shutil.rmtree, runtime, ignore_errors=True)
+        env = {'HOME': str(self.sb.home), 'PATH': '/usr/bin', 'LANG': 'C.UTF-8', 'TERM': 'xterm',
+               'XDG_RUNTIME_DIR': str(runtime), 'WAYLAND_DISPLAY': _wayland_socket(), 'SSH_CONNECTION': 'test'}
+
+        def new_client(code):
+            code = f'import sys; sys.path.insert(0, {str(self.data)!r}); import ipc; {code}'
+            return subprocess.run(['/usr/bin/python3', '-EsB', '-c', code], env=env, timeout=20, capture_output=True,
+                                  text=True, check=True).stdout.strip()
+
+        def daemon():
+            """(pid, release) of the one that serves; one started at the same time ends at once."""
+            deadline = time.monotonic() + 15
+            while len(running := self.processes('whisptasticd.py')) != 1:
+                self.assertLess(time.monotonic(), deadline, running)
+                time.sleep(0.05)
+            (pid, line), = running.items()
+            return pid, line.split('/releases/')[1].split('/')[0]
+
+        def dictate():
+            """Press the dictation key in the open session; the daemon that then records."""
+            os.write(terminal, b'\x1b\x16')
+            deadline = time.monotonic() + 15
+            while new_client('print(ipc.status()["state"])') != 'listening':
+                self.assertLess(time.monotonic(), deadline, 'no dictation started in the open session')
+                time.sleep(0.05)
+            return daemon()
+
+        def end_daemon():
+            """Close the dictation and the one window the session builds ahead after it, then the daemon as well."""
+            self.kill('start_voice.py')
+            deadline = time.monotonic() + 15
+            while not any('--spare' in line for line in self.processes('start_voice.py').values()):
+                self.assertLess(time.monotonic(), deadline, 'no window was built ahead')
+                time.sleep(0.05)
+            self.kill('start_voice.py')
+            self.kill('whisptasticd.py')
+
+        session, terminal = pty.fork()
+        if session == 0:
+            os.execve('/usr/bin/python3', ['python3', '-EsB', str(self.data / 'start_relay.py'), '--agent', 'codex', '--',
+                                           '/usr/bin/sh', '-c', 'echo agent-runs; exec sleep 600'], env)
+        self.addCleanup(os.close, terminal)
+        self.addCleanup(self.kill, 'start_voice.py')
+        self.addCleanup(self.kill, 'whisptasticd.py')
+        self.addCleanup(os.waitpid, session, 0)
+        self.addCleanup(os.kill, session, signal.SIGKILL)
+        seen = b''
+        while b'agent-runs' not in seen:
+            self.assertTrue(select.select([terminal], [], [], 15)[0], seen)
+            seen += os.read(terminal, 65536)
+        first = _release(self.data)
+        self.assertEqual(dictate()[1], first.name)
+        end_daemon()
+        new_client('ipc.connect("status")')
+        self.assertEqual(daemon()[1], first.name)
+
+        self.release_next('1.99.0')
+        self.install()
+        new_client('ipc.connect("status")')  # the unused daemon of the earlier release makes room
+        new_daemon = daemon()
+        self.assertEqual(new_daemon[1], '1.99.0')
+        self.assertEqual(dictate(), new_daemon)
+        end_daemon()
+
+        self.release_next('1.99.1')
+        self.install()
+        self.assertFalse(first.exists())
+        self.assertEqual(dictate()[1], '1.99.1')
+
     def test_an_update_killed_before_the_switch_leaves_the_earlier_release_whole(self):
         program = {name: (self.data / name).read_bytes() for name in ('sound.py', 'voice.py', 'VERSION')}
         _write_exec(self.sb.fakebin / 'mv', """#!/usr/bin/bash
@@ -4475,12 +4574,6 @@ class InstallerRunningWindowTests(unittest.TestCase):
         self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
         self.assertIn('Whisptastic is open', res.stderr)
         self.assertEqual(_home_state(sb.home), before)
-
-
-def _wayland_socket():
-    display, runtime = os.environ.get('WAYLAND_DISPLAY'), os.environ.get('XDG_RUNTIME_DIR', '')
-    path = os.path.join(runtime, display) if display else ''
-    return path if path and Path(path).is_socket() else None
 
 
 @unittest.skipUnless(_wayland_socket(), 'needs a Wayland display')

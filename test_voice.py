@@ -5177,6 +5177,14 @@ class DaemonTests(unittest.TestCase):
         self.assertTrue(old.stopping)
         self.assertIsNone(old.slot)  # the new one serves the dictation
 
+    def test_a_daemon_that_cannot_start_is_not_started_over_and_over(self):
+        """Fault: a session whose release an update had removed tried 233 times in 5 s."""
+        with (patch.object(self.ipc, 'runtime_dir', return_value=self.runtime),
+              patch.object(self.ipc, 'START_SECONDS', 1), patch.object(self.ipc, 'start_daemon') as start):
+            with self.assertRaises(self.ipc.Gone):
+                self.ipc.connect('status')
+        self.assertIn(start.call_count, range(2, 6))  # more than one: the first may meet a daemon that is just ending
+
     def test_a_client_never_chooses_the_program_the_daemon_runs(self):
         """A client can sit in a sandbox the daemon is not in: what it sends must not name a program."""
         start_daemon(self, self.runtime)
@@ -5253,7 +5261,7 @@ class DaemonTests(unittest.TestCase):
         link = self.ipc.Link(self.ipc.open_socket(self.ipc.socket_path()))
         self.addCleanup(link.close)
         with self.assertRaises(self.ipc.OtherVersion) as told:
-            link.call({'hello': 'status', 'protocol': self.ipc.PROTOCOL + 1, 'stamp': self.ipc.stamp()})
+            link.call({'hello': 'status', 'protocol': self.ipc.PROTOCOL + 1})
         self.assertEqual(str(told.exception), voice.t('error.daemon_version'))
 
     def test_the_tests_never_reach_the_daemon_of_their_own_session(self):

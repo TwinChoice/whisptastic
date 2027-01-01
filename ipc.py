@@ -43,10 +43,25 @@ def socket_path():
     return runtime_dir() / SOCKET_NAME
 
 
-def stamp():
+def own_folder():
+    return Path(__file__).resolve().parent
+
+
+def active_folder():
+    """The program folder a new daemon runs from. An installed one is the release `current` names: this process may
+    belong to an earlier one, which an update keeps for a while and then removes."""
+    own = own_folder()
+    if own.parent.name == 'releases':
+        active = (own.parent.parent / 'current').resolve()
+        if (active / 'whisptasticd.py').is_file():
+            return active
+    return own
+
+
+def stamp(folder):
     """Changes when an update replaces a program file: an idle daemon with old code then makes room."""
     newest = []
-    for path in sorted(Path(__file__).resolve().parent.glob('*.py')):
+    for path in sorted(folder.glob('*.py')):
         try:
             info = os.stat(path)
         except OSError:
@@ -131,7 +146,7 @@ def start_daemon():
     env = {k: os.environ[k] for k in (*WINDOW_ENV, 'HOME', 'XDG_RUNTIME_DIR', 'PATH', 'LANG', 'DBUS_SESSION_BUS_ADDRESS',
                                       'WHISPTASTIC_DAEMON_IDLE', 'WSL_DISTRO_NAME') if k in os.environ}
     env.setdefault('PATH', '/usr/bin:/bin')
-    program = Path(__file__).resolve().with_name('whisptasticd.py')
+    program = active_folder() / 'whisptasticd.py'
     subprocess.Popen([sys.executable, '-EsB', str(program)], env=env, cwd='/', stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
@@ -150,12 +165,12 @@ def connect(role, start=True, **details):
     """A Link to the daemon, greeted as role. start=False: only if one runs already, else Gone."""
     path = socket_path()
     deadline = time.monotonic() + START_SECONDS
-    started = False
+    pause, next_start = 0.1, 0.0
     while True:
         link = None
         try:
             link = Link(open_socket(path))
-            answer = link.call({'hello': role, 'protocol': PROTOCOL, 'stamp': stamp(), **details})
+            answer = link.call({'hello': role, 'protocol': PROTOCOL, **details})
             if not answer.get('restart'):
                 return link
         except OSError:
@@ -173,9 +188,10 @@ def connect(role, start=True, **details):
         if time.monotonic() >= deadline:
             raise Gone(t('error.daemon'))
         try:  # an old daemon that makes room closes first; a second start while one runs ends by itself
-            if not started or not os.path.exists(path):
+            if not next_start or (time.monotonic() >= next_start and not os.path.exists(path)):
                 start_daemon()
-                started = True
+                next_start = time.monotonic() + pause
+                pause *= 2  # a daemon that cannot start is tried a few times, not in every round
         except OSError as exc:
             raise Gone(t('error.daemon')) from exc
         time.sleep(0.02)

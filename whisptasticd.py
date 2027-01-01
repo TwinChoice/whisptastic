@@ -69,7 +69,7 @@ class Daemon:
         self.boxes = {}  # relay id -> Box
         self.connections = 0
         self.idle_since = time.monotonic()
-        self.stamp = ipc.stamp()
+        self.stamp = ipc.stamp(ipc.own_folder())
         self.stopping = False
 
     # one dictation at a time
@@ -102,8 +102,9 @@ class Daemon:
             hello = link.receive()
             if not hello:
                 return
+            outdated = ipc.stamp(ipc.active_folder()) != self.stamp  # whatever release the client is from
             with self.lock:
-                restart = hello.get('stamp') != self.stamp and self.connections == 1
+                restart = outdated and self.connections == 1
                 if restart:
                     self.stopping = True
             if restart:
