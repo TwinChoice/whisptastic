@@ -2,7 +2,7 @@
 # Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Adapter for harnesses that write their draft into $TMPDIR and open it with $VISUAL (OpenCode, Aider, Antigravity,
-Pi, OMP).
+Pi, OMP, Grok).
 
 agent-voice starts the harness with TMPDIR pointing at a private 0700 folder in $XDG_RUNTIME_DIR
 (whisptastic-<agent>.XXXXXXXX, also in WHISPTASTIC_AGENT_TMP) and VISUAL="draft-editor --agent=<agent>".

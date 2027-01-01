@@ -195,7 +195,7 @@ Was es macht:
    Einstellungen und Wörterbuch bleiben in `~/.config/whisptastic/`, getrennt davon. Python gleicht jede übersetzte Datei
    mit ihrer Quelle ab. Nach einem Upgrade des System-Pythons den Installationsbefehl erneut ausführen; bis dahin
    übersetzt jeder Start selbst.
-6. Legt `whisptastic`, `whisptastic-agent`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice`, `pi-voice` und `omp-voice` in
+6. Legt `whisptastic`, `whisptastic-agent`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice`, `pi-voice`, `omp-voice` und `grok-voice` in
    `~/.local/bin/` ab, dazu Icon und Menüeintrag, und entfernt alte `herdr-voice`-Dateien nur, wenn sie
    nachweislich von Whisptastic stammen.
 7. Schreibt die Pi- und OMP-Erweiterung, wenn `~/.pi/agent` oder `~/.omp/agent` schon existiert. Wenn du Pi oder OMP
@@ -269,7 +269,8 @@ Speicherorten stehen in [Sicherheit](sicherheit.md).
 
 Optional. Damit starten einfaches `claude`, `codex`, `opencode`, `aider` und `agy` mit Diktat, so wie
 `whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice` und `agy-voice`. Pi und OMP brauchen sie
-nicht: Ihre Erweiterungen bringen das Diktat schon mit.
+nicht: Ihre Erweiterungen bringen das Diktat schon mit. Einfaches `grok` bleibt ohne Diktat, weil `grok-voice` es in
+einem anderen Bildschirmmodus startet (siehe [Grok Build](#grok-build)).
 
 ```sh
 ~/.local/share/whisptastic/install.sh --shell-integration     # an, in Shells, die ab jetzt aufgehen
@@ -385,8 +386,22 @@ Antigravity CLI mit `agy-voice` statt `agy` starten (oder einfach `agy` mit der
 (`$VISUAL`), und `draft-editor` hängt das Diktat an die Entwurfsdatei im privaten `$TMPDIR` der Sitzung an. <kbd>Strg+G</kbd>
 von dir gedrückt öffnet weiter deinen normalen Editor.
 
-OpenCode, Aider, Antigravity CLI, Pi (über `pi-voice`) und OMP (über `omp-voice`) schreiben ihren Entwurf nach `$TMPDIR`. `opencode-voice`,
-`aider-voice`, `agy-voice`, `pi-voice` und `omp-voice` setzen das auf einen privaten Ordner im Arbeitsspeicher (`$XDG_RUNTIME_DIR`,
+### Grok Build
+
+Grok Build mit `grok-voice` statt `grok` starten. Alle Argumente gehen durch. Im Eingabefeld <kbd>Strg+Leertaste</kbd>
+(Reserve <kbd>Strg+Alt+V</kbd>) drücken. Das Relay drückt <kbd>Strg+G</kbd>, Groks eigene Taste für den externen Editor, und
+`draft-editor` hängt das Diktat an den Entwurf an. <kbd>Strg+G</kbd> von dir gedrückt öffnet weiter deinen normalen Editor.
+
+Diese Taste hat Grok nur im Minimalmodus, darum ergänzt `grok-voice` die Option `--minimal`: Das Gespräch läuft im
+normalen Terminalfenster statt in Groks Vollbild. Das gilt nur für diese Sitzung, ein einfaches `grok` öffnet sich wie
+bisher. Mit `--fullscreen` meldet `grok-voice` das und startet Grok ohne Diktat. Getestet mit Grok Build 2.0.31 unter
+Linux.
+
+Grok Build löst auch die Cursor CLI ab. Die ältere Cursor CLI selbst (`cursor-agent`) wird noch nicht unterstützt: Sie
+zeigt ihr Eingabefeld erst nach einer Anmeldung, ein Diktat dort ist deshalb nicht getestet.
+
+OpenCode, Aider, Antigravity CLI, Grok Build, Pi (über `pi-voice`) und OMP (über `omp-voice`) schreiben ihren Entwurf nach `$TMPDIR`. `opencode-voice`,
+`aider-voice`, `agy-voice`, `pi-voice`, `omp-voice` und `grok-voice` setzen das auf einen privaten Ordner im Arbeitsspeicher (`$XDG_RUNTIME_DIR`,
 0700), der am Ende der Sitzung gelöscht wird. Programme, die der Agent startet, nutzen ihn ebenfalls. Läuft eines davon
 weiter und hält die Sperre des Ordners, bleibt der Ordner liegen, und ein späterer Start desselben Agenten löscht ihn.
 
@@ -478,7 +493,7 @@ mit ihnen (über SSH dieselben Bytes wie <kbd>Esc</kbd> und dann die Taste) und 
 ### Rechte Strg im Terminal
 
 In einem Agenten, der mit einem Starter läuft (`whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `agy-voice`,
-`pi-voice`, `omp-voice`, mit dem Dienst auch `aider-voice`), startet <kbd>Rechte Strg</kbd> allein ein Diktat, wie im Whisptastic-Fenster:
+`pi-voice`, `omp-voice`, `grok-voice`, mit dem Dienst auch `aider-voice`), startet <kbd>Rechte Strg</kbd> allein ein Diktat, wie im Whisptastic-Fenster:
 
 - **Tippen** (kürzer als 250 ms): Whisptastic öffnet und nimmt sofort freihändig auf. Der nächste Tipp auf die rechte <kbd>Strg</kbd>
   beendet und erkennt, im Fenster oder, solange das Terminal noch die Tastatur hat, im Terminal. Doppeltippen zählt
@@ -622,7 +637,7 @@ in `~/.local/share/whisptastic/.install-manifest.sha256`):
 2. `~/.local/share/whisptastic/` (enthält das Programm, die eigene whisper.cpp-Engine unter `engine/` und die Modelle
    unter `models/`), `~/.config/whisptastic/` und `~/.local/state/whisptastic/` löschen.
 3. Die eigenen installierten Starter und Einträge löschen: `~/.local/bin/whisptastic`, `~/.local/bin/whisptastic-agent`,
-   `~/.local/bin/codex-voice`, `~/.local/bin/opencode-voice`, `~/.local/bin/aider-voice`, `~/.local/bin/agy-voice`, `~/.local/bin/pi-voice`, `~/.local/bin/omp-voice`,
+   `~/.local/bin/codex-voice`, `~/.local/bin/opencode-voice`, `~/.local/bin/aider-voice`, `~/.local/bin/agy-voice`, `~/.local/bin/pi-voice`, `~/.local/bin/omp-voice`, `~/.local/bin/grok-voice`,
    `~/.local/share/applications/whisptastic.desktop`, `~/.local/share/icons/hicolor/scalable/apps/whisptastic.svg`,
    `~/.pi/agent/extensions/whisptastic.ts`, `~/.omp/agent/extensions/whisptastic.ts`. Die Kopien, die vor der
    Shell-Integration angelegt wurden, bleiben als `~/.bashrc.before-whisptastic.*` und

@@ -8030,7 +8030,7 @@ class AgentTableTests(unittest.TestCase):
         import bridge
         opencode, aider = bridge.AGENTS['opencode'].draft, bridge.AGENTS['aider'].draft
         agy, pi = bridge.AGENTS['agy'].draft, bridge.AGENTS['pi'].draft
-        omp = bridge.AGENTS['omp'].draft
+        omp, grok = bridge.AGENTS['omp'].draft, bridge.AGENTS['grok'].draft
         self.assertTrue(opencode.fullmatch('1795426085387.md'))
         self.assertTrue(aider.fullmatch('tmpa1b_c9z0.md'))
         self.assertTrue(agy.fullmatch('jetski-prompt-123456789.txt'))
@@ -8056,6 +8056,12 @@ class AgentTableTests(unittest.TestCase):
         for bad in ('omp-editor-.omp.md', 'omp-editor-160ba8b328e41f1.omp.md', 'omp-editor-160ba8b328e41f11.txt',
                     '../omp-editor-160ba8b328e41f11.omp.md', 'foo/omp-editor-160ba8b328e41f11.omp.md'):
             self.assertFalse(omp.fullmatch(bad), bad)
+        self.assertTrue(grok.fullmatch('grok-prompt-0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d.md'))
+        for bad in ('grok-prompt-.md', 'grok-prompt-0a1b2c3d4e5f4a6b8c7d9e0f1a2b3c4d.md',
+                    'grok-prompt-0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d.txt',
+                    '../grok-prompt-0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d.md',
+                    'foo/grok-prompt-0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d.md'):
+            self.assertFalse(grok.fullmatch(bad), bad)
 
 
 class DraftEditorTests(unittest.TestCase):
@@ -8216,6 +8222,8 @@ class AgentRelayTests(unittest.TestCase):
             relay.assert_called_with('Antigravity', ['/usr/bin/agy'], bridge.AGENTS['agy'].key, False, None)
             self.relay.main(['relay.py', '--agent', 'pi', '--', '/usr/bin/pi'])
             relay.assert_called_with('Pi', ['/usr/bin/pi'], bridge.AGENTS['pi'].key, False, None)
+            self.relay.main(['relay.py', '--agent', 'grok', '--', '/usr/bin/grok'])
+            relay.assert_called_with('Grok', ['/usr/bin/grok'], bridge.AGENTS['grok'].key, False, None)
             self.relay.main(['relay.py', 'Claude Code', '--', '/usr/bin/claude'])  # launchers before 1.11.0
             relay.assert_called_with('Claude Code', ['/usr/bin/claude'], b'\x07', False, None)
 
@@ -9351,7 +9359,7 @@ class AgentVoiceLauncherTests(unittest.TestCase):
         self.bin = self.base / 'bin'
         self.bin.mkdir()
         self.out = self.base / 'seen.json'
-        for name in ('opencode', 'aider', 'agy', 'pi', 'omp'):
+        for name in ('opencode', 'aider', 'agy', 'pi', 'omp', 'grok'):
             fake = self.bin / name
             fake.write_text('#!/usr/bin/python3\nimport json, os, sys\n'
                             'if sys.argv[1:] == ["--version"]: print("2.4.0"); sys.exit(0)\n'
@@ -9403,6 +9411,21 @@ class AgentVoiceLauncherTests(unittest.TestCase):
         self.assert_started_without_dictation(result, seen, 'opencode')
         self.assertIn('OpenCode 2', result.stderr)
         self.assertEqual(seen['argv'], ['-c', 'my dir'])
+
+    def test_grok_runs_in_minimal_mode_the_only_one_with_an_editor_key(self):
+        for given in ([], ['-c'], ['--', '--fullscreen']):  # after -- it is the prompt
+            with self.subTest(given):
+                result, seen = self.launch('grok', *given)
+                self.assertEqual((seen['argv'], result.stderr), (['--minimal', *given], ''))
+                self.assertEqual(seen['env']['VISUAL'],
+                                 f'{self.base}/.local/share/whisptastic/draft-editor --agent=grok')
+        (self.bin / 'grok').write_text(
+            '#!/usr/bin/python3\nimport json, os, sys\n'
+            f'json.dump({{"argv": sys.argv[1:], "env": dict(os.environ)}}, open({str(self.out)!r}, "w"))\n')
+        result, seen = self.launch('grok', '--fullscreen', 'my prompt')
+        self.assert_started_without_dictation(result, seen, 'grok')
+        self.assertIn('--fullscreen', result.stderr)
+        self.assertEqual(seen['argv'], ['--fullscreen', 'my prompt'])
 
     def test_launchers_run_with_a_private_draft_folder_and_our_editor(self):
         here = Path(__file__).resolve().parent

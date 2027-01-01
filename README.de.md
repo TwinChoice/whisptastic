@@ -55,7 +55,7 @@ Tippe <kbd>Rechte Strg</kbd> an, sprich und tippe sie noch einmal an. Der Text w
 
 ## Was du bekommst
 
-Läuft mit Claude Code, Codex, OpenCode, Aider, Pi, OMP und Antigravity CLI oder allein im eigenen Fenster für jedes andere Programm.
+Läuft mit Claude Code, Codex, OpenCode, Aider, Grok Build, Pi, OMP und Antigravity CLI oder allein im eigenen Fenster für jedes andere Programm.
 
 - **Du behältst die Kontrolle** - die Aufnahme startet nur, wenn du es willst, und der Text kommt als Entwurf an, den du bearbeiten kannst. Whisptastic drückt nie <kbd>Enter</kbd>.
 - **Es läuft offline** - Parakeet oder Whisper erkennt auf dem Prozessor oder einer AMD-Grafikkarte, was du sagst.

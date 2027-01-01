@@ -198,8 +198,8 @@ def agent_row(name, command):
 
 
 def start(plain, launcher):
-    """How to start a harness with dictation, plain when the shell integration is on."""
-    return f'{plain} (or {launcher})' if shell.active else launcher
+    """How to start a harness with dictation, plain when the shell integration is on and covers it."""
+    return f'{plain} (or {launcher})' if shell.active and plain else launcher
 
 
 def local_program(name):
@@ -233,7 +233,8 @@ def agent_stage():
             ('Codex', 'codex', 'codex', 'codex-voice', False),
             ('OpenCode', 'opencode', 'opencode', 'opencode-voice', False),
             ('Aider', 'aider', 'aider', 'aider-voice', False),
-            ('Antigravity', 'agy', 'agy', 'agy-voice', True)):
+            ('Antigravity', 'agy', 'agy', 'agy-voice', True),
+            ('Grok', 'grok', '', 'grok-voice', True)):
         if which(command) or (local and local_program(command)):
             agent_row(name, start(plain, launcher))
             run.first_agent = run.first_agent or command

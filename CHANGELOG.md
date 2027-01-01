@@ -13,6 +13,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 - **<kbd>Right Ctrl</kbd> alone in OMP (Oh My Pi).** Start it with the new `omp-voice` instead of `omp`. Dictations then
   go through the same terminal relay as in the other agents. Plain `omp` keeps its extension and <kbd>Ctrl+Space</kbd>.
+- **Dictation in Grok Build.** `grok-voice` starts xAI's terminal agent with dictation. It uses Grok's minimal mode,
+  the only one with a key for an external editor. Plain `grok` stays as it is.
 
 ### Changed
 

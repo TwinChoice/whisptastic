@@ -4,12 +4,13 @@
 
 Those are Linux shell scripts (flock, findmnt, /proc), and a Mac has only bash 3.2. install-macos.sh writes the
 commands of the same names, which run this file.
-  mac_launch.py window [ARGS...]                       the dictation window (--version, --key-test)
-  mac_launch.py opencode|aider|agy|pi|claude [ARGS...]  the agent behind the terminal relay
+  mac_launch.py window [ARGS...]  the dictation window (--version, --key-test)
+  mac_launch.py opencode|aider|agy|pi|omp|grok|claude [ARGS...]  the agent behind the terminal relay
   mac_launch.py herdr|codex [ARGS...]
 """
 import contextlib
 import fcntl
+import itertools
 import json
 import os
 from pathlib import Path
@@ -26,7 +27,7 @@ import macos
 
 SHARE = Path(__file__).resolve().parent
 PYTHON = [sys.executable, '-EsB']
-DRAFT_AGENTS = ('opencode', 'aider', 'agy', 'pi', 'omp')
+DRAFT_AGENTS = ('opencode', 'aider', 'agy', 'pi', 'omp', 'grok')
 NAMES = (*DRAFT_AGENTS, 'claude', 'herdr', 'codex')
 MARK = '# Whisptastic launcher for macOS'  # second line of every command the installer writes
 FOLDER_ALPHABET = string.ascii_letters + string.digits  # draft-editor accepts only these after the dot
@@ -149,7 +150,7 @@ def opencode_config(env):
 
 
 def start_draft_agent(name, args):
-    """opencode, aider, agy, pi and claude: the agent writes its draft into a private $TMPDIR."""
+    """opencode, aider, agy, pi, omp, grok and claude: the agent writes its draft into a private $TMPDIR."""
     env = os.environ
     program = find_program(name)
     mark = f' {env.get("WHISPTASTIC_AGENT_VOICE", "")} '
@@ -173,6 +174,8 @@ def start_draft_agent(name, args):
             version = ''
         if re.search(r'(^|[^0-9.])1\.[0-9]', version.split('\n')[0]):
             without_relay(name, program, args, 'OpenCode 2 or newer is needed')
+    if name == 'grok' and '--fullscreen' in itertools.takewhile(lambda arg: arg != '--', args):
+        without_relay(name, program, args, 'Grok has no editor key in the full screen (--fullscreen)')
     # OpenCode splits $VISUAL at spaces and Aider runs it through the shell
     if not all(re.fullmatch(r'[A-Za-z0-9._/+@:,-]+', str(path)) for path in (SHARE, runtime)):
         without_relay(name, program, args, 'your home or temporary folder path would need quoting in an editor command')
@@ -196,6 +199,8 @@ def start_draft_agent(name, args):
             # its background service would outlive the session and keep this environment
             if not any(a in ('--server', '--standalone') or a.startswith('--server=') for a in args):
                 args = ['--standalone', *args]
+        if name == 'grok':
+            args = ['--minimal', *args]  # its editor key works in minimal mode only
         return relay(['--agent', name, '--', program, *args], lock)
     finally:
         os.close(lock)

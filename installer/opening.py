@@ -321,7 +321,7 @@ def start_lines():
     if f'{run.HOME}/.local/bin' not in os.environ.get('PATH', '').split(':'):
         launcher = '~/.local/bin/whisptastic'
         agent = f'~/.local/bin/{agent}'
-    elif shell.active and first not in ('pi', 'omp'):
+    elif shell.active and first not in ('pi', 'omp', 'grok'):
         agent = f'{first} in a new terminal'
     say('\nRestart agents that are already running.')
     say(f'Start with: {launcher}, or {agent}')

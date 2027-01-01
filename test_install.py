@@ -178,7 +178,7 @@ exec(sys.argv[1])' "${{@: -1}}"
             'install.sh', 'VERSION', 'CHANGELOG.md', 'tools/sealed.sh',
             'bin/whisptastic', 'bin/whisptastic-agent', 'bin/codex-voice',
             'bin/agent-voice', 'bin/opencode-voice', 'bin/aider-voice',
-            'bin/agy-voice', 'bin/pi-voice', 'bin/omp-voice',
+            'bin/agy-voice', 'bin/pi-voice', 'bin/omp-voice', 'bin/grok-voice',
         ]
         for rel in copy_files:
             dst = self.src / rel
@@ -362,7 +362,7 @@ exit 0
         programs = self.root / 'programs'
         programs.mkdir()
         for program in Path('/usr/bin').iterdir():
-            if program.name not in ('claude', 'codex', 'opencode', 'aider', 'agy', 'pi', 'omp'):
+            if program.name not in ('claude', 'codex', 'opencode', 'aider', 'agy', 'pi', 'omp', 'grok'):
                 (programs / program.name).symlink_to(program)
         return programs
 
@@ -1090,7 +1090,7 @@ class InstallerPutDataSafetyTests(unittest.TestCase):
 
     def test_foreign_launcher_aborts_before_copying_anything(self):
         for name in ('whisptastic', 'whisptastic-agent', 'codex-voice', 'opencode-voice', 'aider-voice', 'agy-voice', 'pi-voice',
-                     'omp-voice'):
+                     'omp-voice', 'grok-voice'):
             with self.subTest(launcher=name):
                 sb = InstallerSandbox()
                 self.addCleanup(sb.cleanup)
@@ -3595,11 +3595,11 @@ sys.exit(subprocess.Popen(['/usr/bin/sleep', '30']).wait())
         # Stage 5: 13 changed program files collapse into ONE TODO line with subfolder counts.
         s5 = out[out.find('== 5/8 '):out.find('== 6/8 ')]
         self.assertEqual(s5.count('  TODO  '), 1, s5)
-        self.assertIn('13 of 72 to update:', s5)
+        self.assertIn('13 of 73 to update:', s5)
         self.assertIn('bin/ (2 files)', s5)
         self.assertIn('icons/whisptastic-mini-symbolic.svg', s5)
         self.assertNotIn('bin/whisptastic ', s5)
-        self.assertIn('59 up to date', s5)
+        self.assertIn('60 up to date', s5)
 
         # Stage 6: 3 launchers + 2 claude-voice + 1 claude-editor = 3 TODO lines (6 open items).
         s6 = out[out.find('== 6/8 '):out.find('== 7/8 ')]
@@ -3655,6 +3655,16 @@ sys.exit(subprocess.Popen(['/usr/bin/sleep', '30']).wait())
         res = self.sb.run_install(extra_env={'PATH': f'{self.sb.fakebin}:{self.sb.home}/.local/bin:{programs}'})
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn('\nStart with: whisptastic, or codex-voice\n', res.stdout)
+
+    def test_grok_is_named_by_its_launcher_also_with_the_shell_integration(self):
+        """Plain grok stays without dictation, so the installer must not promise it."""
+        _write_exec(self.sb.fakebin / 'grok', '#!/usr/bin/bash\nexit 0\n')
+        env = {'PATH': f'{self.sb.fakebin}:{self.sb.home}/.local/bin:{self.sb.programs_without_agents()}'}
+        res = self.sb.run_install('--shell-integration', extra_env=env)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn('\nStart with: whisptastic, or grok-voice\n', res.stdout)
+        res = self.sb.run_install('--check', '--shell-integration', extra_env=env)
+        self.assertRegex(res.stdout, r'(?m)^.*\bGrok +.*(?<!\()grok-voice(?!\))')
 
     def test_installer_highlights_keys_on_a_coloured_terminal(self):
         """The approved key highlight requires terminal-aware installer output."""

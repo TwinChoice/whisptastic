@@ -46,7 +46,7 @@ export PATH="$PATH:$HOME/.bun/bin"
 uninstalled() {
   echo y | "$repo/install-macos.sh" && "$repo/install-macos.sh" --uninstall || return
   local left=() name
-  for name in whisptastic whisptastic-agent codex-voice opencode-voice aider-voice agy-voice pi-voice omp-voice; do
+  for name in whisptastic whisptastic-agent codex-voice opencode-voice aider-voice agy-voice pi-voice omp-voice grok-voice; do
     [[ ! -e $HOME/.local/bin/$name ]] || left+=("$HOME/.local/bin/$name")
   done
   for name in "$HOME/.local/share/whisptastic" "$HOME/.pi/agent/extensions/whisptastic.ts" \

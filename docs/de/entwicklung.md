@@ -90,7 +90,7 @@ Release `VERSION` auf die nächste Nummer mit `-dev` setzen.
 | `sound.py` | Wiedergabe der Fehlertöne (`pw-play` unter Linux, `afplay` unter macOS) |
 | `agent-editor`, `bin/whisptastic-agent` | Adapter und Starter für Claude Code |
 | `codex-editor`, `bin/codex-voice` | Adapter und Starter für Codex |
-| `draft-editor`, `bin/agent-voice`, `bin/opencode-voice`, `bin/aider-voice`, `bin/agy-voice`, `bin/pi-voice`, `bin/omp-voice` | Adapter und Starter für Agenten, die ihren Entwurf in `$TMPDIR` schreiben (OpenCode, Aider, Antigravity CLI, Pi, OMP) |
+| `draft-editor`, `bin/agent-voice`, `bin/opencode-voice`, `bin/aider-voice`, `bin/agy-voice`, `bin/pi-voice`, `bin/omp-voice`, `bin/grok-voice` | Adapter und Starter für Agenten, die ihren Entwurf in `$TMPDIR` schreiben (OpenCode, Aider, Antigravity CLI, Pi, OMP, Grok Build) |
 | `find-program.sh` | gemeinsame Suche nach ausführbaren Programmen für die Starter |
 | `shell-init.sh`, `shell-init.fish` | Shell-Integration (`./install.sh --shell-integration`): einfaches `claude`, `codex`, `agy`, `opencode` und `aider` starten in interaktiven bash-, zsh- und fish-Shells über ihren Starter, `herdr` über `whisptastic-agent herdr` |
 | `harness.mjs` | Adapter für Pi und OMP (`registerVoice`) |
@@ -132,7 +132,7 @@ Antigravity CLI 1.6.7 wurde angemeldet live getestet: Ein getipptes und ein geha
 beide im Eingabefeld an (kitty unter Sway 1.12, in einer virtuellen Maschine).
 
 Agenten: Claude Code 2.1.341 (zuvor 2.1.328), codex-cli 0.177.3 (zuvor 0.165.0), Pi 1.8.0 (zuvor 1.6.0),
-OMP 19.1.1 (zuvor 19.0.1), OpenCode 2.4.0 (früherer Test), aider 0.86.2 (früherer Test), Herdr 0.9.5,
+OMP 19.1.1 (zuvor 19.0.1), OpenCode 2.4.0 (früherer Test), aider 0.86.2 (früherer Test), Grok Build 2.0.31, Herdr 0.9.5,
 whisper.cpp v1.9.5. Desktop: Fedora 44, KDE Plasma 6, PipeWire 1.6. Im Container: Fedora 44, Debian 13, Ubuntu 24.04,
 Arch Linux (Installer, Unit-Tests unter Headless-Weston und Vollinstallationsprüfungen). Experimentelle Proben (noch
 nicht auf einem echten persönlichen Rechner getestet): GitHubs gehostete Apple-Silicon-Macs (macOS 26) sowie eine
@@ -143,7 +143,7 @@ ungetestet.
 
 Geplant, noch nicht unterstützt. Jeder Punkt gilt erst nach einem echten Test als unterstützt:
 
-- Weitere Coding-Tools im Terminal: Gemini CLI, Cursor Agent CLI
+- Weitere Coding-Tools im Terminal: Gemini CLI, die ältere Cursor CLI (`cursor-agent`; ihr Nachfolger Grok Build wird unterstützt)
 - Eigene Adapter für Tools mit lokalen Modellen (Ollama, llama.cpp und ähnliche). Heute geht das über OpenCode oder Aider mit lokalem Modell oder über das eigenständige Fenster
 - GPU-Beschleunigung über AMD hinaus (Vulkan auf Intel und NVIDIA)
 - Weitere Linux-Distributionen auf echten Desktops statt nur im Container geprüft

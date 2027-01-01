@@ -283,6 +283,16 @@ class LauncherTests(Folder):
                     self.launch(name, '--help', env=env)
                 started.assert_called_once_with(str(program), [str(program), '--help'])
 
+    def test_grok_runs_in_minimal_mode_the_only_one_with_an_editor_key(self):
+        program = str(self.program(self.folder / 'bin', 'grok'))
+        for given in ([], ['-c'], ['--', '--fullscreen']):  # after -- it is the prompt
+            with self.subTest(given):
+                status, seen = self.launch('grok', *given)
+                self.assertEqual((status, seen['args']), (0, ['--agent', 'grok', '--', program, '--minimal', *given]))
+        with mock.patch.object(os, 'execv', side_effect=SystemExit) as started, self.assertRaises(SystemExit):
+            self.launch('grok', '--fullscreen')
+        started.assert_called_once_with(program, [program, '--fullscreen'])
+
     def test_closing_the_terminal_ends_the_agent_and_removes_its_drafts(self):
         """The hang-up reaches launcher and relay together, and undelivered text must not stay behind."""
         share = self.folder / 'share'
@@ -426,7 +436,7 @@ exec /usr/bin/python3 "$@"
         self.assertEqual(self.model.read_bytes(), self.sb.default_model_bytes)
         for command, start in (('whisptastic', 'window'), ('whisptastic-agent', 'claude'), ('codex-voice', 'codex'),
                                ('opencode-voice', 'opencode'), ('aider-voice', 'aider'), ('agy-voice', 'agy'),
-                               ('pi-voice', 'pi'), ('omp-voice', 'omp')):
+                               ('pi-voice', 'pi'), ('omp-voice', 'omp'), ('grok-voice', 'grok')):
             with self.subTest(command):
                 given = ['claude', 'a b'] if command == 'whisptastic-agent' else ['a b']
                 subprocess.run([self.bin / command, *given], env={'HOME': str(self.sb.home)}, check=True)

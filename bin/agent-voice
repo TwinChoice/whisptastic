@@ -2,7 +2,7 @@
 # Copyright (C) 2026 TwinChoice
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Opt-in launcher for harnesses that write their draft into $TMPDIR: agent-voice NAME [ARGS...], NAME opencode,
-# aider, agy, pi or omp (bridge.AGENTS). opencode-voice, aider-voice, agy-voice, pi-voice and omp-voice call it. The
+# aider, agy, pi, omp or grok (bridge.AGENTS). The *-voice launchers of the same names call it. The
 # harness runs behind Whisptastic's terminal relay: Ctrl+Space / Ctrl+Alt+V dictates while the conversation stays visible. The text reaches the
 # draft through the harness' own external editor (the relay presses its editor key, never text or Enter); draft-editor
 # appends it.
@@ -13,8 +13,8 @@ if [[ ! -e /proc/$$/fd/2 || $(</proc/$$/fdinfo/2) =~ flags:[[:space:]]*[0-7]*0[[
   if [[ -t 0 && -t 1 ]]; then exec 2>&1; else exec 2>/dev/null; fi
 fi
 case ${1:-} in
-  opencode | aider | agy | pi | omp) name=$1 ;;
-  *) printf 'Usage: agent-voice opencode|aider|agy|pi|omp [ARGS...]\n' >&2; exit 2 ;;
+  opencode | aider | agy | pi | omp | grok) name=$1 ;;
+  *) printf 'Usage: agent-voice opencode|aider|agy|pi|omp|grok [ARGS...]\n' >&2; exit 2 ;;
 esac
 shift
 share="$HOME/.local/share/whisptastic"
@@ -36,6 +36,12 @@ if [[ $name == opencode ]]; then
   if [[ $ver =~ (^|[^0-9.])1\.[0-9] ]]; then
     without_relay 'OpenCode 2 or newer is needed' "$@"
   fi
+fi
+if [[ $name == grok ]]; then
+  for arg in "$@"; do
+    [[ $arg != -- ]] || break  # the prompt follows
+    [[ $arg != --fullscreen ]] || without_relay 'Grok has no editor key in the full screen (--fullscreen)' "$@"
+  done
 fi
 # OpenCode splits $VISUAL at spaces, Aider runs it through the shell: the path must not need quoting.
 [[ $share =~ ^[A-Za-z0-9._/+@:,-]+$ ]] || without_relay 'your home folder path would need quoting in an editor command' "$@"
@@ -104,6 +110,8 @@ print(json.dumps(config))
   done
   set -- ${standalone:+"$standalone"} "$@"
 fi
+# Grok's editor key works in minimal mode only. The option counts for this session, a plain grok keeps its own mode.
+[[ $name != grok ]] || set -- --minimal "$@"
 # A closing terminal or a logout: wait for the relay, which holds the lock while it runs. Set only here, so that
 # either one before this line still ends the launcher instead of starting the program.
 trap : HUP TERM

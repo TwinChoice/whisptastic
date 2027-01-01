@@ -187,7 +187,7 @@ What it does:
    killed or loses power, run the install command again from a fresh copy. Settings and your dictionary stay in
    `~/.config/whisptastic/`, outside all of this. Python checks each compiled module against its source. After an upgrade of the system Python, run the install command
    again; until then every start compiles them itself.
-6. Installs `whisptastic`, `whisptastic-agent`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice`, `pi-voice` and `omp-voice` to
+6. Installs `whisptastic`, `whisptastic-agent`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice`, `pi-voice`, `omp-voice` and `grok-voice` to
    `~/.local/bin/`, plus icon and menu entry, and removes old `herdr-voice` files only if proven to be Whisptastic's
    own.
 7. Writes the Pi and OMP extensions if `~/.pi/agent` or `~/.omp/agent` already exists. If you install or start Pi or OMP
@@ -258,7 +258,8 @@ sandbox and storage details.
 
 Optional. With it, plain `claude`, `codex`, `opencode`, `aider` and `agy` start with dictation, the way
 `whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice` and `agy-voice` do. Pi and OMP need nothing
-of it: their extensions bring dictation already.
+of it: their extensions bring dictation already. Plain `grok` stays without dictation, because `grok-voice` starts it in
+another screen mode (see [Grok Build](#grok-build)).
 
 ```sh
 ~/.local/share/whisptastic/install.sh --shell-integration     # on, in shells opened from now on
@@ -370,8 +371,21 @@ Start Antigravity CLI with `agy-voice` instead of `agy` (or plain `agy` with the
 (`$VISUAL`), and `draft-editor` appends the dictation to the draft file in the session's private `$TMPDIR`. <kbd>Ctrl+G</kbd>
 pressed by you keeps opening your normal editor.
 
-OpenCode, Aider, Antigravity CLI, Pi (via `pi-voice`) and OMP (via `omp-voice`) write their draft into `$TMPDIR`. `opencode-voice`,
-`aider-voice`, `agy-voice`, `pi-voice` and `omp-voice` point it at a private folder in memory (`$XDG_RUNTIME_DIR`, 0700) that is
+### Grok Build
+
+Start Grok Build with `grok-voice` instead of `grok`. All arguments pass through. Press <kbd>Ctrl+Space</kbd> (reserve
+<kbd>Ctrl+Alt+V</kbd>) in the input field. The relay presses <kbd>Ctrl+G</kbd>, Grok's own key for its external editor, and
+`draft-editor` appends the dictation to the draft. <kbd>Ctrl+G</kbd> pressed by you keeps opening your normal editor.
+
+Grok has this key only in its minimal mode, so `grok-voice` adds `--minimal`: the conversation runs in the normal
+terminal window instead of Grok's full screen. This applies to that session only, a plain `grok` opens as before. With
+`--fullscreen`, `grok-voice` says so and starts Grok without dictation. Tested with Grok Build 2.0.31 on Linux.
+
+Grok Build also replaces the Cursor CLI. The older Cursor CLI itself (`cursor-agent`) is not supported yet: it shows its
+input field only after signing in, so a dictation into it has not been tested.
+
+OpenCode, Aider, Antigravity CLI, Grok Build, Pi (via `pi-voice`) and OMP (via `omp-voice`) write their draft into `$TMPDIR`. `opencode-voice`,
+`aider-voice`, `agy-voice`, `pi-voice`, `omp-voice` and `grok-voice` point it at a private folder in memory (`$XDG_RUNTIME_DIR`, 0700) that is
 removed when the session ends. Programs the agent runs use it as well. While one of them keeps running and holds the
 folder's lock, the folder stays, and a later start of the same agent removes it.
 
@@ -461,7 +475,7 @@ the same bytes as <kbd>Esc</kbd> and then the key) and <kbd>Ctrl+Alt+I</kbd>, <k
 ### Right Ctrl in the terminal
 
 In an agent started with a launcher (`whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `agy-voice`,
-`pi-voice`, `omp-voice`, with the service also `aider-voice`), <kbd>Right Ctrl</kbd> alone starts a dictation, as it does in the Whisptastic
+`pi-voice`, `omp-voice`, `grok-voice`, with the service also `aider-voice`), <kbd>Right Ctrl</kbd> alone starts a dictation, as it does in the Whisptastic
 window:
 
 - **Tap** (shorter than 250 ms): Whisptastic opens and records hands-free at once. The next <kbd>Right Ctrl</kbd> tap finishes and
@@ -595,7 +609,7 @@ list installed on your machine):
 2. Delete `~/.local/share/whisptastic/` (this holds the program, its own whisper.cpp engine under `engine/`, and its
    models under `models/`), `~/.config/whisptastic/` and `~/.local/state/whisptastic/`.
 3. Delete the Whisptastic-owned launchers and entries you installed: `~/.local/bin/whisptastic`,
-   `~/.local/bin/whisptastic-agent`, `~/.local/bin/codex-voice`, `~/.local/bin/opencode-voice`, `~/.local/bin/aider-voice`, `~/.local/bin/agy-voice`, `~/.local/bin/pi-voice`, `~/.local/bin/omp-voice`,
+   `~/.local/bin/whisptastic-agent`, `~/.local/bin/codex-voice`, `~/.local/bin/opencode-voice`, `~/.local/bin/aider-voice`, `~/.local/bin/agy-voice`, `~/.local/bin/pi-voice`, `~/.local/bin/omp-voice`, `~/.local/bin/grok-voice`,
    `~/.local/share/applications/whisptastic.desktop`, `~/.local/share/icons/hicolor/scalable/apps/whisptastic.svg`,
    `~/.pi/agent/extensions/whisptastic.ts`, `~/.omp/agent/extensions/whisptastic.ts`. The copies made before the shell
    integration first changed a file stay as `~/.bashrc.before-whisptastic.*` and `~/.zshrc.before-whisptastic.*`,

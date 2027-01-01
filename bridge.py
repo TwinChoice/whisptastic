@@ -66,6 +66,10 @@ AGENTS = {
     # Ctrl+G (app.editor.external) runs "$VISUAL FILE" through sh with $TMPDIR/omp-editor-<id>.omp.md, in the answer
     # field of a question .md (external-editor.ts). Measured with omp 19.1.1.
     'omp': Agent('OMP', b'\x07', r'omp-editor-[0-9a-f]{16}(?:\.omp)?\.md'),
+    # Ctrl+G opens $VISUAL/$EDITOR (split like a shell does) in minimal mode only, which grok-voice turns on: the full
+    # screen has no editor key. Source: xai-org/grok-build, app/external_editor.rs writes temp_dir()/grok-prompt-<uuid>.md.
+    # Measured with Grok Build 2.0.31.
+    'grok': Agent('Grok', b'\x07', r'grok-prompt-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.md'),
 }
 FOLDER_PREFIX = 'whisptastic-'
 OWN_EDITORS = frozenset({'agent-editor', 'codex-editor', 'draft-editor'})  # never the user's editor

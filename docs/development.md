@@ -86,7 +86,7 @@ number with `-dev`.
 | `sound.py` | error sound playback (`pw-play` on Linux, `afplay` on macOS) |
 | `agent-editor`, `bin/whisptastic-agent` | Claude Code adapter and launcher |
 | `codex-editor`, `bin/codex-voice` | Codex adapter and launcher |
-| `draft-editor`, `bin/agent-voice`, `bin/opencode-voice`, `bin/aider-voice`, `bin/agy-voice`, `bin/pi-voice`, `bin/omp-voice` | adapter and launchers for agents that write their draft into `$TMPDIR` (OpenCode, Aider, Antigravity CLI, Pi, OMP) |
+| `draft-editor`, `bin/agent-voice`, `bin/opencode-voice`, `bin/aider-voice`, `bin/agy-voice`, `bin/pi-voice`, `bin/omp-voice`, `bin/grok-voice` | adapter and launchers for agents that write their draft into `$TMPDIR` (OpenCode, Aider, Antigravity CLI, Pi, OMP, Grok Build) |
 | `find-program.sh` | shared executable lookup used by the launchers |
 | `shell-init.sh`, `shell-init.fish` | shell integration (`./install.sh --shell-integration`): plain `claude`, `codex`, `agy`, `opencode` and `aider` start through their launcher in interactive bash, zsh and fish, `herdr` through `whisptastic-agent herdr` |
 | `harness.mjs` | Pi and OMP adapter (`registerVoice`) |
@@ -128,7 +128,7 @@ Antigravity CLI 1.6.7 was tested live and signed in: a tapped and a held <kbd>Ri
 field (kitty on Sway 1.12, in a virtual machine).
 
 Agents: Claude Code 2.1.341 (previously 2.1.328), codex-cli 0.177.3 (previously 0.165.0), Pi 1.8.0 (previously 1.6.0),
-OMP 19.1.1 (previously 19.0.1), OpenCode 2.4.0 (previous test), aider 0.86.2 (previous test), Herdr 0.9.5,
+OMP 19.1.1 (previously 19.0.1), OpenCode 2.4.0 (previous test), aider 0.86.2 (previous test), Grok Build 2.0.31, Herdr 0.9.5,
 whisper.cpp v1.9.5. Desktop: Fedora 44, KDE Plasma 6, PipeWire 1.6. In containers: Fedora 44, Debian 13, Ubuntu 24.04,
 Arch Linux (installer, unit tests under headless Weston and full install checks). Experimental trials (not yet tested
 on a real personal machine): GitHub's hosted Apple silicon Macs (macOS 26) and a virtualized Windows 11 + WSL2 + WSLg
@@ -138,7 +138,7 @@ probe with Windows Terminal 1.25. Other distributions and platforms are untested
 
 Planned, not supported yet. Each item is listed as supported only after a real test:
 
-- Additional terminal coding tools: Gemini CLI, Cursor Agent CLI
+- Additional terminal coding tools: Gemini CLI, the older Cursor CLI (`cursor-agent`; its successor Grok Build is supported)
 - Dedicated adapters for local-model tools (Ollama, llama.cpp, and similar). Today this works via OpenCode or Aider with a local model, or via the standalone window
 - GPU acceleration beyond AMD (Vulkan on Intel and NVIDIA)
 - More Linux distributions verified on real desktops instead of containers alone

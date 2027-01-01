@@ -110,7 +110,7 @@ In den Einstellungen (<kbd>S</kbd>) oder mit <kbd>M</kbd> gewählt und gespeiche
   beenden soll, wartet ein noch nicht angeforderter Text bis zu 10 s darauf, bevor ein weiterlaufender Agent ihn bekommt.
   Ein Fenster ohne Aufnahme schließt sich. Dasselbe gilt, wenn der Terminal-Starter selbst beendet wird oder abstürzt.
 - Text, der mit `/`, `!` oder `#` anfangen würde, bekommt `Diktat: ` davor. So wird Diktiertes nie als Befehl ausgeführt.
-- In `whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice`, `pi-voice` und `omp-voice` bleibt das Fenster nach <kbd>Enter</kbd> offen, bis der
+- In `whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice`, `pi-voice`, `omp-voice` und `grok-voice` bleibt das Fenster nach <kbd>Enter</kbd> offen, bis der
   Editor die Entwurfsdatei geschrieben hat (die sichtbare Anzeige im Zielprogramm hängt davon ab, dass das Ziel sie
   einliest): „Wird eingefügt …“ (meist Sekundenbruchteile), „Wartet auf <Agent>“, solange der Agent beschäftigt oder
   dein eigener Editor offen ist, nach 2 s ein neutraler Hinweis und nach 6 s ein rotes **Text nicht übernommen** mit dem
