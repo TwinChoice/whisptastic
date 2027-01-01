@@ -5310,6 +5310,7 @@ class DaemonTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, fake_root)
         rel = fake_root / 'releases/1.19.0'
         (rel / 'bin').mkdir(parents=True)
+        (fake_root / 'current').symlink_to('releases/1.19.0')
         shutil.copy2(Path(__file__).resolve().parent / 'bin/whisptastic', rel / 'bin/whisptastic')
         (rel / 'start_voice.py').write_text('import sys; print("own-release", *sys.argv[1:])\n')
         with patch.object(self.ipc, 'own_folder', return_value=rel):
@@ -5319,6 +5320,25 @@ class DaemonTests(unittest.TestCase):
                              capture_output=True, text=True, check=False)
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn('own-release --open-check', res.stdout)
+
+    def test_installed_launcher_copy_ignores_planted_local_start_voice(self):
+        """WHIS-756: a copy of bin/whisptastic in ~/.local/bin must run ~/.local/share/whisptastic/start_voice.py,
+        never a planted ~/.local/start_voice.py (even when $HOME is named releases)."""
+        for home_name in ('user', 'releases'):
+            with self.subTest(home_name=home_name):
+                root = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, root)
+                home = root / home_name
+                (home / '.local/bin').mkdir(parents=True)
+                (home / '.local/share/whisptastic').mkdir(parents=True)
+                launcher = home / '.local/bin/whisptastic'
+                shutil.copy2(Path(__file__).resolve().parent / 'bin/whisptastic', launcher)
+                (home / '.local/start_voice.py').write_text('print("planted")\n')
+                (home / '.local/share/whisptastic/start_voice.py').write_text('print("installed")\n')
+                res = subprocess.run([str(launcher)], env={'HOME': str(home), 'PATH': '/usr/bin:/bin'},
+                                     capture_output=True, text=True, check=False)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(res.stdout.strip(), 'installed')
 
     def test_too_many_connections_do_not_kill_the_daemon(self):
         """WHIS-747 #4: excess connections are bounded and accept/thread errors do not terminate the daemon."""
