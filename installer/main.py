@@ -95,6 +95,9 @@ def list_models():
     say(f'\nInstall: {run.BASE_RERUN} --model <id>')
 
 
+RUNTIME_ROOT = '/run/user'  # where logind keeps each user's XDG_RUNTIME_DIR
+
+
 def private_dir(path):
     try:
         info = os.lstat(path)
@@ -105,10 +108,11 @@ def private_dir(path):
 
 def lock_path():
     """A private 0600 lock file in a 0700 folder owned by this user, so another user cannot hold the lock."""
-    runtime = os.environ.get('XDG_RUNTIME_DIR', '')
-    if runtime and private_dir(runtime):
-        tag = hashlib.sha256(os.fsencode(os.path.realpath(run.HOME))).hexdigest()[:16]
-        return f'{runtime}/whisptastic-install-{tag}.lock'
+    # Without XDG_RUNTIME_DIR (cron, su) the usual folder: a run that has the variable locks there.
+    for runtime in (os.environ.get('XDG_RUNTIME_DIR', ''), f'{RUNTIME_ROOT}/{os.getuid()}'):
+        if runtime and private_dir(runtime):
+            tag = hashlib.sha256(os.fsencode(os.path.realpath(run.HOME))).hexdigest()[:16]
+            return f'{runtime}/whisptastic-install-{tag}.lock'
     if not os.path.lexists(run.STATE_DIR):
         os.makedirs(run.STATE_DIR, mode=0o700, exist_ok=True)
     if not os.path.islink(run.STATE_DIR) and os.path.isdir(run.STATE_DIR):

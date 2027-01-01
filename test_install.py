@@ -3211,6 +3211,26 @@ class InstallerRepeatRunTests(unittest.TestCase):
         fcntl.flock(fd, fcntl.LOCK_UN)
         self.assertEqual(self.sb.run_install().returncode, 0)
 
+    def test_installers_with_and_without_a_runtime_variable_exclude_each_other(self):
+        """The fault: without XDG_RUNTIME_DIR (cron, su) a run locked another file than one that had it."""
+        import fcntl
+        (self.sb.fakebin / 'flock').unlink()
+        main = self.sb.src / 'installer/main.py'
+        source = main.read_text(encoding='utf-8')
+        main.write_text(source.replace("'/run/user'", repr(str(self.sb.root / 'run-user'))), encoding='utf-8')
+        runtime = self.sb.root / 'run-user' / str(os.getuid())
+        runtime.parent.mkdir()
+        runtime.mkdir(mode=0o700)
+        res = self.sb.run_install(extra_env={'XDG_RUNTIME_DIR': str(runtime)})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        lock_file, = runtime.glob('whisptastic-install-*.lock')
+        fd = os.open(lock_file, os.O_RDWR)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        res = self.sb.run_install(extra_env={'XDG_RUNTIME_DIR': ''})
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn('Another Whisptastic install is running.', res.stderr)
+
     def test_locking_home_folder_does_not_block_installer(self):
         """WHIS-747 #6: another user holding flock on a readable home folder cannot block installs or updates."""
         import fcntl

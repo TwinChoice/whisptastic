@@ -42,6 +42,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 - **The installer refreshes apt's package lists before it installs missing packages.** A new Ubuntu in WSL2 comes with
   lists that are months old, so the downloads failed and setup stopped with the same command again.
 - Under WSL2 the installer no longer says that PipeWire is missing right after starting it.
+- With the Right Ctrl service, <kbd>Right Ctrl</kbd> works again within about 2 seconds after you switch back from
+  another user. It could take up to a minute.
 
 ### Security
 

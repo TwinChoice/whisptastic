@@ -31,6 +31,7 @@ IDLE_SECONDS = 600
 MAX_CONNECTIONS = 64
 LOCK_NAME = 'whisptasticd.lock'  # not whisptastic-*.*: those are session folders
 EARLY_STEP_SECONDS = 0.05  # as often as the window stepped finished pieces itself
+RECONNECT_SECONDS = 1  # a relay that reconnects waits this long for the end of its old connection to be seen
 GONE_SECONDS = 0.1  # how often a window's end is looked for and a closed one is killed when it hangs
 
 
@@ -104,21 +105,7 @@ class Daemon:
             hello = link.receive()
             if not hello:
                 return
-            if hello.get('protocol') != ipc.PROTOCOL:  # connected clients keep this one, so it cannot make room
-                outdated = ipc.stamp(ipc.active_folder()) != self.stamp
-                with self.lock:
-                    restart = outdated and self.connections == 1 and hello.get('home', self.home) == self.home
-                    if restart:
-                        self.stopping = True
-                if restart:
-                    answer(link, hello, {'restart': True})
-                    return
-                answer(link, hello, {'error': 'OtherVersion', 'message': t('error.daemon_version')})
-                return
-            if 'home' not in hello:
-                answer(link, hello, {'error': 'OtherVersion', 'message': t('error.daemon_version')})
-                return
-            if hello.get('home') != self.home:
+            if hello.get('home', self.home) != self.home:
                 answer(link, hello, {'error': 'VoiceError', 'message': t('error.daemon_home')})
                 return
             outdated = ipc.stamp(ipc.active_folder()) != self.stamp  # whatever release the client is from
@@ -128,6 +115,9 @@ class Daemon:
                     self.stopping = True
             if restart:
                 answer(link, hello, {'restart': True})
+                return
+            if hello.get('protocol') != ipc.PROTOCOL or 'home' not in hello:
+                answer(link, hello, {'error': 'OtherVersion', 'message': t('error.daemon_version')})
                 return
             role = hello.get('hello')
             if role == 'status':
@@ -247,16 +237,19 @@ class Daemon:
         return None
 
     def serve_text(self, link, hello, relay_id, role):
-        with self.lock:
-            if role == 'relay':
-                existing = self.boxes.get(relay_id)
-                if existing is not None and existing.relay is not None:
-                    answer(link, hello, {'error': 'AlreadyOpen', 'message': t('error.daemon')})
-                    return
-                box = existing or self.boxes.setdefault(relay_id, Box())
-                box.relay = link
-            else:
+        deadline = time.monotonic() + RECONNECT_SECONDS
+        while True:
+            with self.lock:
                 box = self.boxes.setdefault(relay_id, Box())
+                if role == 'editor':
+                    break
+                if box.relay is None:
+                    box.relay = link
+                    break
+            if time.monotonic() >= deadline:
+                answer(link, hello, {'error': 'AlreadyOpen', 'message': t('error.daemon')})
+                return
+            time.sleep(0.01)
         try:
             answer(link, hello, {'ok': True})
             while True:

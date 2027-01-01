@@ -35,7 +35,7 @@ import time
 SOCKET = '/run/whisptastic-keys/socket'
 HELLO = b'1'  # first byte from the service: version of what follows
 PRESS, OTHER, RELEASE = b'P', b'K', b'R'
-RETRY_AFTER, RETRY_MAX = 2.0, 60.0  # s before a relay asks again after a refusal, doubled each time up to the maximum
+RETRY_AFTER, RETRY_MAX = 2.0, 60.0  # s before a relay asks again, doubled up to the maximum while no service answers
 BUSY_RETRY = 0.05  # s before a relay retries after a full accept queue (BlockingIOError), without backing off
 CLOSE_AFTER = 2.0  # s the keyboards stay open after the last relay left: switching windows would open and close them
 RESCAN = 2.0  # s between looks for a newly connected keyboard, only while a relay is connected
@@ -348,6 +348,7 @@ class Client:
             return data
         self.sock.close()
         self.sock = None
+        self.wait = RETRY_AFTER  # it runs and may only wait for this user to come back to the screen: no backing off
         self.refused()
         return None
 

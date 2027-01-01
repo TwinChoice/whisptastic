@@ -5276,6 +5276,21 @@ class DaemonTests(unittest.TestCase):
             link.call({'hello': 'window', 'protocol': self.ipc.PROTOCOL})
         self.assertEqual(str(told.exception), voice.t('error.daemon_version'))
 
+    def test_an_outdated_daemon_makes_room_for_any_client_of_this_home(self):
+        """The fault: a client from before 'home' was added to hello was told to restart instead."""
+        for hello in ({'protocol': self.ipc.PROTOCOL}, {'protocol': self.ipc.PROTOCOL + 1},
+                      {'protocol': self.ipc.PROTOCOL, 'home': self.ipc.own_home()}):
+            with self.subTest(hello=hello):
+                daemon = start_daemon(self, self.runtime)
+                daemon.stamp = 'files of the version before'
+                link = self.ipc.Link(self.ipc.open_socket(self.ipc.socket_path()))
+                self.addCleanup(link.close)
+                self.assertTrue(link.call({'hello': 'status', **hello}).get('restart'))
+                deadline = time.monotonic() + 10
+                while self.ipc.socket_path().exists():
+                    self.assertLess(time.monotonic(), deadline, 'the daemon did not end')
+                    time.sleep(0.01)
+
     def test_the_tests_never_reach_the_daemon_of_their_own_session(self):
         """Asked for: a test cannot reach the session it runs in (install.sh --self-test runs them there)."""
         self.assertNotEqual(self.ipc.socket_path().parent, backend.runtime_dir())
@@ -5403,6 +5418,25 @@ class DaemonTests(unittest.TestCase):
             except backend.AlreadyOpen:
                 self.assertLess(time.monotonic(), deadline)
                 time.sleep(0.01)
+
+    def test_a_relay_that_reconnects_at_once_is_not_refused(self):
+        """The fault: until the daemon had seen the old connection end, the relay was refused as a second one and its
+        dictation reported as failed."""
+        start_daemon(self, self.runtime)
+        relay_id = 'relay-0123456789abcdef'
+        old = self.ipc.Mailbox(relay_id)
+        self.addCleanup(old.close)
+        old.put(b'Alt')
+        ending = threading.Timer(0.1, old.close)  # the daemon sees the end only after the new connection
+        ending.start()
+        self.addCleanup(ending.join)
+        new = self.ipc.Mailbox(relay_id)
+        self.addCleanup(new.close)
+        new.put(b'Neu')
+        editor = self.ipc.Editor(relay_id)
+        self.addCleanup(editor.close)
+        new.offer()
+        self.assertEqual(editor.call('take')['text'], 'Neu')
 
     def test_daemon_rejects_unknown_hosts_bad_unicode_and_injected_languages(self):
         """WHIS-747 #7: host is restricted to known agents, language to known codes, and surrogates do not break IPC."""
@@ -16846,6 +16880,24 @@ class RightCtrlServiceTests(unittest.TestCase):
         self.assertEqual(waits, [2, 4, 8, 16, 32, 60, 60])
         client.close()
         self.assertEqual((client.retry_at, client.wait), (0.0, 2.0))
+
+    def test_right_ctrl_is_back_soon_after_a_long_switch_to_another_user(self):
+        """The fault: every refusal while another user was at the screen doubled the wait, up to 60 s after the return."""
+        client = self.module.Client()
+        self.addCleanup(client.close)
+        now = 100.0
+        with patch.object(self.module.time, 'monotonic', side_effect=lambda: now):
+            self.stand_in.uid = os.getuid() + 1
+            for _ in range(8):
+                client.connect()
+                self.stand_in.settle()
+                self.assertIsNone(client.read())
+                self.assertEqual(client.retry_at - now, self.module.RETRY_AFTER)
+                now = client.retry_at
+            self.stand_in.uid = os.getuid()
+            client.connect()
+            self.stand_in.settle()
+            self.assertEqual(client.read(), b'')
 
     def test_a_service_of_another_version_is_refused(self):
         with patch.object(self.module, 'HELLO', b'2'):
