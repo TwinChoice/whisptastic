@@ -52,11 +52,48 @@ def holds(folder, rel, sha):
     return os.path.isfile(path) and not os.path.islink(path) and file_sha256(path) == sha
 
 
+def unknown_files(folder, wanted):
+    """Full paths of anything inside a release folder that does not belong to `wanted` (bytecode in __pycache__ aside)."""
+    allowed_dirs = {''}
+    for rel in wanted:
+        parent = os.path.dirname(rel)
+        while parent:
+            allowed_dirs.add(parent)
+            parent = os.path.dirname(parent)
+    found = []
+
+    def onerror(err):
+        found.append(err.filename or folder)
+
+    for root, dirs, names in os.walk(folder, followlinks=False, onerror=onerror):
+        rel_root = '' if root == folder else os.path.relpath(root, folder)
+        kept_dirs = []
+        for name in sorted(dirs):
+            if rel_root == '' and name == '__pycache__':
+                continue
+            full = f'{root}/{name}'
+            rel = f'{rel_root}/{name}'.lstrip('/')
+            if os.path.islink(full) or rel not in allowed_dirs:
+                found.append(full)
+            else:
+                kept_dirs.append(name)
+        dirs[:] = kept_dirs
+        for name in sorted(names):
+            if rel_root == '' and name == '__pycache__':
+                continue
+            full = f'{root}/{name}'
+            rel = f'{rel_root}/{name}'.lstrip('/')
+            if os.path.islink(full) or rel not in wanted:
+                found.append(full)
+    return sorted(dict.fromkeys(found))
+
+
 def choose(files):
     """The folder for these files: the active one if it holds exactly them, else one that no run has used for anything
     else. A run that was stopped leaves a partly filled one, which the next takes up again."""
+    wanted = {rel for rel, _, _ in files}
     now = active()
-    if now and all(holds(now, rel, sha_of(content)) for rel, content, _ in files):
+    if now and not unknown_files(now, wanted) and all(holds(now, rel, sha_of(content)) for rel, content, _ in files):
         return now
     version = re.sub(r'[^0-9A-Za-z.+_-]', '', run.THIS_VERSION).lstrip('.') or 'unknown'
     number = 1
@@ -64,9 +101,10 @@ def choose(files):
         folder = f'{run.RELEASES}/{version}' + (f'-{number}' if number > 1 else '')
         if not os.path.lexists(folder):
             return folder
-        if folder != now and os.path.isdir(folder) and not os.path.islink(folder) and all(
-                not os.path.lexists(f'{folder}/{rel}') or holds(folder, rel, sha_of(content))
-                for rel, content, _ in files):
+        if (folder != now and os.path.isdir(folder) and not os.path.islink(folder)
+                and not unknown_files(folder, wanted)
+                and all(not os.path.lexists(f'{folder}/{rel}') or holds(folder, rel, sha_of(content))
+                        for rel, content, _ in files)):
             return folder
         number += 1
 

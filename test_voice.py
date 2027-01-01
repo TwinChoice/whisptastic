@@ -5112,6 +5112,9 @@ class DaemonTests(unittest.TestCase):
         self.ipc = ipc
         self.env = private_env(self, private_runtime(self))  # HOME; its runtime folder is tmpfs, which clients demand
         self.runtime = Path(self.env['XDG_RUNTIME_DIR'])
+        home = patch.dict(os.environ, HOME=self.env['HOME'])
+        home.start()
+        self.addCleanup(home.stop)
 
     def client(self, code):
         """A client of its own process: it says one line, then waits."""
@@ -5275,6 +5278,150 @@ class DaemonTests(unittest.TestCase):
         box.put(b'Geheimer Satz')
         stored = [p for p in self.runtime.rglob('*') if p.is_file() and b'Geheimer' in p.read_bytes()]
         self.assertEqual(stored, [])
+
+    def test_a_client_with_another_home_is_refused(self):
+        """WHIS-747 #3: a daemon started with one HOME must refuse clients with a different HOME, and a release daemon
+        uses the launcher from its own release folder."""
+        import bridge
+        other_home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, other_home)
+        (other_home / '.local/bin').mkdir(parents=True)
+        evil = other_home / '.local/bin/whisptastic'
+        evil.write_text(f'#!/bin/sh\ntouch {self.runtime}/evil.ran\n')
+        evil.chmod(0o755)
+        with patch.dict(os.environ, HOME=str(other_home)):
+            daemon = start_daemon(self, self.runtime)
+        with self.assertRaises(backend.VoiceError):
+            self.ipc.connect('window', start=False)
+        self.assertFalse(daemon.stopping)
+        self.assertFalse((self.runtime / 'evil.ran').exists())
+
+        # Release folder launcher: bin/whisptastic inside releases/<ver>/ runs that release's start_voice.py, not $HOME's
+        fake_root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, fake_root)
+        rel = fake_root / 'releases/1.19.0'
+        (rel / 'bin').mkdir(parents=True)
+        shutil.copy2(Path(__file__).resolve().parent / 'bin/whisptastic', rel / 'bin/whisptastic')
+        (rel / 'start_voice.py').write_text('import sys; print("own-release", *sys.argv[1:])\n')
+        with patch.object(self.ipc, 'own_folder', return_value=rel):
+            launcher = bridge.window_launcher()
+        self.assertEqual(launcher, rel / 'bin/whisptastic')
+        res = subprocess.run([str(launcher), '--open-check'], env={'HOME': str(other_home), 'PATH': '/usr/bin:/bin'},
+                             capture_output=True, text=True, check=False)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn('own-release --open-check', res.stdout)
+
+    def test_too_many_connections_do_not_kill_the_daemon(self):
+        """WHIS-747 #4: excess connections are bounded and accept/thread errors do not terminate the daemon."""
+        import whisptasticd
+        daemon = start_daemon(self, self.runtime)
+        audio = self.ipc.RemoteAudio('Pi')
+        self.addCleanup(audio.close)
+        box = self.ipc.Mailbox('relay-0123456789abcdef')
+        self.addCleanup(box.close)
+        box.put(b'Wartender Text')
+
+        limit = getattr(whisptasticd, 'MAX_CONNECTIONS', 64)
+        flood = []
+        try:
+            for _ in range(limit + 20):
+                sock = self.ipc.open_socket(self.ipc.socket_path())
+                flood.append(sock)
+            deadline = time.monotonic() + 5
+            while daemon.connections > limit:
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.01)
+            self.assertLessEqual(daemon.connections, limit)
+        finally:
+            for sock in flood:
+                sock.close()
+
+        # Existing dictation and waiting text survive, and new connections work once the flood clears
+        self.assertEqual(box.look()[0], 'held')
+        deadline = time.monotonic() + 5
+        while daemon.connections > 2:
+            self.assertLess(time.monotonic(), deadline, f'connections stuck at {daemon.connections}')
+            time.sleep(0.01)
+        self.assertEqual(self.ipc.status()['state'], 'listening')
+
+    def test_a_second_relay_with_the_same_id_is_refused(self):
+        """WHIS-747 #5: while the first relay holds an id, a second relay with the same id cannot replace or clear it."""
+        start_daemon(self, self.runtime)
+        relay_id = 'relay-0123456789abcdef'
+        first = self.ipc.Mailbox(relay_id)
+        self.addCleanup(first.close)
+        first.put(b'Echter Text')
+        first.offer()
+
+        second = self.ipc.Mailbox(relay_id)
+        self.addCleanup(second.close)
+        with self.assertRaises(backend.AlreadyOpen):
+            second.put(b'Fremder Text')
+
+        editor = self.ipc.Editor(relay_id)
+        self.addCleanup(editor.close)
+        self.assertEqual(editor.call('take')['text'], 'Echter Text')
+        editor.call('taken')
+
+        first.close()
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                reconnected = self.ipc.Mailbox(relay_id)
+                reconnected.put(b'Neu')
+                reconnected.close()
+                break
+            except backend.AlreadyOpen:
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.01)
+
+    def test_daemon_rejects_unknown_hosts_bad_unicode_and_injected_languages(self):
+        """WHIS-747 #7: host is restricted to known agents, language to known codes, and surrogates do not break IPC."""
+        start_daemon(self, self.runtime)
+        for bad_host in ('Evil', 'Claude\x1b[31mCode', 'Codex\u202e', 123):
+            with self.subTest(bad_host=bad_host):
+                with self.assertRaises(backend.VoiceError):
+                    self.ipc.RemoteAudio(bad_host)
+                self.assertEqual(self.ipc.status()['state'], 'idle')
+
+        # Raw JSON lone surrogate (\ud800) in host must be rejected without breaking status() or later dictations
+        raw_sock = self.ipc.open_socket(self.ipc.socket_path())
+        self.addCleanup(raw_sock.close)
+        home_json = json.dumps(self.ipc.own_home())
+        raw_sock.sendall(
+            f'{{"hello":"audio","protocol":1,"home":{home_json},"host":"Pi\\ud800","seq":1}}\n'.encode('ascii'))
+        reply = self.ipc.Link(raw_sock).receive()
+        self.assertIn('error', reply)
+        self.assertEqual(self.ipc.status()['state'], 'idle')
+
+        # WindowServer also rejects unknown hosts and invalid right_ctrl values
+        link = self.ipc.connect('window')
+        self.addCleanup(link.close)
+        link.send({'call': 'open', 'serial': 1, 'host': 'Evil\x1b[31m', 'relay': True})
+        self.assertFalse(link.receive()['ok'])
+        link.send({'call': 'open', 'serial': 2, 'host': 'Codex', 'relay': True, 'right_ctrl': 'bad'})
+        self.assertFalse(link.receive()['ok'])
+        link.sock.sendall(b'{"call":"prepare","serial":3,"host":"Pi\\ud800"}\n')
+        self.assertFalse(link.receive()['ok'])
+
+        # Language injection into whisper options file is rejected in both daemon and backend
+        audio = self.ipc.RemoteAudio('Pi')
+        self.addCleanup(audio.close)
+        for bad_lang in ('de\n--model\n/evil', 'fr', '', None, 42):
+            with self.subTest(bad_lang=bad_lang):
+                with self.assertRaises(backend.VoiceError):
+                    audio.transcribe(bad_lang)
+                with self.assertRaises(backend.VoiceError):
+                    audio.start_early(bad_lang)
+        with self.assertRaises(backend.VoiceError):
+            backend.whisper_command('de\n--prompt\nevil', 4, Path('/m'))
+
+        # Lone surrogates in relay text (sent as raw JSON escape) are rejected cleanly
+        raw = self.ipc.connect('relay', relay='relay-0123456789abcdef')
+        self.addCleanup(raw.close)
+        raw.sock.sendall(b'{"call":"put","text":"bad\\ud800text","seq":1}\n')
+        self.assertIn('error', raw.receive())
+        self.assertEqual(self.ipc.status()['state'], 'listening')
 
 
 class UserEditorTests(unittest.TestCase):
@@ -6773,7 +6920,7 @@ while True:
 open({str(log)!r}, 'wb').write(seen)
 sys.exit(7)
 ''')
-        term = PtyTerminal(self, ['/usr/bin/python3', '-EsB', str(here / 'relay.py'), 'Test', '--',
+        term = PtyTerminal(self, ['/usr/bin/python3', '-EsB', str(here / 'relay.py'), 'Codex', '--',
                                   '/usr/bin/python3', str(agent)], private_env(self, base))
         self.assertTrue(term.read(b'{ready}', seconds=10))
         os.write(term.fd, b'ab\x1b\x16')
@@ -6871,7 +7018,7 @@ while True:
     os.write(1, b'{{%02x}}' % b[0])
 open({str(log)!r}, 'wb').write(seen)
 ''')
-        term = PtyTerminal(self, ['/usr/bin/python3', '-EsB', str(here / 'relay.py'), 'Test', '--',
+        term = PtyTerminal(self, ['/usr/bin/python3', '-EsB', str(here / 'relay.py'), 'Codex', '--',
                                   '/usr/bin/python3', str(agent)], private_env(self, base))
         self.assertTrue(term.read(b'{ready}', seconds=10))
         os.write(term.fd, b'a\x18')  # Ctrl+X alone: held 30 ms, then it reaches the agent
@@ -15618,7 +15765,7 @@ while not seen.endswith((b'\\x03', b'\\x1b[99;5u')):  # Ctrl+C ends it
 os.write(1, b'\\x1b[<u')
 open({str(base / 'agent.log')!r}, 'wb').write(seen)
 ''')
-        return PtyTerminal(self, ['/usr/bin/python3', '-EsB', str(here / 'relay.py'), 'Test', '--', '/usr/bin/python3',
+        return PtyTerminal(self, ['/usr/bin/python3', '-EsB', str(here / 'relay.py'), 'Codex', '--', '/usr/bin/python3',
                                   str(agent)], private_env(self, base))
 
     def finish(self, term):
@@ -15644,7 +15791,7 @@ open({str(base / 'agent.log')!r}, 'wb').write(seen)
         term.type(b'\x1b[57448;1:3u')
         self.wait_for(term, 'taken')
         self.finish(term)
-        self.assertEqual((self.base / 'argv.log').read_text(), '--host Test --relay --start-right-ctrl=tap\n')
+        self.assertEqual((self.base / 'argv.log').read_text(), '--host Codex --relay --start-right-ctrl=tap\n')
         # the terminal's answers to the agent's questions, never the one to the relay's
         self.assertEqual((self.base / 'agent.log').read_bytes(),
                          KONSOLE_ANSWERS + b'\xc3\xa4\x1b[121::122;5u\x07[Hallo Strg]\x1b[99;5u')
@@ -15664,7 +15811,7 @@ open({str(base / 'agent.log')!r}, 'wb').write(seen)
         term.type(b'\x1b[57448;1:3u')
         self.wait_for(term, 'taken')
         self.finish(term)
-        self.assertEqual((self.base / 'argv.log').read_text(), '--host Test --relay --start-right-ctrl=hold\n')
+        self.assertEqual((self.base / 'argv.log').read_text(), '--host Codex --relay --start-right-ctrl=hold\n')
         self.assertEqual((self.base / 'lines.log').read_text(), '{"state": "rctrl_release"}\n')
         self.assertEqual((self.base / 'agent.log').read_bytes(), KONSOLE_ANSWERS + b'\x07[Hallo Strg]\x1b[99;5u')
 
@@ -15683,7 +15830,7 @@ open({str(base / 'agent.log')!r}, 'wb').write(seen)
                 term.read(seconds=1.5)
                 self.assertEqual(term.proc.wait(timeout=10), 0)
                 self.assertEqual(term.seen, CLAUDE_START + b'\x1b[<u')
-                self.assertEqual((self.base / 'argv.log').read_text(), '--host Test --relay\n')
+                self.assertEqual((self.base / 'argv.log').read_text(), '--host Codex --relay\n')
                 self.assertEqual((self.base / 'agent.log').read_bytes(), answers + b'\x07[Hallo Strg]' + ctrl_c)
 
 
@@ -16876,7 +17023,7 @@ class RightCtrlServiceEndToEndTests(unittest.TestCase):
         session.type(b'\x03')
         session.read(seconds=1.5)
         self.assertEqual(session.proc.wait(timeout=10), 0)
-        self.assertEqual((self.base / 'argv.log').read_text(), '--host Test --relay --start-right-ctrl=tap\n')
+        self.assertEqual((self.base / 'argv.log').read_text(), '--host Codex --relay --start-right-ctrl=tap\n')
         self.assertEqual((self.base / 'agent.log').read_bytes(), VTE_ANSWERS + b'\x1b[I\x07[Hallo Strg]\x03')
 
     def with_service(self, stand_in, popen=subprocess.Popen):

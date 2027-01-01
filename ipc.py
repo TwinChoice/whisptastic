@@ -47,6 +47,11 @@ def own_folder():
     return Path(__file__).resolve().parent
 
 
+def own_home():
+    home = os.environ.get('HOME', '')
+    return os.path.realpath(home) if home else ''
+
+
 def active_folder():
     """The program folder a new daemon runs from. An installed one is the release `current` names: this process may
     belong to an earlier one, which an update keeps for a while and then removes."""
@@ -170,7 +175,7 @@ def connect(role, start=True, **details):
         link = None
         try:
             link = Link(open_socket(path))
-            answer = link.call({'hello': role, 'protocol': PROTOCOL, **details})
+            answer = link.call({'hello': role, 'protocol': PROTOCOL, 'home': own_home(), **details})
             if not answer.get('restart'):
                 return link
         except OSError:

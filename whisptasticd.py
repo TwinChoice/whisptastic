@@ -24,10 +24,11 @@ import bridge
 import dictionary
 import i18n
 import ipc
-from backend import (AlreadyOpen, Audio, VoiceError, harden_process, runtime_dir)
+from backend import (AlreadyOpen, Audio, RECOGNITION_LANGUAGES, VoiceError, harden_process, runtime_dir)
 from i18n import t
 
 IDLE_SECONDS = 600
+MAX_CONNECTIONS = 64
 LOCK_NAME = 'whisptasticd.lock'  # not whisptastic-*.*: those are session folders
 EARLY_STEP_SECONDS = 0.05  # as often as the window stepped finished pieces itself
 GONE_SECONDS = 0.1  # how often a window's end is looked for and a closed one is killed when it hangs
@@ -70,6 +71,7 @@ class Daemon:
         self.connections = 0
         self.idle_since = time.monotonic()
         self.stamp = ipc.stamp(ipc.own_folder())
+        self.home = ipc.own_home()
         self.stopping = False
 
     # one dictation at a time
@@ -102,6 +104,20 @@ class Daemon:
             hello = link.receive()
             if not hello:
                 return
+            if hello.get('protocol') != ipc.PROTOCOL:  # connected clients keep this one, so it cannot make room
+                outdated = ipc.stamp(ipc.active_folder()) != self.stamp
+                with self.lock:
+                    restart = outdated and self.connections == 1 and hello.get('home', self.home) == self.home
+                    if restart:
+                        self.stopping = True
+                if restart:
+                    answer(link, hello, {'restart': True})
+                    return
+                answer(link, hello, {'error': 'OtherVersion', 'message': t('error.daemon_version')})
+                return
+            if hello.get('home') != self.home:
+                answer(link, hello, {'error': 'VoiceError', 'message': t('error.daemon_home')})
+                return
             outdated = ipc.stamp(ipc.active_folder()) != self.stamp  # whatever release the client is from
             with self.lock:
                 restart = outdated and self.connections == 1
@@ -110,22 +126,31 @@ class Daemon:
             if restart:
                 answer(link, hello, {'restart': True})
                 return
-            if hello.get('protocol') != ipc.PROTOCOL:  # connected clients keep this one, so it cannot make room
-                answer(link, hello, {'error': 'OtherVersion', 'message': t('error.daemon_version')})
-                return
-            answer(link, hello, {'ok': True})
             role = hello.get('hello')
             if role == 'status':
+                answer(link, hello, {'ok': True})
                 request = link.receive()
                 if request is not None:
                     answer(link, request, self.status())
             elif role == 'audio':
+                host = hello.get('host')
+                if host is not None and (not isinstance(host, str) or host not in bridge.HOSTS):
+                    answer(link, hello, {'error': 'VoiceError', 'message': t('error.daemon')})
+                    return
+                answer(link, hello, {'ok': True})
                 self.serve_audio(link, hello)
             elif role == 'window':
+                answer(link, hello, {'ok': True})
                 WindowServer(link).run()
-            elif role in ('relay', 'editor') and bridge.RELAY_ID.fullmatch(str(hello.get('relay'))):
-                self.serve_text(link, hello['relay'], role)
-        except ipc.Gone:
+            elif role in ('relay', 'editor'):
+                relay_id = hello.get('relay')
+                if not isinstance(relay_id, str) or not bridge.RELAY_ID.fullmatch(relay_id):
+                    answer(link, hello, {'error': 'VoiceError', 'message': t('error.daemon')})
+                    return
+                self.serve_text(link, hello, relay_id, role)
+            else:
+                answer(link, hello, {'error': 'VoiceError', 'message': t('error.daemon')})
+        except (ipc.Gone, OSError):
             pass  # the client ended
         finally:
             link.close()
@@ -193,12 +218,22 @@ class Daemon:
         if name == 'state':
             return None
         if name == 'start':
-            audio.start(str(request.get('target')))
-        elif name == 'start_early':
-            audio.start_early(request.get('language'), request.get('options'), words())
-        elif name == 'transcribe':
-            audio.transcribe(request.get('language'), request.get('options'), words())
-            slot.state = 'transcribing'
+            target = request.get('target')
+            if not isinstance(target, str):
+                raise VoiceError(t('error.daemon'))
+            audio.start(target)
+        elif name in ('start_early', 'transcribe'):
+            language = request.get('language')
+            options = request.get('options')
+            if not isinstance(language, str) or language not in RECOGNITION_LANGUAGES:
+                raise VoiceError(t('error.daemon'))
+            if options is not None and not isinstance(options, dict):
+                raise VoiceError(t('error.daemon'))
+            if name == 'start_early':
+                audio.start_early(language, options, words())
+            else:
+                audio.transcribe(language, options, words())
+                slot.state = 'transcribing'
         elif name in ('stop', 'keep', 'check_capture', 'frames', 'progress', 'transcript', 'close'):
             result = getattr(audio, name)()
             if name == 'keep':
@@ -208,12 +243,19 @@ class Daemon:
             raise VoiceError(t('error.daemon'))
         return None
 
-    def serve_text(self, link, relay_id, role):
+    def serve_text(self, link, hello, relay_id, role):
         with self.lock:
-            box = self.boxes.setdefault(relay_id, Box())
             if role == 'relay':
+                existing = self.boxes.get(relay_id)
+                if existing is not None and existing.relay is not None:
+                    answer(link, hello, {'error': 'AlreadyOpen', 'message': t('error.daemon')})
+                    return
+                box = existing or self.boxes.setdefault(relay_id, Box())
                 box.relay = link
+            else:
+                box = self.boxes.setdefault(relay_id, Box())
         try:
+            answer(link, hello, {'ok': True})
             while True:
                 request = link.receive(timeout=None)
                 with self.lock:
@@ -242,7 +284,14 @@ class Daemon:
         if name == 'put':
             if box.state == 'taking':
                 raise VoiceError(t('relay.failed'))
-            box.text, box.state, box.touched = str(request['text']), 'held', time.monotonic()
+            text = request.get('text')
+            if not isinstance(text, str):
+                raise VoiceError(t('error.daemon'))
+            try:
+                text.encode('utf-8')
+            except UnicodeEncodeError as exc:
+                raise VoiceError(t('error.daemon')) from exc
+            box.text, box.state, box.touched = text, 'held', time.monotonic()
         elif name in ('offer', 'withhold'):
             if box.state != 'held':
                 raise VoiceError(t('relay.failed'))
@@ -324,13 +373,31 @@ class Daemon:
                     break  # the runtime folder went (logout): nobody can reach this daemon any more
                 ready = select.select([server], [], [], 0.2)[0]
                 if ready:
-                    sock, _ = server.accept()
-                    if not same_user(sock):
+                    try:
+                        sock, _ = server.accept()
+                    except OSError:
+                        time.sleep(0.05)
+                        continue
+                    try:
+                        allowed = same_user(sock)
+                    except OSError:
+                        sock.close()
+                        continue
+                    if not allowed:
                         sock.close()
                         continue
                     with self.lock:
+                        if self.connections >= MAX_CONNECTIONS:
+                            sock.close()
+                            continue
                         self.connections += 1
-                    threading.Thread(target=self.serve, args=(sock,), daemon=True).start()
+                    try:
+                        threading.Thread(target=self.serve, args=(sock,), daemon=True).start()
+                    except (RuntimeError, OSError):
+                        with self.lock:
+                            self.connections -= 1
+                        sock.close()
+                        time.sleep(0.05)
                 elif not self.connections and time.monotonic() - self.idle_since >= idle_limit:
                     break
         finally:
@@ -369,25 +436,38 @@ class WindowServer:
         ok = True
         window = self.window
         if name == 'prepare' and self.spare is None and window is None:
-            env = client_env(request)
-            try:
-                self.spare = bridge.Spare(str(request.get('host')), env=env)
-            except OSError:
-                ok = False
-        elif name == 'open' and window is None:
-            window = self.window = bridge.Dictation()
-            window.env = client_env(request)
-            window.spare, self.spare = self.spare, None
-            try:
-                window.start(str(request.get('host')), relay=bool(request.get('relay')),
-                             right_ctrl=request.get('right_ctrl'))
-            except OSError:
-                ok = False
-            if window.child is None:
+            host = request.get('host')
+            if not isinstance(host, str) or host not in bridge.HOSTS:
                 ok = False
             else:
-                self.reader = threading.Thread(target=self.read, daemon=True)
-                self.reader.start()
+                env = client_env(request)
+                try:
+                    self.spare = bridge.Spare(host, env=env)
+                except OSError:
+                    ok = False
+        elif name == 'open' and window is None:
+            host = request.get('host')
+            right_ctrl = request.get('right_ctrl')
+            if not isinstance(host, str) or host not in bridge.HOSTS or right_ctrl not in (None, 'tap', 'hold'):
+                ok = False
+            else:
+                window = self.window = bridge.Dictation()
+                window.env = client_env(request)
+                window.spare, self.spare = self.spare, None
+                try:
+                    window.start(host, relay=bool(request.get('relay')), right_ctrl=right_ctrl)
+                except OSError:
+                    ok = False
+                if window.child is None:
+                    ok = False
+                else:
+                    try:
+                        self.reader = threading.Thread(target=self.read, daemon=True)
+                        self.reader.start()
+                    except (RuntimeError, OSError):
+                        self.reader = None
+                        window.close()
+                        ok = False
         elif window is None:
             ok = False
         elif name == 'send':

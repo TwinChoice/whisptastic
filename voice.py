@@ -21,8 +21,8 @@ import termios
 import threading
 import time
 
-from bridge import (AGENTS, KEEP_SECONDS, RELAY_REASONS, RELAY_STATES, TERMINAL_KEYS, RelayState, Spare, TextEnum,
-                    WaitReason)
+from bridge import (AGENT_HOSTS, AGENTS, HOSTS, KEEP_SECONDS, RELAY_REASONS, RELAY_STATES, TERMINAL_KEYS, RelayState,
+                    Spare, TextEnum, WaitReason)
 from i18n import t
 import dictionary
 import ipc
@@ -32,7 +32,8 @@ import i18n
 import keytest
 import sound
 from backend import (AlreadyOpen, Audio, AudioInventory, HOLD_SECONDS, NO_SIGNAL_SECONDS, NoMicrophone, RATE,
-                     SilentRecording, VoiceError, audio_inventory, engine_options, harden_process, is_wsl, lock_runtime,
+                     RECOGNITION_LANGUAGES, SilentRecording, VoiceError, audio_inventory, engine_options,
+                     harden_process, is_wsl, lock_runtime,
                      microphone_choices, resolve_microphone, runtime_dir)
 
 MAC = sys.platform == 'darwin'
@@ -2915,15 +2916,10 @@ def relay_view(state, reason, host):
     return RelayView(t('window.delivering'), detail, 'processing', False)
 
 
-# harnesses with an adapter that takes the text as a draft: Pi and OMP (harness.mjs) and the terminal agents
-AGENT_HOSTS = tuple(agent.host for agent in AGENTS.values())  # behind the terminal relay
-HOSTS = tuple(dict.fromkeys(('Pi', 'OMP', *AGENT_HOSTS)))
-
-
 def main():
     harden_process()
     parser = argparse.ArgumentParser(description=t('app.description'))
-    parser.add_argument('--language', default='auto', choices=('de', 'en', 'auto'))
+    parser.add_argument('--language', default='auto', choices=RECOGNITION_LANGUAGES)
     parser.add_argument('--host', choices=HOSTS, help=argparse.SUPPRESS)
     # the terminal relay (relay.py): text line at once, then state lines on stdin until the handover ends
     parser.add_argument('--relay', action='store_true', help=argparse.SUPPRESS)
