@@ -9,6 +9,11 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ## [Unreleased]
 
+### Added
+
+- **<kbd>Right Ctrl</kbd> alone in OMP (Oh My Pi).** Start it with the new `omp-voice` instead of `omp`. Dictations then
+  go through the same terminal relay as in the other agents. Plain `omp` keeps its extension and <kbd>Ctrl+Space</kbd>.
+
 ### Changed
 
 - **Updates switch over in one step.** Each version is installed into its own folder under
@@ -25,6 +30,11 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 - A terminal's own answer (colours, version, graphics) arriving while you hold Right Ctrl no longer pauses the
   recording.
+- **<kbd>Right Ctrl</kbd> records under Sway.** Sway took the keyboard back from the window as soon as it opened, and the
+  recording ended at once as "Too short". The window now keeps the keyboard there until it closes, so other windows
+  take no keys while it is open.
+- **Holding <kbd>Right Ctrl</kbd> records in the kitty of Ubuntu 24.04.** kitty 0.32.2 reports the key as let go right after
+  it lost the focus to the window, and the recording ended at once as silent.
 
 ## [1.18.0] - 2026-12-31
 

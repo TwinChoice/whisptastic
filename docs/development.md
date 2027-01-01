@@ -86,7 +86,7 @@ number with `-dev`.
 | `sound.py` | error sound playback (`pw-play` on Linux, `afplay` on macOS) |
 | `agent-editor`, `bin/whisptastic-agent` | Claude Code adapter and launcher |
 | `codex-editor`, `bin/codex-voice` | Codex adapter and launcher |
-| `draft-editor`, `bin/agent-voice`, `bin/opencode-voice`, `bin/aider-voice`, `bin/agy-voice`, `bin/pi-voice` | adapter and launchers for agents that write their draft into `$TMPDIR` (OpenCode, Aider, Antigravity CLI, Pi) |
+| `draft-editor`, `bin/agent-voice`, `bin/opencode-voice`, `bin/aider-voice`, `bin/agy-voice`, `bin/pi-voice`, `bin/omp-voice` | adapter and launchers for agents that write their draft into `$TMPDIR` (OpenCode, Aider, Antigravity CLI, Pi, OMP) |
 | `find-program.sh` | shared executable lookup used by the launchers |
 | `shell-init.sh`, `shell-init.fish` | shell integration (`./install.sh --shell-integration`): plain `claude`, `codex`, `agy`, `opencode` and `aider` start through their launcher in interactive bash, zsh and fish, `herdr` through `whisptastic-agent herdr` |
 | `harness.mjs` | Pi and OMP adapter (`registerVoice`) |
@@ -124,7 +124,8 @@ draft name) and a case in `bin/agent-voice` are enough, see OpenCode and Aider. 
 
 ## Tested versions
 
-Antigravity CLI 1.6.5 was checked for its draft file name; a full agent test remains outstanding.
+Antigravity CLI 1.6.7 was tested live and signed in: a tapped and a held <kbd>Right Ctrl</kbd> dictation both reached its input
+field (kitty on Sway 1.12, in a virtual machine).
 
 Agents: Claude Code 2.1.341 (previously 2.1.328), codex-cli 0.177.3 (previously 0.165.0), Pi 1.8.0 (previously 1.6.0),
 OMP 19.1.1 (previously 19.0.1), OpenCode 2.4.0 (previous test), aider 0.86.2 (previous test), Herdr 0.9.5,

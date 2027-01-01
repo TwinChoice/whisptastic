@@ -67,7 +67,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   Like the files and devices of your session, the socket is open to any program that runs as you: such a program can
   start a dictation, as it could record the microphone itself. The daemon takes no program or folder from a client.
   An update reaches a running daemon once no agent session is connected to it; until then it keeps its old program files.
-- For the six relay launchers (Claude Code, Codex, OpenCode, Aider, Antigravity and `pi-voice`): between the end of a dictation and the
+- For the seven relay launchers (Claude Code, Codex, OpenCode, Aider, Antigravity, `pi-voice` and `omp-voice`): between the end of a dictation and the
   agent's editor call, the finished text waits in the memory of the daemon. The editor takes it only while the relay
   delivers it, at most 8 s after the relay's first editor key (Ctrl+G, in OpenCode Ctrl+Alt+G, in Aider Ctrl+X Ctrl+E),
   excluding time paused. Codex can receive retries within this window. An editor start from a retry that is no longer
@@ -114,14 +114,14 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   last line it printed contains `(Y)es/(N)o`), so the key never lands in that program or in the answer. The editor only
   fills a file whose name matches the agent's draft (`<13 digits>.md` for OpenCode, `tmpXXXXXXXX.md` for Aider,
   `antigravity-prompt-<digits>.txt` or `jetski-prompt-<digits>.txt` for Antigravity CLI, `pi-editor-XXXXXX/prompt.md`
-  for Pi) in the session's private folder. Any other file it opens in your normal editor, unchanged. A paste start marker only
+  for Pi, `omp-editor-<16 hex digits>.omp.md` or `.md` for OMP) in the session's private folder. Any other file it opens in your normal editor, unchanged. A paste start marker only
   counts while the agent has bracketed paste on, so pasted text cannot switch the key filter off. One limit stays: over
   SSH or in tmux, <kbd>Esc</kbd> followed at once by <kbd>Ctrl+V</kbd> can arrive as the same bytes as <kbd>Ctrl+Alt+V</kbd> and open Whisptastic.
 - **Key notice** (`~/.local/state/whisptastic/key-notice`, `0600`, folder 0700, not following a symbolic link): one line
   per kind of terminal that already got the notice that it cannot send the extra key, at most 64 lines. It holds
   terminal names like `vte+tmux`, nothing you typed. `whisptastic --key-test` prints only printable characters of what
   arrived, so escape sequences never reach your screen.
-- `whisptastic-agent claude`, `opencode-voice`, `aider-voice`, `agy-voice` and `pi-voice` point `TMPDIR` at a private folder in the same memory, because
+- `whisptastic-agent claude`, `opencode-voice`, `aider-voice`, `agy-voice`, `pi-voice` and `omp-voice` point `TMPDIR` at a private folder in the same memory, because
   the agent writes its draft file there. Programs the agent runs inherit it. OpenCode needs an extendable `OPENCODE_CLI_CONFIG_CONTENT` for the extra editor shortcut. `opencode-voice` normally starts OpenCode with a
   private server (`--standalone`) that ends with the session, unless a server was already specified. In standalone mode OpenCode's background service does not keep that folder
   or the relay's environment. `$XDG_RUNTIME_DIR` is small (usually 10 % of RAM), so a build with very large
@@ -141,7 +141,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   journal can record command lines, environment, open file names and mounts, none of which hold dictionary words or
   spoken text.
 - The live level uses the ongoing recording. The separate microphone test starts its own recording.
-- **Window state** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice, agy-voice, pi-voice): the relay tells the window when a last
+- **Window state** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice, agy-voice, pi-voice, omp-voice): the relay tells the window when a last
   dictation is available (`{"state":"again"}`), forwards terminal <kbd>Right Ctrl</kbd> and <kbd>Esc</kbd> events before handover
   (`rctrl_tap`, `rctrl_release`, `rctrl_pause`) and, after the text line, reports how the handover goes, as JSON lines on the
   window's stdin (`{"state":"late"}`). When the agent ends, the relay says so (`{"state":"agent_gone"}`). The window takes only twelve known states and two reasons, at most 256 bytes per
@@ -191,7 +191,7 @@ The system library folder is the one of the distribution's loader: `/usr/lib64` 
   locking that down would affect every program.
 - Programs of the same user are inside the trust boundary. Helper processes are dumpable again after `exec`. Their audio
   file descriptors would be readable for such programs via `/proc/<pid>/fd`.
-- **Claude Code, OpenCode, Aider, Antigravity and `pi-voice`** use a named draft file. It lives in a private folder (0700) in memory and is
+- **Claude Code, OpenCode, Aider, Antigravity, `pi-voice` and `omp-voice`** use a named draft file. It lives in a private folder (0700) in memory and is
   deleted on close. While a program the agent left running still holds the folder's lock (`flock`), the folder and the
   text in it stay. The launchers remove such folders, and those of a crashed session, on a later start once no process
   holds the lock. OpenCode names the file after the current time, which is predictable, but only you can write to the

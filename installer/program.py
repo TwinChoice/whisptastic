@@ -33,7 +33,7 @@ PROGRAM_FILES = [
     'install.sh', 'models.json', 'VERSION', 'CHANGELOG.md',
 ]
 PROGRAM_BINS = ['whisptastic', 'whisptastic-agent', 'codex-voice', 'agent-voice', 'opencode-voice', 'aider-voice',
-                'agy-voice', 'pi-voice']
+                'agy-voice', 'pi-voice', 'omp-voice']
 LAUNCHERS = [name for name in PROGRAM_BINS if name != 'agent-voice']
 EXECUTABLE = ('right-ctrl-service', 'install.sh')
 FOLDERS = ('', 'sounds', 'LICENSES', 'icons', 'bin', 'installer', 'installer/extensions')

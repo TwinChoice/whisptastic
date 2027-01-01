@@ -13,7 +13,9 @@ from pathlib import Path
 import re
 import select
 import signal
+import socket
 import stat
+import struct
 import sys
 import termios
 import threading
@@ -65,6 +67,26 @@ if LAYER_PRELOADED:
         from gi.repository import Gtk4LayerShell as LayerShell
     except (ValueError, ImportError):
         LayerShell = None
+
+
+def compositor():
+    """The program behind this Wayland display, by its socket: the service hands windows no desktop variables."""
+    try:
+        with socket.socket(socket.AF_UNIX) as display:
+            display.settimeout(1)
+            display.connect(str(runtime_dir() / os.environ.get('WAYLAND_DISPLAY', 'wayland-0')))
+            pid = struct.unpack('3i', display.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
+        return Path(f'/proc/{pid}/comm').read_text().strip()
+    except (OSError, VoiceError):
+        return ''
+
+
+def layer_keyboard():
+    """The floating layer's keyboard mode while it takes keys. sway (measured with 1.12) takes the keyboard back from an
+    ON_DEMAND layer as soon as it shows, which pauses a Right Ctrl recording at once; only EXCLUSIVE keeps it there."""
+    mode = LayerShell.KeyboardMode
+    return mode.EXCLUSIVE if compositor() == 'sway' else mode.ON_DEMAND
+
 
 # Wayland app id = desktop file name, so KDE shows the Whisptastic icon and groups windows correctly.
 APP_ID = 'whisptastic'
@@ -1079,7 +1101,7 @@ class VoiceWindow:
         LayerShell.set_anchor(w, edge.LEFT, True)
         LayerShell.set_margin(w, edge.BOTTOM, LAYER_BOTTOM)
         LayerShell.set_exclusive_zone(w, 0)  # never pushes other windows away
-        LayerShell.set_keyboard_mode(w, LayerShell.KeyboardMode.ON_DEMAND)
+        LayerShell.set_keyboard_mode(w, layer_keyboard())
         self.layered = True
         # Invisible until placed, so it never flashes at the left edge before moving to its spot.
         self.window.set_opacity(HIDDEN_OPACITY)
@@ -2312,7 +2334,7 @@ class VoiceWindow:
                 elif state == RelayState.KEEP_TEXT and self.handed and self.payload is not None:
                     self.args.host, self.args.relay, self.handed = None, False, False
                     if self.layered:
-                        LayerShell.set_keyboard_mode(self.window, LayerShell.KeyboardMode.ON_DEMAND)
+                        LayerShell.set_keyboard_mode(self.window, layer_keyboard())
                         self.close_button.set_tooltip_text(t('tip.close'))
                     self.show_preview(self.payload)
                     self.present_window()
@@ -2348,7 +2370,7 @@ class VoiceWindow:
                 return
             self.ended_agent, self.handed = None if self.service_disconnected else host, False
             if self.layered:
-                LayerShell.set_keyboard_mode(self.window, LayerShell.KeyboardMode.ON_DEMAND)
+                LayerShell.set_keyboard_mode(self.window, layer_keyboard())
             self.close_button.set_tooltip_text(t('tip.close'))
             self.show_preview(self.payload)
             if not self.layered:

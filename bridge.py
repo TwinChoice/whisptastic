@@ -58,11 +58,14 @@ AGENTS = {
     # writes tempfile.mkstemp(suffix='.md'). Measured with aider 0.86.2.
     'aider': Agent('Aider', b'\x18\x05', r'tmp[a-z0-9_]{8}\.md', alone=True, question=r'\(Y\)es/\(N\)o'),
     # Ctrl+G opens $VISUAL/$EDITOR (editing.OpenEditor, splitEditorCommand) with Go os.CreateTemp("",
-    # "antigravity-prompt-*.txt") in $TMPDIR (1.5.30 used "jetski-prompt-*.txt"). Measured with agy 1.6.5.
+    # "antigravity-prompt-*.txt") in $TMPDIR (1.5.30 used "jetski-prompt-*.txt"). Measured with agy 1.6.7.
     'agy': Agent('Antigravity', b'\x07', r'(?:jetski|antigravity)-prompt-[0-9]+\.txt'),
     # Ctrl+G (app.editor.external) opens $VISUAL/$EDITOR (split on spaces) with $TMPDIR/pi-editor-XXXXXX/prompt.md
     # (Node mkdtempSync, 0700 subdir). Measured with pi 1.8.0.
     'pi': Agent('Pi', b'\x07', r'pi-editor-[A-Za-z0-9._-]{6}/prompt\.md'),
+    # Ctrl+G (app.editor.external) runs "$VISUAL FILE" through sh with $TMPDIR/omp-editor-<id>.omp.md, in the answer
+    # field of a question .md (external-editor.ts). Measured with omp 19.1.1.
+    'omp': Agent('OMP', b'\x07', r'omp-editor-[0-9a-f]{16}(?:\.omp)?\.md'),
 }
 FOLDER_PREFIX = 'whisptastic-'
 OWN_EDITORS = frozenset({'agent-editor', 'codex-editor', 'draft-editor'})  # never the user's editor

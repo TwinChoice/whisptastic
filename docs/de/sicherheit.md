@@ -71,7 +71,7 @@ nur lesbar.
   auch selbst das Mikrofon aufnehmen könnte. Der Dienst übernimmt von einem Client weder ein Programm noch einen Ordner.
   Ein Update erreicht einen laufenden Dienst erst, wenn keine Agenten-Sitzung mehr mit ihm verbunden ist. Bis dahin
   behält er seine alten Programmdateien.
-- Bei den sechs Relay-Startern (Claude Code, Codex, OpenCode, Aider, Antigravity und `pi-voice`): Zwischen Diktatende und Editor-Aufruf
+- Bei den sieben Relay-Startern (Claude Code, Codex, OpenCode, Aider, Antigravity, `pi-voice` und `omp-voice`): Zwischen Diktatende und Editor-Aufruf
   des Agenten wartet der fertige Text im Arbeitsspeicher des Dienstes. Der Editor nimmt ihn nur an, solange das Relay ihn
   übergibt, höchstens 8 s nach der ersten Editor-Taste des Relays (Strg+G, in OpenCode Strg+Alt+G, in Aider Strg+X
   Strg+E), angehaltene Zeit nicht mitgerechnet. Bei Codex wiederholt das Relay die Taste gegebenenfalls innerhalb dieser
@@ -122,7 +122,7 @@ nur lesbar.
   ausgegebene Zeile enthält `(Y)es/(N)o`). So landet die Taste nie in diesem Programm oder in der Antwort. Der Editor
   füllt nur eine Datei, deren Name zum Entwurf des Agenten passt (`<13 Ziffern>.md` bei OpenCode, `tmpXXXXXXXX.md` bei
   Aider, `antigravity-prompt-<Ziffern>.txt` oder `jetski-prompt-<Ziffern>.txt` bei Antigravity CLI,
-  `pi-editor-XXXXXX/prompt.md` bei Pi), im privaten Ordner der Sitzung. Jede andere Datei öffnet er unverändert in
+  `pi-editor-XXXXXX/prompt.md` bei Pi, `omp-editor-<16 Hex-Ziffern>.omp.md` oder `.md` bei OMP), im privaten Ordner der Sitzung. Jede andere Datei öffnet er unverändert in
   deinem normalen Editor. Eine Einfüge-Startmarke zählt nur, solange der Agent Bracketed Paste eingeschaltet hat,
   eingefügter Text kann den Tastenfilter also nicht abschalten. Eine Grenze bleibt: Über SSH oder in tmux kann <kbd>Esc</kbd> mit
   sofort folgendem <kbd>Strg+V</kbd> dieselben Bytes ergeben wie <kbd>Strg+Alt+V</kbd> und Whisptastic öffnen.
@@ -130,7 +130,7 @@ nur lesbar.
   Zeile pro Terminalart, die den Hinweis schon bekam, dass sie die Zusatztaste nicht senden kann, höchstens 64 Zeilen.
   Darin stehen Terminalnamen wie `vte+tmux`, nichts Getipptes. `whisptastic --key-test` zeigt vom Angekommenen nur
   druckbare Zeichen, Escape-Sequenzen erreichen deinen Bildschirm nie.
-- `whisptastic-agent claude`, `opencode-voice`, `aider-voice`, `agy-voice` und `pi-voice` setzen `TMPDIR` auf einen privaten Ordner im selben Speicher,
+- `whisptastic-agent claude`, `opencode-voice`, `aider-voice`, `agy-voice`, `pi-voice` und `omp-voice` setzen `TMPDIR` auf einen privaten Ordner im selben Speicher,
   weil der Agent dort seine Entwurfsdatei ablegt. Programme, die der Agent startet, erben ihn. Für das zusätzliche Editor-Kürzel braucht OpenCode eine ergänzbare `OPENCODE_CLI_CONFIG_CONTENT`. `opencode-voice` startet
   OpenCode normalerweise mit einem privaten Server (`--standalone`), der mit der Sitzung endet, außer wenn bereits ein Server vorgegeben ist. Im Standalone-Modus behält OpenCodes Hintergrunddienst
   weder diesen Ordner noch die Umgebung des Relays. `$XDG_RUNTIME_DIR` ist klein (meist 10 % des RAM), ein Build mit
@@ -150,7 +150,7 @@ nur lesbar.
   von 0 lässt sich das nicht einstellen: Das System-Journal kann dann Befehlszeilen, Umgebung, offene Dateinamen und
   Einhängepunkte erfassen. Darin stehen weder Wörter aus dem Wörterbuch noch gesprochener Text.
 - Der Live-Pegel nutzt die laufende Aufnahme. Der getrennte Mikrofontest startet eine eigene Aufnahme.
-- **Fensterzustand** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice, agy-voice, pi-voice): Das Relay meldet dem Fenster, wenn ein
+- **Fensterzustand** (whisptastic-agent claude, codex-voice, opencode-voice, aider-voice, agy-voice, pi-voice, omp-voice): Das Relay meldet dem Fenster, wenn ein
   letztes Diktat bereitliegt (`{"state":"again"}`), reicht vor der Übergabe Terminal-Ereignisse für die rechte <kbd>Strg</kbd> und
   <kbd>Esc</kbd> weiter (`rctrl_tap`, `rctrl_release`, `rctrl_pause`) und meldet nach der Textzeile, wie die Übergabe läuft, als JSON-Zeilen auf
   dessen stdin (`{"state":"late"}`). Endet der Agent, meldet das Relay das (`{"state":"agent_gone"}`). Das Fenster nimmt nur zwölf bekannte Zustände und zwei Gründe an, höchstens
@@ -202,7 +202,7 @@ nur lesbar.
   einzuschränken würde jedes Programm treffen.
 - Programme desselben Benutzers liegen innerhalb der Vertrauensgrenze. Helferprozesse sind nach `exec` wieder
   „dumpable“. Ihre Audio-Dateideskriptoren wären für solche Programme über `/proc/<pid>/fd` lesbar.
-- **Claude Code, OpenCode, Aider, Antigravity und `pi-voice`** nutzen eine Entwurfsdatei mit Namen. Sie liegt in einem privaten Ordner (0700)
+- **Claude Code, OpenCode, Aider, Antigravity, `pi-voice` und `omp-voice`** nutzen eine Entwurfsdatei mit Namen. Sie liegt in einem privaten Ordner (0700)
   im Arbeitsspeicher und wird beim Schließen gelöscht. Solange ein weiterlaufendes Programm des Agenten noch die Sperre
   des Ordners hält (`flock`), bleiben der Ordner und der Text darin liegen. Solche Ordner und die einer abgestürzten
   Sitzung räumen die Starter bei einem späteren Start weg, sobald kein Prozess mehr die Sperre hält. OpenCode benennt die Datei nach der Uhrzeit, das ist

@@ -8030,6 +8030,7 @@ class AgentTableTests(unittest.TestCase):
         import bridge
         opencode, aider = bridge.AGENTS['opencode'].draft, bridge.AGENTS['aider'].draft
         agy, pi = bridge.AGENTS['agy'].draft, bridge.AGENTS['pi'].draft
+        omp = bridge.AGENTS['omp'].draft
         self.assertTrue(opencode.fullmatch('1795426085387.md'))
         self.assertTrue(aider.fullmatch('tmpa1b_c9z0.md'))
         self.assertTrue(agy.fullmatch('jetski-prompt-123456789.txt'))
@@ -8038,6 +8039,8 @@ class AgentTableTests(unittest.TestCase):
         self.assertTrue(agy.fullmatch('antigravity-prompt-0.txt'))
         self.assertTrue(pi.fullmatch('pi-editor-eUJRa9/prompt.md'))
         self.assertTrue(pi.fullmatch('pi-editor-Ab_1-9/prompt.md'))
+        self.assertTrue(omp.fullmatch('omp-editor-160ba8b328e41f11.omp.md'))
+        self.assertTrue(omp.fullmatch('omp-editor-160ba8b328e41f11.md'))  # the answer field of a question
         for bad in ('1795426085387.txt', '../1795426085387.md', '179542608538.md', 'x1795426085387.md'):
             self.assertFalse(opencode.fullmatch(bad), bad)
         for bad in ('tmpa1b_c9z.md', 'tmpA1B_C9Z0.md', 'tmpa1b_c9z0.txt', 'foo/tmpa1b_c9z0.md'):
@@ -8050,6 +8053,9 @@ class AgentTableTests(unittest.TestCase):
         for bad in ('prompt.md', 'pi-editor-short/prompt.md', 'pi-editor-eUJRa9/other.md',
                     '../pi-editor-eUJRa9/prompt.md', 'a/pi-editor-eUJRa9/prompt.md', 'pi-editor-eUJRa9/../prompt.md'):
             self.assertFalse(pi.fullmatch(bad), bad)
+        for bad in ('omp-editor-.omp.md', 'omp-editor-160ba8b328e41f1.omp.md', 'omp-editor-160ba8b328e41f11.txt',
+                    '../omp-editor-160ba8b328e41f11.omp.md', 'foo/omp-editor-160ba8b328e41f11.omp.md'):
+            self.assertFalse(omp.fullmatch(bad), bad)
 
 
 class DraftEditorTests(unittest.TestCase):
@@ -9345,7 +9351,7 @@ class AgentVoiceLauncherTests(unittest.TestCase):
         self.bin = self.base / 'bin'
         self.bin.mkdir()
         self.out = self.base / 'seen.json'
-        for name in ('opencode', 'aider', 'agy', 'pi'):
+        for name in ('opencode', 'aider', 'agy', 'pi', 'omp'):
             fake = self.bin / name
             fake.write_text('#!/usr/bin/python3\nimport json, os, sys\n'
                             'if sys.argv[1:] == ["--version"]: print("2.4.0"); sys.exit(0)\n'
@@ -9401,7 +9407,8 @@ class AgentVoiceLauncherTests(unittest.TestCase):
     def test_launchers_run_with_a_private_draft_folder_and_our_editor(self):
         here = Path(__file__).resolve().parent
         share = self.base / '.local/share/whisptastic'
-        for name, extra in (('agy', ['--continue']), ('pi', ['--no-session']), ('aider', ['--model', 'x'])):
+        for name, extra in (('agy', ['--continue']), ('pi', ['--no-session']), ('omp', ['--no-session']),
+                            ('aider', ['--model', 'x'])):
             with self.subTest(agent=name):
                 wrapper = here / 'bin' / f'{name}-voice'
                 self.assertTrue(wrapper.is_file() and os.access(wrapper, os.X_OK), wrapper)
@@ -10928,6 +10935,23 @@ class RelayWindowTests(unittest.TestCase):
         self.assertFalse(self.w.args.relay)
         self.assertNotIn('beendet', self.w.detail.get_text())
 
+    def test_under_sway_the_floating_window_asks_for_the_keyboard_alone(self):
+        """sway takes it back from an ON_DEMAND layer at once, and a Right Ctrl recording ended as "Too short"."""
+        mode = self.shell.KeyboardMode
+        self.w.args.spare = True  # without the window that measures the height between the panels
+        for name, wanted in (('sway', mode.EXCLUSIVE), ('kwin_wayland', mode.ON_DEMAND)):
+            with self.subTest(name=name), patch.object(voice, 'compositor', return_value=name):
+                self.w.setup_layer()
+                self.shell.set_keyboard_mode.assert_called_with(self.w.window, wanted)
+
+    def test_the_compositor_is_known_by_its_socket(self):
+        path = self.lock_path.with_name('wayland-test')
+        with socket.socket(socket.AF_UNIX) as server, patch.dict(os.environ, {'WAYLAND_DISPLAY': str(path)}):
+            self.assertEqual(voice.compositor(), '')
+            server.bind(str(path))
+            server.listen()
+            self.assertEqual(voice.compositor(), Path('/proc/self/comm').read_text().strip())
+
     def test_without_layer_shell_a_new_dictation_preserves_the_previous_text(self):
         self.hidden_after_the_read()
         self.send({'state': 'keep_text'})
@@ -10999,7 +11023,8 @@ class RelayWindowTests(unittest.TestCase):
 
     def test_relay_only_for_terminal_agents(self):
         for argv in (['voice.py', '--relay'], ['voice.py', '--host', 'OMP', '--relay']):
-            with patch('sys.argv', argv), patch.object(voice, 'harden_process'):
+            with patch('sys.argv', argv), patch.object(voice, 'harden_process'), \
+                    patch.object(voice, 'AGENT_HOSTS', ('Pi',)):
                 self.assertEqual(voice.main(), 2, argv)
 
     def test_an_ended_agent_leaves_a_recording_to_copy(self):
@@ -14973,6 +14998,24 @@ class RelayRightCtrlTests(unittest.TestCase):
             self.key(b'', ms=200)
             self.assertEqual(window.early, [], reads)
             self.assertNotIn(lost, bytes(self.r.to_agent))
+
+    def test_a_hold_in_an_older_kitty_outlives_the_window_taking_the_focus(self):
+        """kitty 0.32.2, as in Ubuntu 24.04, reports the focus lost to the dictation window first and the key still down
+        as let go, twice, right after it. Recorded under GNOME 46."""
+        lost, release = b'\x1b[O', b'\x1b[57448;1:3u'
+        for reads in ((lost + release * 2,), (lost, release * 2), (lost + release, release)):
+            self.r = self.make()
+            self.start()
+            self.key(KITTY_PRESS)
+            self.key(b'', ms=250)
+            window = self.r.dictation
+            for n, read in enumerate(reads):
+                self.key(read, ms=2 if n else 22)
+            self.key(b'', ms=200)
+            self.assertEqual(window.early, [], reads)
+            self.key(b'\x1b[I' + release, ms=1000)  # a release it reports with the focus back counts
+            self.key(b'', ms=100)
+            self.assertEqual(window.early, [('rctrl_release', None)], reads)
 
     def test_the_f25_herdr_gives_a_program_without_the_protocol_never_reaches_it(self):
         self.agent(b'\x1b[?2004h')  # Aider asks for no protocol

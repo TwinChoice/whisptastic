@@ -186,7 +186,7 @@ CHORD = 'chord'  # Right Ctrl pressed or repeated while Shift, Alt or Super is d
 HELD = 'held'  # HerdrKeys measured a hold already; a terminal's own REPEAT comes as early as the user's repeat delay
 CANCEL = 'cancel'  # the press that waits to become a tap or a hold was none
 # A release that may only mean the focus is going (RELEASE is one that happened). Terminal holds it back for BLUR_WAIT:
-# the lost focus, which may come in a later read, drops it.
+# the lost focus, which may come in a later read, drops it. kitty 0.32.2 reports the lost focus first.
 LET_GO = 'let go'
 BLUR_WAIT = 0.05  # s to wait for that focus report
 # s. XWayland under sway reports the lost focus and then at once a focus that is not there (xterm with the pointer over
@@ -494,6 +494,7 @@ class Terminal:
         self.adapters = (HerdrAdapter(), GhosttyAdapter(), KittyAdapter(), ZellijAdapter(), XtermAdapter(),
                          ScreenAdapter(), TmuxAdapter(), DefaultAdapter())
         self.release_due = None  # when a LET_GO counts as a RELEASE, unless the focus is lost first
+        self.blurred_at = None  # when the focus was lost, if nothing but LET_GO came since
 
     def right_ctrl(self, event):
         """The gesture of a key event in CSI u form, None when it is not Right Ctrl."""
@@ -519,10 +520,12 @@ class Terminal:
             if gesture != BLUR:  # else no release: a hold goes on, and the window that took the focus sees its release
                 yield RELEASE
         meant = self.follow(gesture, *state())
-        if gesture == LET_GO:
-            self.release_due = time.monotonic() + BLUR_WAIT
-        else:
+        now = time.monotonic()
+        if gesture != LET_GO:
+            self.blurred_at = now if gesture == BLUR else None
             yield meant
+        elif self.blurred_at is None or now - self.blurred_at >= BLUR_WAIT:
+            self.release_due = now + BLUR_WAIT
 
     def flush(self):
         """The release that was held back: the focus stayed."""
@@ -530,7 +533,7 @@ class Terminal:
         return RELEASE
 
     def reset(self):
-        self.release_due = None
+        self.release_due = self.blurred_at = None
         for adapter in self.adapters:
             adapter.reset()
 

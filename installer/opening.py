@@ -316,12 +316,11 @@ def summary():
 def start_lines():
     # the first agent found, so the line never names one that is not there; OMP has no launcher of its own
     first = run.first_agent or 'claude'
-    agent = {'claude': 'whisptastic-agent claude', 'omp': 'omp'}.get(first, f'{first}-voice')
+    agent = 'whisptastic-agent claude' if first == 'claude' else f'{first}-voice'
     launcher = 'whisptastic'
     if f'{run.HOME}/.local/bin' not in os.environ.get('PATH', '').split(':'):
         launcher = '~/.local/bin/whisptastic'
-        if agent != 'omp':
-            agent = f'~/.local/bin/{agent}'
+        agent = f'~/.local/bin/{agent}'
     elif shell.active and first not in ('pi', 'omp'):
         agent = f'{first} in a new terminal'
     say('\nRestart agents that are already running.')

@@ -27,6 +27,7 @@ AGENTS = {
     'pi': 'pi',  # its extension, without the relay
     'pi-voice': 'pi-voice',
     'omp': 'omp',
+    'omp-voice': 'omp-voice',
 }
 requests = []
 failures = []

@@ -25,7 +25,7 @@ TARGET="$HOME/.local/share/whisptastic"
 BIN="$HOME/.local/bin"
 MARK='# Whisptastic launcher for macOS'  # mac_launch.py skips these files when it looks for an agent
 PACKAGES=(python3 pygobject3 py3cairo gtk4 adwaita-icon-theme cmake)
-COMMANDS=(whisptastic whisptastic-agent codex-voice opencode-voice aider-voice agy-voice pi-voice)
+COMMANDS=(whisptastic whisptastic-agent codex-voice opencode-voice aider-voice agy-voice pi-voice omp-voice)
 # Each module comes after the ones it imports, so an update cut off between two files still starts.
 FILES=(
   i18n.py macos.py keyservice.py backend.py hotkey.py dictionary.py sound.py ipc.py bridge.py whisptasticd.py keytest.py

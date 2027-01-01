@@ -426,7 +426,7 @@ exec /usr/bin/python3 "$@"
         self.assertEqual(self.model.read_bytes(), self.sb.default_model_bytes)
         for command, start in (('whisptastic', 'window'), ('whisptastic-agent', 'claude'), ('codex-voice', 'codex'),
                                ('opencode-voice', 'opencode'), ('aider-voice', 'aider'), ('agy-voice', 'agy'),
-                               ('pi-voice', 'pi')):
+                               ('pi-voice', 'pi'), ('omp-voice', 'omp')):
             with self.subTest(command):
                 given = ['claude', 'a b'] if command == 'whisptastic-agent' else ['a b']
                 subprocess.run([self.bin / command, *given], env={'HOME': str(self.sb.home)}, check=True)

@@ -90,7 +90,7 @@ Release `VERSION` auf die nächste Nummer mit `-dev` setzen.
 | `sound.py` | Wiedergabe der Fehlertöne (`pw-play` unter Linux, `afplay` unter macOS) |
 | `agent-editor`, `bin/whisptastic-agent` | Adapter und Starter für Claude Code |
 | `codex-editor`, `bin/codex-voice` | Adapter und Starter für Codex |
-| `draft-editor`, `bin/agent-voice`, `bin/opencode-voice`, `bin/aider-voice`, `bin/agy-voice`, `bin/pi-voice` | Adapter und Starter für Agenten, die ihren Entwurf in `$TMPDIR` schreiben (OpenCode, Aider, Antigravity CLI, Pi) |
+| `draft-editor`, `bin/agent-voice`, `bin/opencode-voice`, `bin/aider-voice`, `bin/agy-voice`, `bin/pi-voice`, `bin/omp-voice` | Adapter und Starter für Agenten, die ihren Entwurf in `$TMPDIR` schreiben (OpenCode, Aider, Antigravity CLI, Pi, OMP) |
 | `find-program.sh` | gemeinsame Suche nach ausführbaren Programmen für die Starter |
 | `shell-init.sh`, `shell-init.fish` | Shell-Integration (`./install.sh --shell-integration`): einfaches `claude`, `codex`, `agy`, `opencode` und `aider` starten in interaktiven bash-, zsh- und fish-Shells über ihren Starter, `herdr` über `whisptastic-agent herdr` |
 | `harness.mjs` | Adapter für Pi und OMP (`registerVoice`) |
@@ -128,7 +128,8 @@ Großteil. Schreibt er den Entwurf unter festem Namensmuster in `$TMPDIR`, reich
 
 ## Getestete Versionen
 
-Bei Antigravity CLI 1.6.5 wurde der Dateiname des Entwurfs geprüft; ein vollständiger Agententest steht noch aus.
+Antigravity CLI 1.6.7 wurde angemeldet live getestet: Ein getipptes und ein gehaltenes Diktat mit <kbd>Rechte Strg</kbd> kamen
+beide im Eingabefeld an (kitty unter Sway 1.12, in einer virtuellen Maschine).
 
 Agenten: Claude Code 2.1.341 (zuvor 2.1.328), codex-cli 0.177.3 (zuvor 0.165.0), Pi 1.8.0 (zuvor 1.6.0),
 OMP 19.1.1 (zuvor 19.0.1), OpenCode 2.4.0 (früherer Test), aider 0.86.2 (früherer Test), Herdr 0.9.5,

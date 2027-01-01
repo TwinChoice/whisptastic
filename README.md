@@ -55,7 +55,7 @@ Tap <kbd>Right Ctrl</kbd>, speak, and tap it again. The text waits in the input 
 
 ## What you get
 
-Works with Claude Code, Codex, OpenCode, Aider, Pi, OMP and Antigravity CLI (its handover is not yet tested live), or alone in its own window for any other program.
+Works with Claude Code, Codex, OpenCode, Aider, Pi, OMP and Antigravity CLI, or alone in its own window for any other program.
 
 - **You stay in control** - recording starts only when you tell it to, and the text arrives as a draft you can edit. Whisptastic never presses <kbd>Enter</kbd>.
 - **It works offline** - Parakeet or Whisper recognizes your speech on the CPU or an AMD graphics card.

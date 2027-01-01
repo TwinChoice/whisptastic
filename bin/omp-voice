@@ -1,0 +1,5 @@
+#!/usr/bin/bash
+# Copyright (C) 2026 TwinChoice
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Opt-in OMP launcher with dictation relay (Ctrl+Space / Ctrl+Alt+V), see agent-voice.
+exec "$HOME/.local/share/whisptastic/bin/agent-voice" omp "$@"

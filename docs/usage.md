@@ -4,8 +4,8 @@
 
 ## Views
 
-Whisptastic floats as an overlay layer above the chat (`gtk4-layer-shell`, tested on KDE Plasma, other layer-shell desktops
-such as Sway or Hyprland untested), without a taskbar entry. Elsewhere — on GNOME, under WSL2 (WSLg, defaulting to
+Whisptastic floats as an overlay layer above the chat (`gtk4-layer-shell`, tested on KDE Plasma and Sway, other layer-shell desktops
+such as Hyprland untested), without a taskbar entry. Elsewhere — on GNOME, under WSL2 (WSLg, defaulting to
 `GSK_RENDERER=cairo`) and on macOS — it opens as a normal window with the same interface.
 
 - **Standard**: big timer, live dot, waveform, one state line, footer with only the keys that work right now, record/pause and done buttons.
@@ -104,7 +104,7 @@ beside the Space setting lists all keys of the window.
   waits up to 10 s for that before it goes to an agent that keeps running. A window with nothing recorded closes. The same happens when the
   terminal launcher itself is killed or crashes.
 - Text that would start with `/`, `!` or `#` gets `Dictation: ` in front, so dictated text never runs as a command.
-- In `whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` and `pi-voice` the window stays after <kbd>Enter</kbd> until the editor
+- In `whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice`, `pi-voice` and `omp-voice` the window stays after <kbd>Enter</kbd> until the editor
   wrote the draft file (final display in the target program depends on the target reading that file back): "Inserting …"
   (usually a fraction of a second), "Waiting for <agent>" while the agent is busy or your own editor is open, a neutral
   note after 2 s and a red **Text not taken** with the way out after 6 s. The keyboard is back in the terminal right away, so

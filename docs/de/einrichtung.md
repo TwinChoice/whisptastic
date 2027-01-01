@@ -8,11 +8,11 @@
 | --- | --- |
 | **Architektur & Basis** | Linux `x86_64`, System-Python ab 3.12 (Debian 12 und Ubuntu 22.04 sind zu alt), Wayland-Sitzung, PipeWire, GTK 4, privates tmpfs-`$XDG_RUNTIME_DIR`, unprivilegiertes Bubblewrap. |
 | **Fedora 44 (KDE Plasma 6, PipeWire 1.6)** | Auf echtem Desktop getestet, mit echtem Mikrofon und AMD-Grafikkarte (Mesa RADV, Vulkan). |
-| **Debian 13, Ubuntu 24.04, Arch Linux** | Im Container getestet: Installer, Unit-Tests und Spracherkennung auf der CPU. Noch nicht auf echtem Desktop geprüft. |
+| **Debian 13, Ubuntu 24.04, Arch Linux** | Im Container getestet (Installer, Unit-Tests, Spracherkennung auf der CPU) und mit Diktaten in einer vollständigen Desktop-Sitzung in einer virtuellen Maschine mit virtuellem Mikrofon: Debian 13 und Ubuntu 24.04 mit GNOME, Arch Linux mit KDE Plasma und Sway. Noch nicht auf einem echten PC geprüft. |
 | **Windows (WSL2)** | Experimentell, noch nicht auf einem echten Windows-PC getestet (nur in einer virtualisierten Windows-11-WSL2-Probe geprüft). Erst nach einem Test auf echter Hardware als unterstützt bezeichnet. |
 | **macOS (Apple Silicon)** | Experimentell (M1 oder neuer; Intel-Macs werden nicht unterstützt). Nur auf GitHubs gehosteten Macs (macOS 26) geprüft, noch nie auf einem echten Mac. Siehe [macOS](#macos) und [mac/README.md](../../mac/README.md) (englisch). |
 | **Andere `x86_64`-Distributionen** | Ungetestet. Linux auf ARM und X11 werden nicht unterstützt. |
-| **Desktop-Overlay** | Schwebende Ebene (`gtk4-layer-shell`) auf **KDE Plasma 6** getestet. Unter **GNOME** öffnet es als normales Fenster. **Sway** und **Hyprland** sind ungetestet. |
+| **Desktop-Overlay** | Schwebende Ebene (`gtk4-layer-shell`) auf **KDE Plasma 6** getestet, in einer virtuellen Maschine auch auf **Sway 1.12**; dort nehmen andere Fenster keine Tasten an, solange es offen ist. Unter **GNOME** öffnet es als normales Fenster. **Hyprland** ist ungetestet. |
 | **GPU-Beschleunigung** | Optional. Genutzt werden nur **AMD**-Karten (Mesa RADV, Vulkan). Alles andere rechnet auf dem Prozessor. |
 
 ## Pakete
@@ -195,7 +195,7 @@ Was es macht:
    Einstellungen und Wörterbuch bleiben in `~/.config/whisptastic/`, getrennt davon. Python gleicht jede übersetzte Datei
    mit ihrer Quelle ab. Nach einem Upgrade des System-Pythons den Installationsbefehl erneut ausführen; bis dahin
    übersetzt jeder Start selbst.
-6. Legt `whisptastic`, `whisptastic-agent`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` und `pi-voice` in
+6. Legt `whisptastic`, `whisptastic-agent`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice`, `pi-voice` und `omp-voice` in
    `~/.local/bin/` ab, dazu Icon und Menüeintrag, und entfernt alte `herdr-voice`-Dateien nur, wenn sie
    nachweislich von Whisptastic stammen.
 7. Schreibt die Pi- und OMP-Erweiterung, wenn `~/.pi/agent` oder `~/.omp/agent` schon existiert. Wenn du Pi oder OMP
@@ -380,13 +380,13 @@ Hinter dem Relay öffnet <kbd>Strg+Leertaste</kbd> Whisptastic, statt in Aider e
 ### Antigravity CLI
 
 Antigravity CLI mit `agy-voice` statt `agy` starten (oder einfach `agy` mit der
-[Shell-Integration](#shell-integration)). Alle Argumente gehen durch. Die Übergabe über den externen Editor ist noch nicht live getestet. Im Eingabefeld <kbd>Strg+Leertaste</kbd>
+[Shell-Integration](#shell-integration)). Alle Argumente gehen durch. Im Eingabefeld <kbd>Strg+Leertaste</kbd>
 (Reserve <kbd>Strg+Alt+V</kbd>) drücken. Das Relay drückt <kbd>Strg+G</kbd>, Antigravitys eigene Taste für den externen Editor
 (`$VISUAL`), und `draft-editor` hängt das Diktat an die Entwurfsdatei im privaten `$TMPDIR` der Sitzung an. <kbd>Strg+G</kbd>
 von dir gedrückt öffnet weiter deinen normalen Editor.
 
-OpenCode, Aider, Antigravity CLI und Pi (über `pi-voice`) schreiben ihren Entwurf nach `$TMPDIR`. `opencode-voice`,
-`aider-voice`, `agy-voice` und `pi-voice` setzen das auf einen privaten Ordner im Arbeitsspeicher (`$XDG_RUNTIME_DIR`,
+OpenCode, Aider, Antigravity CLI, Pi (über `pi-voice`) und OMP (über `omp-voice`) schreiben ihren Entwurf nach `$TMPDIR`. `opencode-voice`,
+`aider-voice`, `agy-voice`, `pi-voice` und `omp-voice` setzen das auf einen privaten Ordner im Arbeitsspeicher (`$XDG_RUNTIME_DIR`,
 0700), der am Ende der Sitzung gelöscht wird. Programme, die der Agent startet, nutzen ihn ebenfalls. Läuft eines davon
 weiter und hält die Sperre des Ordners, bleibt der Ordner liegen, und ein späterer Start desselben Agenten löscht ihn.
 
@@ -409,7 +409,9 @@ Beispiel für Update-Prüfungen.
 - Pi: `/voice` in einem freien Chat, oder eine der Diktiertasten. Wenn Pi ohne Erweiterung läuft (zum Beispiel mit
   `--no-extensions`), starte es mit `pi-voice` statt `pi`: Das Terminal-Relay übergibt Diktate dann über Pis eigenen
   externen Editor (<kbd>Strg+G</kbd>, getestet mit Pi 1.8.0).
-- OMP: `/voice-local` in einem freien Chat, oder eine der Diktiertasten.
+- OMP: `/voice-local` in einem freien Chat, oder eine der Diktiertasten. Mit `omp-voice` statt `omp` gestartet, geht auch
+  die <kbd>Rechte Strg</kbd> allein: Das Terminal-Relay übergibt Diktate dann über OMPs eigenen externen Editor
+  (<kbd>Strg+G</kbd>, getestet mit OMP 19.1.1).
 
 Nach dem Diktat schließt das Whisptastic-Fenster sofort; die Erweiterung prüft dann, ob Sitzung und Eingabefeld
 unverändert sind (andernfalls behält sie den Text, und die nächste Diktat-Nutzung fügt ihn ein), fügt den Entwurf ohne
@@ -476,7 +478,7 @@ mit ihnen (über SSH dieselben Bytes wie <kbd>Esc</kbd> und dann die Taste) und 
 ### Rechte Strg im Terminal
 
 In einem Agenten, der mit einem Starter läuft (`whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `agy-voice`,
-`pi-voice`, mit dem Dienst auch `aider-voice`), startet <kbd>Rechte Strg</kbd> allein ein Diktat, wie im Whisptastic-Fenster:
+`pi-voice`, `omp-voice`, mit dem Dienst auch `aider-voice`), startet <kbd>Rechte Strg</kbd> allein ein Diktat, wie im Whisptastic-Fenster:
 
 - **Tippen** (kürzer als 250 ms): Whisptastic öffnet und nimmt sofort freihändig auf. Der nächste Tipp auf die rechte <kbd>Strg</kbd>
   beendet und erkennt, im Fenster oder, solange das Terminal noch die Tastatur hat, im Terminal. Doppeltippen zählt
@@ -499,7 +501,7 @@ die Flags des Agenten zurück.
 
 | <kbd>Rechte Strg</kbd> allein | Terminals und Multiplexer |
 | --- | --- |
-| meldet sie selbst | Konsole 26.12, WezTerm (mit `config.enable_kitty_keyboard = true`), kitty 0.47.1, foot 1.27.0, Ghostty 1.4.0, VS Code 1.151.1 integriertes Terminal; Herdr 0.9.5, wenn Whisptastic Herdr startet (unten) |
+| meldet sie selbst | Konsole 26.12, WezTerm (mit `config.enable_kitty_keyboard = true`), kitty 0.47.1 und 0.32.2, foot 1.27.0, Ghostty 1.4.0, VS Code 1.151.1 integriertes Terminal; Herdr 0.9.5, wenn Whisptastic Herdr startet (unten) |
 | braucht den [Dienst für die rechte Strg](#dienst-für-die-rechte-strg) | GNOME Terminal 3.60, Ptyxis 50.1, GNOME Console 50.0, Xfce-Terminal 1.2.0, Tilix 1.9.6, Terminator 2.1.5, Alacritty 0.17.0 (braucht einen Tastendruck oder Fokuswechsel vor dem ersten Druck auf <kbd>Rechte Strg</kbd>), COSMIC Terminal 1.12.0 (braucht einen Tastendruck oder Fokuswechsel vor dem ersten Druck auf <kbd>Rechte Strg</kbd>), xterm 411, tmux 3.8 (`set -g focus-events on` in `~/.tmux.conf`) und Aider in jedem Terminal, weil es nie nach dem Protokoll fragt |
 | unterstützt sie nicht | GNU screen 5.0.1, zellij 0.46.1 (Fokusmeldungen sind unzuverlässig, der Dienst bleibt dort aus), Herdr 0.9.5 für sich allein gestartet sowie die Terminals mit Dienst über SSH — dort <kbd>Strg+Leertaste</kbd> oder <kbd>Strg+Alt+V</kbd> nutzen |
 
@@ -620,7 +622,7 @@ in `~/.local/share/whisptastic/.install-manifest.sha256`):
 2. `~/.local/share/whisptastic/` (enthält das Programm, die eigene whisper.cpp-Engine unter `engine/` und die Modelle
    unter `models/`), `~/.config/whisptastic/` und `~/.local/state/whisptastic/` löschen.
 3. Die eigenen installierten Starter und Einträge löschen: `~/.local/bin/whisptastic`, `~/.local/bin/whisptastic-agent`,
-   `~/.local/bin/codex-voice`, `~/.local/bin/opencode-voice`, `~/.local/bin/aider-voice`, `~/.local/bin/agy-voice`, `~/.local/bin/pi-voice`,
+   `~/.local/bin/codex-voice`, `~/.local/bin/opencode-voice`, `~/.local/bin/aider-voice`, `~/.local/bin/agy-voice`, `~/.local/bin/pi-voice`, `~/.local/bin/omp-voice`,
    `~/.local/share/applications/whisptastic.desktop`, `~/.local/share/icons/hicolor/scalable/apps/whisptastic.svg`,
    `~/.pi/agent/extensions/whisptastic.ts`, `~/.omp/agent/extensions/whisptastic.ts`. Die Kopien, die vor der
    Shell-Integration angelegt wurden, bleiben als `~/.bashrc.before-whisptastic.*` und

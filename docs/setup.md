@@ -8,11 +8,11 @@
 | --- | --- |
 | **Architecture & stack** | Linux `x86_64`, system Python 3.12 or newer (Debian 12 and Ubuntu 22.04 are too old), Wayland session, PipeWire, GTK 4, private tmpfs `$XDG_RUNTIME_DIR`, unprivileged Bubblewrap. |
 | **Fedora 44 (KDE Plasma 6, PipeWire 1.6)** | Tested on a real desktop with a real microphone and an AMD GPU (Mesa RADV, Vulkan). |
-| **Debian 13, Ubuntu 24.04, Arch Linux** | Tested in containers: installer, unit tests, and CPU recognition. Not yet tested on a real desktop. |
+| **Debian 13, Ubuntu 24.04, Arch Linux** | Tested in containers (installer, unit tests, CPU recognition) and by dictating in a full desktop session in a virtual machine with a virtual microphone: Debian 13 and Ubuntu 24.04 with GNOME, Arch Linux with KDE Plasma and Sway. Not yet tested on a physical PC. |
 | **Windows (WSL2)** | Experimental, not yet tested on a real Windows PC (only verified in a virtualized Windows 11 + WSL2 trial). Not called supported until tested on a real PC. |
 | **macOS (Apple silicon)** | Experimental (M1 or newer; Intel Macs are not supported). Checked only on GitHub's hosted Macs (macOS 26), never on a real Mac. See [macOS](#macos) and [mac/README.md](../mac/README.md). |
 | **Other `x86_64` distributions** | Untested. Linux ARM and X11 are not supported. |
-| **Desktop overlay** | Floating overlay (`gtk4-layer-shell`) tested on **KDE Plasma 6**. On **GNOME** it opens as a normal window. **Sway** and **Hyprland** are untested. |
+| **Desktop overlay** | Floating overlay (`gtk4-layer-shell`) tested on **KDE Plasma 6** and, in a virtual machine, on **Sway 1.12**, where other windows take no keys while it is open. On **GNOME** it opens as a normal window. **Hyprland** is untested. |
 | **GPU acceleration** | Optional. Only **AMD** GPUs (Mesa RADV, Vulkan) are used. All other hardware runs on the CPU. |
 
 ## Packages
@@ -187,7 +187,7 @@ What it does:
    killed or loses power, run the install command again from a fresh copy. Settings and your dictionary stay in
    `~/.config/whisptastic/`, outside all of this. Python checks each compiled module against its source. After an upgrade of the system Python, run the install command
    again; until then every start compiles them itself.
-6. Installs `whisptastic`, `whisptastic-agent`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice` and `pi-voice` to
+6. Installs `whisptastic`, `whisptastic-agent`, `codex-voice`, `opencode-voice`, `aider-voice`, `agy-voice`, `pi-voice` and `omp-voice` to
    `~/.local/bin/`, plus icon and menu entry, and removes old `herdr-voice` files only if proven to be Whisptastic's
    own.
 7. Writes the Pi and OMP extensions if `~/.pi/agent` or `~/.omp/agent` already exists. If you install or start Pi or OMP
@@ -365,13 +365,13 @@ Behind the relay, <kbd>Ctrl+Space</kbd> opens Whisptastic instead of typing a pl
 ### Antigravity CLI
 
 Start Antigravity CLI with `agy-voice` instead of `agy` (or plain `agy` with the
-[shell integration](#shell-integration)). All arguments pass through. The handover has not yet been live-tested. Press <kbd>Ctrl+Space</kbd> (reserve
+[shell integration](#shell-integration)). All arguments pass through. Press <kbd>Ctrl+Space</kbd> (reserve
 <kbd>Ctrl+Alt+V</kbd>) in the input field. The relay presses <kbd>Ctrl+G</kbd>, Antigravity's own key for its external editor
 (`$VISUAL`), and `draft-editor` appends the dictation to the draft file in the session's private `$TMPDIR`. <kbd>Ctrl+G</kbd>
 pressed by you keeps opening your normal editor.
 
-OpenCode, Aider, Antigravity CLI and Pi (via `pi-voice`) write their draft into `$TMPDIR`. `opencode-voice`,
-`aider-voice`, `agy-voice` and `pi-voice` point it at a private folder in memory (`$XDG_RUNTIME_DIR`, 0700) that is
+OpenCode, Aider, Antigravity CLI, Pi (via `pi-voice`) and OMP (via `omp-voice`) write their draft into `$TMPDIR`. `opencode-voice`,
+`aider-voice`, `agy-voice`, `pi-voice` and `omp-voice` point it at a private folder in memory (`$XDG_RUNTIME_DIR`, 0700) that is
 removed when the session ends. Programs the agent runs use it as well. While one of them keeps running and holds the
 folder's lock, the folder stays, and a later start of the same agent removes it.
 
@@ -393,7 +393,9 @@ model sends your text out. The agents themselves may still go online, for exampl
 - Pi: `/voice` in an idle chat, or one of the dictation keys. When Pi runs without its extension (for example with
   `--no-extensions`), start it with `pi-voice` instead of `pi`: the terminal relay then hands dictations over through
   Pi's own external editor (<kbd>Ctrl+G</kbd>, tested with Pi 1.8.0).
-- OMP: `/voice-local` in an idle chat, or one of the dictation keys.
+- OMP: `/voice-local` in an idle chat, or one of the dictation keys. Start it with `omp-voice` instead of `omp` to use
+  <kbd>Right Ctrl</kbd> alone as well: the terminal relay then hands dictations over through OMP's own external editor
+  (<kbd>Ctrl+G</kbd>, tested with OMP 19.1.1).
 
 After you finish dictating, the Whisptastic window closes immediately; the extension then checks that the session and
 editor have not changed (if they did, it keeps the text and the next use of dictation inserts it), inserts the draft
@@ -459,7 +461,7 @@ the same bytes as <kbd>Esc</kbd> and then the key) and <kbd>Ctrl+Alt+I</kbd>, <k
 ### Right Ctrl in the terminal
 
 In an agent started with a launcher (`whisptastic-agent claude`, `codex-voice`, `opencode-voice`, `agy-voice`,
-`pi-voice`, with the service also `aider-voice`), <kbd>Right Ctrl</kbd> alone starts a dictation, as it does in the Whisptastic
+`pi-voice`, `omp-voice`, with the service also `aider-voice`), <kbd>Right Ctrl</kbd> alone starts a dictation, as it does in the Whisptastic
 window:
 
 - **Tap** (shorter than 250 ms): Whisptastic opens and records hands-free at once. The next <kbd>Right Ctrl</kbd> tap finishes and
@@ -479,7 +481,7 @@ agent as before. On exit and on <kbd>Ctrl+Z</kbd> the terminal gets the agent's 
 
 | <kbd>Right Ctrl</kbd> alone | Terminals and multiplexers |
 | --- | --- |
-| reports by itself | Konsole 26.12, WezTerm (with `config.enable_kitty_keyboard = true`), kitty 0.47.1, foot 1.27.0, Ghostty 1.4.0, VS Code 1.151.1 integrated terminal; Herdr 0.9.5 when Whisptastic starts Herdr (below) |
+| reports by itself | Konsole 26.12, WezTerm (with `config.enable_kitty_keyboard = true`), kitty 0.47.1 and 0.32.2, foot 1.27.0, Ghostty 1.4.0, VS Code 1.151.1 integrated terminal; Herdr 0.9.5 when Whisptastic starts Herdr (below) |
 | needs the [Right Ctrl service](#right-ctrl-service) | GNOME Terminal 3.60, Ptyxis 50.1, GNOME Console 50.0, Xfce Terminal 1.2.0, Tilix 1.9.6, Terminator 2.1.5, Alacritty 0.17.0 (needs one key press or focus change before the first <kbd>Right Ctrl</kbd>), COSMIC Terminal 1.12.0 (needs one key press or focus change before the first <kbd>Right Ctrl</kbd>), xterm 411, tmux 3.8 (`set -g focus-events on` in `~/.tmux.conf`), and Aider in any terminal because it never asks for the protocol |
 | does not support it | GNU screen 5.0.1, zellij 0.46.1 (focus reporting is unreliable, so the service stays off), Herdr 0.9.5 started on its own, and the service terminals over SSH — use <kbd>Ctrl+Space</kbd> or <kbd>Ctrl+Alt+V</kbd> there |
 
@@ -593,7 +595,7 @@ list installed on your machine):
 2. Delete `~/.local/share/whisptastic/` (this holds the program, its own whisper.cpp engine under `engine/`, and its
    models under `models/`), `~/.config/whisptastic/` and `~/.local/state/whisptastic/`.
 3. Delete the Whisptastic-owned launchers and entries you installed: `~/.local/bin/whisptastic`,
-   `~/.local/bin/whisptastic-agent`, `~/.local/bin/codex-voice`, `~/.local/bin/opencode-voice`, `~/.local/bin/aider-voice`, `~/.local/bin/agy-voice`, `~/.local/bin/pi-voice`,
+   `~/.local/bin/whisptastic-agent`, `~/.local/bin/codex-voice`, `~/.local/bin/opencode-voice`, `~/.local/bin/aider-voice`, `~/.local/bin/agy-voice`, `~/.local/bin/pi-voice`, `~/.local/bin/omp-voice`,
    `~/.local/share/applications/whisptastic.desktop`, `~/.local/share/icons/hicolor/scalable/apps/whisptastic.svg`,
    `~/.pi/agent/extensions/whisptastic.ts`, `~/.omp/agent/extensions/whisptastic.ts`. The copies made before the shell
    integration first changed a file stay as `~/.bashrc.before-whisptastic.*` and `~/.zshrc.before-whisptastic.*`,

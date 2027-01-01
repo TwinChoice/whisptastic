@@ -26,7 +26,7 @@ import macos
 
 SHARE = Path(__file__).resolve().parent
 PYTHON = [sys.executable, '-EsB']
-DRAFT_AGENTS = ('opencode', 'aider', 'agy', 'pi')
+DRAFT_AGENTS = ('opencode', 'aider', 'agy', 'pi', 'omp')
 NAMES = (*DRAFT_AGENTS, 'claude', 'herdr', 'codex')
 MARK = '# Whisptastic launcher for macOS'  # second line of every command the installer writes
 FOLDER_ALPHABET = string.ascii_letters + string.digits  # draft-editor accepts only these after the dot

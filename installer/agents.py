@@ -260,7 +260,10 @@ def agent_stage():
     else:
         missing.append('Pi')
     if omp != 'absent':
-        agent_row('OMP', 'extension updated' if omp == 'written' else 'extension')
+        command = 'extension updated' if omp == 'written' else 'extension'
+        if which('omp'):
+            command += ', omp-voice' if omp == 'written' else ' or omp-voice'
+        agent_row('OMP', command)
         if which('omp'):
             run.first_agent = run.first_agent or 'omp'
         found += 1
