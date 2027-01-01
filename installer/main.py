@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """One run of the installer: what is checked before anything changes, then the eight stages. An error or a signal puts
 the earlier version back and removes what was only half done."""
+import hashlib
 import os
 import re
 import signal
+import stat
 import sys
 
 from . import agents, engine, models, opening, program, releases, system
@@ -93,12 +95,44 @@ def list_models():
     say(f'\nInstall: {run.BASE_RERUN} --model <id>')
 
 
+def private_dir(path):
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and (info.st_mode & 0o077) == 0
+
+
+def lock_path():
+    """A private 0600 lock file in a 0700 folder owned by this user, so another user cannot hold the lock."""
+    runtime = os.environ.get('XDG_RUNTIME_DIR', '')
+    if runtime and private_dir(runtime):
+        tag = hashlib.sha256(os.fsencode(os.path.realpath(run.HOME))).hexdigest()[:16]
+        return f'{runtime}/whisptastic-install-{tag}.lock'
+    if not os.path.lexists(run.STATE_DIR):
+        os.makedirs(run.STATE_DIR, mode=0o700, exist_ok=True)
+    if not os.path.islink(run.STATE_DIR) and os.path.isdir(run.STATE_DIR):
+        try:
+            os.chmod(run.STATE_DIR, 0o700)
+        except OSError:
+            pass
+    if not private_dir(run.STATE_DIR):
+        stop(f'{run.STATE_DIR} is not a private directory, stopping.')
+    return f'{run.STATE_DIR}/install.lock'
+
+
 def lock():
-    """One installer at a time, or two interleave their files. The lock is on the home folder itself, so taking it
-    creates nothing."""
+    """One installer at a time, or two interleave their files."""
     if run.CHECK or not which('flock'):
         return
-    run.lock_fd = os.open(run.HOME, os.O_RDONLY)
+    path = lock_path()
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+        os.close(fd)
+        stop(f'{path} is not a private lock file, stopping.')
+    os.fchmod(fd, 0o600)
+    run.lock_fd = fd
     status = call('flock', '-n', '-E', '75', str(run.lock_fd), pass_fds=(run.lock_fd,))
     if status == 75:
         stop(f'Another Whisptastic install is running. Wait for it to finish, then run {run.RERUN} again.')

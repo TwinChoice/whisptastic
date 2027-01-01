@@ -154,9 +154,10 @@ def stop_on(name, problem):
     stop(f'{name} {problem}, stopping. {fresh_copy(f"{run.TARGET}/{name}")}.')
 
 
-def read(mode):
+def read(mode, folder=None):
     flags = ['-I'] + (['-S'] if mode == 'bypass' else [])
-    return output(*own_python(*flags, '-c', READ_CATALOG, run.HERE, mode), stderr=None if mode == 'bypass' else -3)
+    return output(*own_python(*flags, '-c', READ_CATALOG, folder or run.HERE, mode),
+                  stderr=None if mode == 'bypass' else -3)
 
 
 def load():
@@ -180,13 +181,21 @@ def load():
         names = own_modules.split()[1:]
         stop(f'Changed since it was installed, and needed for this run: {join_comma(names)}. '
              f'{fresh_copy(*[f"{run.TARGET}/{name}" for name in names])}.')
+    hiding_dir = run.HERE
     if own_modules == 'trusted':
         status, text = read('plain')
         if status:
             status, text = read('bypass')
         lines = text.split('\n') if text else []
+        if not status and run.IN_TARGET and not run.IS_CHECKOUT:
+            from . import releases
+            active = releases.active()
+            if active and os.path.realpath(active) != os.path.realpath(run.HERE):
+                rel_status, rel_text = read('bypass', active)
+                if rel_status == 9:
+                    status, lines, hiding_dir = 9, (rel_text.split('\n') if rel_text else []), active
     if status == 9:
-        where = run.HERE.replace(f'{run.HOME}/', '~/', 1)
+        where = hiding_dir.replace(f'{run.HOME}/', '~/', 1)
         hiding = ', '.join(f'{where}/{name}' for name in lines)
         stop(f'Not part of Whisptastic, but in the way of a Python module it needs, stopping: {hiding}. Move what is '
              f'named here out of the way, then run {run.RERUN} again.')

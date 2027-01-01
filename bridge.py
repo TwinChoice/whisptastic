@@ -71,6 +71,9 @@ AGENTS = {
     # Measured with Grok Build 2.0.31.
     'grok': Agent('Grok', b'\x07', r'grok-prompt-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.md'),
 }
+# Harnesses with an adapter that takes the text as a draft: Pi and OMP (harness.mjs) and the terminal agents.
+AGENT_HOSTS = tuple(agent.host for agent in AGENTS.values())
+HOSTS = tuple(dict.fromkeys(('Pi', 'OMP', *AGENT_HOSTS)))
 FOLDER_PREFIX = 'whisptastic-'
 OWN_EDITORS = frozenset({'agent-editor', 'codex-editor', 'draft-editor'})  # never the user's editor
 
@@ -131,6 +134,14 @@ RELAY_REASONS = tuple(reason.value for reason in WaitReason)
 ALERT_STATES = frozenset({RelayState.NOT_TAKEN, RelayState.FAILED})
 
 
+def window_launcher():
+    """The launcher in this release folder when installed, else ~/.local/bin/whisptastic."""
+    own = ipc.own_folder()
+    if own.parent.name == 'releases' and (own / 'bin/whisptastic').is_file():
+        return own / 'bin/whisptastic'
+    return Path.home() / '.local/bin/whisptastic'
+
+
 def launch_window(*args, stderr=subprocess.DEVNULL, env=None):
     """env: the desktop of the client the window is for, when the daemon starts it; else this process'."""
     service_parent = env is not None
@@ -140,7 +151,7 @@ def launch_window(*args, stderr=subprocess.DEVNULL, env=None):
     env.update(HOME=str(home), PATH='/usr/bin', LANG='C.UTF-8')
     if service_parent:
         env['WHISPTASTIC_SERVICE_PARENT'] = '1'
-    child = subprocess.Popen([str(home / '.local/bin/whisptastic'), *args], env=env, cwd='/', stdin=subprocess.PIPE,
+    child = subprocess.Popen([str(window_launcher()), *args], env=env, cwd='/', stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=stderr, start_new_session=True)
     os.set_blocking(child.stdin.fileno(), False)
     return child
@@ -151,7 +162,7 @@ def window_files():
     home, app = Path.home(), Path(__file__).parent
     if app.parent.name == 'releases':  # an update moves `current`: only the links of the program folder then change
         app = app.parent.parent
-    paths = [SETTINGS, home / '.local/bin/whisptastic']
+    paths = [SETTINGS, window_launcher()]
     for folder, files in ((app, '*'), (app / 'icons', '*'), (home / '.config/gtk-4.0', '**/*')):
         try:
             paths += folder.glob(files)

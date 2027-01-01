@@ -3196,8 +3196,11 @@ class InstallerRepeatRunTests(unittest.TestCase):
 
     def test_a_second_installer_stops_while_one_runs(self):
         import fcntl
+        import hashlib
         (self.sb.fakebin / 'flock').unlink()  # the real one: this test is about the lock
-        fd = os.open(self.sb.home, os.O_RDONLY)
+        tag = hashlib.sha256(os.fsencode(os.path.realpath(self.sb.home))).hexdigest()[:16]
+        lock_file = self.sb.runtime / f'whisptastic-install-{tag}.lock'
+        fd = os.open(lock_file, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
         self.addCleanup(os.close, fd)
         fcntl.flock(fd, fcntl.LOCK_EX)
         before = _home_state(self.sb.home)
@@ -3207,6 +3210,23 @@ class InstallerRepeatRunTests(unittest.TestCase):
         self.assertEqual(_home_state(self.sb.home), before)
         fcntl.flock(fd, fcntl.LOCK_UN)
         self.assertEqual(self.sb.run_install().returncode, 0)
+
+    def test_locking_home_folder_does_not_block_installer(self):
+        """WHIS-747 #6: another user holding flock on a readable home folder cannot block installs or updates."""
+        import fcntl
+        import hashlib
+        import stat
+        (self.sb.fakebin / 'flock').unlink()
+        fd = os.open(self.sb.home, os.O_RDONLY)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        res = self.sb.run_install()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        tag = hashlib.sha256(os.fsencode(os.path.realpath(self.sb.home))).hexdigest()[:16]
+        lock_file = self.sb.runtime / f'whisptastic-install-{tag}.lock'
+        self.assertTrue(lock_file.is_file())
+        self.assertEqual(stat.S_IMODE(lock_file.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(self.sb.runtime.stat().st_mode) & 0o077, 0)
 
     def test_an_update_works_after_the_home_folder_was_renamed(self):
         (self.sb.src / 'VERSION').write_text('1.99.0\n', encoding='utf-8')
@@ -4287,6 +4307,43 @@ exec /usr/bin/mv "$@"
             self.assertEqual(os.readlink(self.data / name), '../' * name.count('/') + f'current/{name}')
         self.assertEqual(list((self.data / '__pycache__').glob('*.pyc')), [], 'bytecode of the flat install stayed')
         self.assertEqual(self.settings.read_text(encoding='utf-8'), '{"language": "de"}\n')
+        check = self.sb.run_install('--check', script=self.data / 'install.sh')
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+
+    def test_foreign_file_in_active_or_future_release_is_caught_and_not_adopted(self):
+        """WHIS-747 #2: a foreign Python file in releases/<ver>/ is reported by --check/repair and never reused."""
+        active = self.data / os.readlink(self.data / 'current')
+        # Foreign json.py in the active release: installed --check and repair must fail and name it
+        foreign = active / 'json.py'
+        foreign.write_text('raise RuntimeError("foreign")\n', encoding='utf-8')
+        for args in (('--check',), ()):
+            res = self.sb.run_install(*args, script=self.data / 'install.sh')
+            self.assertNotEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn('json.py', res.stdout + res.stderr)
+        foreign.unlink()
+
+        # Non-stdlib foreign file in the active release: installed --check must also catch it
+        extra = active / 'extra_unknown.py'
+        extra.write_text('x = 1\n', encoding='utf-8')
+        res = self.sb.run_install('--check', script=self.data / 'install.sh')
+        self.assertNotEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn('extra_unknown.py', res.stdout + res.stderr)
+
+        # Fresh install/repair must not reuse the tainted active release
+        self.install()
+        new_active = self.data / os.readlink(self.data / 'current')
+        self.assertNotEqual(new_active, active)
+        self.assertFalse((new_active / 'extra_unknown.py').exists())
+
+        # Pre-planted foreign file in the next release folder must not be adopted by an update
+        self.release_next('1.99.0')
+        future = self.data / 'releases/1.99.0'
+        future.mkdir(parents=True, exist_ok=True)
+        (future / 'json.py').write_text('raise RuntimeError("preplanted")\n', encoding='utf-8')
+        self.install()
+        updated = self.data / os.readlink(self.data / 'current')
+        self.assertNotEqual(updated, future)
+        self.assertFalse((updated / 'json.py').exists())
         check = self.sb.run_install('--check', script=self.data / 'install.sh')
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
 

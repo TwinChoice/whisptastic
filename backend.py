@@ -318,6 +318,7 @@ def default_threads(affinity=None, sys_cpu=None, cpuinfo=None):
 
 DEFAULT_ENGINE = {'model': PREFERRED_MODELS[0] if PREFERRED_MODELS else 'ggml-small.bin',
                   'threads': default_threads(), 'gpu': True}
+RECOGNITION_LANGUAGES = ('de', 'en', 'auto')
 
 
 def engine_options(settings):
@@ -906,6 +907,8 @@ class NamelessFile:
 
 
 def whisper_command(language, threads=4, model=None, gpu=None, prompt=None):
+    if not isinstance(language, str) or language not in RECOGNITION_LANGUAGES:
+        raise VoiceError(t('error.daemon'))
     args, build = engine_base(WHISPER_LIBS, gpu)
     args += readonly(build / 'whisper-cli', '/whisper/whisper-cli')
     args += readonly(model, '/whisper/model.bin')

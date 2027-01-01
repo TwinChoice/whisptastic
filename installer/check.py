@@ -239,5 +239,14 @@ def installed_files():
                     f'back: {hint[:1].lower()}{hint[1:]}.{model_warning}')
         ui.fail(f'Permissions prevent using {join_comma(perm_prog)}.{also} Restore permissions on '
                 f'{join_comma(perm_paths)}, then run {run.RERUN} again.{model_warning}')
+    if not run.IS_CHECKOUT:
+        from . import releases
+        active = releases.active()
+        if active:
+            expected = {*PROGRAM_FILES, *[f'bin/{name}' for name in PROGRAM_BINS], 'COMMIT'}
+            extra = releases.unknown_files(active, expected)
+            if extra:
+                ui.fail(f'Not part of Whisptastic, found in {active}: {join_comma(extra)}. '
+                        f'{fresh_copy(*extra)}.')
     run.FILES_COMPARED = True
     return changed_files, changed_paths

@@ -26,4 +26,12 @@ if [[ -n $loader && -f $layer ]]; then export LD_PRELOAD=$layer; fi
 # of the source, so a changed one would run: with this prefix Python finds none and compiles the source.
 python=(/usr/bin/python3 -EsB)
 for arg in "$@"; do [[ $arg != --open-check ]] || python+=(-X pycache_prefix=/dev/null); done
+self=$(readlink -f -- "$0")
+bin_dir=${self%/*}
+own=${bin_dir%/*}
+rel_parent=${own%/*}
+if [[ ${bin_dir##*/} == bin && ${rel_parent##*/} == releases && ${own##*/} != .* ]] && \
+   [[ -L "${rel_parent%/*}/current" || ( ! -L "$HOME/.local/share/whisptastic" && "${rel_parent%/*}" -ef "$HOME/.local/share/whisptastic" ) ]]; then
+  exec "${python[@]}" "$own/start_voice.py" "$@"
+fi
 exec "${python[@]}" "$HOME/.local/share/whisptastic/start_voice.py" "$@"
