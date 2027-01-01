@@ -126,10 +126,13 @@ ALERT_STATES = frozenset({RelayState.NOT_TAKEN, RelayState.FAILED})
 
 def launch_window(*args, stderr=subprocess.DEVNULL, env=None):
     """env: the desktop of the client the window is for, when the daemon starts it; else this process'."""
+    service_parent = env is not None
     env = os.environ if env is None else env
     home = Path.home()
     env = {k: env[k] for k in ('XDG_RUNTIME_DIR', 'WAYLAND_DISPLAY', 'XDG_ACTIVATION_TOKEN') if k in env}
     env.update(HOME=str(home), PATH='/usr/bin', LANG='C.UTF-8')
+    if service_parent:
+        env['WHISPTASTIC_SERVICE_PARENT'] = '1'
     child = subprocess.Popen([str(home / '.local/bin/whisptastic'), *args], env=env, cwd='/', stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=stderr, start_new_session=True)
     os.set_blocking(child.stdin.fileno(), False)
