@@ -6825,7 +6825,8 @@ class RelayGuardTests(unittest.TestCase):
     def setUp(self):
         import bridge
         self.relay = relay
-        self.runtime = private_runtime(self)
+        # tmpfs, which a child process demands of its runtime folder and /tmp need not be
+        self.runtime = Path(private_env(self, private_runtime(self))['XDG_RUNTIME_DIR'])
         self.daemon = start_daemon(self, self.runtime)
         self.r = self.relay.Relay('Test', ['/bin/true'])
         os.environ['WHISPTASTIC_RELAY'] = self.r.relay_id

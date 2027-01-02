@@ -4595,7 +4595,7 @@ class InstallerPackageOfferTests(unittest.TestCase):
 
         code, shown = self._install(b'y\r')
         self.assertEqual(code, 0, shown)
-        self.assertRegex(self.asked.read_text(encoding='utf-8'), r'^(dnf|apt|pacman) .*cmake')
+        self.assertRegex(self.asked.read_text(encoding='utf-8'), r'(?m)^(dnf|apt|pacman) .*cmake')  # apt updates first
         self.assertTrue((self.sb.home / '.local/bin/whisptastic').is_file())
 
     def test_apt_refreshes_its_lists_first_even_if_one_source_fails(self):
