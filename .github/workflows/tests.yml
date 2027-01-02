@@ -27,8 +27,9 @@ jobs:
     container:
       image: ${{ matrix.target.image }}
       # Without an init process nothing collects a job whose parent was killed, so it looks alive forever and the test
-      # that waits for its end fails.
-      options: --init
+      # that waits for its end fails. Docker mounts /dev/shm noexec, which no desktop does: tests run programs they
+      # write to their runtime folder there.
+      options: --init --tmpfs /dev/shm:rw,exec,nosuid,nodev,mode=1777
     timeout-minutes: 15
     strategy:
       fail-fast: false
