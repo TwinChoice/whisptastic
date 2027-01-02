@@ -7082,10 +7082,13 @@ while True:
     os.write(1, b'{{%02x}}' % b[0])
 open({str(log)!r}, 'wb').write(seen)
 ''')
-        term = PtyTerminal(self, ['/usr/bin/python3', '-EsB', str(here / 'relay.py'), 'Codex', '--',
-                                  '/usr/bin/python3', str(agent)], private_env(self, base))
+        # a long hold for a cut-off key: on a busy computer the 5 ms between the two writes below can outlast 30 ms
+        patient = (f'import sys; sys.path.insert(0, {str(here)!r}); import relay; relay.ESCAPE_WAIT = 2; '
+                   'sys.exit(relay.main(sys.argv))')
+        term = PtyTerminal(self, ['/usr/bin/python3', '-EsBc', patient, 'Codex', '--', '/usr/bin/python3', str(agent)],
+                           private_env(self, base))
         self.assertTrue(term.read(b'{ready}', seconds=10))
-        os.write(term.fd, b'a\x18')  # Ctrl+X alone: held 30 ms, then it reaches the agent
+        os.write(term.fd, b'a\x18')  # Ctrl+X alone: held, then it reaches the agent
         self.assertTrue(term.read(b'{18}', seconds=10))
         os.write(term.fd, b'\x0bb')
         self.assertTrue(term.read(b'{62}', seconds=10))
