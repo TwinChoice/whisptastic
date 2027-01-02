@@ -9,6 +9,8 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ## [Unreleased]
 
+## [1.19.0] - 2027-01-02
+
 ### Added
 
 - **<kbd>Right Ctrl</kbd> alone in OMP (Oh My Pi).** Start it with the new `omp-voice` instead of `omp`. Dictations then
@@ -977,7 +979,8 @@ First release.
 - Settings: microphone with live test, model, GPU (AMD/Vulkan), threads, Space mode, language (English/German).
 - `install.sh` with `--check` and `--herdr`.
 
-[Unreleased]: https://github.com/TwinChoice/whisptastic/compare/v1.18.0...HEAD
+[Unreleased]: https://github.com/TwinChoice/whisptastic/compare/v1.19.0...HEAD
+[1.19.0]: https://github.com/TwinChoice/whisptastic/compare/v1.18.0...v1.19.0
 [1.18.0]: https://github.com/TwinChoice/whisptastic/compare/v1.16.0...v1.18.0
 [1.17.0]: https://github.com/TwinChoice/whisptastic/compare/v1.16.0...8130cda8126619045ff2582e93c449380f491a65
 [1.16.0]: https://github.com/TwinChoice/whisptastic/compare/v1.13.2...v1.16.0

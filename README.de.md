@@ -5,7 +5,7 @@
 <div align="center">
   <h3>Sprich mit deinem Coding-Agenten. Deine Stimme bleibt auf deinem Rechner.</h3>
   <p>
-    <a href="CHANGELOG.md"><img alt="Version 1.18.0" src="https://img.shields.io/badge/version-1.18.0-0096d6?style=flat"></a>
+    <a href="CHANGELOG.md"><img alt="Version 1.19.0" src="https://img.shields.io/badge/version-1.19.0-0096d6?style=flat"></a>
     <a href="docs/de/einrichtung.md"><img alt="Doku" src="https://img.shields.io/badge/doku-einrichtung%20%26%20bedienung-2ea44f?style=flat&logo=readthedocs&logoColor=white"></a>
     <a href="https://github.com/TwinChoice/whisptastic/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/TwinChoice/whisptastic/actions/workflows/tests.yml/badge.svg?branch=main"></a>
     <img alt="Plattform Linux (Wayland & PipeWire)" src="https://img.shields.io/badge/platform-Linux%20(Wayland)-2563eb?style=flat&logo=linux&logoColor=white">
@@ -83,11 +83,13 @@ Läuft mit Claude Code, Codex, OpenCode, Aider, Grok Build, Pi, OMP und Antigrav
 
 [Startbefehle für jedes Tool](docs/de/einrichtung.md#je-agent) · [Tasten, Ansichten und Einstellungen](docs/de/bedienung.md) · [Modelle und Messwerte](docs/de/modelle.md)
 
-## Neu in 1.18.0
+## Neu in 1.19.0
 
-- **Ein Befehl** installiert und aktualisiert Whisptastic.
-- **<kbd>Rechte Strg</kbd> allein** startet das Diktat aus dem Terminal. Manche Terminals wie GNOME Terminal brauchen dafür einen [optionalen Dienst](docs/de/einrichtung.md#dienst-für-die-rechte-strg).
-- **Weniger Warten** nach langen Aufnahmen, weil die Erkennung schon beim Sprechen beginnen kann.
+- **<kbd>Rechte Strg</kbd> allein geht jetzt auch in OMP** (Oh My Pi), wenn du es mit `omp-voice` startest.
+- **Diktieren in Grok Build:** Starte es mit `grok-voice`.
+- **Sicherere Updates:** Nach diesem Update übernimmt eine neue Version erst, wenn sie vollständig installiert ist.
+
+Starte nach dem Update laufende Agent-Sitzungen neu. Wenn du den [Dienst für die rechte Strg](docs/de/einrichtung.md#dienst-für-die-rechte-strg) nutzt, führe seinen Installationsbefehl noch einmal aus.
 
 [Alle Änderungen](CHANGELOG.md) (englisch)
 

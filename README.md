@@ -5,7 +5,7 @@
 <div align="center">
   <h3>Speak to your coding agent. Your voice never leaves your computer.</h3>
   <p>
-    <a href="CHANGELOG.md"><img alt="Version 1.18.0" src="https://img.shields.io/badge/version-1.18.0-0096d6?style=flat"></a>
+    <a href="CHANGELOG.md"><img alt="Version 1.19.0" src="https://img.shields.io/badge/version-1.19.0-0096d6?style=flat"></a>
     <a href="docs/setup.md"><img alt="Docs" src="https://img.shields.io/badge/docs-setup%20%26%20usage-2ea44f?style=flat&logo=readthedocs&logoColor=white"></a>
     <a href="https://github.com/TwinChoice/whisptastic/actions/workflows/tests.yml"><img alt="Tests" src="https://github.com/TwinChoice/whisptastic/actions/workflows/tests.yml/badge.svg?branch=main"></a>
     <img alt="Platform Linux (Wayland & PipeWire)" src="https://img.shields.io/badge/platform-Linux%20(Wayland)-2563eb?style=flat&logo=linux&logoColor=white">
@@ -83,11 +83,13 @@ Works with Claude Code, Codex, OpenCode, Aider, Grok Build, Pi, OMP and Antigrav
 
 [Start commands for each tool](docs/setup.md#per-agent) · [Keys, views and settings](docs/usage.md) · [Models and benchmark](docs/models.md)
 
-## New in 1.18.0
+## New in 1.19.0
 
-- **One command** installs and updates Whisptastic.
-- **<kbd>Right Ctrl</kbd> alone** starts dictation from the terminal. Some terminals, such as GNOME Terminal, need an [optional service](docs/setup.md#right-ctrl-service).
-- **Less waiting** after long recordings, because recognition can start while you still speak.
+- **<kbd>Right Ctrl</kbd> alone now works in OMP** (Oh My Pi) when you start it with `omp-voice`.
+- **Dictation in Grok Build:** start it with `grok-voice`.
+- **Safer updates:** after this one, a new version takes over only once it is completely installed.
+
+After updating, restart running agent sessions. If you use the [Right Ctrl service](docs/setup.md#right-ctrl-service), run its install command once more.
 
 [All changes](CHANGELOG.md)
 
