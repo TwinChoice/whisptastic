@@ -78,6 +78,8 @@ jobs:
         # as an ordinary user: get-whisptastic.sh refuses root, so its tests would too. --direct starts each worker in
         # tools/sealed.sh: an empty environment, its own home and runtime folder, and a headless screen of its own.
         run: |
+          # dbus-run-session refuses a user without a passwd entry
+          echo 'tester:x:4242:4242::/tmp/tester:/usr/bin/bash' >> /etc/passwd
           mkdir -p /tmp/tester && chown 4242:4242 /tmp/tester
           setpriv --reuid=4242 --regid=4242 --clear-groups env HOME=/tmp/tester \
             python3 -B tools/run_tests.py --direct --shard "${{ matrix.shard }}/2" -j "$(nproc)"
