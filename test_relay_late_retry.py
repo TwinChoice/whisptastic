@@ -37,7 +37,7 @@ class CodexLateRetryTests(unittest.TestCase):
 
     def begin(self):
         """A delivery that starts now. check_at() counts from here, on the clock the daemon reads as well."""
-        self.start = time.monotonic()
+        self.start = int(time.monotonic())  # whole, so that a step such as 2.0 s is not rounded to just under it
         self.relay.delivery = (self.start + bridge.TAKE_SECONDS, self.start)
 
     def check_at(self, elapsed):
