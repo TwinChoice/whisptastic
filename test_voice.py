@@ -8563,7 +8563,8 @@ class RelayCodexRetryTests(unittest.TestCase):
         self.r.window = Mock(send=Mock(return_value=True), poll=Mock(return_value=True), child=Mock(), closes=False, hides=False)
         self.r.box.put(b'Hallo')
         self.r.deliver()
-        self.start = time.monotonic()  # the clock the daemon reads as well
+        # the clock the daemon reads as well; whole, so that a step of 4.5 s is not rounded to just under it
+        self.start = int(time.monotonic())
         self.r.delivery = (self.start + bridge.TAKE_SECONDS, self.start)
         self.r.to_agent.clear()
 
