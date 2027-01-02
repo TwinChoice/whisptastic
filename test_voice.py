@@ -10405,6 +10405,10 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
         self.assert_all_ended(ends, env)
         self.assertNotIn('--spare', starts.read_text())
 
+    # For an agent with a Python handler: one that blocks in read() just after the signal arrived would run the handler
+    # only with the next input.
+    AGENT_WAITS = 'import select\nwhile not select.select([0], [], [], 0.05)[0] or os.read(0, 4096):\n    pass\n'
+
     def test_kill_ends_an_agent_suspended_with_ctrl_z(self):
         """A suspended agent ends on `kill %1` as without the relay, and its folder goes."""
         for launcher, name in self.LAUNCHERS:
@@ -10435,7 +10439,7 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
         agent.write_text(self.AGENT_HEAD
                          + 'def save(*_):\n    os.write(1, b"[saved]")\n    time.sleep(0.3)\n    sys.exit()\n'
                          'signal.signal(signal.SIGTERM, save)\n' + self.KITTY_AGENT + self.AGENT_READY
-                         + 'while os.read(0, 4096):\n    pass\n')
+                         + self.AGENT_WAITS)
         agent.chmod(0o755)
         master, _, _ = self.in_terminal([str(share / 'bin/whisptastic-agent'), 'claude'], env,
                                         'echo "[stopped]"; read -r _; kill %1; read -r _')
@@ -10460,7 +10464,7 @@ class ClaudeVoiceLauncherTests(unittest.TestCase):
             with self.subTest(what):
                 base, share, fakes, env = self.home()
                 agent = fakes / 'claude'
-                agent.write_text(self.AGENT_HEAD + handler + self.AGENT_READY + 'while os.read(0, 4096):\n    pass\n')
+                agent.write_text(self.AGENT_HEAD + handler + self.AGENT_READY + self.AGENT_WAITS)
                 agent.chmod(0o755)
                 master, _, _ = self.in_terminal([str(share / 'bin/whisptastic-agent'), 'claude'], env,
                                                 'echo "[stopped]"; read -r _; kill %1; read -r _')

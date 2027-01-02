@@ -9,6 +9,11 @@ versions follow [Semantic Versioning](https://semver.org/): MAJOR.MINOR.PATCH.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`kill` on an agent suspended with <kbd>Ctrl+Z</kbd> always reaches it.** In rare cases the terminal relay lost the
+  signal, and the agent was only hung up without a chance to save.
+
 ## [1.19.0] - 2027-01-02
 
 ### Added

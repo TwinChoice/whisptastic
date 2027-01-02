@@ -1310,9 +1310,20 @@ def keep_session(argv, set_up, death_w):
         signal.signal(sig, forward)
     for sig in (signal.SIGINT, signal.SIGQUIT, signal.SIGTSTP, signal.SIGTTIN, signal.SIGTTOU):
         signal.signal(sig, signal.SIG_IGN)
+    # Blocked and taken with sigwait: a handler runs only between bytecodes, so a signal arriving just before a
+    # blocking waitpid would reach the agent only after it changed state. SIGCHLD needs a handler to stay pending on
+    # macOS.
+    waited = (signal.SIGCHLD, signal.SIGHUP, signal.SIGTERM)
+    signal.signal(signal.SIGCHLD, lambda *_: None)
+    signal.pthread_sigmask(signal.SIG_BLOCK, waited)
     os.close(set_up)
     while True:
-        _, status = os.waitpid(agent, os.WUNTRACED)
+        pid, status = os.waitpid(agent, os.WUNTRACED | os.WNOHANG)
+        if not pid:
+            sig = signal.sigwait(waited)
+            if sig != signal.SIGCHLD:
+                forward(sig, None)
+            continue
         if os.WIFSTOPPED(status):
             os.kill(os.getpid(), signal.SIGSTOP)  # the relay sees this and suspends; its SIGCONT wakes us
             foreground(agent)
